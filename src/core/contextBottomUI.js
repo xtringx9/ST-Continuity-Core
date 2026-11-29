@@ -310,12 +310,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             const messageIndex = message.attr('mesid');
             const modulesForThisMessage = groupedByMessageIndex[messageIndex] || [];
 
-            let container = message.find(`#${CONTEXT_MSG_CONTAINER_ID}`)[0];
-            if (!container) {
-                container = await createContextContainer(CONTEXT_MSG_CONTAINER_ID, message);
-                messageText.after(container);
-            }
             // 不在此处清空 container — 让 iframeRenderer 复用现有 iframe,避免每次重建导致的内存泄漏
+            // （容器按需创建，见下方 finalString 判空）
 
             // const contentContainer = container?.querySelector('.modules-content-container');
             // const externalContainer = container?.querySelector('#continuity-context-bottom-external-container');
@@ -334,7 +330,7 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
 
             debugLog(messageIndex, `当前消息的模块数据:`, modulesForThisMessage);
 
-            const { externalString, internalString } = renderSingleMessageContextBottomUI(modulesForThisMessage, container);
+            const { externalString, internalString } = renderSingleMessageContextBottomUI(modulesForThisMessage);
             let finalString = '';
             // todo 因为externalStyles和containerStyles有默认值${customStyles}所以永远不会走右边的样式，后面需要思考是否要优化
             if (externalString) {
@@ -357,6 +353,19 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             if (configManager.getGlobalSettings().showGeneratorInMessages === true) {
                 finalString += buildGeneratorMessageHtml(Number(messageIndex));
             }
+
+            // 内容为空 → 不建容器/iframe：空文档的 iframe 解析、CSS 加载、Observer 与布局全是白开销。
+            // 已有容器说明旧内容已失效（配置改动 / swipe 切换 / 数据清空），移除以免残留旧 iframe。
+            if (!finalString.trim()) {
+                message.find(`#${CONTEXT_MSG_CONTAINER_ID}`).remove();
+                continue;
+            }
+
+            let container = message.find(`#${CONTEXT_MSG_CONTAINER_ID}`)[0];
+            if (!container) {
+                container = await createContextContainer(CONTEXT_MSG_CONTAINER_ID, message);
+                messageText.after(container);
+            }
             injectHtmlToIframe(container, finalString);
         }
 
@@ -367,10 +376,10 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
     }
 }
 
-function renderSingleMessageContextBottomUI(messages, container) {
+function renderSingleMessageContextBottomUI(messages) {
     try {
         // 检查参数有效性
-        if (!messages || !container || container.length === 0) {
+        if (!messages) {
             debugLog('renderSingleMessageContext: 参数无效，跳过渲染');
             return { externalString: '', internalString: '' };
         }
