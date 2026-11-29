@@ -516,24 +516,6 @@
         </section>
     </div>
 
-    <script>
-        // 整页生成内容子 iframe（沙盒）高度回传桥：
-        // 沙盒无 allow-same-origin，文档内拿不到 frameElement，用 postMessage 回传高度，
-        // 这里按 data-doc-id 匹配到对应 iframe 并设高。
-        (function () {
-            window.addEventListener('message', function (e) {
-                var d = e.data;
-                if (!d || d.__ccore !== 'ccDocHeight' || !d.id) return;
-                var id = String(d.id || '');
-                var h = Number(d.h);
-                if (!/^[A-Za-z0-9_-]+$/.test(id) || !isFinite(h) || h <= 0) return;
-                var f = document.querySelector('.ccore-gen-doc[data-doc-id="' + id + '"]');
-                if (f && Math.abs(parseFloat(f.style.height || '0') - h) > 1) {
-                    f.style.minHeight = '0px';
-                    f.style.height = h + 'px';
-                }
-            });
-        })();
-    </script>
+    <!-- 整页生成内容子 iframe 的高度回传桥由父窗口 installDocHeightBridge 统一注册 -->
 </body>
 </html>

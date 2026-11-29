@@ -181,11 +181,16 @@ function detectColorScheme(rootStyle) {
 }
 
 /**
- * 把 ST 主题变量注入面板 iframe 的 :root，并把项目 token 映射到 ST 变量。
- * 仅独立面板调用；消息内 iframe 请继续用 syncStThemeToIframe。
+ * 把 ST 主题变量注入面板 iframe，并把项目 token 映射到 ST 变量。
+ * 仅独立面板 / 阅读器正文区调用；消息内 iframe 请继续用 syncStThemeToIframe。
+ *
+ * 默认写到 `:root`（整面板继承）。传 scopeSelector 则只写到该选择器命中的元素上，
+ * 变量只向其后代继承 —— 阅读器里用它把 ST 变量限制在正文容器，避免波及其它视图。
+ *
  * @param {HTMLIFrameElement} iframe
+ * @param {{scopeSelector?: string, styleId?: string}} [opts]
  */
-export function syncStPanelTheme(iframe) {
+export function syncStPanelTheme(iframe, { scopeSelector = ':root', styleId = 'ccore-st-panel-theme' } = {}) {
     const doc = iframe?.contentDocument;
     if (!doc || !doc.head) return;
 
@@ -199,13 +204,13 @@ export function syncStPanelTheme(iframe) {
     const scheme = detectColorScheme(rootStyle);
 
     // 复用同一个 style 节点，主题变化时就地更新，避免重复堆积
-    let style = doc.getElementById('ccore-st-panel-theme');
+    let style = doc.getElementById(styleId);
     if (!style) {
         style = doc.createElement('style');
-        style.id = 'ccore-st-panel-theme';
+        style.id = styleId;
         doc.head.appendChild(style);
     }
-    style.textContent = `:root {
+    style.textContent = `${scopeSelector} {
 ${stDecls.join('\n')}
 ${mapDecls.join('\n')}
     color-scheme: ${scheme};
@@ -216,16 +221,16 @@ ${mapDecls.join('\n')}
 /**
  * 监听 ST 主题变化并实时重注入（ST 换主题是改写 documentElement 的 inline style）。
  * @param {HTMLIFrameElement} iframe
- * @param {{interval?: number}} [opts]
+ * @param {{interval?: number, scopeSelector?: string, styleId?: string}} [opts]
  * @returns {Function} dispose：断开监听（面板关闭/销毁时必须调用）
  */
-export function watchStPanelTheme(iframe, { interval = 150 } = {}) {
+export function watchStPanelTheme(iframe, { interval = 150, ...themeOpts } = {}) {
     let timer = null;
     const observer = new MutationObserver(() => {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
             timer = null;
-            syncStPanelTheme(iframe);
+            syncStPanelTheme(iframe, themeOpts);
         }, interval);
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });

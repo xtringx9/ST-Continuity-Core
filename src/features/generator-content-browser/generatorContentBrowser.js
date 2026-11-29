@@ -9,9 +9,16 @@ import { showToast } from '../../shared/Toast.js';
 import configManager from '../../singleton/configManager.js';
 import { chat } from '../../../../../../../script.js';
 import { listGeneratorNames, readAllGeneratorContents, getActiveGeneratorSwipe, renameGeneratorKey } from '../../core/floorModuleStore.js';
-import { splitHtmlDocument, buildDocumentIframe } from '../../shared/htmlDocument.js';
-import { renderMarkdownToSafeHtml } from '../../shared/messageRenderer.js';
-import { errorLog, debugLog } from '../../utils/logger.js';
+import { splitHtmlDocument } from '../../shared/htmlDocument.js';
+import {
+    toRegExp,
+    applyFilters,
+    renderContent,
+    resolveGeneratorConfig,
+    getFiltersFor,
+    installDocHeightBridge,
+} from '../../shared/generatorContentRender.js';
+import { errorLog } from '../../utils/logger.js';
 
 const PANEL_HTML_URL = new URL('generatorContentBrowser.html', import.meta.url).href;
 
@@ -74,105 +81,9 @@ function collectEntries() {
 }
 
 /**
- * 构造正则，兼容酒馆写法：
- * - `/pattern/flags`（自带斜杠和 flags，如 ST 正则脚本）→ 按字面量解析，自带的 flags 优先；
- * - 纯 pattern → 使用配置里的 flags，缺省 g。
- * @param {string} pattern
- * @param {string} [flags]
- * @returns {RegExp|null}
+ * 构造正则、过滤、正文渲染、配置解析均走 shared/generatorContentRender.js
+ * （与阅读器「番外」视图共用同一套规则）。
  */
-function toRegExp(pattern, flags) {
-    const raw = String(pattern ?? '').trim();
-    if (!raw) return null;
-
-    if (/^\/[\s\S]*\/[a-z]*$/i.test(raw)) {
-        const m = raw.match(/(\/?)(.+)\1([a-z]*)/i);
-        if (m) {
-            try {
-                return new RegExp(m[2], m[3]);
-            } catch (e) {
-                // 字面量解析失败，退回按纯 pattern 处理
-                debugLog('[GenContentBrowser] 字面量正则解析失败，按纯 pattern 处理', raw, e);
-            }
-        }
-    }
-
-    // flags 去重并过滤非法字符（重复 flag 会让 RegExp 抛错）
-    const merged = [...new Set(String(flags || 'g').replace(/[^dgimsuvy]/g, '').split(''))].join('') || 'g';
-    return new RegExp(raw, merged);
-}
-
-/** 顺序应用过滤正则（只影响展示，不改动落库原文） */
-function applyFilters(text, filters) {
-    let out = String(text ?? '');
-    for (const f of filters || []) {
-        if (!f || !f.pattern) continue;
-        try {
-            const re = toRegExp(f.pattern, f.flags);
-            if (!re) continue;
-            const before = out;
-            out = out.replace(re, f.replacement ?? '');
-            // 调试开关打开时才输出，用来确认过滤器是否真的命中
-            if (out !== before) debugLog('[GenContentBrowser] 过滤命中', f.pattern);
-        } catch (e) {
-            debugLog('[GenContentBrowser] 过滤正则无效，跳过', f.pattern, e);
-        }
-    }
-    return out;
-}
-
-/**
- * 正文渲染：先识别整页 HTML，再决定过滤范围。
- * - 命中整页：doc 段原文不动（避免正则改坏标签/样式/脚本），只对前后文字跑 filters；
- * - 未命中：整段跑 filters 后走 markdown。
- * @param {string} text 落库原文
- * @param {Array} filters generator 的过滤正则
- */
-function renderContent(text, filters) {
-    const split = splitHtmlDocument(text);
-    if (split) {
-        try {
-            const parts = [];
-            if (split.before) {
-                parts.push(renderMarkdownToSafeHtml(applyFilters(split.before, filters), { stylePrefix: '.ccore-article ' }));
-            }
-            parts.push(buildDocumentIframe(split.doc));
-            if (split.after) {
-                parts.push(renderMarkdownToSafeHtml(applyFilters(split.after, filters), { stylePrefix: '.ccore-article ' }));
-            }
-            return parts.join('');
-        } catch (e) {
-            errorLog('[GenContentBrowser] 整页渲染失败，回退 markdown', e);
-        }
-    }
-    const filtered = applyFilters(text, filters);
-    try {
-        return renderMarkdownToSafeHtml(filtered, { stylePrefix: '.ccore-article ' });
-    } catch (e) {
-        errorLog('[GenContentBrowser] markdown 渲染失败，回退纯文本', e);
-        return escapeHtml(filtered);
-    }
-}
-
-/**
- * 按存储里的 generator key 找当前配置（实时读，避免面板快照过期）。
- * 先精确匹配 name，再忽略大小写/首尾空格兜底。
- * @param {string} genName
- * @returns {Object|null}
- */
-function resolveGeneratorConfig(genName) {
-    const name = String(genName ?? '');
-    if (!name) return null;
-    const all = configManager.getGenerators(true);
-    return all.find(g => g.name === name)
-        || all.find(g => String(g.name || '').trim().toLowerCase() === name.trim().toLowerCase())
-        || null;
-}
-
-/** 当前条目应使用的过滤列表（优先实时配置，兼容已删除的 generator） */
-function getFiltersFor(entry) {
-    return resolveGeneratorConfig(entry?.genName)?.filters || entry?.filters || [];
-}
 
 /** 当前选中的条目 / 版本 */
 function getCurrentEntry() {
@@ -246,7 +157,7 @@ function doRemap() {
 /** 测试区提示前缀（当前 generator + 过滤条数） */
 function getFilterTestPrefix() {
     const entry = getCurrentEntry();
-    const configCount = getFiltersFor(entry).length;
+    const configCount = getFiltersFor(entry?.genName, entry?.filters).length;
     // 找不到同名配置时明确提示，便于发现「存储 key 与配置 name 不一致」
     const missing = entry && !resolveGeneratorConfig(entry.genName);
     return entry
@@ -284,7 +195,7 @@ function setFilterTestVisible(visible) {
     const textEl = panelDoc.getElementById('ccore-ft-text');
     if (textEl && version) textEl.value = version.text;
 
-    const first = getFiltersFor(entry)[0];
+    const first = getFiltersFor(entry?.genName, entry?.filters)[0];
     const patternEl = panelDoc.getElementById('ccore-ft-pattern');
     const flagsEl = panelDoc.getElementById('ccore-ft-flags');
     const replEl = panelDoc.getElementById('ccore-ft-replacement');
@@ -458,7 +369,7 @@ function renderReader(entry) {
     if (nextBtn) nextBtn.disabled = entry.index >= total - 1;
     if (jumpBtn) jumpBtn.onclick = () => jumpToFloor(entry.mesId);
 
-    body.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry))}</div>`;
+    body.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry?.genName, entry?.filters))}</div>`;
     body.scrollTop = 0;
 
     // 测试区打开时，切换条目/版本后同步测试文本（不自动执行，避免大文本卡顿）
@@ -577,6 +488,8 @@ export function openGeneratorContentBrowser() {
             if (!doc) return;
             panelDoc = doc;
             bindPanel(doc);
+            // 整页文档子 iframe 的高度回传桥（与阅读器番外视图共用，幂等）
+            installDocHeightBridge(doc.defaultView);
             refresh();
             // 重新打开时，测试区按上次的开合状态恢复
             setFilterTestVisible(filterTestOpen);
