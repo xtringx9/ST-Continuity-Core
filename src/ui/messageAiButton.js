@@ -19,7 +19,7 @@ import { markSnapshotDirty } from '../core/snapshotStore.js';
 import { incrementalModulesChanged } from '../core/pipeline/incrementalModuleCompare.js';
 import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeAffect.js';
 import { taskRegistry } from '../core/taskRegistry.js';
-import { CONTEXT_MSG_CONTAINER_ID } from '../core/context-ui/containerManager.js';
+import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
 import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
 
 const LOG_TAG = '[MessageAiButton]';
@@ -1373,8 +1373,11 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
 
     let $container = $message.find(`#${CONTEXT_MSG_CONTAINER_ID}`);
     if (!$container.length) {
-        $container = $(`<div id="${CONTEXT_MSG_CONTAINER_ID}"></div>`);
-        $message.append($container);
+        // 与 updateUItoMsgBottom 的创建方式保持一致：带 .continuity-context-bottom-ui（宽度/flex 规则），
+        // 且插到 .mes_text 之后。.mes 是 flex 行容器，直接 append 到 .mes 会被排到头像右侧、宽度塌缩。
+        const containerEl = await createContextContainer(CONTEXT_MSG_CONTAINER_ID, $message);
+        $message.find('.mes_text').after(containerEl);
+        $container = $(containerEl);
     }
 
     // 已有编辑区：若属同一 generator → 不重复创建，直接返回（已在编辑该 generator）
