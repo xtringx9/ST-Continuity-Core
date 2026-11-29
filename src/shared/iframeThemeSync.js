@@ -105,3 +105,134 @@ ${bodyDecls.join('\n')}
     doc.getElementById('ccore-st-theme-inherited')?.remove();
     doc.head.appendChild(style);
 }
+
+// ============================================================================
+// 面板专用继承（仅供「生成内容总览」等独立面板使用）
+//
+// ⚠️ 与上面的 syncStThemeToIframe 完全独立：不修改 INHERITED_ST_VARS / ST_TO_PROJECT_MAP，
+//    因此消息底部 iframe（iframeRenderer）的渲染结果不受任何影响。
+// ============================================================================
+
+/** 面板需要从 ST 主文档复制的主题变量（跨 document 不能用 var()，必须读计算值再写入） */
+const PANEL_ST_VARS = [
+    '--SmartThemeBodyColor',
+    '--SmartThemeEmColor',
+    '--SmartThemeUnderlineColor',
+    '--SmartThemeQuoteColor',
+    '--SmartThemeBlurTintColor',
+    '--SmartThemeChatTintColor',
+    '--SmartThemeUserMesBlurTintColor',
+    '--SmartThemeBotMesBlurTintColor',
+    '--SmartThemeBorderColor',
+    '--SmartThemeShadowColor',
+    '--mainFontFamily',
+    '--mainFontSize',
+    '--monoFontFamily',
+];
+
+/** 项目 token ← ST 变量映射（组件 CSS 不用改，颜色字体自动跟随 ST 主题） */
+const PANEL_PROJECT_MAP = {
+    '--bg-app': 'var(--SmartThemeBlurTintColor)',
+    '--bg-panel': 'var(--SmartThemeBlurTintColor)',
+    '--bg-nav': 'var(--SmartThemeBlurTintColor)',
+    '--bg-card': 'var(--SmartThemeChatTintColor)',
+    '--bg-input': 'var(--SmartThemeChatTintColor)',
+    '--bg-hover': 'color-mix(in srgb, var(--SmartThemeBodyColor) 8%, transparent)',
+    '--text-primary': 'var(--SmartThemeBodyColor)',
+    '--text-secondary': 'var(--SmartThemeEmColor)',
+    '--text-muted': 'color-mix(in srgb, var(--SmartThemeEmColor) 80%, transparent)',
+    '--text-input': 'var(--SmartThemeBodyColor)',
+    '--border-color': 'color-mix(in srgb, var(--SmartThemeBorderColor) 60%, transparent)',
+    '--border-light': 'color-mix(in srgb, var(--SmartThemeBorderColor) 35%, transparent)',
+    '--accent-color': 'var(--SmartThemeQuoteColor)',
+    '--accent-hover': 'color-mix(in srgb, var(--SmartThemeQuoteColor) 80%, white)',
+    '--accent-soft': 'color-mix(in srgb, var(--SmartThemeQuoteColor) 12%, transparent)',
+    '--accent-soft-strong': 'color-mix(in srgb, var(--SmartThemeQuoteColor) 20%, transparent)',
+    '--ring-accent': 'color-mix(in srgb, var(--SmartThemeQuoteColor) 35%, transparent)',
+    '--font-main': 'var(--mainFontFamily)',
+    '--font-mono': 'var(--monoFontFamily)',
+};
+
+/** 解析颜色串为 [r,g,b]（支持 rgb/rgba/#hex） */
+function parseRgb(color) {
+    const value = String(color || '').trim();
+    const rgbMatch = value.match(/rgba?\(([^)]+)\)/i);
+    if (rgbMatch) {
+        const parts = rgbMatch[1].split(',').map(s => parseFloat(s.trim()));
+        if (parts.length >= 3 && parts.every(Number.isFinite)) return [parts[0], parts[1], parts[2]];
+    }
+    const hex = value.replace(/^#/, '');
+    if (/^[0-9a-f]{6}$/i.test(hex)) {
+        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+    }
+    return null;
+}
+
+/**
+ * 按 ST 正文色亮度判定明暗：正文色偏亮 → ST 处于深色主题。
+ * 用于 color-scheme，保证面板内原生 select/checkbox 不反色。
+ */
+function detectColorScheme(rootStyle) {
+    const rgb = parseRgb(rootStyle.getPropertyValue('--SmartThemeBodyColor'));
+    if (!rgb) return 'light';
+    const [r, g, b] = rgb;
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance > 0.6 ? 'dark' : 'light';
+}
+
+/**
+ * 把 ST 主题变量注入面板 iframe 的 :root，并把项目 token 映射到 ST 变量。
+ * 仅独立面板调用；消息内 iframe 请继续用 syncStThemeToIframe。
+ * @param {HTMLIFrameElement} iframe
+ */
+export function syncStPanelTheme(iframe) {
+    const doc = iframe?.contentDocument;
+    if (!doc || !doc.head) return;
+
+    const rootStyle = window.getComputedStyle(document.documentElement);
+    const stDecls = [];
+    for (const name of PANEL_ST_VARS) {
+        const val = rootStyle.getPropertyValue(name).trim();
+        if (val && val !== 'initial') stDecls.push(`    ${name}: ${val};`);
+    }
+    const mapDecls = Object.entries(PANEL_PROJECT_MAP).map(([k, v]) => `    ${k}: ${v};`);
+    const scheme = detectColorScheme(rootStyle);
+
+    // 复用同一个 style 节点，主题变化时就地更新，避免重复堆积
+    let style = doc.getElementById('ccore-st-panel-theme');
+    if (!style) {
+        style = doc.createElement('style');
+        style.id = 'ccore-st-panel-theme';
+        doc.head.appendChild(style);
+    }
+    style.textContent = `:root {
+${stDecls.join('\n')}
+${mapDecls.join('\n')}
+    color-scheme: ${scheme};
+}
+`;
+}
+
+/**
+ * 监听 ST 主题变化并实时重注入（ST 换主题是改写 documentElement 的 inline style）。
+ * @param {HTMLIFrameElement} iframe
+ * @param {{interval?: number}} [opts]
+ * @returns {Function} dispose：断开监听（面板关闭/销毁时必须调用）
+ */
+export function watchStPanelTheme(iframe, { interval = 150 } = {}) {
+    let timer = null;
+    const observer = new MutationObserver(() => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+            timer = null;
+            syncStPanelTheme(iframe);
+        }, interval);
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+
+    return () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        observer.disconnect();
+    };
+}

@@ -1,6 +1,8 @@
 // src/shared/IframeModal.js
 // 通用 iframe 模态窗口：支持多实例（每次 new 即独立实例），同实例不重复 open
 
+import { syncStPanelTheme, watchStPanelTheme } from './iframeThemeSync.js';
+
 let modalCounter = 0;
 
 export class IframeModal {
@@ -10,6 +12,9 @@ export class IframeModal {
         this.iframeId = options.iframeId || `st-continuity-iframe-${modalCounter}`;
         this.containerClass = options.containerClass || 'st-continuity-iframe-container';
         this.backdrop = null;
+        // 面板是否继承 ST 主题（仅显式传 inheritStTheme 的面板开启，默认关闭）
+        this.inheritStTheme = false;
+        this._themeDispose = null;
     }
 
     /**
@@ -20,13 +25,17 @@ export class IframeModal {
      * @param {string} options.variant - 样式变体: 'drawer-left' (默认), 'drawer-right', 'center'
      * @param {function} options.onLoad - iframe 加载完成回调，参数为 iframe 元素
      * @param {string} options.srcdoc - HTML 字符串，用于 srcdoc 模式（与 url 二选一）
+     * @param {boolean} options.inheritStTheme - 面板内部是否继承 ST 主题变量（默认 false）
      */
     open(url, title = 'Continuity Editor', options = {}) {
         this.keepAlive = !!options.keepAlive;
+        this.inheritStTheme = !!options.inheritStTheme;
         // 同实例已存在：隐藏态则恢复显示（保留未保存编辑），否则不重复打开
         if (this.backdrop) {
             this.backdrop.style.display = '';
             requestAnimationFrame(() => this.backdrop.classList.add('open'));
+            // keepAlive 重开不会重新 onLoad，补一次主题同步
+            this._applyPanelTheme();
             return;
         }
 
@@ -112,6 +121,13 @@ export class IframeModal {
             }
         }
 
+        // 继承 ST 主题的面板：容器底色跟随 ST（modal.css 默认 #1a1b1e 在浅色主题下会露出深色边）
+        if (this.inheritStTheme) {
+            iframeContainer.style.backgroundColor = 'var(--SmartThemeBlurTintColor, #1a1b1e)';
+            // 主题注入需等文档就绪；用 addEventListener 避免覆盖调用方自己的 onload
+            iframe.addEventListener('load', () => this._applyPanelTheme());
+        }
+
         // 4. 组装
         iframeContainer.appendChild(iframe);
         this.backdrop.appendChild(iframeContainer);
@@ -159,7 +175,29 @@ export class IframeModal {
             }
             this.backdrop = null;
             window.removeEventListener('message', this._handleMessage);
+            this._disposePanelTheme();
         }, 300); // 对应 transition 时间
+    }
+
+    /**
+     * 继承 ST 主题的面板：注入变量并挂实时监听（仅执行一次监听）。
+     */
+    _applyPanelTheme() {
+        if (!this.inheritStTheme || !this.backdrop) return;
+        const iframe = this.backdrop.querySelector('iframe');
+        if (!iframe) return;
+        syncStPanelTheme(iframe);
+        if (!this._themeDispose) {
+            this._themeDispose = watchStPanelTheme(iframe);
+        }
+    }
+
+    /** 断开主题监听（面板销毁/关闭时调用，避免 MutationObserver 泄漏） */
+    _disposePanelTheme() {
+        if (this._themeDispose) {
+            this._themeDispose();
+            this._themeDispose = null;
+        }
     }
 
     /**
@@ -167,6 +205,7 @@ export class IframeModal {
      */
     destroy() {
         window.removeEventListener('message', this._handleMessage);
+        this._disposePanelTheme();
         if (this.backdrop) {
             if (this.backdrop.parentNode) {
                 this.backdrop.parentNode.removeChild(this.backdrop);
