@@ -72,6 +72,8 @@ let selectedKey = null;
 let filterTestOpen = false;
 let floorRefreshTimer = null;
 let floorListenerBound = false;
+// 当前正在阅读的「当前聊天」标识（角色::会话），用于检测聊天 A→B 切换
+let currentChatSignature = '';
 
 /** 过滤测试结果预览上限：超大整页文档避免纯文本预览卡顿 */
 const FILTER_TEST_PREVIEW_LIMIT = 20000;
@@ -99,6 +101,7 @@ export function initGeneratorExtras(iframeDoc, context) {
         activeChar = null;
         activeCharIdx = -1;
         isCurrentChat = false;
+        currentChatSignature = '';
 
         doc = iframeDoc;
         ctx = context || {};
@@ -208,8 +211,56 @@ export function activateExtrasView() {
     if (isCurrentChat) refreshCurrentChatEntries();
 }
 
+/** 当前聊天标识（角色::会话）；拿不到时返回空串 */
+function getCurrentSignature() {
+    const cur = getCurrentChatDetails();
+    return cur?.characterName && cur?.sessionName ? `${cur.characterName}::${cur.sessionName}` : '';
+}
+
+/**
+ * 检测「当前聊天」是否已从 A 换成 B；换了就整块重置并重新落到新的当前聊天。
+ * 只跟随「正在看当前聊天」的情况；用户主动停留在历史聊天时不动（那些聊天与当前会话无关）。
+ * @returns {boolean} true = 已重置，调用方应中止本次旧状态刷新
+ */
+function syncCurrentChatIdentity() {
+    if (!isCurrentChat) return false;
+    const sig = getCurrentSignature();
+    if (!sig || sig === currentChatSignature) return false;
+    currentChatSignature = sig;
+
+    activeCharIdx = -1;
+    activeChar = null;
+    selectedKey = null;
+    entries = [];
+    if (charLabelEl) charLabelEl.textContent = '';
+    if (chatSelectEl) {
+        chatSelectEl.innerHTML = '';
+        chatSelectEl.disabled = true;
+    }
+    if (headEl) headEl.hidden = true;
+    if (remapBarEl) remapBarEl.hidden = true;
+    renderToc();
+    renderCharList(charSearchEl?.value || '');
+    ensureDefaultSelection();
+    return true;
+}
+
+/**
+ * 抽屉重开时刷新番外视图（tab 已是激活态，不会触发 click）。
+ * 会话变了由 refreshCurrentChatEntries 内部检测并整块重置。
+ */
+export function refreshExtrasOnOpen() {
+    if (!doc) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    renderCharList(charSearchEl?.value || '');
+    if (isCurrentChat) refreshCurrentChatEntries();
+}
+
 /** 重读当前聊天（内存 chat）的生成内容，保留当前选中项与版本位置 */
 function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
+    // 聊天已切到另一会话：先按新会话重置，旧状态作废
+    if (syncCurrentChatIdentity()) return;
+
     const prev = getCurrentEntry();
     const prevKey = selectedKey;
     const prevIndex = prev ? prev.index : 0;
@@ -471,6 +522,7 @@ async function onChatChange() {
     if (value === '__current__') {
         messages = Array.isArray(chat) ? chat : [];
         isCurrentChat = true;
+        currentChatSignature = getCurrentSignature();
     } else {
         isCurrentChat = false;
         try {

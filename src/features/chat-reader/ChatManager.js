@@ -196,6 +196,14 @@ export function initChatManager(iframeDoc) {
 }
 
 /**
+ * 重开抽屉时的轻量刷新：只重渲管理页角色列表（不重跑 init，避免重复绑定事件）。
+ */
+export function refreshChatManager() {
+    if (!doc) return;
+    showManageHome();
+}
+
+/**
  * 记录 doc 引用（在 initChatReader 内最早调用，避免循环 import）。
  * @param {Document} iframeDoc
  */
