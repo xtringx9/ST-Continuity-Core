@@ -1372,7 +1372,6 @@
     padding: 16px 20px;
     border-radius: 10px;
     background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.2));
 }
 
 /* <q> 对齐酒馆：去掉浏览器自带引号，颜色取引用色 */
