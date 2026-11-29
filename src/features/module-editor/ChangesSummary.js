@@ -526,6 +526,7 @@ const generatorKeyToI18nKey = {
     'prompts': 'ccore_gen_title_prompts',
     'prefixPrompt': 'ccore_gen_label_prefix_prompt',
     'suffixPrompt': 'ccore_gen_label_suffix_prompt',
+    'async': 'ccore_gen_label_async',
     'customStyles': 'ccore_gen_label_custom_styles',
     'multiContainerStyles': 'ccore_gen_label_multi_styles',
     'filters': 'ccore_gen_title_filters',

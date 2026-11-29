@@ -4,8 +4,10 @@
 import { translate } from '../../../../../../i18n.js';
 import { errorLog } from '../../utils/logger.js';
 import { showToast } from '../../shared/Toast.js';
+import { IframeDialog } from '../../shared/IframeDialog.js';
 import configManager from '../../singleton/configManager.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
+import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 
 let _doc = null;
 let _listEl = null;
@@ -14,6 +16,7 @@ let _saveBtn = null;
 let _workingConfig = null;
 let _workingName = '';
 let _dirty = false;
+let _savedJson = '[]'; // 上次落盘的生成内容配置快照（用于变更摘要基线）
 
 /**
  * 初始化「番外 > 异步」页（只执行一次）
@@ -27,6 +30,7 @@ export function initGeneratorAsyncSettings(doc) {
     if (!_listEl || !_formEl) return;
 
     _workingConfig = JSON.parse(JSON.stringify(configManager.getGeneratorConfig()));
+    _savedJson = JSON.stringify(_workingConfig.generators || []);
     _saveBtn?.addEventListener('click', () => saveCurrent(false));
 
     renderList();
@@ -39,6 +43,7 @@ export function refreshGeneratorAsyncSettings() {
     if (!_doc) return;
     if (_dirty) saveCurrent(true);
     _workingConfig = JSON.parse(JSON.stringify(configManager.getGeneratorConfig()));
+    _savedJson = JSON.stringify(_workingConfig.generators || []);
     const generators = _workingConfig.generators || [];
     if (!generators.some(g => g.name === _workingName)) {
         _workingName = generators[0]?.name || '';
@@ -112,18 +117,52 @@ function updateSaveButton() {
     _saveBtn.style.opacity = _dirty ? '1' : '0.5';
 }
 
+function persist() {
+    configManager.setGeneratorConfig(_workingConfig);
+    configManager.saveGeneratorConfigNow();
+    _savedJson = JSON.stringify(_workingConfig.generators || []);
+    _dirty = false;
+    updateSaveButton();
+}
+
 function saveCurrent(silent = false) {
     if (!_workingConfig || !_workingName) return;
-    try {
-        configManager.setGeneratorConfig(_workingConfig);
-        configManager.saveGeneratorConfigNow();
-        _dirty = false;
-        updateSaveButton();
-        if (!silent) showToast(translate('ccore_gen_async_saved'), 'success');
-    } catch (err) {
-        errorLog('[GeneratorAsyncSettings] 保存失败:', err);
-        showToast(translate('ccore_gen_async_save_failed'), 'error');
+
+    // 切换生成内容时的自动保存不打断操作，不弹摘要
+    if (silent) {
+        try { persist(); } catch (err) {
+            errorLog('[GeneratorAsyncSettings] 保存失败:', err);
+        }
+        return;
     }
+
+    // 显式保存：与番外 > 配置一致，先弹变更摘要确认，确认后才落盘
+    let oldGens = [];
+    try { oldGens = JSON.parse(_savedJson || '[]'); } catch (e) { oldGens = []; }
+    const summary = generateGeneratorChangesSummary(oldGens, _workingConfig.generators || []);
+    if (!summary.hasChanges) {
+        showToast(translate('ccore_gen_async_saved'), 'success');
+        return;
+    }
+
+    const dlg = new IframeDialog(_doc);
+    dlg.open({
+        title: translate('ccore_title_confirm_save'),
+        content: summary.html,
+        buttons: [
+            { text: translate('ccore_btn_cancel'), className: 'btn-secondary', onClick: (dialog) => dialog.close() },
+            { text: translate('ccore_btn_confirm_save'), className: 'btn-primary', onClick: () => {
+                dlg.close();
+                try {
+                    persist();
+                    showToast(translate('ccore_gen_async_saved'), 'success');
+                } catch (err) {
+                    errorLog('[GeneratorAsyncSettings] 保存失败:', err);
+                    showToast(translate('ccore_gen_async_save_failed'), 'error');
+                }
+            } },
+        ],
+    });
 }
 
 function escapeHtml(text) {

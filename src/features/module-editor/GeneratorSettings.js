@@ -402,7 +402,7 @@ function renderFilterList(gen) {
                     <input type="text" class="gen-filter-flags" value="${escapeHtml(f.flags || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_flags_ph'))}">
                     <button class="btn-secondary gen-filter-del" data-filter-idx="${index}">✕</button>
                 </div>
-                <input type="text" class="gen-filter-replacement" value="${escapeHtml(f.replacement || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_replacement_ph'))}">
+                <textarea class="gen-filter-replacement" rows="2" placeholder="${escapeHtml(translate('ccore_gen_filter_replacement_ph'))}">${escapeHtml(f.replacement || '')}</textarea>
             </div>
         `).join('');
     }
@@ -731,8 +731,12 @@ function showSavedFeedback() {
  * HTML 转义
  */
 function escapeHtml(text) {
-    if (!text) return '';
-    const div = doc.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+    if (text === undefined || text === null) return '';
+    // textContent→innerHTML 不会转义引号，放进 value="..." 会把属性截断；这里统一补齐
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
