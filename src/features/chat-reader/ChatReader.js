@@ -98,6 +98,11 @@ export function initChatReader(iframeDoc) {
         // 同 doc 重复调用：回到首页（keepAlive 重开抽屉时刷新）
         if (iframeDoc && iframeDoc === doc) {
             showHome();
+            // 抽屉常驻，重开时「是否在聊天页」可能已变（例如从聊天退回角色页）。
+            // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
+            if (!isInChatPage()) {
+                doc.getElementById('reader-nav-read')?.click();
+            }
         }
         return;
     }

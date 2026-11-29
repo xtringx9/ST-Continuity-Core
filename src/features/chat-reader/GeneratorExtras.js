@@ -27,6 +27,7 @@ import {
     applyFilters,
 } from '../../shared/generatorContentRender.js';
 import { renameGeneratorKey } from '../../core/floorModuleStore.js';
+import { isInChatPage } from '../../core/contextBottomUI.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -174,6 +175,44 @@ export function activateExtrasView() {
     }
     doc.body.classList.remove('mobile-view-detail-manage');
     renderCharList(charSearchEl?.value || '');
+    ensureDefaultSelection();
+    // 当前聊天读的是内存 chat：重新进入番外时重收集一次，拿到新楼层/新版本（选中项与版本号尽量保留）
+    if (isCurrentChat) refreshCurrentChatEntries();
+}
+
+/** 重读当前聊天（内存 chat）的生成内容，保留当前选中项与版本位置 */
+function refreshCurrentChatEntries() {
+    const prev = getCurrentEntry();
+    const prevKey = selectedKey;
+    const prevIndex = prev ? prev.index : 0;
+
+    entries = collectEntries(Array.isArray(chat) ? chat : []);
+    renderToc();
+
+    if (!entries.length) {
+        selectedKey = null;
+        if (headEl) headEl.hidden = true;
+        if (remapBarEl) remapBarEl.hidden = true;
+        showEmpty('该聊天还没有生成内容');
+        return;
+    }
+    const target = entries.find((e) => e.key === prevKey) || entries[0];
+    if (target.key === prevKey) target.index = Math.min(prevIndex, target.versions.length - 1);
+    selectEntry(target.key);
+}
+
+/**
+ * 首次进入且尚未选择角色时，自动落到「当前聊天」。
+ * 已经选好（哪怕选的是历史聊天）就不动，避免覆盖用户选择。
+ */
+function ensureDefaultSelection() {
+    if (activeCharIdx >= 0) return;
+    if (!isInChatPage()) return;
+    const cur = getCurrentChatDetails();
+    if (!cur?.characterName) return;
+    const idx = characters.findIndex((c) => c && c.name === cur.characterName);
+    if (idx < 0) return;
+    selectCharacter(idx);
 }
 
 /** 应用角色栏收缩状态（只切 class，不重渲列表） */
@@ -296,7 +335,26 @@ async function populateChatSelect() {
 
     chatSelectEl.innerHTML = '';
     chatSelectEl.disabled = true;
-    showEmpty('选择聊天后在这里阅读番外内容');
+
+    // 当前角色：先给「当前聊天」并立即用内存 chat 渲染，不等历史聊天列表
+    // （角色聊天多 / 接口慢时，也不会出现「请先选择角色/聊天」的空状态）
+    let hasCurrentOpt = false;
+    if (isCurChar && cur?.sessionName) {
+        const opt = doc.createElement('option');
+        opt.value = '__current__';
+        opt.textContent = `● 当前聊天：${cur.sessionName}`;
+        chatSelectEl.appendChild(opt);
+        chatSelectEl.disabled = false;
+        chatSelectEl.value = '__current__';
+        hasCurrentOpt = true;
+        onChatChange();
+    } else {
+        const opt = doc.createElement('option');
+        opt.value = '';
+        opt.textContent = '正在加载聊天列表…';
+        chatSelectEl.appendChild(opt);
+        showEmpty('正在加载聊天列表…');
+    }
 
     let chats = [];
     try {
@@ -309,13 +367,9 @@ async function populateChatSelect() {
     // 按最后消息时间从新到旧（兼容 last_mes 的各种历史格式）
     chats.sort((a, b) => timeValue(b.last_mes) - timeValue(a.last_mes));
 
-    const opts = [];
-    if (isCurChar && cur?.sessionName) {
-        const opt = doc.createElement('option');
-        opt.value = '__current__';
-        opt.textContent = `● 当前聊天：${cur.sessionName}`;
-        opts.push(opt);
-    }
+    if (!hasCurrentOpt) chatSelectEl.innerHTML = '';
+
+    let appended = 0;
     for (const c of chats) {
         const fn = String(c.file_name || '').replace(/\.jsonl$/i, '');
         if (!fn) continue;
@@ -328,21 +382,27 @@ async function populateChatSelect() {
         const opt = doc.createElement('option');
         opt.value = fn;
         opt.textContent = parts.length ? `${fn}　(${parts.join(' · ')})` : fn;
-        opts.push(opt);
+        chatSelectEl.appendChild(opt);
+        appended += 1;
     }
 
-    if (!opts.length) {
+    if (!appended && !hasCurrentOpt) {
         const opt = doc.createElement('option');
         opt.value = '';
         opt.textContent = '该角色没有聊天记录';
+        chatSelectEl.innerHTML = '';
         chatSelectEl.appendChild(opt);
         chatSelectEl.disabled = true;
+        showEmpty('该角色没有聊天记录');
         return;
     }
-    opts.forEach((o) => chatSelectEl.appendChild(o));
+
     chatSelectEl.disabled = false;
-    chatSelectEl.value = opts[0].value;
-    onChatChange();
+    // 没有「当前聊天」快捷项时，默认落到最新一个聊天
+    if (!hasCurrentOpt) {
+        chatSelectEl.value = chatSelectEl.options[0].value;
+        onChatChange();
+    }
 }
 
 async function onChatChange() {
