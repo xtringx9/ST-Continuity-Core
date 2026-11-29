@@ -28,9 +28,6 @@
             <span id="generator-header-actions" class="header-action-group" style="display:none;">
                 <button id="header-gen-save-btn" class="btn-primary" data-i18n="ccore_btn_save">保存</button>
             </span>
-            <span id="gen-async-header-actions" class="header-action-group" style="display:none;">
-                <button id="header-gen-async-save-btn" class="btn-primary" data-i18n="ccore_btn_save">保存</button>
-            </span>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
     </header>
@@ -51,9 +48,6 @@
                     <div class="nav-item" data-target="view-settings">
                         <span class="nav-text" data-i18n="ccore_nav_settings">设置</span>
                     </div>
-                    <div class="nav-item" data-target="view-async">
-                        <span class="nav-text" data-i18n="ccore_nav_async">异步</span>
-                    </div>
                 </div>
             </div>
 
@@ -66,9 +60,6 @@
                 <div class="nav-sub">
                     <div class="nav-item" data-target="view-generators">
                         <span class="nav-text" data-i18n="ccore_nav_generators">配置</span>
-                    </div>
-                    <div class="nav-item" data-target="view-generator-async">
-                        <span class="nav-text" data-i18n="ccore_nav_gen_async">异步</span>
                     </div>
                 </div>
             </div>
@@ -237,29 +228,9 @@
                 <!-- 全局设置内容将由 JS 生成 -->
             </div>
 
-            <!-- 视图 E: 模块异步（模块域：开关 + 跟随全局 + 覆写 + 模块提示词组） -->
-            <div id="view-async" class="view-section">
-                <!-- 由 AsyncSettings.js 生成 -->
-            </div>
-
             <!-- 视图 F: 全局异步（顶层 async_config） -->
             <div id="view-global-async" class="view-section">
                 <!-- 由 ModuleEditor 调用 AsyncSettings.js 生成 -->
-            </div>
-
-            <!-- 视图 G: 番外异步（左列表 + 右表单，与番外>配置同构） -->
-            <div id="view-generator-async" class="view-section">
-                <aside class="module-list-panel">
-                    <div class="list-toolbar">
-                        <span class="nav-text" data-i18n="ccore_gen_async_select_label">生成内容</span>
-                    </div>
-                    <div class="list-content" id="gen-async-list"></div>
-                </aside>
-                <section class="module-detail-panel">
-                    <div class="detail-content">
-                        <div id="view-generator-async-form"></div>
-                    </div>
-                </section>
             </div>
         </main>
     </div>

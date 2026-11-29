@@ -64,7 +64,15 @@ export function renderGlobalSettings(doc, settings, onChange) {
 
     container.innerHTML = `
         <div class="detail-content">
-            <div class="settings-container">
+            <div class="settings-container module-detail-view">
+                <div class="detail-tabs">
+                    <div class="sticky-title-group">
+                        <span class="sticky-module-name">${translate('ccore_nav_settings')}</span>
+                    </div>
+                    <div class="detail-tab-item active" data-target="settings-tab-general">${translate('ccore_settings_tab_general')}</div>
+                    <div class="detail-tab-item" data-target="settings-tab-async">${translate('ccore_settings_tab_async')}</div>
+                </div>
+                <div id="settings-tab-general" class="detail-tab-panel active">
                 <div class="form-section-title">${translate('ccore_title_tag_settings')}</div>
                 
                 <div class="form-grid">
@@ -129,9 +137,22 @@ export function renderGlobalSettings(doc, settings, onChange) {
                 </div>
 
                 <div class="spacer-bottom"></div>
+                </div>
+                <!-- 模块域异步配置（由 ModuleEditor 调用 AsyncSettings.js 渲染） -->
+                <div id="settings-tab-async" class="detail-tab-panel">
+                    <div id="view-async"></div>
+                </div>
             </div>
         </div>
     `;
+
+    // 设置页内分栏 tab：常规设置 / 异步配置
+    container.querySelectorAll('.detail-tab-item').forEach(tab => {
+        tab.addEventListener('click', () => {
+            container.querySelectorAll('.detail-tab-item').forEach(t => t.classList.toggle('active', t === tab));
+            container.querySelectorAll('.detail-tab-panel').forEach(p => p.classList.toggle('active', p.id === tab.dataset.target));
+        });
+    });
 
     // === 实时数据更新逻辑 ===
     const updateGlobalSettings = () => {

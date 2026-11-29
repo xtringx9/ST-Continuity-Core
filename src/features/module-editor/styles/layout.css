@@ -37,8 +37,7 @@
 }
 
 /* 生成内容视图（合并自 generator-editor）：复用 module-list-panel / module-detail-panel */
-#view-generators,
-#view-generator-async {
+#view-generators {
     grid-template-columns: 200px 1fr;
 }
 
@@ -51,8 +50,7 @@
 
 #view-modules.active,
 #view-profiles.active,
-#view-generators.active,
-#view-generator-async.active {
+#view-generators.active {
     display: grid;
 }
 
@@ -819,8 +817,7 @@ section.module-detail-panel {
         /* 单列 */
     }
 
-    #view-generators,
-    #view-generator-async {
+    #view-generators {
         grid-template-columns: 1fr;
     }
 
