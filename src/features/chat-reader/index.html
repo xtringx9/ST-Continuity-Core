@@ -35,14 +35,14 @@
     <div class="app-container">
         <!-- 左侧竖排 tab（对标 editor-shell .main-nav） -->
         <nav class="main-nav" id="reader-nav">
+            <div class="nav-item" id="reader-nav-extras" data-view="extras" title="番外（生成内容）">
+                <span class="nav-text">番外</span>
+            </div>
             <div class="nav-item active" id="reader-nav-read" data-view="read" title="图文阅读">
                 <span class="nav-text">阅读</span>
             </div>
             <div class="nav-item" id="reader-nav-manage" data-view="manage" title="聊天管理">
                 <span class="nav-text">管理</span>
-            </div>
-            <div class="nav-item" id="reader-nav-extras" data-view="extras" title="番外（生成内容）">
-                <span class="nav-text">番外</span>
             </div>
         </nav>
 
@@ -195,6 +195,7 @@
                     <!-- 右：聊天下拉 + 目录 / 阅读 -->
                     <section class="md-main">
                         <div class="extras-head">
+                            <button class="btn-back-icon extras-aside-toggle" id="extras-aside-toggle" title="收起角色栏">❮</button>
                             <button class="btn-back-icon mobile-only" id="extras-back" title="返回角色列表">❮</button>
                             <span class="extras-char-label" id="extras-char-label"></span>
                             <select class="manage-chat-select" id="extras-chat-select" disabled>
@@ -215,6 +216,7 @@
                                             <span class="extras-ver-label" id="extras-ver-label"></span>
                                             <button type="button" id="extras-ver-next" title="下一版">›</button>
                                         </div>
+                                        <button type="button" class="btn-secondary" id="extras-filter-test-btn" title="过滤正则测试">过滤</button>
                                         <button type="button" class="btn-secondary" id="extras-jump-btn" title="跳到该楼层">跳转</button>
                                     </div>
                                 </div>
@@ -222,6 +224,21 @@
                                     <span class="extras-remap-label" id="extras-remap-label"></span>
                                     <select class="extras-remap-select" id="extras-remap-target"></select>
                                     <button type="button" class="btn-secondary" id="extras-remap-btn">重新映射</button>
+                                </div>
+                                <div class="extras-filter-test" id="extras-filter-test" hidden>
+                                    <div class="extras-ft-row">
+                                        <input type="text" id="extras-ft-pattern" class="extras-ft-input" spellcheck="false" placeholder="正则：/pattern/flags 或纯 pattern" />
+                                        <input type="text" id="extras-ft-flags" class="extras-ft-input extras-ft-flags" spellcheck="false" placeholder="flags" />
+                                        <input type="text" id="extras-ft-replacement" class="extras-ft-input" spellcheck="false" placeholder="替换为（留空=删除）" />
+                                        <button type="button" class="btn-secondary" id="extras-ft-run">测试</button>
+                                    </div>
+                                    <label class="extras-ft-check">
+                                        <input type="checkbox" id="extras-ft-pipeline" checked />
+                                        <span>按正式流程（先识别整页 HTML，doc 段不过滤）</span>
+                                    </label>
+                                    <textarea id="extras-ft-text" class="extras-ft-text" spellcheck="false" placeholder="测试文本"></textarea>
+                                    <div class="extras-ft-hint" id="extras-ft-hint"></div>
+                                    <pre class="extras-ft-result" id="extras-ft-result"></pre>
                                 </div>
                                 <div class="extras-body-scroll extras-article" id="extras-reader-body">
                                     <div class="extras-empty">在左侧选择角色与聊天后开始阅读</div>

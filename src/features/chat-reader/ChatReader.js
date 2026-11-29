@@ -45,7 +45,8 @@ import { timestampToMoment } from '../../../../../../utils.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
 import { renderMarkdownToSafeHtml } from '../../shared/messageRenderer.js';
 import { initChatManager, setChatManagerDoc } from './ChatManager.js';
-import { initGeneratorExtras } from './GeneratorExtras.js';
+import { initGeneratorExtras, activateExtrasView } from './GeneratorExtras.js';
+import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 
@@ -173,6 +174,11 @@ export function initChatReader(iframeDoc) {
     });
 
     showHome();
+
+    // 默认页：在聊天页内落在「番外」，否则保持「阅读」
+    if (isInChatPage()) {
+        activateExtrasView();
+    }
     infoLog(LOG_TAG, '阅读器初始化完成');
 }
 
