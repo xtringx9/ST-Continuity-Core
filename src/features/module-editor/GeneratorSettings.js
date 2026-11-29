@@ -9,6 +9,7 @@ import { showToast } from '../../shared/Toast.js';
 import { IframeDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
+import { renderAsyncSettings } from './AsyncSettings.js';
 import { translate } from '../../../../../../i18n.js';
 
 let doc = null;
@@ -20,6 +21,8 @@ let genSearchTerm = ''; // 左侧列表搜索关键词（仅过滤列表显示�
 const expandedPromptIdx = new Set();
 // 上一次渲染详情区的 generator id（用于判断是否切换了 generator）
 let lastDetailGenId = null;
+// 详情页当前分栏：内容配置 / 异步配置
+let activeGenDetailTab = 'gen-tab-content';
 
 /**
  * 初始化「生成内容」视图。由 ModuleEditor.initModuleEditor 调用。
@@ -185,7 +188,10 @@ function renderGeneratorDetail() {
                     <span class="sticky-module-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
                     <button id="btn-delete-gen" class="btn-delete-small" title="${escapeHtml(translate('ccore_gen_title_delete'))}">🗑️</button>
                 </div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-content' ? 'active' : ''}" data-target="gen-tab-content">${escapeHtml(translate('ccore_gen_tab_content'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
+            <div id="gen-tab-content" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-content' ? 'active' : ''}">
             <div class="form-grid">
                 <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_basic'))}</div>
 
@@ -238,6 +244,9 @@ function renderGeneratorDetail() {
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
             </div>
             <div class="spacer-bottom"></div>
+            </div>
+            <!-- 异步配置（每个生成内容一套，随本页保存一起提交） -->
+            <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
 
@@ -283,6 +292,25 @@ function renderGeneratorDetail() {
             doc.body.classList.remove('mobile-view-detail-module');
         });
     }
+
+    // 详情页分栏：内容配置 / 异步配置
+    detailEl.querySelectorAll('.detail-tab-item').forEach(tab => {
+        tab.addEventListener('click', () => {
+            activeGenDetailTab = tab.dataset.target;
+            detailEl.querySelectorAll('.detail-tab-item').forEach(t => t.classList.toggle('active', t === tab));
+            detailEl.querySelectorAll('.detail-tab-panel').forEach(p => p.classList.toggle('active', p.id === activeGenDetailTab));
+        });
+    });
+
+    // 异步配置表单（放在内容配置事件绑定之后，避免重复绑定）
+    if (!gen.async || typeof gen.async !== 'object') gen.async = {};
+    renderAsyncSettings(doc, {
+        containerId: 'gen-tab-async',
+        prefix: 'genasync',
+        mode: 'generator',
+        config: gen.async,
+        onChange: checkForChanges,
+    });
 }
 
 /**

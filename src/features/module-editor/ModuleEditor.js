@@ -8,7 +8,6 @@ import configManager from '../../singleton/configManager.js';
 import { debugLog, infoLog, errorLog } from '../../utils/logger.js';
 import { renderGlobalSettings } from './GlobalSettings.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
-import { initGeneratorAsyncSettings, refreshGeneratorAsyncSettings } from './GeneratorAsyncSettings.js';
 import { addAiButtonsToAllMessages } from '../../ui/messageAiButton.js';
 import { refreshOnModuleConfigChange } from '../../core/contextBottomUI.js';
 import { renderToolbox } from './Toolbox.js';
@@ -173,7 +172,6 @@ export function initModuleEditor(iframeDocument) {
 
     // 生成内容视图（合并自 generator-editor）
     initGeneratorSettings(doc);
-    initGeneratorAsyncSettings(doc);
 
     // 初始化角色绑定页（左栏角色树 + 右栏编辑器骨架）
     initCharacterBinding(doc);
@@ -391,6 +389,10 @@ function renderMobileSubbar(viewId) {
 function activateView(viewId, { persist = true } = {}) {
     if (!doc || !doc.getElementById) return;
 
+    // 兼容旧版持久化的已移除视图：异步已并入 设置 / 生成内容详情
+    if (viewId === 'view-async') viewId = 'view-settings';
+    if (viewId === 'view-generator-async') viewId = 'view-generators';
+
     const entries = getNavEntries();
     let target = entries.find(e => e.viewId === viewId);
     let section = doc.getElementById(viewId);
@@ -424,12 +426,11 @@ function activateView(viewId, { persist = true } = {}) {
     const clearBtn = doc.getElementById('header-clear-btn');
     if (clearBtn) clearBtn.style.display = (viewId === 'view-modules') ? 'inline-block' : 'none';
 
-    // 按当前视图切换顶部按钮组：模块三键仅 模块配置/全局设置/异步配置；生成保存仅 生成内容
+    // 按当前视图切换顶部按钮组：模块三键仅 模块配置/设置；生成保存仅 生成内容
     updateHeaderActionsForView(viewId);
 
     // 进入模块视图时还原上次滚动位置（重新打开编辑器/切回本视图后不再跳回顶部）
     if (viewId === 'view-modules') restoreModuleListScroll();
-    if (viewId === 'view-generator-async') refreshGeneratorAsyncSettings();
 
     renderMobileSubbar(viewId);
 }
@@ -487,7 +488,7 @@ function bindNavigationEvents() {
 
 /** 模块三键（导入/导出/保存）仅在这些视图显示 */
 // 模块分组内的页面（导入/导出只适用于这些页面）
-const MODULE_GROUP_VIEWS = new Set(['view-modules', 'view-settings', 'view-async']);
+const MODULE_GROUP_VIEWS = new Set(['view-modules', 'view-settings']);
 // 顶栏「保存」适用的页面（全局异步也走模块保存流程，但不带导入导出）
 const MODULE_HEADER_VIEWS = new Set([...MODULE_GROUP_VIEWS, 'view-global-async']);
 
@@ -498,10 +499,8 @@ const MODULE_HEADER_VIEWS = new Set([...MODULE_GROUP_VIEWS, 'view-global-async']
 function updateHeaderActionsForView(viewId) {
     const moduleActions = doc.getElementById('module-header-actions');
     const genActions = doc.getElementById('generator-header-actions');
-    const genAsyncActions = doc.getElementById('gen-async-header-actions');
     if (moduleActions) moduleActions.style.display = MODULE_HEADER_VIEWS.has(viewId) ? 'inline-flex' : 'none';
     if (genActions) genActions.style.display = viewId === 'view-generators' ? 'inline-flex' : 'none';
-    if (genAsyncActions) genAsyncActions.style.display = viewId === 'view-generator-async' ? 'inline-flex' : 'none';
 
     // 导入/导出仅属于模块分组内的页面
     const showImportExport = MODULE_GROUP_VIEWS.has(viewId);
