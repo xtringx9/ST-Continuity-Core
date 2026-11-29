@@ -79,6 +79,10 @@ let filterTestOpen = false;
 const expandedKeys = new Set();
 // 正文滚动位置记忆（内存，仅本次会话）：key = `角色:聊天:条目::v版本`
 const scrollMap = new Map();
+// 滚动保存防抖 / 恢复令牌（避免旧内容的延迟回调覆盖新版本位置）
+let scrollSaveTimer = null;
+let restoreToken = 0;
+let pendingRestore = null;
 // 角色列表渲染签名（用于跳过无变化的重建）
 let lastCharListSig = '';
 // 正在编辑当前版本（期间忽略后台刷新，避免覆盖 textarea）
@@ -202,7 +206,6 @@ function bindDom() {
     delBtn?.addEventListener('click', deleteCurrentVersion);
 
     // 记录正文滚动位置（抽屉开关 / 切条目 / 切版本返回时恢复）
-    let scrollSaveTimer = null;
     bodyEl?.addEventListener('scroll', () => {
         if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
         scrollSaveTimer = setTimeout(saveScrollPos, 200);
@@ -751,6 +754,11 @@ function currentScrollKey() {
 
 /** 记住当前版本正文的滚动位置（编辑态内容不同，不记录） */
 function saveScrollPos() {
+    // 手动保存时取消未到期的滚动防抖，避免把旧内容的位置写到新版本 key 上
+    if (scrollSaveTimer) {
+        clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = null;
+    }
     if (!bodyEl || isEditing) return;
     const key = currentScrollKey();
     if (!key) return;
@@ -762,12 +770,29 @@ function restoreScrollPos() {
     if (!bodyEl) return;
     const key = currentScrollKey();
     const pos = (key && scrollMap.get(key)) || 0;
+    const token = ++restoreToken;
+    // 内容高度尚未稳定（图片/整页 HTML 未加载），先记下来，加载后再对齐
+    pendingRestore = pos > 0 ? { pos, token } : null;
     bodyEl.scrollTop = pos;
-    if (pos > 0) {
-        // 整页 HTML / 图片加载会改变高度，下一帧再对齐一次
-        doc?.defaultView?.requestAnimationFrame(() => {
-            if (bodyEl && !isEditing) bodyEl.scrollTop = pos;
-        });
+    if (pos <= 0) return;
+
+    const reapply = () => {
+        if (!pendingRestore || pendingRestore.token !== token) return;
+        if (bodyEl && !isEditing) bodyEl.scrollTop = pendingRestore.pos;
+    };
+    const win = doc?.defaultView;
+    win?.requestAnimationFrame(reapply);
+    // 图片加载完会撑高内容，逐个对齐
+    bodyEl.querySelectorAll('img').forEach((img) => {
+        if (!img.complete) img.addEventListener('load', reapply, { once: true });
+    });
+    // 整页 HTML iframe 高度回填较晚，延迟再对齐几次
+    win?.setTimeout(reapply, 120);
+    win?.setTimeout(reapply, 400);
+    // 用户一旦主动滚动/操作，就不再抢位置
+    const cancel = () => { pendingRestore = null; };
+    for (const type of ['wheel', 'touchstart', 'keydown', 'mousedown']) {
+        bodyEl.addEventListener(type, cancel, { passive: true, once: true });
     }
 }
 
