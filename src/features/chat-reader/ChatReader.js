@@ -45,6 +45,7 @@ import { timestampToMoment } from '../../../../../../utils.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
 import { renderMarkdownToSafeHtml } from '../../shared/messageRenderer.js';
 import { initChatManager, setChatManagerDoc } from './ChatManager.js';
+import { initGeneratorExtras } from './GeneratorExtras.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 
@@ -160,6 +161,16 @@ export function initChatReader(iframeDoc) {
     // 聊天管理 tab（同为父窗口驱动，复用同一 doc）
     setChatManagerDoc(doc);
     initChatManager(doc);
+
+    // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
+    initGeneratorExtras(doc, {
+        loadMessages: (chatName, char) => fetchChatByCharacter(chatName, char),
+        jumpToMesId: (mesId) => {
+            doc.getElementById('reader-nav-read')?.click();
+            openCurrentChat();
+            gotoPage(Math.floor(mesId / PAGE_SIZE));
+        },
+    });
 
     showHome();
     infoLog(LOG_TAG, '阅读器初始化完成');

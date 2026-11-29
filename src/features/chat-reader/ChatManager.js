@@ -218,8 +218,10 @@ function bindNav() {
 function switchView(view) {
     navReadEl?.classList.toggle('active', view === 'read');
     navManageEl?.classList.toggle('active', view === 'manage');
+    doc.getElementById('reader-nav-extras')?.classList.toggle('active', view === 'extras');
     doc.getElementById('reader-view-read')?.classList.toggle('active', view === 'read');
     doc.getElementById('reader-view-manage')?.classList.toggle('active', view === 'manage');
+    doc.getElementById('reader-view-extras')?.classList.toggle('active', view === 'extras');
     if (view === 'manage') {
         showManageHome();
     } else {

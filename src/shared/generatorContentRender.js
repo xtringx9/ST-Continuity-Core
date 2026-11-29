@@ -1,0 +1,148 @@
+// src/shared/generatorContentRender.js
+// 生成内容正文渲染的共享管线（「生成内容总览」面板 + 图文阅读器「番外」视图共用）。
+//
+// 两边必须走同一套规则，否则同一份历史内容在两个入口会显示不一致：
+//   - 过滤正则解析（兼容 /pattern/flags）
+//   - HTML 感知顺序：先识别整页文档，命中则 doc 段不过滤，只过滤前后文字
+//   - 整页文档 → 沙盒子 iframe（高度靠 postMessage 回传）
+// 过滤只影响展示，不改落库原文。
+
+import { splitHtmlDocument, buildDocumentIframe } from './htmlDocument.js';
+import { renderMarkdownToSafeHtml } from './messageRenderer.js';
+import configManager from '../singleton/configManager.js';
+import { debugLog, errorLog } from '../utils/logger.js';
+
+const LOG_TAG = '[GenContentRender]';
+
+/**
+ * 构造正则，兼容酒馆写法：
+ * - `/pattern/flags`（自带斜杠和 flags，如 ST 正则脚本）→ 按字面量解析，自带的 flags 优先；
+ * - 纯 pattern → 使用配置里的 flags，缺省 g。
+ * @param {string} pattern
+ * @param {string} [flags]
+ * @returns {RegExp|null}
+ */
+export function toRegExp(pattern, flags) {
+    const raw = String(pattern ?? '').trim();
+    if (!raw) return null;
+
+    if (/^\/[\s\S]*\/[a-z]*$/i.test(raw)) {
+        const m = raw.match(/(\/?)(.+)\1([a-z]*)/i);
+        if (m) {
+            try {
+                return new RegExp(m[2], m[3]);
+            } catch (e) {
+                // 字面量解析失败，退回按纯 pattern 处理
+                debugLog(LOG_TAG, '字面量正则解析失败，按纯 pattern 处理', raw, e);
+            }
+        }
+    }
+
+    // flags 去重并过滤非法字符（重复 flag 会让 RegExp 抛错）
+    const merged = [...new Set(String(flags || 'g').replace(/[^dgimsuvy]/g, '').split(''))].join('') || 'g';
+    return new RegExp(raw, merged);
+}
+
+/** 顺序应用过滤正则（只影响展示，不改动落库原文） */
+export function applyFilters(text, filters) {
+    let out = String(text ?? '');
+    for (const f of filters || []) {
+        if (!f || !f.pattern) continue;
+        try {
+            const re = toRegExp(f.pattern, f.flags);
+            if (!re) continue;
+            const before = out;
+            out = out.replace(re, f.replacement ?? '');
+            if (out !== before) debugLog(LOG_TAG, '过滤命中', f.pattern);
+        } catch (e) {
+            debugLog(LOG_TAG, '过滤正则无效，跳过', f.pattern, e);
+        }
+    }
+    return out;
+}
+
+/**
+ * 按存储里的 generator key 找当前配置（实时读，避免快照过期）。
+ * 先精确匹配 name，再忽略大小写/首尾空格兜底。
+ * @param {string} genName
+ * @returns {Object|null}
+ */
+export function resolveGeneratorConfig(genName) {
+    const name = String(genName ?? '');
+    if (!name) return null;
+    const all = configManager.getGenerators(true);
+    return all.find(g => g.name === name)
+        || all.find(g => String(g.name || '').trim().toLowerCase() === name.trim().toLowerCase())
+        || null;
+}
+
+/**
+ * 某条生成内容应使用的过滤列表（优先实时配置，兼容已删除的 generator）。
+ * @param {string} genName
+ * @param {Array} [fallback] 配置里没有同名项时使用的兜底（目录里缓存的 filters）
+ * @returns {Array}
+ */
+export function getFiltersFor(genName, fallback = []) {
+    return resolveGeneratorConfig(genName)?.filters || fallback || [];
+}
+
+/**
+ * 正文渲染：先识别整页 HTML，再决定过滤范围。
+ * - 命中整页：doc 段原文不动（避免正则改坏标签/样式/脚本），只对前后文字跑 filters；
+ * - 未命中：整段跑 filters 后走 markdown。
+ * @param {string} text 落库原文
+ * @param {Array} filters generator 的过滤正则
+ * @returns {string} HTML
+ */
+export function renderContent(text, filters) {
+    const split = splitHtmlDocument(text);
+    if (split) {
+        try {
+            const parts = [];
+            if (split.before) {
+                parts.push(renderMarkdownToSafeHtml(applyFilters(split.before, filters), { stylePrefix: '.ccore-article ' }));
+            }
+            parts.push(buildDocumentIframe(split.doc));
+            if (split.after) {
+                parts.push(renderMarkdownToSafeHtml(applyFilters(split.after, filters), { stylePrefix: '.ccore-article ' }));
+            }
+            return parts.join('');
+        } catch (e) {
+            errorLog(LOG_TAG, '整页渲染失败，回退 markdown', e);
+        }
+    }
+    const filtered = applyFilters(text, filters);
+    try {
+        return renderMarkdownToSafeHtml(filtered, { stylePrefix: '.ccore-article ' });
+    } catch (e) {
+        errorLog(LOG_TAG, 'markdown 渲染失败，回退纯文本', e);
+        return String(filtered ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+}
+
+/**
+ * 整页生成内容子 iframe（沙盒，无 same-origin）的高度回传桥：
+ * 文档内拿不到 frameElement，用 postMessage 回传高度，这里按 data-doc-id 匹配并设高。
+ * 幂等：同一 window 只注册一次。
+ * @param {Window} win 承载 iframe 的窗口（面板 / 阅读器 iframe 的 contentWindow）
+ */
+export function installDocHeightBridge(win) {
+    const w = win || (typeof window !== 'undefined' ? window : null);
+    if (!w || w.__ccoreDocHeightBridge) return;
+    w.__ccoreDocHeightBridge = true;
+    w.addEventListener('message', (e) => {
+        const d = e.data;
+        if (!d || d.__ccore !== 'ccDocHeight' || !d.id) return;
+        const id = String(d.id || '');
+        const h = Number(d.h);
+        if (!/^[A-Za-z0-9_-]+$/.test(id) || !isFinite(h) || h <= 0) return;
+        const f = w.document.querySelector(`.ccore-gen-doc[data-doc-id="${id}"]`);
+        if (f && Math.abs(parseFloat(f.style.height || '0') - h) > 1) {
+            f.style.minHeight = '0px';
+            f.style.height = `${h}px`;
+        }
+    });
+}

@@ -1053,3 +1053,291 @@
 }
 
 /* 弹窗内聊天列表复用 .reader-chat-list / .reader-chat-item（已在上方定义） */
+
+/* === 番外视图（生成内容）===
+   左角色树 + 右[聊天下拉 / 目录 / 阅读]，主从结构与聊天管理一致。
+   ⚠️ 只有 .extras-article（正文容器）注入 ST 主题变量；其余仍用阅读器自身 data-theme。 */
+.extras-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-light, #f3f4f6);
+    flex-shrink: 0;
+}
+
+.extras-char-label {
+    font-weight: 600;
+    color: var(--text-primary, #111827);
+    white-space: nowrap;
+}
+
+.extras-head .manage-chat-select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.extras-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+/* 目录 */
+.extras-toc {
+    flex: 0 0 190px;
+    overflow-y: auto;
+    border-right: 1px solid var(--border-light, #f3f4f6);
+    padding: 6px;
+}
+
+.extras-toc-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    margin-bottom: 2px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary, #111827);
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.extras-toc-item:hover {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.1));
+}
+
+.extras-toc-item.active {
+    background: var(--accent-soft, rgba(37, 99, 235, 0.12));
+    color: var(--accent-color, #2563eb);
+}
+
+.extras-toc-floor {
+    opacity: 0.65;
+    font-family: var(--font-mono, monospace);
+}
+
+.extras-toc-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.extras-toc-count {
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.extras-toc-empty {
+    padding: 12px;
+    color: var(--text-muted, #9ca3af);
+    font-size: 12px;
+}
+
+/* 阅读区 */
+.extras-reader {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.extras-reader-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-light, #f3f4f6);
+    flex-shrink: 0;
+}
+
+.extras-reader-head[hidden] {
+    display: none;
+}
+
+.extras-reader-gen {
+    font-weight: 600;
+    color: var(--text-primary, #111827);
+}
+
+.extras-reader-meta {
+    color: var(--text-muted, #9ca3af);
+    font-size: 12px;
+}
+
+.extras-reader-tools {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.extras-ver {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.extras-ver button {
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    background: var(--bg-input, #fff);
+    color: var(--text-secondary, #4b5563);
+    border-radius: 4px;
+    cursor: pointer;
+    padding: 0 6px;
+    line-height: 20px;
+}
+
+.extras-ver button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.extras-ver-label {
+    font-size: 12px;
+    color: var(--text-muted, #9ca3af);
+    min-width: 34px;
+    text-align: center;
+}
+
+.extras-remap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-light, #f3f4f6);
+    background: var(--accent-soft, rgba(37, 99, 235, 0.12));
+    flex-shrink: 0;
+}
+
+.extras-remap[hidden] {
+    display: none;
+}
+
+.extras-remap-label {
+    font-size: 12px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.extras-remap-select {
+    flex: 0 1 220px;
+    padding: 4px 6px;
+    background: var(--bg-input, #fff);
+    color: var(--text-primary, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    border-radius: 4px;
+    font-size: 12px;
+}
+
+.extras-body-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 28px 48px;
+}
+
+.extras-empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--text-muted, #9ca3af);
+    font-size: 13px;
+}
+
+/* 正文排版（与生成内容总览面板同款书籍式），颜色取自 ST 变量（由 .extras-article 作用域注入） */
+.extras-article .ccore-article {
+    max-width: 720px;
+    margin: 0 auto;
+    font-size: 15px;
+    line-height: 1.85;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    color: var(--SmartThemeBodyColor, var(--text-primary, #111827));
+}
+
+.extras-article .ccore-article p { margin: 0 0 1em; }
+.extras-article .ccore-article h1,
+.extras-article .ccore-article h2,
+.extras-article .ccore-article h3,
+.extras-article .ccore-article h4 {
+    margin: 1.6em 0 0.6em;
+    line-height: 1.4;
+    font-weight: 600;
+}
+.extras-article .ccore-article h1 { font-size: 1.5em; }
+.extras-article .ccore-article h2 { font-size: 1.3em; }
+.extras-article .ccore-article h3 { font-size: 1.12em; }
+.extras-article .ccore-article h1:first-child,
+.extras-article .ccore-article h2:first-child,
+.extras-article .ccore-article h3:first-child { margin-top: 0; }
+
+.extras-article .ccore-article a { color: var(--accent-color, #2563eb); }
+.extras-article .ccore-article em { color: var(--SmartThemeEmColor, inherit); }
+.extras-article .ccore-article blockquote {
+    margin: 1em 0;
+    padding: 0.2em 0 0.2em 1em;
+    border-left: 3px solid var(--accent-color, #2563eb);
+    color: var(--text-secondary, #4b5563);
+}
+.extras-article .ccore-article code {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.9em;
+    padding: 0.1em 0.35em;
+    border-radius: 3px;
+    background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+.extras-article .ccore-article pre {
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 6px);
+    background: var(--bg-card, rgba(128, 128, 128, 0.08));
+    overflow-x: auto;
+}
+.extras-article .ccore-article pre code { background: none; padding: 0; }
+.extras-article .ccore-article img { max-width: 100%; height: auto; border-radius: var(--radius-md, 6px); }
+.extras-article .ccore-article hr {
+    border: none;
+    border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    margin: 1.6em 0;
+}
+.extras-article .ccore-article ul,
+.extras-article .ccore-article ol { padding-left: 1.6em; margin: 0 0 1em; }
+.extras-article .ccore-article li { margin: 0.25em 0; }
+.extras-article .ccore-article table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 1em 0;
+    font-size: 0.95em;
+}
+.extras-article .ccore-article th,
+.extras-article .ccore-article td {
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    padding: 6px 8px;
+    text-align: left;
+}
+
+/* 整页生成内容子 iframe（沙盒内运行，高度由 postMessage 回传） */
+.extras-article .ccore-article iframe.ccore-gen-doc {
+    display: block;
+    width: 100%;
+    min-height: 60px;
+    border: 0;
+    background: transparent;
+}
+
+@media (max-width: 768px) {
+    .extras-toc {
+        display: none;
+    }
+    .extras-body-scroll {
+        padding: 16px 16px 32px;
+    }
+    .extras-article .ccore-article {
+        font-size: 14px;
+    }
+}
+
