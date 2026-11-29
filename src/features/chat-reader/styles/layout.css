@@ -1077,6 +1077,17 @@
     min-width: 0;
 }
 
+/* 角色栏展开/收缩（桌面；移动端已有单栏切换，隐藏该按钮） */
+#reader-view-extras .md-split.extras-aside-collapsed .md-aside {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .extras-aside-toggle {
+        display: none !important;
+    }
+}
+
 .extras-body {
     flex: 1;
     min-height: 0;
@@ -1233,6 +1244,100 @@
     border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
     border-radius: 4px;
     font-size: 12px;
+}
+
+/* 过滤正则测试（手动触发：大文本 + 复杂正则会阻塞主线程） */
+.extras-filter-test {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 24px;
+    border-bottom: 1px solid var(--border-light, #f3f4f6);
+}
+
+.extras-filter-test[hidden] {
+    display: none;
+}
+
+.extras-ft-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.extras-ft-input {
+    flex: 1 1 160px;
+    min-width: 0;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: var(--text-primary, #111827);
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    border-radius: 4px;
+}
+
+.extras-ft-input:focus {
+    border-color: var(--accent-color, #2563eb);
+    outline: none;
+}
+
+.extras-ft-flags {
+    flex: 0 0 72px;
+}
+
+.extras-ft-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary, #4b5563);
+    cursor: pointer;
+}
+
+.extras-ft-text {
+    width: 100%;
+    min-height: 84px;
+    max-height: 220px;
+    resize: vertical;
+    padding: 8px;
+    font-size: 12px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: var(--text-primary, #111827);
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+
+.extras-ft-text:focus {
+    border-color: var(--accent-color, #2563eb);
+    outline: none;
+}
+
+.extras-ft-hint {
+    font-size: 12px;
+    color: var(--text-muted, #9ca3af);
+}
+
+.extras-ft-result {
+    margin: 0;
+    padding: 8px;
+    max-height: 200px;
+    overflow: auto;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-secondary, #4b5563);
+    background: var(--bg-card, rgba(128, 128, 128, 0.06));
+    border-radius: 6px;
+}
+
+.extras-ft-result:empty {
+    display: none;
 }
 
 .extras-body-scroll {

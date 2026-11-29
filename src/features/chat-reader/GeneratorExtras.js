@@ -17,11 +17,14 @@ import configManager from '../../singleton/configManager.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
+import { splitHtmlDocument } from '../../shared/htmlDocument.js';
 import {
     renderContent,
     getFiltersFor,
     resolveGeneratorConfig,
     installDocHeightBridge,
+    toRegExp,
+    applyFilters,
 } from '../../shared/generatorContentRender.js';
 import { renameGeneratorKey } from '../../core/floorModuleStore.js';
 
@@ -31,6 +34,9 @@ const LOG_TAG = '[ReaderExtras]';
 const ST_SCOPE_SELECTOR = '.extras-article';
 const ST_SCOPE_STYLE_ID = 'ccore-st-extras-theme';
 
+/** 角色栏收缩状态（localStorage 记忆） */
+const ASIDE_COLLAPSED_KEY = 'ccore_reader_extras_aside_collapsed';
+
 let doc = null;
 let ctx = null;
 let themeDispose = null;
@@ -38,6 +44,8 @@ let themeDispose = null;
 // 左栏：角色树
 let charListEl = null;
 let charSearchEl = null;
+let asideToggleBtn = null;
+let asideCollapsed = false;
 // 右栏头部：角色名 + 聊天下拉
 let charLabelEl = null;
 let chatSelectEl = null;
@@ -57,6 +65,10 @@ let bodyEl = null;
 
 let entries = [];
 let selectedKey = null;
+let filterTestOpen = false;
+
+/** 过滤测试结果预览上限：超大整页文档避免纯文本预览卡顿 */
+const FILTER_TEST_PREVIEW_LIMIT = 20000;
 
 // 当前选择的聊天
 let activeChar = null;
@@ -87,6 +99,7 @@ export function initGeneratorExtras(iframeDoc, context) {
         bindDom();
         installDocHeightBridge(doc.defaultView);
         applyStScopeTheme();
+        applyAsideCollapsed(readAsideCollapsed());
         infoLog(LOG_TAG, '番外视图初始化完成');
     } else if (context) {
         ctx = context;
@@ -106,6 +119,7 @@ function applyStScopeTheme() {
 function bindDom() {
     charListEl = doc.getElementById('extras-char-list');
     charSearchEl = doc.getElementById('extras-char-search');
+    asideToggleBtn = doc.getElementById('extras-aside-toggle');
     charLabelEl = doc.getElementById('extras-char-label');
     chatSelectEl = doc.getElementById('extras-chat-select');
     tocEl = doc.getElementById('extras-toc');
@@ -121,9 +135,14 @@ function bindDom() {
     remapSelectEl = doc.getElementById('extras-remap-target');
     bodyEl = doc.getElementById('extras-reader-body');
 
-    doc.getElementById('reader-nav-extras')?.addEventListener('click', activate);
+    doc.getElementById('reader-nav-extras')?.addEventListener('click', activateExtrasView);
     doc.getElementById('extras-back')?.addEventListener('click', () => {
         doc.body.classList.remove('mobile-view-detail-manage');
+    });
+    asideToggleBtn?.addEventListener('click', () => {
+        const next = !asideCollapsed;
+        applyAsideCollapsed(next);
+        writeAsideCollapsed(next);
     });
     charSearchEl?.addEventListener('input', () => renderCharList(charSearchEl.value));
     chatSelectEl?.addEventListener('change', onChatChange);
@@ -131,10 +150,22 @@ function bindDom() {
     nextVerBtn?.addEventListener('click', () => switchVersion(1));
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
     jumpBtn?.addEventListener('click', onJump);
+
+    // 过滤正则测试：只读预览，不改落库原文；手动点「测试」才跑
+    doc.getElementById('extras-filter-test-btn')?.addEventListener('click', () => setFilterTestVisible(!filterTestOpen));
+    doc.getElementById('extras-ft-run')?.addEventListener('click', runFilterTest);
+    for (const id of ['extras-ft-pattern', 'extras-ft-flags', 'extras-ft-replacement', 'extras-ft-text']) {
+        doc.getElementById(id)?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                runFilterTest();
+            }
+        });
+    }
 }
 
-/** 切到番外视图（与 ChatManager.switchView 的激活样式保持一致） */
-function activate() {
+/** 切到番外视图（与 ChatManager.switchView 的激活样式保持一致；也供 ChatReader 设默认页调用） */
+export function activateExtrasView() {
     doc.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
         el.classList.toggle('active', el.id === 'reader-nav-extras');
     });
@@ -143,6 +174,32 @@ function activate() {
     }
     doc.body.classList.remove('mobile-view-detail-manage');
     renderCharList(charSearchEl?.value || '');
+}
+
+/** 应用角色栏收缩状态（只切 class，不重渲列表） */
+function applyAsideCollapsed(collapsed) {
+    asideCollapsed = !!collapsed;
+    doc.querySelector('#reader-view-extras .md-split')?.classList.toggle('extras-aside-collapsed', asideCollapsed);
+    if (asideToggleBtn) {
+        asideToggleBtn.textContent = asideCollapsed ? '❯' : '❮';
+        asideToggleBtn.title = asideCollapsed ? '展开角色栏' : '收起角色栏';
+    }
+}
+
+function readAsideCollapsed() {
+    try {
+        return localStorage.getItem(ASIDE_COLLAPSED_KEY) === '1';
+    } catch (e) {
+        return false;
+    }
+}
+
+function writeAsideCollapsed(collapsed) {
+    try {
+        localStorage.setItem(ASIDE_COLLAPSED_KEY, collapsed ? '1' : '0');
+    } catch (e) {
+        // 隐私模式等写入失败：忽略，仅本次会话生效
+    }
 }
 
 /* =====================================================
@@ -430,6 +487,148 @@ function renderReader(entry) {
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
     bodyEl.scrollTop = 0;
+
+    // 测试区打开时，切换条目/版本后同步测试文本（不自动执行，避免大文本卡顿）
+    if (filterTestOpen) {
+        const textEl = doc.getElementById('extras-ft-text');
+        if (textEl) textEl.value = version.text;
+        resetFilterTestResult();
+    }
+}
+
+/* =====================================================
+ * 过滤正则测试（与生成内容总览面板同一套流程）
+ * ===================================================== */
+
+/**
+ * 显示/隐藏过滤测试区。打开时用当前版本原文填充测试文本，
+ * 并把当前 generator 的第一条过滤配置带出来，方便直接改。
+ */
+function setFilterTestVisible(visible) {
+    if (!doc) return;
+    filterTestOpen = !!visible;
+    const box = doc.getElementById('extras-filter-test');
+    const btn = doc.getElementById('extras-filter-test-btn');
+    if (box) box.hidden = !filterTestOpen;
+    if (btn) btn.classList.toggle('active', filterTestOpen);
+    if (!filterTestOpen) return;
+
+    const entry = getCurrentEntry();
+    const version = entry ? entry.versions[entry.index] : null;
+    const textEl = doc.getElementById('extras-ft-text');
+    if (textEl && version) textEl.value = version.text;
+
+    const first = getFiltersFor(entry?.genName, entry?.filters)[0];
+    const patternEl = doc.getElementById('extras-ft-pattern');
+    const flagsEl = doc.getElementById('extras-ft-flags');
+    const replEl = doc.getElementById('extras-ft-replacement');
+    if (first && patternEl && !patternEl.value.trim()) {
+        patternEl.value = first.pattern || '';
+        if (flagsEl) flagsEl.value = first.flags || '';
+        if (replEl) replEl.value = first.replacement || '';
+    }
+
+    resetFilterTestResult();
+}
+
+/** 清空测试结果，提示等待手动执行 */
+function resetFilterTestResult() {
+    if (!doc) return;
+    const resultEl = doc.getElementById('extras-ft-result');
+    const hintEl = doc.getElementById('extras-ft-hint');
+    if (resultEl) resultEl.textContent = '';
+    if (hintEl) hintEl.textContent = `${getFilterTestPrefix()} · 点击「测试」运行`;
+}
+
+/** 测试区提示前缀（当前 generator + 过滤条数） */
+function getFilterTestPrefix() {
+    const entry = getCurrentEntry();
+    const configCount = getFiltersFor(entry?.genName, entry?.filters).length;
+    // 找不到同名配置时明确提示，便于发现「存储 key 与配置 name 不一致」
+    const missing = entry && !resolveGeneratorConfig(entry.genName);
+    return entry
+        ? `当前 generator「${entry.genName}」配置 ${configCount} 条过滤${missing ? '（配置里没有同名项）' : ''}`
+        : `当前 generator 配置 ${configCount} 条过滤`;
+}
+
+/** 统计命中次数（非全局时临时补 g，只用于统计，不影响替换语义） */
+function countMatches(text, re) {
+    if (!text) return 0;
+    const countFlags = re.flags.includes('g') ? re.flags : re.flags + 'g';
+    return (text.match(new RegExp(re.source, countFlags)) || []).length;
+}
+
+/**
+ * 按当前输入跑一次过滤并展示结果（只读预览，不改动原文）。
+ * 勾选「按正式流程」时与阅读区一致：先识别整页 HTML，
+ * doc 段原样保留，只过滤文档前后的文字。
+ */
+function runFilterTest() {
+    if (!doc) return;
+
+    const pattern = doc.getElementById('extras-ft-pattern')?.value || '';
+    const flags = doc.getElementById('extras-ft-flags')?.value || '';
+    const replacement = doc.getElementById('extras-ft-replacement')?.value || '';
+    const text = doc.getElementById('extras-ft-text')?.value || '';
+    const pipeline = doc.getElementById('extras-ft-pipeline')?.checked !== false;
+    const resultEl = doc.getElementById('extras-ft-result');
+    const hintEl = doc.getElementById('extras-ft-hint');
+    if (!resultEl) return;
+
+    const prefix = getFilterTestPrefix();
+
+    if (!pattern.trim()) {
+        resultEl.textContent = '';
+        if (hintEl) hintEl.textContent = prefix;
+        return;
+    }
+
+    let re;
+    try {
+        re = toRegExp(pattern, flags);
+    } catch (e) {
+        resultEl.textContent = `正则无效：${e.message}`;
+        if (hintEl) hintEl.textContent = prefix;
+        return;
+    }
+    if (!re) return;
+
+    const filter = { pattern, flags, replacement };
+    const started = performance.now();
+    let branch = '';
+    let count = 0;
+    let result = '';
+
+    try {
+        if (pipeline) {
+            const split = splitHtmlDocument(text);
+            if (split) {
+                branch = `识别为整页 HTML（before ${split.before.length} / doc ${split.doc.length} / after ${split.after.length}），doc 不过滤`;
+                count = countMatches(split.before, re) + countMatches(split.after, re);
+                result = applyFilters(split.before, [filter]) + split.doc + applyFilters(split.after, [filter]);
+            } else {
+                branch = '未识别为整页 HTML，整段过滤';
+                count = countMatches(text, re);
+                result = applyFilters(text, [filter]);
+            }
+        } else {
+            branch = '不识别 HTML，整段过滤';
+            count = countMatches(text, re);
+            result = applyFilters(text, [filter]);
+        }
+    } catch (e) {
+        resultEl.textContent = `测试失败：${e.message}`;
+        return;
+    }
+
+    const cost = performance.now() - started;
+    const truncated = result.length > FILTER_TEST_PREVIEW_LIMIT;
+    resultEl.textContent = truncated
+        ? `${result.slice(0, FILTER_TEST_PREVIEW_LIMIT)}\n…（预览已截断，完整输出 ${result.length} 字符）`
+        : result;
+    if (hintEl) {
+        hintEl.textContent = `${prefix} · ${branch} · 命中 ${count} 处 · 耗时 ${cost.toFixed(1)}ms`;
+    }
 }
 
 function switchVersion(delta) {
