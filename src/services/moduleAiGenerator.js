@@ -7,6 +7,7 @@ import { aiCaller } from './aiCaller.js';
 // perMessageStorage 已停用（F 二期：统一走 floor 存储）；保留 import 注释以备将来回用
 // import perMessageStorage from './perMessageStorage.js';
 import configManager from '../singleton/configManager.js';
+import { resolveAsyncConfig } from './asyncConfigResolver.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver } from '../utils/variableReplacer.js';
@@ -716,9 +717,10 @@ export const moduleAiGenerator = {
         let effectivePipelineModifier = pipelineModifier;
         let effectiveRawSystemPrompt = rawSystemPrompt;
         // ST OpenAI 预设：pipeline 模式 dryRun 组装时临时使用（空=用当前预设）。
-        // 优先级：显式 options.presetName > generator_config 的 generator.presetName > asyncConfig.presetName
+        // 优先级：显式 options.presetName > 当前 scope 解析后的 presetName（跟随全局或自身覆写）
+        const resolvedAsync = resolveAsyncConfig(isModule ? 'modules' : generatorName);
         let generator = null;
-        let effectivePresetName = presetName || null;
+        let effectivePresetName = presetName || resolvedAsync.presetName || null;
 
         if (!isModule) {
             // 其他生成内容：从 generator_config 查找提示词
@@ -727,7 +729,7 @@ export const moduleAiGenerator = {
                 warnLog(LOG_TAG, `找不到生成内容配置: ${generatorName}`);
                 return { success: false, text: '', debug: null, storedCount: 0 };
             }
-            effectivePresetName = effectivePresetName || generator.presetName || null;
+            effectivePresetName = effectivePresetName || resolvedAsync.presetName || null;
 
             // 按 promptMode 选提示词：random=随机一条 / all=全部合并 / fixed=指定条目
             // 旧值 'select' 已在 normalize 归一成 'all'，这里按 all 兜底（无多选面板）
@@ -773,8 +775,8 @@ export const moduleAiGenerator = {
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
         } else {
-            // 模块生成：ST OpenAI 预设从 asyncConfig 读（显式 options / generator_config 优先在上面已处理）
-            effectivePresetName = effectivePresetName || (configManager.getAsyncConfig().presetName || null);
+            // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
+            effectivePresetName = effectivePresetName || null;
         }
 
         let callOptions = {};
@@ -819,7 +821,7 @@ export const moduleAiGenerator = {
             const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName);
 
             // 开关：true=push 进 chat 作为最后 user 消息（{{lastUserMessage}} 可取）；false=经 quietPrompt（system 角色末尾）
-            const pushAsLastUser = !!configManager.getAsyncConfig().pushUserMessageAsLast;
+            const pushAsLastUser = !!resolvedAsync.pushUserMessageAsLast;
 
             callOptions = {
                 mode: 'pipeline',

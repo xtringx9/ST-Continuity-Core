@@ -10,7 +10,6 @@ import { IframeDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { translate } from '../../../../../../i18n.js';
-import { openai_setting_names } from '../../../../../../openai.js';
 
 let doc = null;
 let currentGenerators = [];
@@ -207,14 +206,6 @@ function renderGeneratorDetail() {
                         <option value="fixed" ${promptMode === 'fixed' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_fixed'))}</option>
                     </select>
                 </div>
-                <div class="form-group">
-                    <label>${escapeHtml(translate('ccore_settings_generation_preset'))}</label>
-                    <select id="gen-preset-name">
-                        <option value="">${escapeHtml(translate('ccore_settings_ai_preset_default'))}</option>
-                        ${Object.keys(openai_setting_names || {}).map(name => `<option value="${escapeHtml(name)}" ${gen.presetName === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
-                    </select>
-                </div>
-
                 <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_container'))}</div>
 
                 <div class="form-group form-full-width">
@@ -455,7 +446,6 @@ function collectCurrentDetail() {
     const nameEl = doc.getElementById('gen-name');
     const displayNameEl = doc.getElementById('gen-display-name');
     const promptModeEl = doc.getElementById('gen-prompt-mode');
-    const presetNameEl = doc.getElementById('gen-preset-name');
     const customStylesEl = doc.getElementById('gen-custom-styles');
     const multiStylesEl = doc.getElementById('gen-multi-styles');
     const prefixPromptEl = doc.getElementById('gen-prefix-prompt');
@@ -464,7 +454,6 @@ function collectCurrentDetail() {
     if (nameEl) gen.name = nameEl.value.trim();
     if (displayNameEl) gen.displayName = displayNameEl.value.trim();
     if (promptModeEl) gen.promptMode = promptModeEl.value;
-    if (presetNameEl) gen.presetName = presetNameEl.value;
     if (customStylesEl) gen.customStyles = customStylesEl.value;
     if (multiStylesEl) gen.multiContainerStyles = multiStylesEl.value;
     if (prefixPromptEl) gen.prefixPrompt = prefixPromptEl.value;
@@ -540,7 +529,7 @@ function addGenerator() {
         suffixPrompt: '',
         promptMode: 'random',
         activePromptIndex: 0,
-        presetName: '',
+        async: {},
         customStyles: '',
         multiContainerStyles: '',
         filters: [],
@@ -715,6 +704,8 @@ function doSaveGenerators() {
         configManager.saveGeneratorConfigNow();
         savedGeneratorsJson = JSON.stringify(currentGenerators);
         checkForChanges();
+        // 生成内容全部禁用且模块异步关闭时，主窗口据此隐藏整个小 Cc
+        window.parent?.ccoreRefreshAiButtons?.();
         showSavedFeedback();
         infoLog('[GeneratorSettings] 生成内容保存成功，共', currentGenerators.length, '个');
     } catch (err) {

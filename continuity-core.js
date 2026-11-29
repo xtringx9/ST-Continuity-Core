@@ -14,7 +14,10 @@ import { default as configManager } from "./src/singleton/configManager.js";
 import { EventHandler } from "./src/core/eventHandler.js";
 
 // 导入消息 AI 生成按钮
-import { initMessageAiButton } from "./src/ui/messageAiButton.js";
+import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
+
+// 供 iframe 内的配置页在开关变化后请求主窗口刷新小 Cc 显隐
+window.ccoreRefreshAiButtons = addAiButtonsToAllMessages;
 
 // 导入消息区间视图（扩展菜单入口）
 import { initMessageRangeView } from "./src/features/message-range-view/MessageRangeView.js";

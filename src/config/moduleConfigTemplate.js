@@ -1,4 +1,6 @@
 // 模块配置模板 - 定义标准的模块JSON配置结构
+import { normalizeModuleAsync } from './asyncConfigTemplate.js';
+
 // 所有保存、导入导出操作都基于此模板进行验证
 export const CONFIG_CONSTANTS = {
     // 配置版本
@@ -58,106 +60,9 @@ export function emptyTristatePrompt() {
     return normalizeTristatePrompt('');
 }
 
-/**
- * 异步配置默认值（module_config.asyncConfig，与 globalSettings/modules 平级）。
- * 2026-08-17 迁移：原 extension_config.module.asyncModule 中除 enabled/customApi 外的字段整体移入。
- */
-export const DEFAULT_ASYNC_CONFIG = {
-    snapshotInterval: 5, // 快照间隔（层）
-    generationMode: 'pipeline', // AI 生成模式: 'pipeline' | 'raw'
-    useIndependentApi: false, // 是否使用独立 API（false=主API, true=独立API）
-    rawSystemPrompt: '你是一个模块数据提取助手。请从用户提供的文本中提取模块数据，使用 [模块名|键:值|键:值] 格式输出。只输出模块数据，不要输出其他内容。', // raw 模式的系统提示词
-    rawUserPromptTemplate: '--- 楼层 {{mesId}} ({{senderType}}) ---\n{{messageText}}', // raw 模式的用户提示词模板
-    showDebug: true, // 生成完成后是否弹出面板手动确认（false=自动存储）
-    pushUserMessageAsLast: false, // 重新生成时：true=生成指令 push 进 chat 作为最后 user 消息；false=经 quietPrompt 传入（UI 暂隐藏，保留配置）
-    askPromptBeforeGenerate: false, // 点击小 Cc 生成按钮时弹出输入框（UI 暂隐藏，保留配置）
-    autoGenerateOnMessageEnd: true, // 聊天消息收到完毕（MESSAGE_RECEIVED）时自动触发模块异步生成
-    // 自动生成前是否做「正文完整收尾」校验（2026-11-12）：
-    //   'always'    直接生成（无判断，历史行为）
-    //   'tailCheck' 仅当最新正文以 contentTag 闭合标签收尾时才生成（截断/中止楼层静默跳过）
-    autoGenerateTrigger: 'always',
-    // 提示词组：[{ id, name(简名), role(消息角色), prompt(提示词), isDefault }]
-    // 默认含一条「仅输出 module_update」的组（未显式配置/缺省时使用；用户删除后不再回填）
-    promptGroups: [
-        {
-            id: 'default',
-            name: '默认',
-            role: 'user',
-            prompt: '停止一切角色扮演内容和模块的输出，仅输出以下要求的内容：\n输出最新一轮<content>的module_update内容',
-            isDefault: true,
-        },
-    ],
-    presetName: '', // 指定 ST OpenAI 预设（pipeline dryRun 组装时临时使用；空=用当前预设，2026-08-18）
-    customApi: { // 独立 API 配置（useIndependentApi=true 时生效；2026-08-18 从 asyncModule.customApi 迁入）
-        apiurl: '',
-        // ⚠️ 密钥双轨（2026-08-26）：secretId 与 key 互斥，不能同时有值。
-        //   - secretId：指向 ST 密钥池 api_key_custom 下某条 secret（api-manager 打通用的安全引用，不落明文）
-        //   - key：明文直填（不使用 api-manager 时的兜底）
-        //   设置其一即清空另一；生成时 aiCaller 按 secretId 解析真实密钥。
-        secretId: '',
-        key: '',
-        model: '',
-        source: 'openai',
-        temperature: 1,
-        max_tokens: 0, // 0=不限制
-    },
-    // ⚠️ 2026-08-18 移除字段：pipelineModifier（旧追加指令）/ defaultPrompt / fallbackPromptRole——
-    //   默认生成提示词 = 设为默认的提示词组（promptGroups 中 isDefault 的 prompt）；提示词组为空则默认提示词为空；
-    //   消息角色由提示词组 role 承担（aiCaller 默认回退 'user'）。
-};
-
-/**
- * 规范化 asyncConfig（合并默认值 + 规范化 promptGroups/customApi）。
- * @param {Object} config
- * @returns {Object}
- */
-export function normalizeAsyncConfig(config) {
-    const base = { ...DEFAULT_ASYNC_CONFIG, ...(config && typeof config === 'object' ? config : {}) };
-    const groups = Array.isArray(base.promptGroups) ? base.promptGroups : [];
-    let normalizedGroups = groups.map((g, i) => ({
-        id: String(g?.id ?? `pg_${Date.now()}_${i}`),
-        name: String(g?.name || ''),
-        role: ['user', 'assistant', 'system'].includes(g?.role) ? g.role : 'user',
-        prompt: String(g?.prompt || ''),
-        isDefault: !!g?.isDefault,
-    }));
-    // 只有一组提示词组 → 自动设为默认（2026-08-18 用户拍板）
-    if (normalizedGroups.length === 1) {
-        normalizedGroups[0].isDefault = true;
-    }
-    const api = base.customApi && typeof base.customApi === 'object' ? base.customApi : {};
-    // 密钥双轨互斥（2026-08-26）：secretId 与 key 不能同时有值。任一侧写入都保证只留其一；
-    //   兜底优先级 secretId（安全引用）→ 有 secretId 则丢弃明文 key，否则保留 key。
-    const normSecretId = String(api.secretId || '');
-    const normKey = normSecretId ? '' : String(api.key || '');
-    return {
-        ...base,
-        presetName: String(base.presetName || ''), // ST OpenAI 预设名（空=用当前预设）
-        // 自动生成触发方式：非法/缺省一律回退 'always'（保持历史行为）
-        autoGenerateTrigger: ['always', 'tailCheck'].includes(base.autoGenerateTrigger) ? base.autoGenerateTrigger : 'always',
-        customApi: {
-            apiurl: String(api.apiurl || ''),
-            secretId: normSecretId,
-            key: normKey,
-            model: String(api.model || ''),
-            source: ['openai', 'claude', 'custom'].includes(api.source) ? api.source : 'openai',
-            temperature: typeof api.temperature === 'number' ? api.temperature : 0.3,
-            max_tokens: typeof api.max_tokens === 'number' ? api.max_tokens : 0,
-        },
-        promptGroups: normalizedGroups,
-    };
-}
-
-/**
- * 创建独立的默认 asyncConfig（深拷贝 promptGroups，避免共享数组引用被误改）。
- * @returns {Object}
- */
-export function defaultAsyncConfig() {
-    return {
-        ...DEFAULT_ASYNC_CONFIG,
-        promptGroups: DEFAULT_ASYNC_CONFIG.promptGroups.map(g => ({ ...g })),
-    };
-}
+// 异步配置（全局默认值 / 模块域块）已拆分到 asyncConfigTemplate.js：
+//   - async_config（顶层）：全局默认值 + 全局提示词组
+//   - module_config.async：模块开关 + 跟随全局 + 覆写 + 模块自己的提示词组
 
 /**
  * 模块配置模板对象
@@ -487,7 +392,7 @@ export const DEFAULT_CONFIG_VALUES = {
         moduleDataPrompt: tristatePrompt('module_data'),
     },
     modules: [],
-    asyncConfig: defaultAsyncConfig(),
+    async: normalizeModuleAsync(null),
 };
 
 
@@ -655,7 +560,7 @@ export function normalizeConfig(config, extension_config = null) {
             showGeneratorInMessages: config.globalSettings?.showGeneratorInMessages === true,
         },
         modules: [],
-        asyncConfig: normalizeAsyncConfig(config.asyncConfig),
+        async: normalizeModuleAsync(config.async),
     };
 
     // 规范化每个模块

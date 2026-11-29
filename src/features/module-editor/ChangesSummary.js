@@ -257,6 +257,7 @@ const asyncKeyToI18n = {
     'autoGenerateTrigger': 'ccore_settings_auto_generate_trigger',
     'presetName': 'ccore_settings_generation_preset',
     'promptGroups': 'ccore_async_prompt_groups_title',
+    'followGlobal': 'ccore_async_follow_global',
     'customApi': 'ccore_settings_custom_api_summary',
     'customApi.apiurl': 'ccore_settings_custom_api_url',
     'customApi.key': 'ccore_settings_custom_api_key',
@@ -284,8 +285,8 @@ function formatPromptGroups(groups) {
  */
 function compareAsyncConfigs(originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule) {
     const changes = [];
-    const oldEnabled = !!(originalAsyncModule && originalAsyncModule.enabled);
-    const newEnabled = !!(currentAsyncModule && currentAsyncModule.enabled);
+    const oldEnabled = originalAsyncModule ? !!(originalAsyncModule.enabled) : !!originalAsyncConfig?.enabled;
+    const newEnabled = currentAsyncModule ? !!(currentAsyncModule.enabled) : !!currentAsyncConfig?.enabled;
     if (oldEnabled !== newEnabled) {
         changes.push({ key: 'enabled', oldValue: oldEnabled, newValue: newEnabled });
     }
@@ -307,7 +308,7 @@ function compareAsyncConfigs(originalAsyncConfig, currentAsyncConfig, originalAs
         'snapshotInterval', 'generationMode', 'useIndependentApi',
         'rawSystemPrompt', 'rawUserPromptTemplate', 'showDebug',
         'pushUserMessageAsLast', 'askPromptBeforeGenerate',
-        'autoGenerateOnMessageEnd', 'autoGenerateTrigger', 'presetName', 'promptGroups',
+        'autoGenerateOnMessageEnd', 'autoGenerateTrigger', 'presetName', 'promptGroups', 'followGlobal',
     ];
     for (const key of scalarKeys) {
         if (JSON.stringify(orig[key]) !== JSON.stringify(curr[key])) {
@@ -377,7 +378,7 @@ function getModulePropertyLabel(key) {
  * @param {Object} [currentAsyncModule]
  * @returns {{html: string, hasChanges: boolean}}
  */
-export function generateChangesSummary(originalModules, currentModules, originalSettings, currentSettings, originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule) {
+export function generateChangesSummary(originalModules, currentModules, originalSettings, currentSettings, originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule, originalGlobalAsyncConfig, currentGlobalAsyncConfig) {
     let html = '';
     let hasChanges = false;
 
@@ -462,7 +463,25 @@ export function generateChangesSummary(originalModules, currentModules, original
         }
     }
 
-    // 3. Compare Async Config
+    // 3. Compare Global Async Config（顶层 async_config）
+    const globalAsyncChanges = compareAsyncConfigs(originalGlobalAsyncConfig, currentGlobalAsyncConfig, null, null);
+    if (globalAsyncChanges.length > 0) {
+        hasChanges = true;
+        html += `<h4>${translate('ccore_title_global_async_changes')}</h4><ul>`;
+        globalAsyncChanges.forEach(change => {
+            const label = translate(asyncKeyToI18n[change.key]) || change.key;
+            const oldValueFormatted = change.key === 'promptGroups'
+                ? escapeHtml(formatPromptGroups(change.oldValue))
+                : formatChangeValue(change.oldValue, 50, change.newValue);
+            const newValueFormatted = change.key === 'promptGroups'
+                ? escapeHtml(formatPromptGroups(change.newValue))
+                : formatChangeValue(change.newValue, 50, change.oldValue);
+            html += `<li><strong>${escapeHtml(label)}</strong>: <span class="change-old">${oldValueFormatted}</span> → <span class="change-new">${newValueFormatted}</span></li>`;
+        });
+        html += '</ul>';
+    }
+
+    // 4. Compare Module Async Config（module_config.async）
     const asyncChanges = compareAsyncConfigs(originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule);
     if (asyncChanges.length > 0) {
         hasChanges = true;

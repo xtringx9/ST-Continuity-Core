@@ -37,7 +37,8 @@
 }
 
 /* 生成内容视图（合并自 generator-editor）：复用 module-list-panel / module-detail-panel */
-#view-generators {
+#view-generators,
+#view-generator-async {
     grid-template-columns: 200px 1fr;
 }
 
@@ -50,7 +51,8 @@
 
 #view-modules.active,
 #view-profiles.active,
-#view-generators.active {
+#view-generators.active,
+#view-generator-async.active {
     display: grid;
 }
 
@@ -817,7 +819,8 @@ section.module-detail-panel {
         /* 单列 */
     }
 
-    #view-generators {
+    #view-generators,
+    #view-generator-async {
         grid-template-columns: 1fr;
     }
 
@@ -1326,6 +1329,18 @@ section.module-detail-panel {
 
 .async-master-row .async-master-switch input:checked + .slider:before {
     transform: translateX(20px);
+}
+
+/* 跟随全局：模块/番外异步页的跟随开关行 */
+.async-follow-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--border-color, #444);
+    border-radius: 8px;
+    background-color: var(--bg-card);
 }
 
 /* 生成行为区：左右两列各自纵向排布（互不拉伸 → 右侧多出校验下拉时左侧不会跟着变高） */

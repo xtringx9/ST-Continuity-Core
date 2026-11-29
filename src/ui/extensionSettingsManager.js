@@ -563,11 +563,7 @@ export function onIncludeHiddenMessagesToggle(event) {
  */
 export function onAsyncEnabledToggle(event) {
     const enabled = Boolean($(event.target).prop("checked"));
-    const extensionConfig = configManager.getExtensionConfig();
-    extensionConfig.module = extensionConfig.module || {};
-    extensionConfig.module.asyncModule = extensionConfig.module.asyncModule || {};
-    extensionConfig.module.asyncModule.enabled = enabled;
-    configManager.setExtensionConfig(extensionConfig);
+    configManager.setModuleAsyncConfig({ ...configManager.getModuleAsyncConfig(), enabled });
     updateAsyncActionsVisibility(enabled);
     // 异步开关变化后，立即同步每条消息小 Cc 按钮的显隐
     addAiButtonsToAllMessages();
@@ -583,11 +579,7 @@ export function onSnapshotIntervalChange(event) {
     if (value > 100) value = 100;
     $(event.target).val(value);
 
-    const extensionConfig = configManager.getExtensionConfig();
-    extensionConfig.module = extensionConfig.module || {};
-    extensionConfig.module.asyncModule = extensionConfig.module.asyncModule || {};
-    extensionConfig.module.asyncModule.snapshotInterval = value;
-    configManager.setExtensionConfig(extensionConfig);
+    configManager.setGlobalAsyncConfig({ ...configManager.getGlobalAsyncConfig(), snapshotInterval: value });
 }
 
 function enableContinuityCore() {
@@ -630,7 +622,7 @@ function updateExtensionUIState(enabled) {
     elementsToToggle.forEach(el => el.prop("disabled", !enabled));
 
     // 异步存储操作按钮显隐
-    const asyncEnabled = enabled && (configManager.getModuleDomainConfig().asyncModule?.enabled ?? false);
+    const asyncEnabled = enabled && configManager.getModuleAsyncConfig().enabled;
     updateAsyncActionsVisibility(asyncEnabled);
 }
 

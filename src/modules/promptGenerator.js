@@ -17,7 +17,7 @@ import { getGenerationContextEndFloor, getGenerationContextMode } from "../core/
  * @returns {'sync'|'async-body'|'async-alone'}
  */
 export function getPromptMode() {
-    const asyncEnabled = configManager.getModuleDomainConfig().asyncModule?.enabled;
+    const asyncEnabled = configManager.getModuleAsyncConfig().enabled;
     if (!asyncEnabled) return 'sync';
     return getGenerationContextMode() === 'async-alone' ? 'async-alone' : 'async-body';
 }

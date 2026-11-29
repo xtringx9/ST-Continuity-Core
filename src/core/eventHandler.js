@@ -18,6 +18,7 @@ import { markSnapshotDirty, resetSnapshotDirty, clearSnapshots } from "./snapsho
 import { clearBuildCache } from "./rebuildProcessor.js";
 import { taskRegistry } from "./taskRegistry.js";
 import { isBodyProperlyClosed } from "../utils/tagTailCheck.js";
+import { resolveAsyncConfig, resolveDefaultPromptGroup } from "../services/asyncConfigResolver.js";
 
 /** 编辑前文本缓存：mesId → 编辑框打开时的 chat[mesId].mes（MESSAGE_UPDATED 前对比增量用） */
 const _editTextCache = new Map();
@@ -264,13 +265,12 @@ export class EventHandler {
                 // ⚠️ 跳过首条问候语（first_message）：该类型在「打开聊天/选中问候语」时也会发射，
                 //   非真实正文生成，避免打开聊天就自动生成模块（版本守卫兜底也挡不住首次）。
                 if (msgType === 'first_message') return;
-                const asyncModule = configManager.getModuleDomainConfig().asyncModule || {};
-                const asyncConfig = configManager.getAsyncConfig();
-                if (!asyncModule.enabled) {
-                    debugLog('[EVENTS]自动生成跳过：异步模块存储未开启');
+                const moduleAsync = resolveAsyncConfig('modules');
+                if (!moduleAsync.enabled) {
+                    debugLog('[EVENTS]自动生成跳过：模块异步未开启');
                     return;
                 }
-                if (asyncConfig.autoGenerateOnMessageEnd === false) {
+                if (moduleAsync.autoGenerateOnMessageEnd === false) {
                     debugLog('[EVENTS]自动生成跳过：开关 autoGenerateOnMessageEnd 关闭');
                     return;
                 }
@@ -281,8 +281,8 @@ export class EventHandler {
                 const lastMsg = chat[lastIdx];
                 if (!lastMsg || lastMsg.is_user) return;
 
-                // 默认生成提示词 = 设为默认的提示词组（无则跳过，避免空指令静默失败）
-                const defaultGroup = (asyncConfig.promptGroups || []).find(g => g.isDefault);
+                // 默认生成提示词 = 设为默认的提示词组（模块本地默认组优先，其次全局；无则跳过）
+                const defaultGroup = resolveDefaultPromptGroup('modules');
                 const defaultPrompt = defaultGroup?.prompt || '';
                 if (!defaultPrompt.trim()) {
                     debugLog('[EVENTS]自动生成跳过：未配置默认提示词组（提示词组中需勾选「设为默认」）');
@@ -300,10 +300,10 @@ export class EventHandler {
                 }
 
                 // 构造生成参数（与 messageAiButton.onRegenerate 模块分支一致）
-                const useIndependentApi = asyncConfig.useIndependentApi || false;
+                const useIndependentApi = moduleAsync.useIndependentApi || false;
                 let customApi = null;
                 if (useIndependentApi) {
-                    const apiConfig = asyncConfig.customApi || {};
+                    const apiConfig = moduleAsync.customApi || {};
                     if (apiConfig.apiurl) customApi = { ...apiConfig };
                 }
                 // ⚠️ 统一路径（2026-08-18）：自动落盘与否只由 showDebug 决定——
@@ -311,12 +311,12 @@ export class EventHandler {
                 //   skipStorage 为历史参数不再参与判定（此处保留兼容，无实际作用）。
                 const options = {
                     generatorName: 'modules',
-                    mode: asyncConfig.generationMode || 'pipeline',
+                    mode: moduleAsync.generationMode || 'pipeline',
                     customApi,
-                    showDebug: asyncConfig.showDebug !== false,
+                    showDebug: moduleAsync.showDebug !== false,
                     skipStorage: false,
-                    rawSystemPrompt: asyncConfig.rawSystemPrompt || '',
-                    rawUserPrompt: asyncConfig.rawUserPromptTemplate || '',
+                    rawSystemPrompt: moduleAsync.rawSystemPrompt || '',
+                    rawUserPrompt: moduleAsync.rawUserPromptTemplate || '',
                     // 默认生成提示词 = 默认提示词组的 prompt
                     pipelineModifier: defaultPrompt,
                 };
@@ -344,7 +344,7 @@ export class EventHandler {
                         //   仅当最新正文以 contentTag 闭合标签收尾（尾部只允许完整模块块/details/cotTag 块）才生成。
                         //   判定从尾部向内剥，不全文搜索 —— 思维链里提前出现的 </content> 不会被误认成已收尾。
                         //   校验不通过静默跳过（仅 debugLog），避免截断/中止楼层白跑一次 AI 调用。
-                        if ((asyncConfig.autoGenerateTrigger || 'always') === 'tailCheck') {
+                        if ((moduleAsync.autoGenerateTrigger || 'always') === 'tailCheck') {
                             const gs = configManager.getGlobalSettings() || {};
                             const verdict = isBodyProperlyClosed(runMsg.mes, {
                                 contentTags: gs.contentTag || [],
