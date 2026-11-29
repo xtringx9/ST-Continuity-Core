@@ -212,17 +212,6 @@ function renderGeneratorDetail() {
                         <option value="fixed" ${promptMode === 'fixed' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_fixed'))}</option>
                     </select>
                 </div>
-                <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_container'))}</div>
-
-                <div class="form-group form-full-width">
-                    <label>${escapeHtml(translate('ccore_gen_label_custom_styles'))}</label>
-                    <textarea id="gen-custom-styles" rows="3" placeholder="${escapeHtml(translate('ccore_gen_custom_styles_ph'))}">${escapeHtml(gen.customStyles || '')}</textarea>
-                </div>
-                <div class="form-group form-full-width">
-                    <label>${escapeHtml(translate('ccore_gen_label_multi_styles'))}</label>
-                    <textarea id="gen-multi-styles" rows="3" placeholder="${escapeHtml(translate('ccore_gen_multi_styles_ph'))}">${escapeHtml(gen.multiContainerStyles || '')}</textarea>
-                </div>
-
                 <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_filters'))}</div>
                 <div id="gen-filters-container" class="form-full-width"></div>
                 <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
