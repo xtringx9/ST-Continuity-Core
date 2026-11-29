@@ -921,14 +921,26 @@ function onRelocateAfterBodyToFloor(mesId) {
  */
 async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null) {
     const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
+    // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
+    const groupItems = groups.filter(g => !g.compose);
+    const promptItems = groups.filter(g => g.compose);
 
-    // 第一排：提示词组下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
+    // 第一排：提示词下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
     const $groupSelect = $('<select>')
         .css({ flex: '1', minWidth: '0' })
         .append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
-    groups.forEach(g => {
+    const appendOption = (g) => {
         $groupSelect.append($('<option>').val(String(g.id)).text(g.name));
-    });
+    };
+    if (groupItems.length && promptItems.length) {
+        const $g1 = $('<optgroup>').attr('label', '提示词组');
+        groupItems.forEach(g => $g1.append($('<option>').val(String(g.id)).text(g.name)));
+        const $g2 = $('<optgroup>').attr('label', '内容提示词');
+        promptItems.forEach(g => $g2.append($('<option>').val(String(g.id)).text(g.name)));
+        $groupSelect.append($g1, $g2);
+    } else {
+        groups.forEach(appendOption);
+    }
 
     const $roleSelect = $('<select>')
         .css({ flex: '0 0 110px' })
@@ -956,12 +968,16 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     $groupSelect.on('change', () => {
         const g = groups.find(x => String(x.id) === String($groupSelect.val()));
         if (g) {
-            // 选中组后，套上生成内容的前置/后置提示词再填入编辑框（只在此刻组合，后续手动编辑不再二次包裹）
-            const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
-                .filter(s => typeof s === 'string' && s.trim());
-            $textarea.val(parts.join('\n\n'));
+            // 只有生成内容自身的提示词才套前置/后置；普通提示词组原样填入
+            if (g.compose) {
+                const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
+                    .filter(s => typeof s === 'string' && s.trim());
+                $textarea.val(parts.join('\n\n'));
+            } else {
+                $textarea.val(g.prompt || '');
+            }
             if (g.role) $roleSelect.val(g.role);
-            showToast.info(`已载入提示词组「${g.name}」`);
+            showToast.info(`已载入「${g.name}」`);
         } else if (allowNone) {
             $textarea.val(defaultPrompt || '');
         }
@@ -1090,9 +1106,17 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         || (asyncConfig.askPromptBeforeGenerate && (asyncConfig.generationMode || 'pipeline') !== 'raw');
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
         const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
+        // 生成内容弹窗额外列出它自己的 prompts，方便临时挑一条，不用先在配置页改「当前条目」
+        const generatorPrompts = isModule ? [] : (generator?.prompts || []).map((p, i) => ({
+            id: `genprompt:${i}`,
+            name: p.label || `#${i + 1}`,
+            prompt: p.content || '',
+            role: null,
+            compose: true,
+        }));
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
-            resolvePromptGroups(generatorName),
+            [...resolvePromptGroups(generatorName), ...generatorPrompts],
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
         );

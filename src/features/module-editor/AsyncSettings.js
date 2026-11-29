@@ -143,6 +143,7 @@ export function renderAsyncSettings(doc, options) {
             <div class="settings-container async-settings">
                 ${masterRow}
                 ${followRow}
+                ${autoGenerateBlock}
 
                 <div class="form-section-title">${translate('ccore_async_prompt_groups_title')}</div>
                 <div class="form-group form-full-width">
@@ -229,8 +230,6 @@ export function renderAsyncSettings(doc, options) {
                         <textarea id="${p}-raw-user-prompt" rows="2">${escapeHtml(config.rawUserPromptTemplate || '')}</textarea>
                     </div>` : ''}
                 </div>
-
-                ${autoGenerateBlock}
 
                 <div class="spacer-bottom"></div>
             </div>
