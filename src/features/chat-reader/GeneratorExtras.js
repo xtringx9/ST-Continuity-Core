@@ -32,7 +32,9 @@ import { isInChatPage } from '../../core/contextBottomUI.js';
 const LOG_TAG = '[ReaderExtras]';
 
 /** 正文容器的 ST 变量注入目标（只有它继承 ST 主题） */
-const ST_SCOPE_SELECTOR = '.extras-article';
+// ST 变量只注入正文内容容器：作用域若落在滚动容器本身，会把 --border-color 等
+// 覆盖成 ST 的值，导致该区域滚动条与阅读/管理页不一致。
+const ST_SCOPE_SELECTOR = '.extras-article .ccore-article';
 const ST_SCOPE_STYLE_ID = 'ccore-st-extras-theme';
 
 /** 角色栏收缩状态（localStorage 记忆） */
