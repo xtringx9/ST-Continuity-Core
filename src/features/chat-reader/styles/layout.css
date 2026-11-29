@@ -1358,11 +1358,31 @@
 .extras-article .ccore-article {
     max-width: 720px;
     margin: 0 auto;
-    font-size: 15px;
+    /* 字体族/字号跟随 ST（ST 的 body 就是这两个变量），否则 iframe 会用系统默认字体，观感偏细 */
+    font-family: var(--mainFontFamily, inherit);
+    font-size: var(--mainFontSize, 15px);
     line-height: 1.85;
     overflow-wrap: break-word;
     word-break: break-word;
     color: var(--SmartThemeBodyColor, var(--text-primary, #111827));
+}
+
+/* 可选：正文套用 ST 消息气泡背景（按钮切换，默认关） */
+.extras-article.st-bg .ccore-article {
+    padding: 16px 20px;
+    border-radius: 10px;
+    background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.2));
+}
+
+/* <q> 对齐酒馆：去掉浏览器自带引号，颜色取引用色 */
+.extras-article .ccore-article q {
+    color: var(--SmartThemeQuoteColor, var(--accent-color, inherit));
+}
+
+.extras-article .ccore-article q::before,
+.extras-article .ccore-article q::after {
+    content: '';
 }
 
 .extras-article .ccore-article p { margin: 0 0 1em; }

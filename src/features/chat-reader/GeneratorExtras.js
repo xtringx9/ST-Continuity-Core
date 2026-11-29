@@ -37,6 +37,8 @@ const ST_SCOPE_STYLE_ID = 'ccore-st-extras-theme';
 
 /** 角色栏收缩状态（localStorage 记忆） */
 const ASIDE_COLLAPSED_KEY = 'ccore_reader_extras_aside_collapsed';
+// 正文是否套用 ST 消息背景色（默认关，避免与阅读器底色冲突）
+const ST_BG_KEY = 'ccore_reader_extras_st_bg';
 
 let doc = null;
 let ctx = null;
@@ -47,6 +49,7 @@ let charListEl = null;
 let charSearchEl = null;
 let asideToggleBtn = null;
 let asideCollapsed = false;
+let stBgOn = false;
 // 右栏头部：角色名 + 聊天下拉
 let charLabelEl = null;
 let chatSelectEl = null;
@@ -103,6 +106,7 @@ export function initGeneratorExtras(iframeDoc, context) {
         installDocHeightBridge(doc.defaultView);
         applyStScopeTheme();
         applyAsideCollapsed(readAsideCollapsed());
+        applyStBg(readStBg());
         bindFloorUpdates();
         infoLog(LOG_TAG, '番外视图初始化完成');
     } else if (context) {
@@ -176,6 +180,7 @@ function bindDom() {
     jumpBtn?.addEventListener('click', onJump);
 
     // 过滤正则测试：只读预览，不改落库原文；手动点「测试」才跑
+    doc.getElementById('extras-st-bg-btn')?.addEventListener('click', () => applyStBg(!stBgOn));
     doc.getElementById('extras-filter-test-btn')?.addEventListener('click', () => setFilterTestVisible(!filterTestOpen));
     doc.getElementById('extras-ft-run')?.addEventListener('click', runFilterTest);
     for (const id of ['extras-ft-pattern', 'extras-ft-flags', 'extras-ft-replacement', 'extras-ft-text']) {
@@ -269,6 +274,26 @@ function writeAsideCollapsed(collapsed) {
         localStorage.setItem(ASIDE_COLLAPSED_KEY, collapsed ? '1' : '0');
     } catch (e) {
         // 隐私模式等写入失败：忽略，仅本次会话生效
+    }
+}
+
+/** 应用「正文 ST 消息背景色」开关（只切 class，主题变量由作用域注入提供） */
+function applyStBg(on) {
+    stBgOn = !!on;
+    bodyEl?.classList.toggle('st-bg', stBgOn);
+    doc?.getElementById('extras-st-bg-btn')?.classList.toggle('active', stBgOn);
+    try {
+        localStorage.setItem(ST_BG_KEY, stBgOn ? '1' : '0');
+    } catch (e) {
+        // 同上：写入失败不影响本次生效
+    }
+}
+
+function readStBg() {
+    try {
+        return localStorage.getItem(ST_BG_KEY) === '1';
+    } catch (e) {
+        return false;
     }
 }
 
