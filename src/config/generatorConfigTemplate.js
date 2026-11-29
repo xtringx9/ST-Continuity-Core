@@ -40,6 +40,16 @@ export const GENERATOR_CONFIG_TEMPLATE = {
                 default: [],
                 description: '提示词数组(支持多情况),每项 { label, content }'
             },
+            prefixPrompt: {
+                type: 'string',
+                default: '',
+                description: '前置提示词（拼在选中提示词之前，空行分隔；不作用于生成前弹窗编辑的提示词）'
+            },
+            suffixPrompt: {
+                type: 'string',
+                default: '',
+                description: '后置提示词（拼在选中提示词之后，空行分隔；不作用于生成前弹窗编辑的提示词）'
+            },
             promptMode: {
                 type: 'string',
                 enum: ['random', 'all', 'fixed'],
@@ -130,6 +140,12 @@ export function validateGeneratorConfig(config) {
         if (gen.prompts && !Array.isArray(gen.prompts)) {
             warnings.push(`${prefix}: prompts字段应为数组`);
         }
+        if (gen.prefixPrompt !== undefined && typeof gen.prefixPrompt !== 'string') {
+            warnings.push(`${prefix}: prefixPrompt字段应为字符串`);
+        }
+        if (gen.suffixPrompt !== undefined && typeof gen.suffixPrompt !== 'string') {
+            warnings.push(`${prefix}: suffixPrompt字段应为字符串`);
+        }
 
         // 'select' 是旧值（语义即"全部合并"），normalize 时会归一成 'all'，这里只做兼容放行
         const validModes = ['random', 'all', 'fixed', 'select'];
@@ -207,6 +223,9 @@ export function normalizeGeneratorConfig(config) {
                     content: p.content || ''
                 }))
                 : [],
+            // 生成内容自己的前置/后置提示词（发送时与选中提示词以空行拼接）
+            prefixPrompt: typeof gen.prefixPrompt === 'string' ? gen.prefixPrompt : '',
+            suffixPrompt: typeof gen.suffixPrompt === 'string' ? gen.suffixPrompt : '',
             promptMode: normalizePromptMode(gen.promptMode),
             // 「指定条目」模式下使用的那一条（下标；删除/越界由 normalize 收敛）
             activePromptIndex: normalizeActivePromptIndex(gen.activePromptIndex, gen.prompts),

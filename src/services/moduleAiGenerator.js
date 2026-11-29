@@ -758,11 +758,17 @@ export const moduleAiGenerator = {
             // 合并提示词 content
             const combinedPrompt = selectedItems.map(p => p.content).join('\n\n');
 
+            // 前置/后置提示词包住「生成内容自己的提示词」，以空行分隔（同模块提示词风格）。
+            // ⚠️ 只包 combinedPrompt：弹窗编辑过的 pipelineModifier 原样使用，不套前后缀。
+            const composedPrompt = [generator.prefixPrompt, combinedPrompt, generator.suffixPrompt]
+                .filter(s => typeof s === 'string' && s.trim())
+                .join('\n\n');
+
             if (mode === 'raw') {
-                effectiveRawSystemPrompt = combinedPrompt;
+                effectiveRawSystemPrompt = composedPrompt;
             } else {
                 // 弹窗编辑的提示词（pipelineModifier 已传）优先于 generator_config 预设
-                effectivePipelineModifier = pipelineModifier || combinedPrompt;
+                effectivePipelineModifier = pipelineModifier || composedPrompt;
             }
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);

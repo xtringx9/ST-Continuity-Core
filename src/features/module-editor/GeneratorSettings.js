@@ -235,6 +235,14 @@ function renderGeneratorDetail() {
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
                 </h3>
                 <div class="prompts-hint">${escapeHtml(translate('ccore_gen_prompts_macro_hint'))}</div>
+                <div class="form-group">
+                    <label>${escapeHtml(translate('ccore_gen_label_prefix_prompt'))}</label>
+                    <textarea id="gen-prefix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_prefix_prompt_ph'))}">${escapeHtml(gen.prefixPrompt || '')}</textarea>
+                </div>
+                <div class="form-group">
+                    <label>${escapeHtml(translate('ccore_gen_label_suffix_prompt'))}</label>
+                    <textarea id="gen-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(gen.suffixPrompt || '')}</textarea>
+                </div>
                 <div id="prompts-container"></div>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
             </div>
@@ -450,6 +458,8 @@ function collectCurrentDetail() {
     const presetNameEl = doc.getElementById('gen-preset-name');
     const customStylesEl = doc.getElementById('gen-custom-styles');
     const multiStylesEl = doc.getElementById('gen-multi-styles');
+    const prefixPromptEl = doc.getElementById('gen-prefix-prompt');
+    const suffixPromptEl = doc.getElementById('gen-suffix-prompt');
 
     if (nameEl) gen.name = nameEl.value.trim();
     if (displayNameEl) gen.displayName = displayNameEl.value.trim();
@@ -457,6 +467,8 @@ function collectCurrentDetail() {
     if (presetNameEl) gen.presetName = presetNameEl.value;
     if (customStylesEl) gen.customStyles = customStylesEl.value;
     if (multiStylesEl) gen.multiContainerStyles = multiStylesEl.value;
+    if (prefixPromptEl) gen.prefixPrompt = prefixPromptEl.value;
+    if (suffixPromptEl) gen.suffixPrompt = suffixPromptEl.value;
 
     // 提示词：列表默认折叠，未展开的条目在 DOM 里没有 textarea → 不能用 DOM 重建数组，
     // 只对仍然存在的控件做一次兜底同步（正常输入已由 input 事件实时回写）。
@@ -524,6 +536,8 @@ function addGenerator() {
         displayName: '',
         enabled: true,
         prompts: [],
+        prefixPrompt: '',
+        suffixPrompt: '',
         promptMode: 'random',
         activePromptIndex: 0,
         presetName: '',
