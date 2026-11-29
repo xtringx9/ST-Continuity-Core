@@ -207,6 +207,104 @@
             flex-shrink: 0;
         }
 
+        /* === 未匹配配置时的重新映射条 === */
+        .ccore-remap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            padding: 8px 24px;
+            border-bottom: 1px solid var(--border-light, rgba(128, 128, 128, 0.12));
+            background: var(--bg-panel, #f9fafb);
+            font-size: 12px;
+        }
+        .ccore-remap[hidden] { display: none; }
+        .ccore-remap-label {
+            color: var(--text-secondary, #666);
+            word-break: break-all;
+        }
+        .ccore-remap-select { flex: 0 1 240px; }
+
+        /* === 过滤正则测试 === */
+        .ccore-filter-test {
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 10px 24px;
+            border-bottom: 1px solid var(--border-light, rgba(128, 128, 128, 0.12));
+            background: var(--bg-panel, #f9fafb);
+        }
+        .ccore-filter-test[hidden] { display: none; }
+
+        .ccore-ft-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .ccore-ft-input {
+            flex: 1 1 160px;
+            min-width: 0;
+            padding: 5px 8px;
+            font-size: 12px;
+            font-family: var(--font-mono, ui-monospace, monospace);
+            color: var(--text-primary, #111);
+            background: var(--bg-app, #fff);
+            border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+            border-radius: var(--radius-sm, 4px);
+            outline: none;
+        }
+        .ccore-ft-input:focus { border-color: var(--accent-color, #2563eb); }
+        .ccore-ft-flags { flex: 0 0 72px; }
+
+        .ccore-ft-check {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: var(--text-secondary, #666);
+            cursor: pointer;
+            user-select: none;
+        }
+        .ccore-ft-check input { margin: 0; }
+
+        .ccore-ft-text {
+            width: 100%;
+            min-height: 84px;
+            max-height: 220px;
+            resize: vertical;
+            padding: 8px;
+            font-size: 12px;
+            line-height: 1.5;
+            font-family: var(--font-mono, ui-monospace, monospace);
+            color: var(--text-primary, #111);
+            background: var(--bg-app, #fff);
+            border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+            border-radius: var(--radius-sm, 4px);
+            outline: none;
+            box-sizing: border-box;
+        }
+        .ccore-ft-text:focus { border-color: var(--accent-color, #2563eb); }
+
+        .ccore-ft-hint {
+            font-size: 12px;
+            color: var(--text-muted, #999);
+        }
+        .ccore-ft-result {
+            margin: 0;
+            max-height: 160px;
+            overflow: auto;
+            padding: 8px;
+            font-size: 12px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            background: var(--bg-secondary, rgba(128, 128, 128, 0.06));
+            border-radius: var(--radius-sm, 4px);
+        }
+        .ccore-ft-result:empty { display: none; }
+
         .ccore-ver {
             display: inline-flex;
             align-items: center;
@@ -247,6 +345,11 @@
         .ccore-jump-btn:hover {
             border-color: var(--accent-color, #2563eb);
             color: var(--accent-color, #2563eb);
+        }
+        .ccore-jump-btn.active {
+            border-color: var(--accent-color, #2563eb);
+            color: var(--accent-color, #2563eb);
+            background: var(--bg-hover, rgba(128, 128, 128, 0.12));
         }
 
         #ccore-content-reader-body {
@@ -380,8 +483,31 @@
                         <span class="ccore-ver-label" id="ccore-ver-label"></span>
                         <button id="ccore-ver-next" title="下一版">›</button>
                     </div>
+                    <button id="ccore-filter-test-btn" class="ccore-jump-btn" title="过滤正则测试">过滤</button>
                     <button id="ccore-jump-btn" class="ccore-jump-btn" title="跳到该楼层">跳转</button>
                 </div>
+            </div>
+
+            <div class="ccore-remap" id="ccore-remap" hidden>
+                <span class="ccore-remap-label" id="ccore-remap-label"></span>
+                <select id="ccore-remap-target" class="ccore-ft-input ccore-remap-select"></select>
+                <button type="button" id="ccore-remap-btn" class="ccore-jump-btn">重新映射</button>
+            </div>
+
+            <div class="ccore-filter-test" id="ccore-filter-test" hidden>
+                <div class="ccore-ft-row">
+                    <input type="text" id="ccore-ft-pattern" class="ccore-ft-input" spellcheck="false" placeholder="正则：/pattern/flags 或纯 pattern">
+                    <input type="text" id="ccore-ft-flags" class="ccore-ft-input ccore-ft-flags" spellcheck="false" placeholder="flags">
+                    <input type="text" id="ccore-ft-replacement" class="ccore-ft-input" spellcheck="false" placeholder="替换为（留空=删除）">
+                    <button type="button" id="ccore-ft-run" class="ccore-jump-btn">测试</button>
+                </div>
+                <label class="ccore-ft-check">
+                    <input type="checkbox" id="ccore-ft-pipeline" checked>
+                    <span>按正式流程（先识别整页 HTML，doc 段不过滤）</span>
+                </label>
+                <textarea id="ccore-ft-text" class="ccore-ft-text" spellcheck="false" placeholder="测试文本"></textarea>
+                <div class="ccore-ft-hint" id="ccore-ft-hint"></div>
+                <pre class="ccore-ft-result" id="ccore-ft-result"></pre>
             </div>
 
             <div id="ccore-content-reader-body">
