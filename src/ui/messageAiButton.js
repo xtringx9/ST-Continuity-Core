@@ -927,30 +927,46 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
 
     // 第一排：提示词下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
     const $groupSelect = $('<select>')
-        .css({ flex: '1', minWidth: '0' })
+        .css({
+            flex: '1',
+            minWidth: '0',
+            maxWidth: '100%',
+            boxSizing: 'border-box',
+            // 压缩原生下拉的行高，避免条目多时展开超出可视窗口
+            fontSize: '12px',
+            lineHeight: '1.2',
+            padding: '3px 6px',
+            height: '28px',
+        })
         .append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
-    const appendOption = (g) => {
-        $groupSelect.append($('<option>').val(String(g.id)).text(g.name));
+    // 原生下拉的宽度会按最长选项撑开，超长名称截断显示，避免溢出弹窗
+    const shortLabel = (name, max = 24) => {
+        const s = String(name || '');
+        return s.length > max ? `${s.slice(0, max)}…` : s;
     };
+    const makeOption = (g) => $('<option>')
+        .val(String(g.id))
+        .attr('title', g.name)
+        .text(shortLabel(g.name));
     if (groupItems.length && promptItems.length) {
         const $g1 = $('<optgroup>').attr('label', '提示词组');
-        groupItems.forEach(g => $g1.append($('<option>').val(String(g.id)).text(g.name)));
+        groupItems.forEach(g => $g1.append(makeOption(g)));
         const $g2 = $('<optgroup>').attr('label', '内容提示词');
-        promptItems.forEach(g => $g2.append($('<option>').val(String(g.id)).text(g.name)));
+        promptItems.forEach(g => $g2.append(makeOption(g)));
         $groupSelect.append($g1, $g2);
     } else {
-        groups.forEach(appendOption);
+        groups.forEach(g => $groupSelect.append(makeOption(g)));
     }
 
     const $roleSelect = $('<select>')
-        .css({ flex: '0 0 110px' })
+        .css({ flex: '0 0 110px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
         .append('<option value="user">user</option>')
         .append('<option value="assistant">assistant</option>')
         .append('<option value="system">system</option>')
         .val('user');
 
     const $selectRow = $('<div>')
-        .css({ display: 'flex', gap: '8px', marginBottom: '8px' })
+        .css({ display: 'flex', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
         .append($groupSelect, $roleSelect);
 
     const $textarea = $('<textarea>')
@@ -958,7 +974,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .val(defaultPrompt || '')
         .css({
             width: '100%',
-            minHeight: '140px',
+            minHeight: '120px',
             resize: 'vertical',
             boxSizing: 'border-box',
             fontFamily: 'monospace',
@@ -994,7 +1010,6 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $body = $('<div>').append(
         $('<p>').text('提示词组 / 消息角色：').css({ margin: '0 0 4px 0' }),
         $selectRow,
-        $('<p>').text('本次生成的提示词（支持 {{ccore_msg_module}} 宏注入该楼层模块数据，留空则使用默认）：').css({ margin: '0 0 6px 0' }),
         $textarea,
     );
     try {
