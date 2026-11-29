@@ -20,6 +20,7 @@
 // eventHandler 统一监听并刷新模块缓存（机制 A，收口一处）。
 
 import * as floorBridge from '../shared/floorBridge.js';
+import { chat } from '../../../../../../script.js';
 import { errorLog, debugLog } from '../utils/logger.js';
 
 /** floor 数据袋内生成内容存储 key */
@@ -227,6 +228,77 @@ export function listGeneratorNames(mesId) {
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') return [];
     return Object.keys(bag).filter(n => n !== 'modules');
+}
+
+/**
+ * 合并两个 generator 数据袋：外层 swipe 缺则补；同名外层 swipe 下，
+ * 内层版本接在目标已有最大 id 之后，激活指针保留目标原有值。
+ * @param {Object} target
+ * @param {Object} source
+ * @returns {Object}
+ */
+function mergeGeneratorBag(target, source) {
+    const out = { ...target };
+    for (const [outerSwipeId, srcNode] of Object.entries(source || {})) {
+        if (!srcNode || typeof srcNode !== 'object') continue;
+        const dstNode = out[outerSwipeId];
+        if (!dstNode || typeof dstNode !== 'object') {
+            out[outerSwipeId] = srcNode;
+            continue;
+        }
+        const dstSwipes = { ...(dstNode[CONTENT_KEY] || {}) };
+        let maxId = Object.keys(dstSwipes)
+            .map(Number)
+            .filter(Number.isFinite)
+            .reduce((max, n) => Math.max(max, n), -1);
+        for (const text of Object.values(srcNode[CONTENT_KEY] || {})) {
+            maxId += 1;
+            dstSwipes[String(maxId)] = text;
+        }
+        out[outerSwipeId] = { ...dstNode, [CONTENT_KEY]: dstSwipes };
+    }
+    return out;
+}
+
+/**
+ * 把某个生成内容的存储 key 从 oldName 重命名为 newName（当前聊天全部楼层）。
+ * 用于配置里的 name 改过之后、历史数据仍挂在旧 key 上的场景。
+ * 目标 key 已存在时走合并，不覆盖已有内容。
+ * @param {string} oldName 存储里的旧 key
+ * @param {string} newName 配置里的新 name
+ * @returns {{floors:number, merged:number}} 迁移楼层数 / 发生合并的楼层数
+ */
+export function renameGeneratorKey(oldName, newName) {
+    const from = String(oldName ?? '');
+    const to = String(newName ?? '');
+    if (!from || !to || from === to) return { floors: 0, merged: 0 };
+
+    const chatArr = Array.isArray(chat) ? chat : [];
+    let floors = 0;
+    let merged = 0;
+
+    for (let mesId = 0; mesId < chatArr.length; mesId++) {
+        const bag = floorBridge.get(mesId, GENERATORS_KEY);
+        if (!bag || typeof bag !== 'object' || !(from in bag)) continue;
+
+        const nextBag = { ...bag };
+        const source = nextBag[from];
+        delete nextBag[from];
+
+        if (!nextBag[to]) {
+            nextBag[to] = source;
+        } else {
+            nextBag[to] = mergeGeneratorBag(nextBag[to], source);
+            merged += 1;
+        }
+
+        floorBridge.set(mesId, GENERATORS_KEY, nextBag);
+        notifyFloorModulesUpdated(mesId);
+        floors += 1;
+    }
+
+    debugLog(`[floorModuleStore] 生成内容 key 重命名 ${from} → ${to}，迁移 ${floors} 个楼层，合并 ${merged} 个楼层`);
+    return { floors, merged };
 }
 
 /**
