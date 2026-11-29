@@ -182,7 +182,7 @@ export function writeGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId
     const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
     node[CONTENT_KEY][String(innerSwipeId)] = text;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId);
+    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
     return true;
 }
 
@@ -326,7 +326,7 @@ export function appendGeneratorContent(mesId, genName, outerSwipeId, text) {
     versions[nextId] = text;
     node.swipe_id = nextId;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId);
+    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
     return nextId;
 }
 
@@ -366,7 +366,7 @@ export function deleteGeneratorContent(mesId, genName, outerSwipeId, innerSwipeI
         node.swipe_id = remaining.length > 0 ? Math.max(...remaining) : 0;
     }
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId);
+    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
     return true;
 }
 
@@ -413,7 +413,7 @@ export function setActiveGeneratorSwipe(mesId, genName, outerSwipeId, innerSwipe
     const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
     node.swipe_id = String(innerSwipeId);
     persistGen(mesId, genName, gen);
-    if (notify) notifyFloorModulesUpdated(mesId);
+    if (notify) notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
     return true;
 }
 
@@ -580,10 +580,10 @@ export function insertOuterSwipeNode(mesId, beforeOuterSwipeId, { notify = true 
  * 将来若换机制（如直接调 moduleCacheManager），只改此函数。
  * @param {number} mesId
  */
-export function notifyFloorModulesUpdated(mesId) {
+export function notifyFloorModulesUpdated(mesId, kind = 'modules') {
     try {
         window.dispatchEvent(new CustomEvent(FLOOR_MODULES_UPDATED_EVENT, {
-            detail: { mesId },
+            detail: { mesId, kind },
         }));
     } catch (err) {
         console.warn('[floorModuleStore] 通知模块数据变更失败:', err);

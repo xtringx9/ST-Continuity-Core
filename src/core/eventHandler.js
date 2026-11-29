@@ -582,6 +582,9 @@ export class EventHandler {
         this.floorModulesUpdatedHandler = (e) => {
             // 受全局 enabled 控制（window 监听不走 registerEvent，此处手动门控）
             if (!configManager.isExtensionEnabled()) return;
+            // 纯生成内容（generator 非 modules）写入不影响模块管线与正文内模块样式，
+            // 跳过整层模块刷新，避免保存时卡顿。
+            if (e?.detail?.kind === 'generator') return;
             const mesId = e?.detail?.mesId;
             debugLog('[Module Cache]楼层模块数据变更，刷新缓存:', e?.detail);
             moduleCacheManager.updateModuleCacheDebounced(true);

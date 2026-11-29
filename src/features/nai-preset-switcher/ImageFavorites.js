@@ -12,7 +12,7 @@ import { extension_settings } from '../../../../../../extensions.js';
 import { getRequestHeaders, saveSettings } from '../../../../../../../script.js';
 import { errorLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
-import { IframeDialog } from '../../shared/IframeDialog.js';
+import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { openSharedLightbox } from './ImageManager.js';
 
@@ -417,11 +417,17 @@ function openTagManager() {
         });
     });
     dlg.dialogElement.querySelectorAll('.np-fav-tag-row-del').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
             const i = Number(btn.closest('.np-fav-tag-row').dataset.i);
             const tag = favTags[i]?.name;
             if (!tag) return;
-            if (!confirm(`删除标签「${tag}」？将从所有收藏项移除。`)) return;
+            const confirmed = await confirmWithDialog(doc, {
+                title: '删除标签',
+                message: `删除标签「${tag}」？`,
+                hint: '将从所有收藏项移除。',
+                confirmText: '删除',
+            });
+            if (!confirmed) return;
             favTags.splice(i, 1);
             favItems.forEach(f => {
                 if (f.tags.includes(tag)) {

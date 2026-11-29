@@ -14,10 +14,12 @@ export class IframeDialog {
      * @param {string} options.content - The HTML content for the dialog body.
      * @param {Array<object>} options.buttons - Array of button configurations.
      *   - { text: string, className: string, onClick: (dialog) => void }
+     * @param {() => void} [options.onClose] - 关闭时的回调（含 ✕ / 遮罩关闭）
      */
-    open({ title, content, buttons }) {
+    open({ title, content, buttons, onClose }) {
         // Close any existing dialog
         this.close();
+        this.onClose = typeof onClose === 'function' ? onClose : null;
 
         const dialogHTML = `
             <div class="iframe-dialog-overlay">
@@ -87,6 +89,9 @@ export class IframeDialog {
     }
 
     close() {
+        const onClose = this.onClose;
+        this.onClose = null;
+        if (onClose) onClose();
         if (this.dialogElement) {
             this.dialogElement.classList.remove('show');
             // Allow animation to finish before removing
@@ -98,4 +103,38 @@ export class IframeDialog {
             }, 300);
         }
     }
+}
+
+/**
+ * 通用确认框（与编辑器删除确认同款：取消为重点色、确认动作为次要色）。
+ * ✕ / 点遮罩关闭视为取消，Promise 必定 resolve，不会悬空。
+ * @param {Document} doc
+ * @param {{title?:string, message?:string, hint?:string, confirmText?:string, cancelText?:string}} [options]
+ * @returns {Promise<boolean>}
+ */
+export function confirmWithDialog(doc, {
+    title = '确认',
+    message = '',
+    hint = '',
+    confirmText = '确定',
+    cancelText = '取消',
+} = {}) {
+    return new Promise((resolve) => {
+        const dlg = new IframeDialog(doc);
+        let settled = false;
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+        dlg.open({
+            title,
+            content: `<p>${message}</p>${hint ? `<p style="opacity:0.7">${hint}</p>` : ''}`,
+            onClose: () => finish(false),
+            buttons: [
+                { text: cancelText, className: 'btn-primary', onClick: () => { finish(false); dlg.close(); } },
+                { text: confirmText, className: 'btn-secondary', onClick: () => { finish(true); dlg.close(); } },
+            ],
+        });
+    });
 }

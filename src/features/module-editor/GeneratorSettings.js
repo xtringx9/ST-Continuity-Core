@@ -6,7 +6,7 @@
 
 import configManager from '../../singleton/configManager.js';
 import { showToast } from '../../shared/Toast.js';
-import { IframeDialog } from '../../shared/IframeDialog.js';
+import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
@@ -565,33 +565,23 @@ function addGenerator() {
 }
 
 /**
- * 删除 generator（IframeDialog 确认）
+ * 删除 generator（统一确认弹窗：取消为重点色、删除为次要色）
  */
-function deleteGenerator(genId) {
-    const dlg = new IframeDialog(doc);
-    const d = dlg;
-    dlg.open({
+async function deleteGenerator(genId) {
+    const confirmed = await confirmWithDialog(doc, {
         title: translate('ccore_binding_delete'),
-        content: `<div>${translate('ccore_gen_confirm_delete')}</div>`,
-        buttons: [
-            {
-                text: translate('ccore_btn_confirm'),
-                className: 'btn-secondary',
-                style: 'background-color: var(--red, #ff4444); color: white;',
-                onClick: () => {
-                    currentGenerators = currentGenerators.filter(g => g.id !== genId);
-                    selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : null;
-                    renderGeneratorList();
-                    renderGeneratorDetail();
-                    checkForChanges();
-                    // 移动端：删除后返回列表视图
-                    doc.body.classList.remove('mobile-view-detail-module');
-                    d.close();
-                },
-            },
-            { text: translate('ccore_btn_cancel'), className: 'btn-primary', onClick: (dialog) => dialog.close() },
-        ],
+        message: translate('ccore_gen_confirm_delete'),
+        confirmText: translate('ccore_btn_confirm'),
+        cancelText: translate('ccore_btn_cancel'),
     });
+    if (!confirmed) return;
+    currentGenerators = currentGenerators.filter(g => g.id !== genId);
+    selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : null;
+    renderGeneratorList();
+    renderGeneratorDetail();
+    checkForChanges();
+    // 移动端：删除后返回列表视图
+    doc.body.classList.remove('mobile-view-detail-module');
 }
 
 /**
