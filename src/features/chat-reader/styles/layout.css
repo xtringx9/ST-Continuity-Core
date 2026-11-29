@@ -1456,6 +1456,19 @@
     margin-top: 10px;
 }
 
+/* 编辑态：textarea 撑满正文区高度（随窗口自适应） */
+#extras-reader-body.extras-editing {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+#extras-reader-body.extras-editing .extras-edit-text {
+    flex: 1 1 auto;
+    min-height: 0;
+    resize: none;
+}
+
 /* 可选：正文套用 ST 消息气泡背景（按钮切换，默认关） */
 .extras-article.st-bg .ccore-article {
     padding: 16px 20px;

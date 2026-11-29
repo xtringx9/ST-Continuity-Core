@@ -77,6 +77,8 @@ let selectedKey = null;
 let filterTestOpen = false;
 // 目录里已展开版本的楼层（key = mesId::genName）
 const expandedKeys = new Set();
+// 正文滚动位置记忆（内存，仅本次会话）：key = `角色:聊天:条目::v版本`
+const scrollMap = new Map();
 // 正在编辑当前版本（期间忽略后台刷新，避免覆盖 textarea）
 let isEditing = false;
 let floorRefreshTimer = null;
@@ -196,6 +198,13 @@ function bindDom() {
     jumpBtn?.addEventListener('click', onJump);
     editBtn?.addEventListener('click', startVersionEdit);
     delBtn?.addEventListener('click', deleteCurrentVersion);
+
+    // 记录正文滚动位置（抽屉开关 / 切条目 / 切版本返回时恢复）
+    let scrollSaveTimer = null;
+    bodyEl?.addEventListener('scroll', () => {
+        if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = setTimeout(saveScrollPos, 200);
+    }, { passive: true });
 
     // 过滤正则测试：只读预览，不改落库原文；手动点「测试」才跑
     doc.getElementById('extras-st-bg-btn')?.addEventListener('click', () => applyStBg(!stBgOn));
@@ -719,9 +728,41 @@ function getCurrentEntry() {
     return entries.find((e) => e.key === selectedKey) || null;
 }
 
+/** 滚动记忆 key：角色 + 聊天 + 条目 + 版本（跨聊天/条目隔离） */
+function currentScrollKey() {
+    const entry = getCurrentEntry();
+    const version = entry?.versions[entry.index];
+    if (!entry || !version) return null;
+    const chatId = chatSelectEl?.value || '';
+    return `${activeCharIdx}:${chatId}:${entry.key}::v${version.id}`;
+}
+
+/** 记住当前版本正文的滚动位置（编辑态内容不同，不记录） */
+function saveScrollPos() {
+    if (!bodyEl || isEditing) return;
+    const key = currentScrollKey();
+    if (!key) return;
+    scrollMap.set(key, bodyEl.scrollTop);
+}
+
+/** 恢复当前版本正文的滚动位置（无记录则回到顶部） */
+function restoreScrollPos() {
+    if (!bodyEl) return;
+    const key = currentScrollKey();
+    const pos = (key && scrollMap.get(key)) || 0;
+    bodyEl.scrollTop = pos;
+    if (pos > 0) {
+        // 整页 HTML / 图片加载会改变高度，下一帧再对齐一次
+        doc?.defaultView?.requestAnimationFrame(() => {
+            if (bodyEl && !isEditing) bodyEl.scrollTop = pos;
+        });
+    }
+}
+
 function selectEntry(key) {
     const entry = entries.find((e) => e.key === key);
     if (!entry) return;
+    saveScrollPos();
     selectedKey = key;
     isEditing = false;
     renderToc();
@@ -746,7 +787,8 @@ function renderReader(entry) {
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
-    bodyEl.scrollTop = 0;
+    bodyEl.classList.remove('extras-editing');
+    restoreScrollPos();
 
     // 测试区打开时，切换条目/版本后同步测试文本（不自动执行，避免大文本卡顿）
     if (filterTestOpen) {
@@ -772,7 +814,9 @@ function writableTarget() {
 function startVersionEdit() {
     const t = writableTarget();
     if (!t || !bodyEl) return;
+    saveScrollPos();
     isEditing = true;
+    bodyEl.classList.add('extras-editing');
     bodyEl.innerHTML = '<textarea class="extras-edit-text" spellcheck="false"></textarea>'
         + '<div class="extras-edit-actions">'
         + '<button type="button" class="btn-primary" data-act="save">保存</button>'
@@ -791,6 +835,7 @@ function startVersionEdit() {
     });
     bodyEl.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
         isEditing = false;
+        bodyEl.classList.remove('extras-editing');
         const entry = getCurrentEntry();
         if (entry) renderReader(entry);
     });
@@ -957,6 +1002,7 @@ function switchVersion(delta) {
     if (!entry) return;
     const next = entry.index + delta;
     if (next < 0 || next >= entry.versions.length) return;
+    saveScrollPos();
     entry.index = next;
     renderReader(entry);
 }
@@ -1031,6 +1077,7 @@ function onJump() {
 function showEmpty(text) {
     if (headEl) headEl.hidden = true;
     if (remapBarEl) remapBarEl.hidden = true;
+    bodyEl?.classList.remove('extras-editing');
     if (bodyEl) bodyEl.innerHTML = `<div class="extras-empty">${escapeHtml(text)}</div>`;
 }
 
