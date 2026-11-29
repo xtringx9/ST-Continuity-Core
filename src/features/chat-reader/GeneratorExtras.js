@@ -16,6 +16,7 @@ import { errorLog, infoLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
+import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { splitHtmlDocument } from '../../shared/htmlDocument.js';
 import {
@@ -26,7 +27,7 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
-import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT } from '../../core/floorModuleStore.js';
+import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 
 const LOG_TAG = '[ReaderExtras]';
@@ -64,6 +65,8 @@ let verLabelEl = null;
 let prevVerBtn = null;
 let nextVerBtn = null;
 let jumpBtn = null;
+let editBtn = null;
+let delBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
 let remapSelectEl = null;
@@ -72,6 +75,10 @@ let bodyEl = null;
 let entries = [];
 let selectedKey = null;
 let filterTestOpen = false;
+// 目录里已展开版本的楼层（key = mesId::genName）
+const expandedKeys = new Set();
+// 正在编辑当前版本（期间忽略后台刷新，避免覆盖 textarea）
+let isEditing = false;
 let floorRefreshTimer = null;
 let floorListenerBound = false;
 // 当前正在阅读的「当前聊天」标识（角色::会话），用于检测聊天 A→B 切换
@@ -132,6 +139,8 @@ function bindFloorUpdates() {
 
 function onFloorModulesUpdated() {
     if (!doc || !isCurrentChat) return;
+    // 编辑中不打断：避免后台刷新覆盖 textarea
+    if (isEditing) return;
     if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
     if (floorRefreshTimer) clearTimeout(floorRefreshTimer);
     floorRefreshTimer = setTimeout(() => {
@@ -163,6 +172,8 @@ function bindDom() {
     prevVerBtn = doc.getElementById('extras-ver-prev');
     nextVerBtn = doc.getElementById('extras-ver-next');
     jumpBtn = doc.getElementById('extras-jump-btn');
+    editBtn = doc.getElementById('extras-edit-btn');
+    delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
     remapSelectEl = doc.getElementById('extras-remap-target');
@@ -183,6 +194,8 @@ function bindDom() {
     nextVerBtn?.addEventListener('click', () => switchVersion(1));
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
     jumpBtn?.addEventListener('click', onJump);
+    editBtn?.addEventListener('click', startVersionEdit);
+    delBtn?.addEventListener('click', deleteCurrentVersion);
 
     // 过滤正则测试：只读预览，不改落库原文；手动点「测试」才跑
     doc.getElementById('extras-st-bg-btn')?.addEventListener('click', () => applyStBg(!stBgOn));
@@ -592,14 +605,55 @@ function collectEntries(messages) {
                 key: `${mesId}::${genName}`,
                 mesId,
                 genName,
+                outer: Number(outer),
                 displayName: cfg?.displayName || genName,
                 filters: cfg?.filters || [],
-                versions: ids.map((id) => ({ id, text: versions[String(id)] })),
+                versions: ids.map((id) => ({
+                    id,
+                    text: versions[String(id)],
+                })),
                 index,
             });
         }
     }
     return out;
+}
+
+/**
+ * 版本摘要：优先取 markdown 标题（第一个 # 标题），否则取首句；都压到 40 字内。
+ * 用途只是让目录能辨认内容，不参与渲染。
+ * @param {string} text
+ * @returns {string}
+ */
+function summarizeVersion(text) {
+    const raw = String(text ?? '');
+    const heading = raw.match(/^\s{0,3}#{1,6}\s+(.+)$/m);
+    let s = heading ? heading[1] : '';
+    if (!s) {
+        const plain = raw
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/[#*`>_~]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        s = (plain.split(/[。！？!?.]/)[0] || plain).trim();
+    }
+    s = s.replace(/\s+/g, ' ').trim();
+    if (!s) return '(空版本)';
+    return s.length > 40 ? `${s.slice(0, 40)}…` : s;
+}
+
+/**
+ * 版本摘要（惰性 + 缓存）：先跑该 generator 的过滤正则，再取标题/首句。
+ * 只喂前 4000 字符，控制大文本下的正则开销；摘要只用于辨认内容，不影响渲染。
+ */
+function getVersionSummary(entry, index) {
+    const v = entry?.versions?.[index];
+    if (!v) return '';
+    if (v.summary == null) {
+        const src = String(v.text ?? '').slice(0, 4000);
+        v.summary = summarizeVersion(applyFilters(src, getFiltersFor(entry.genName, entry.filters)));
+    }
+    return v.summary;
 }
 
 function renderToc() {
@@ -610,23 +664,55 @@ function renderToc() {
         return;
     }
     for (const e of entries) {
+        const group = doc.createElement('div');
+        group.className = 'extras-toc-group';
+
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.className = 'extras-toc-item' + (e.key === selectedKey ? ' active' : '');
         btn.dataset.key = e.key;
         btn.innerHTML = `<span class="extras-toc-floor">#${e.mesId}</span>`
             + `<span class="extras-toc-name">${escapeHtml(e.displayName)}</span>`
-            + (e.versions.length > 1 ? `<span class="extras-toc-count">${e.versions.length}</span>` : '');
-        btn.addEventListener('click', () => selectEntry(e.key));
-        tocEl.appendChild(btn);
+            + (e.versions.length > 1 ? `<span class="extras-toc-count">${e.versions.length}</span>` : '')
+            + `<span class="extras-toc-sum">${escapeHtml(getVersionSummary(e, e.index))}</span>`;
+        btn.addEventListener('click', () => {
+            if (e.key === selectedKey) {
+                // 再点已选中楼层：展开/收起版本列表
+                toggleExpanded(e.key);
+                return;
+            }
+            expandedKeys.add(e.key);
+            selectEntry(e.key);
+        });
+        group.appendChild(btn);
+
+        // 多版本：在该楼层下方展开各版本按钮，附首句摘要便于分辨内容
+        if (expandedKeys.has(e.key) && e.versions.length > 1) {
+            const wrap = doc.createElement('div');
+            wrap.className = 'extras-toc-versions';
+            e.versions.forEach((v, i) => {
+                const vb = doc.createElement('button');
+                vb.type = 'button';
+                vb.className = 'extras-toc-ver' + (i === e.index ? ' active' : '');
+                vb.innerHTML = `<span class="extras-toc-ver-idx">${i + 1}</span>`
+                    + `<span class="extras-toc-ver-sum">${escapeHtml(getVersionSummary(e, i))}</span>`;
+                vb.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    e.index = i;
+                    selectEntry(e.key);
+                });
+                wrap.appendChild(vb);
+            });
+            group.appendChild(wrap);
+        }
+        tocEl.appendChild(group);
     }
 }
 
-function updateTocActive() {
-    if (!tocEl) return;
-    tocEl.querySelectorAll('.extras-toc-item').forEach((el) => {
-        el.classList.toggle('active', el.dataset.key === selectedKey);
-    });
+function toggleExpanded(key) {
+    if (expandedKeys.has(key)) expandedKeys.delete(key);
+    else expandedKeys.add(key);
+    renderToc();
 }
 
 function getCurrentEntry() {
@@ -637,7 +723,8 @@ function selectEntry(key) {
     const entry = entries.find((e) => e.key === key);
     if (!entry) return;
     selectedKey = key;
-    updateTocActive();
+    isEditing = false;
+    renderToc();
     renderReader(entry);
 }
 
@@ -653,6 +740,9 @@ function renderReader(entry) {
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
     if (jumpBtn) jumpBtn.hidden = !isCurrentChat;
+    // 编辑/删除只对当前聊天开放；历史聊天是磁盘只读
+    if (editBtn) editBtn.hidden = !isCurrentChat;
+    if (delBtn) delBtn.hidden = !isCurrentChat;
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
@@ -664,6 +754,67 @@ function renderReader(entry) {
         if (textEl) textEl.value = version.text;
         resetFilterTestResult();
     }
+}
+
+/* =====================================================
+ * 编辑 / 删除当前版本（仅当前聊天，历史聊天只读）
+ * ===================================================== */
+
+/** 可写目标：当前条目 + 当前版本；历史聊天返回 null */
+function writableTarget() {
+    const entry = getCurrentEntry();
+    if (!entry || !isCurrentChat) return null;
+    const version = entry.versions[entry.index];
+    return version ? { entry, version } : null;
+}
+
+/** 就地编辑当前版本文本（保存即覆盖该版本，不重新生成） */
+function startVersionEdit() {
+    const t = writableTarget();
+    if (!t || !bodyEl) return;
+    isEditing = true;
+    bodyEl.innerHTML = '<textarea class="extras-edit-text" spellcheck="false"></textarea>'
+        + '<div class="extras-edit-actions">'
+        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
+        + '<button type="button" class="btn-secondary" data-act="cancel">取消</button>'
+        + '</div>';
+    const ta = bodyEl.querySelector('.extras-edit-text');
+    if (!ta) return;
+    ta.value = t.version.text;
+    ta.focus();
+
+    bodyEl.querySelector('[data-act="save"]')?.addEventListener('click', () => {
+        writeGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id, ta.value);
+        isEditing = false;
+        refreshCurrentChatEntries({ rerenderBody: true });
+        showToast('已保存当前版本', 'success');
+    });
+    bodyEl.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
+        isEditing = false;
+        const entry = getCurrentEntry();
+        if (entry) renderReader(entry);
+    });
+}
+
+/** 删除当前版本（若删的是激活版本，存储层会把指针顺移到剩余最大版本） */
+async function deleteCurrentVersion() {
+    const t = writableTarget();
+    if (!t) return;
+    const label = `${t.entry.displayName} #${t.entry.mesId} 第 ${t.entry.index + 1} 版`;
+    const confirmed = await confirmWithDialog(doc, {
+        title: '删除版本',
+        message: `确定删除「${escapeHtml(label)}」？`,
+        hint: '此操作不可恢复。',
+        confirmText: '删除',
+    });
+    if (!confirmed) return;
+    const ok = deleteGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id);
+    if (!ok) {
+        showToast('删除失败：版本不存在', 'error');
+        return;
+    }
+    showToast('已删除该版本', 'success');
+    refreshCurrentChatEntries({ rerenderBody: true });
 }
 
 /* =====================================================
@@ -831,7 +982,7 @@ function renderRemapBar(entry) {
     remapSelectEl.dataset.mesId = String(entry.mesId);
 }
 
-function doRemap() {
+async function doRemap() {
     const from = remapSelectEl?.dataset.from;
     const to = remapSelectEl?.value;
     const mesId = Number(remapSelectEl?.dataset.mesId);
@@ -839,7 +990,13 @@ function doRemap() {
         showToast('没有可映射的目标 generator', 'error');
         return;
     }
-    if (!window.confirm(`把「${from}」在全部楼层的生成内容迁移到「${to}」？\n目标已有数据时会合并，不覆盖已有内容。`)) {
+    const confirmed = await confirmWithDialog(doc, {
+        title: '重新映射',
+        message: `把「${from}」在全部楼层的生成内容迁移到「${to}」？`,
+        hint: '目标已有数据时会合并，不覆盖已有内容。',
+        confirmText: '迁移',
+    });
+    if (!confirmed) {
         return;
     }
     try {

@@ -17,6 +17,7 @@ import { saveSettings, getRequestHeaders } from '../../../../../../../script.js'
 import { handleTagExport, handleTagImport } from './TagImportExport.js';
 import { initSortControl } from './SortControl.js';
 import { showToast } from '../../shared/Toast.js';
+import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { initImageInspect } from './ImageInspect.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { initImageManager, renderImageManagerOnDemand } from './ImageManager.js';
@@ -1797,7 +1798,13 @@ async function deletePreset(id, name) {
     if (!p && name) p = presets.find(x => x.name === name);
     const targetName = (p && p.name) || name;
     if (!targetName) return;
-    if (!confirm(`确定删除预设「${targetName}」？\n\n注意：这会同时删除智绘姬中对应的预设条目，不可恢复。`)) return;
+    const confirmed = await confirmWithDialog(doc, {
+        title: '删除预设',
+        message: `确定删除预设「${targetName}」？`,
+        hint: '这会同时删除智绘姬中对应的预设条目，不可恢复。',
+        confirmText: '删除',
+    });
+    if (!confirmed) return;
 
     // 若删除的是当前预设：先在删除前挑出下一个要应用的预设名（删除后 yushe 里就没它了）
     const wasCurrent = getChatu8CurrentPresetName() === targetName;
@@ -1965,8 +1972,14 @@ function onTagRename(oldTag) {
 }
 
 // 删除：从标签库移除，并从所有预设中移除该引用
-function onTagDelete(tag) {
-    if (!confirm(`删除标签「${tag}」？它将从所有 ${tagUsageCount(tag)} 个预设中移除。`)) return;
+async function onTagDelete(tag) {
+    const confirmed = await confirmWithDialog(doc, {
+        title: '删除标签',
+        message: `删除标签「${tag}」？`,
+        hint: `它将从所有 ${tagUsageCount(tag)} 个预设中移除。`,
+        confirmText: '删除',
+    });
+    if (!confirmed) return;
     tagLib = tagLib.filter(t => t.name !== tag);
     for (const p of presets) {
         if (p.tags) p.tags = p.tags.filter(t => t !== tag);
