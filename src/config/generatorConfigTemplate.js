@@ -1,5 +1,7 @@
 // 生成内容配置模板 - 定义生成内容（小剧场、角色心理等）的JSON配置结构
 // 独立于 module_config，存储在 extension_settings[extensionName]['generator_config']
+import { normalizeGeneratorAsync } from './asyncConfigTemplate.js';
+
 export const GENERATOR_CONFIG_CONSTANTS = {
     version: '1.0.0',
 };
@@ -61,10 +63,9 @@ export const GENERATOR_CONFIG_TEMPLATE = {
                 default: 0,
                 description: '「指定条目」模式下使用的提示词下标（越界/负数归一化到合法范围）'
             },
-            presetName: {
-                type: 'string',
-                default: '',
-                description: '指定 ST OpenAI 预设（pipeline dryRun 组装时临时使用；空=用当前预设，2026-08-18）'
+            async: {
+                type: 'object',
+                description: '异步配置块：{ followGlobal, generationMode, useIndependentApi, showDebug, pushUserMessageAsLast, askPromptBeforeGenerate, presetName, customApi, promptGroups }（旧 presetName 已迁入 async.presetName）'
             },
             customStyles: {
                 type: 'string',
@@ -162,6 +163,18 @@ export function validateGeneratorConfig(config) {
         if (gen.filters !== undefined && !Array.isArray(gen.filters)) {
             warnings.push(`${prefix}: filters字段应为数组`);
         }
+        if (gen.async !== undefined) {
+            if (typeof gen.async !== 'object' || gen.async === null) {
+                warnings.push(`${prefix}: async字段应为对象`);
+            } else {
+                if (gen.async.followGlobal !== undefined && typeof gen.async.followGlobal !== 'boolean') {
+                    warnings.push(`${prefix}: async.followGlobal应为布尔值`);
+                }
+                if (gen.async.promptGroups !== undefined && !Array.isArray(gen.async.promptGroups)) {
+                    warnings.push(`${prefix}: async.promptGroups应为数组`);
+                }
+            }
+        }
     });
 
     return { isValid: errors.length === 0, errors, warnings };
@@ -229,7 +242,8 @@ export function normalizeGeneratorConfig(config) {
             promptMode: normalizePromptMode(gen.promptMode),
             // 「指定条目」模式下使用的那一条（下标；删除/越界由 normalize 收敛）
             activePromptIndex: normalizeActivePromptIndex(gen.activePromptIndex, gen.prompts),
-            presetName: gen.presetName || '',
+            // 异步配置块（旧版顶层 presetName 迁入 async.presetName）
+            async: normalizeGeneratorAsync(gen.async, gen.presetName || ''),
             customStyles: typeof gen.customStyles === 'string' ? gen.customStyles : '',
             multiContainerStyles: typeof gen.multiContainerStyles === 'string' ? gen.multiContainerStyles : '',
             filters: Array.isArray(gen.filters)

@@ -20,6 +20,7 @@ import { incrementalModulesChanged } from '../core/pipeline/incrementalModuleCom
 import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeAffect.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID } from '../core/context-ui/containerManager.js';
+import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
 
 const LOG_TAG = '[MessageAiButton]';
 const BUTTON_CLASS = 'mes_ai_generate';
@@ -136,17 +137,11 @@ export function addAiButtonToMessage(messageId) {
 /**
  * 小 Cc 按钮显隐的中转判断。
  * 集中所有「是否显示每条消息上的小 Cc 按钮」的控制逻辑，方便后续接入其他开关。
- * 当前仅受异步模块总开关 asyncModule.enabled 控制：
- *   - 原显示、关掉异步 → 隐藏
- *   - 原隐藏、开启异步 → 显示
- * 后续若新增其他开关（如按角色/按消息类型等），在此函数内合并判断即可，
- * 下游 addAiButtonsToAllMessages / addAiButtonToMessage 无需改动。
+ * 显示条件：模块异步开关开启，或存在启用的生成内容（生成内容无独立异步开关）。
  * @returns {boolean} 是否应显示小 Cc 按钮
  */
 export function isMessageAiButtonVisible() {
-    const asyncEnabled = configManager.getModuleDomainConfig().asyncModule?.enabled ?? false;
-    // TODO: 后续其他开关在此处用 && / || 合并（例如：&& otherFeatureEnabled）
-    return asyncEnabled;
+    return isAnyAsyncScopeAvailable();
 }
 
 /**
@@ -297,18 +292,17 @@ function createInlineMenu(triggerButton, mesId) {
             alignItems: 'center',
         });
 
-    const asyncModule = configManager.getModuleDomainConfig().asyncModule || {};
-    const asyncEnabled = !!asyncModule.enabled;
-
-    // 1. 模块框：重新生成 + 编辑 + 归位 after_body（+ 版本切换，无 label；「模块汇总」已隐藏——大 Cc 按钮已有）
-    const moduleRegenIcon = hasPendingResult('modules', mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
-    const moduleActions = [
-        { action: 'regenerate', icon: moduleRegenIcon, title: '生成模块', needAsync: true },
-        { action: 'edit', icon: 'fa-pen-to-square', title: '编辑模块', needAsync: true },
-        { action: 'continue', icon: 'fa-forward', title: '继续生成模块', needAsync: true },
-        { action: 'relocateAfterBody', icon: 'fa-arrow-down', title: '转移', needAsync: true },
-    ];
-    menu.append(createMenuBox(moduleActions, asyncEnabled, triggerButton, mesId, null, 'modules'));
+    // 1. 模块框：仅模块异步开启时出现（编辑/继续/转移一起隐藏）
+    if (isModuleAsyncEnabled()) {
+        const moduleRegenIcon = hasPendingResult('modules', mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
+        const moduleActions = [
+            { action: 'regenerate', icon: moduleRegenIcon, title: '生成模块', needAsync: true },
+            { action: 'edit', icon: 'fa-pen-to-square', title: '编辑模块', needAsync: true },
+            { action: 'continue', icon: 'fa-forward', title: '继续生成模块', needAsync: true },
+            { action: 'relocateAfterBody', icon: 'fa-arrow-down', title: '转移', needAsync: true },
+        ];
+        menu.append(createMenuBox(moduleActions, true, triggerButton, mesId, null, 'modules'));
+    }
 
     // 2. 各 generator 框：每个启用的 generator 一个重新生成 + 编辑 + 版本切换（带 displayName label）
     const generators = configManager.getGenerators(); // 默认只返回启用的
@@ -319,7 +313,7 @@ function createInlineMenu(triggerButton, mesId) {
             { action: `edit:${gen.name}`, icon: 'fa-pen-to-square', title: `编辑${gen.displayName}`, needAsync: true },
             { action: `continue:${gen.name}`, icon: 'fa-forward', title: `继续生成${gen.displayName}`, needAsync: true },
         ];
-        menu.append(createMenuBox(genActions, asyncEnabled, triggerButton, mesId, gen.displayName, gen.name));
+        menu.append(createMenuBox(genActions, true, triggerButton, mesId, gen.displayName, gen.name));
     }
 
     // 3. 独立节点管理框（菜单末位）：插入一新空白节点 / 删除当前外层节点（均对所有 generator 生效，后续 key 随之后移/前移）
@@ -921,15 +915,17 @@ function onRelocateAfterBodyToFloor(mesId) {
  * 留空时提示并回退默认（pipeline 模式必须要有生成指令，空值无法组装）。
  * @param {string} defaultPrompt 默认填入的「默认生成提示词」
  * @param {Array} [promptGroups] 提示词组 [{ id, name, role, prompt }]
+ * @param {boolean} [allowNone] 是否允许「不使用提示词组」（生成内容默认走自身 prompts，不预选默认组）
+ * @param {{prefix?:string, suffix?:string}} [affixes] 选中组后与前后置提示词组合再填入
  * @returns {Promise<{prompt:string, role:string|null}|null>} 确认返回 {prompt, role}；取消/关闭返回 null
  */
-async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = []) {
+async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null) {
     const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
 
     // 第一排：提示词组下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
     const $groupSelect = $('<select>')
         .css({ flex: '1', minWidth: '0' })
-        .append($('<option>').val('').text('— 选择提示词组 —'));
+        .append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
     groups.forEach(g => {
         $groupSelect.append($('<option>').val(String(g.id)).text(g.name));
     });
@@ -960,14 +956,19 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = []) {
     $groupSelect.on('change', () => {
         const g = groups.find(x => String(x.id) === String($groupSelect.val()));
         if (g) {
-            $textarea.val(g.prompt || '');
+            // 选中组后，套上生成内容的前置/后置提示词再填入编辑框（只在此刻组合，后续手动编辑不再二次包裹）
+            const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
+                .filter(s => typeof s === 'string' && s.trim());
+            $textarea.val(parts.join('\n\n'));
             if (g.role) $roleSelect.val(g.role);
             showToast.info(`已载入提示词组「${g.name}」`);
+        } else if (allowNone) {
+            $textarea.val(defaultPrompt || '');
         }
     });
 
-    // 默认选中「设为默认」的提示词组（若无默认组则保留占位项 + 默认填 defaultPrompt）
-    const defaultGroup = groups.find(g => g.isDefault);
+    // 默认选中「设为默认」的提示词组；生成内容（allowNone）保持「不使用」占位，避免默认覆盖自身 prompts
+    const defaultGroup = allowNone ? null : groups.find(g => g.isDefault);
     if (defaultGroup) {
         $groupSelect.val(String(defaultGroup.id));
         $textarea.val(defaultGroup.prompt || '');
@@ -1053,9 +1054,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         }
     }
 
-    // 从配置读取选项（2026-08-17 迁移：生成相关配置已移到 module_config.asyncConfig，enabled/customApi 仍在 asyncModule）
-    const asyncModule = configManager.getModuleDomainConfig().asyncModule || {};
-    const asyncConfig = configManager.getAsyncConfig();
+    // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器覆写）
+    const asyncConfig = resolveAsyncConfig(generatorName);
     const isModule = generatorName === 'modules';
     const useIndependentApi = asyncConfig.useIndependentApi || false;
     let customApi = null;
@@ -1078,8 +1078,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     if (isModule) {
         options.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
         options.rawUserPrompt = asyncConfig.rawUserPromptTemplate || '';
-        // 默认生成提示词 = 设为默认的提示词组 prompt（无则空）
-        const defaultGroup = (asyncConfig.promptGroups || []).find(g => g.isDefault);
+        // 默认生成提示词 = 设为默认的提示词组 prompt（模块本地默认组优先，其次全局；无则空）
+        const defaultGroup = resolveDefaultPromptGroup(generatorName);
         options.pipelineModifier = defaultGroup?.prompt || '';
     }
 
@@ -1089,12 +1089,20 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     const shouldAsk = opts.forcePrompt === true
         || (asyncConfig.askPromptBeforeGenerate && (asyncConfig.generationMode || 'pipeline') !== 'raw');
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
-        const edited = await _askPromptBeforeGenerate(options.pipelineModifier || '', asyncConfig.promptGroups);
+        const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
+        const edited = await _askPromptBeforeGenerate(
+            options.pipelineModifier || '',
+            resolvePromptGroups(generatorName),
+            !isModule,
+            isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
+        );
         if (edited === null) {
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
             return;
         }
-        options.pipelineModifier = edited.prompt;
+        // 生成内容选「不使用提示词组」时为空 → 走自身 prompts（模块留空则保留默认组，避免生成指令丢失）
+        if (edited.prompt) options.pipelineModifier = edited.prompt;
+        else if (!isModule) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
     }
 
@@ -1222,7 +1230,7 @@ function continueGeneratorContent(mesId, generatorName, prefix, targetSwipe) {
         (async () => {
             try {
                 // 与重新生成一致的选项构造
-                const asyncConfig = configManager.getAsyncConfig();
+                const asyncConfig = resolveAsyncConfig(generatorName);
                 let customApi = null;
                 if (asyncConfig.useIndependentApi) {
                     const apiConfig = asyncConfig.customApi || {};
@@ -1240,7 +1248,7 @@ function continueGeneratorContent(mesId, generatorName, prefix, targetSwipe) {
                 if (isModule) {
                     genOptions.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
                     genOptions.rawUserPrompt = asyncConfig.rawUserPromptTemplate || '';
-                    const defaultGroup = (asyncConfig.promptGroups || []).find(g => g.isDefault);
+                    const defaultGroup = resolveDefaultPromptGroup(generatorName);
                     genOptions.pipelineModifier = defaultGroup?.prompt || '';
                 }
                 const result = await moduleAiGenerator.generate(mesId, genOptions);

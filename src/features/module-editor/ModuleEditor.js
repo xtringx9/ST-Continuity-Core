@@ -8,6 +8,7 @@ import configManager from '../../singleton/configManager.js';
 import { debugLog, infoLog, errorLog } from '../../utils/logger.js';
 import { renderGlobalSettings } from './GlobalSettings.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
+import { initGeneratorAsyncSettings, refreshGeneratorAsyncSettings } from './GeneratorAsyncSettings.js';
 import { addAiButtonsToAllMessages } from '../../ui/messageAiButton.js';
 import { refreshOnModuleConfigChange } from '../../core/contextBottomUI.js';
 import { renderToolbox } from './Toolbox.js';
@@ -29,10 +30,10 @@ let originalModules = []; // 保存时用于比较的原始模块列表
 let currentModules = []; // 当前编辑的模块列表副本
 let originalGlobalSettings = {}; // 保存时用于比较的原始全局设置
 let currentGlobalSettings = {}; // 当前编辑的全局设置副本
-let originalAsyncConfig = {}; // 保存时用于比较的原始异步配置
-let currentAsyncConfig = {}; // 当前编辑的异步配置副本（module_config.asyncConfig）
-let originalAsyncModule = {}; // 原始 asyncModule（enabled/customApi）
-let currentAsyncModule = {}; // 当前编辑的 asyncModule（enabled/customApi）
+let originalAsyncConfig = {}; // 保存时用于比较的原始模块异步块（module_config.async）
+let currentAsyncConfig = {}; // 当前编辑的模块异步块
+let originalGlobalAsyncConfig = {}; // 保存时用于比较的全局异步配置（async_config）
+let currentGlobalAsyncConfig = {}; // 当前编辑的全局异步配置
 let selectedModuleId = null; // 记录当前选中的模块 ID
 let activeDetailTab = 'module-detail-settings'; // 记录当前详情页的活动Tab
 let activeViewSectionId = 'view-modules'; // 当前主视图的活动ID
@@ -136,12 +137,11 @@ export function initModuleEditor(iframeDocument) {
     originalGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings()));
     currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
 
-    // 加载异步配置（module_config.asyncConfig 为主体；asyncModule 仅剩 enabled 开关）
-    originalAsyncConfig = JSON.parse(JSON.stringify(configManager.getAsyncConfig()));
+    // 全局异步（顶层 async_config）与模块异步块（module_config.async）分别加载
+    originalGlobalAsyncConfig = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig()));
+    currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
+    originalAsyncConfig = JSON.parse(JSON.stringify(configManager.getModuleAsyncConfig()));
     currentAsyncConfig = JSON.parse(JSON.stringify(originalAsyncConfig));
-    const asyncModule = configManager.getModuleDomainConfig().asyncModule || {};
-    originalAsyncModule = JSON.parse(JSON.stringify({ enabled: asyncModule.enabled }));
-    currentAsyncModule = JSON.parse(JSON.stringify(originalAsyncModule));
 
     // 初始化视图
     renderModuleList();
@@ -162,10 +162,18 @@ export function initModuleEditor(iframeDocument) {
 
     renderToolbox(doc, currentModules);
     renderGlobalSettings(doc, currentGlobalSettings, checkForChanges);
-    renderAsyncSettings(doc, currentAsyncConfig, currentAsyncModule, checkForChanges);
+    renderAsyncSettings(doc, {
+        containerId: 'view-async', prefix: 'async', mode: 'module',
+        config: currentAsyncConfig, onChange: checkForChanges,
+    });
+    renderAsyncSettings(doc, {
+        containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
+        config: currentGlobalAsyncConfig, onChange: checkForChanges,
+    });
 
     // 生成内容视图（合并自 generator-editor）
     initGeneratorSettings(doc);
+    initGeneratorAsyncSettings(doc);
 
     // 初始化角色绑定页（左栏角色树 + 右栏编辑器骨架）
     initCharacterBinding(doc);
@@ -421,6 +429,7 @@ function activateView(viewId, { persist = true } = {}) {
 
     // 进入模块视图时还原上次滚动位置（重新打开编辑器/切回本视图后不再跳回顶部）
     if (viewId === 'view-modules') restoreModuleListScroll();
+    if (viewId === 'view-generator-async') refreshGeneratorAsyncSettings();
 
     renderMobileSubbar(viewId);
 }
@@ -477,7 +486,10 @@ function bindNavigationEvents() {
 }
 
 /** 模块三键（导入/导出/保存）仅在这些视图显示 */
-const MODULE_HEADER_VIEWS = new Set(['view-modules', 'view-settings', 'view-async']);
+// 模块分组内的页面（导入/导出只适用于这些页面）
+const MODULE_GROUP_VIEWS = new Set(['view-modules', 'view-settings', 'view-async']);
+// 顶栏「保存」适用的页面（全局异步也走模块保存流程，但不带导入导出）
+const MODULE_HEADER_VIEWS = new Set([...MODULE_GROUP_VIEWS, 'view-global-async']);
 
 /**
  * 按当前激活视图切换顶栏按钮组显隐。
@@ -486,8 +498,17 @@ const MODULE_HEADER_VIEWS = new Set(['view-modules', 'view-settings', 'view-asyn
 function updateHeaderActionsForView(viewId) {
     const moduleActions = doc.getElementById('module-header-actions');
     const genActions = doc.getElementById('generator-header-actions');
+    const genAsyncActions = doc.getElementById('gen-async-header-actions');
     if (moduleActions) moduleActions.style.display = MODULE_HEADER_VIEWS.has(viewId) ? 'inline-flex' : 'none';
     if (genActions) genActions.style.display = viewId === 'view-generators' ? 'inline-flex' : 'none';
+    if (genAsyncActions) genAsyncActions.style.display = viewId === 'view-generator-async' ? 'inline-flex' : 'none';
+
+    // 导入/导出仅属于模块分组内的页面
+    const showImportExport = MODULE_GROUP_VIEWS.has(viewId);
+    const importBtn = doc.getElementById('header-import-btn');
+    const exportBtn = doc.getElementById('header-export-btn');
+    if (importBtn) importBtn.style.display = showImportExport ? '' : 'none';
+    if (exportBtn) exportBtn.style.display = showImportExport ? '' : 'none';
 }
 
 function bindSidebarEvents() {
@@ -911,7 +932,7 @@ function checkForChanges() {
     const modulesChanged = JSON.stringify(originalModules) !== JSON.stringify(currentModules);
     const settingsChanged = JSON.stringify(originalGlobalSettings) !== JSON.stringify(currentGlobalSettings);
     const asyncChanged = JSON.stringify(originalAsyncConfig) !== JSON.stringify(currentAsyncConfig)
-        || JSON.stringify(originalAsyncModule) !== JSON.stringify(currentAsyncModule);
+        || JSON.stringify(originalGlobalAsyncConfig) !== JSON.stringify(currentGlobalAsyncConfig);
     const hasChanges = modulesChanged || settingsChanged || asyncChanged;
 
     const saveBtn = doc.getElementById('header-save-btn');
@@ -1021,7 +1042,7 @@ function clearAllModules() {
 
 function confirmAndSave() {
     // asyncConfig / asyncModule 变化一并纳入 ChangesSummary 的 diff
-    const summary = generateChangesSummary(originalModules, currentModules, originalGlobalSettings, currentGlobalSettings, originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule);
+    const summary = generateChangesSummary(originalModules, currentModules, originalGlobalSettings, currentGlobalSettings, originalAsyncConfig, currentAsyncConfig, null, null, originalGlobalAsyncConfig, currentGlobalAsyncConfig);
     const { html, hasChanges } = summary;
 
     const dialog = new IframeDialog(doc);
@@ -1131,13 +1152,8 @@ function computeRenameMigrations(original, current) {
 function saveAll() {
     configManager.setModules(currentModules);
     configManager.setGlobalSettings(currentGlobalSettings);
-    configManager.setAsyncConfig(currentAsyncConfig);
-
-    // asyncModule（仅 enabled）写回 extension_config.module.asyncModule；customApi 已并入 asyncConfig
-    const moduleDomain = configManager.getModuleDomainConfig();
-    moduleDomain.asyncModule = moduleDomain.asyncModule || {};
-    moduleDomain.asyncModule.enabled = currentAsyncModule.enabled === true;
-    configManager.setExtensionConfig(configManager.getExtensionConfig());
+    configManager.setGlobalAsyncConfig(currentGlobalAsyncConfig);
+    configManager.setModuleAsyncConfig(currentAsyncConfig);
 
     // 取消 setModules/setGlobalSettings/setAsyncConfig 触发的延迟自动保存，直接立即保存
     if (configManager.autoSaveTimeout) {
@@ -1155,10 +1171,11 @@ function saveAll() {
         errorLog('[ModuleEditor] 配置变化刷新失败:', err);
     }
 
-    // 异步开关变化：刷新每条消息小 Cc 按钮显隐（与 settings-panel 原 onAsyncEnabledToggle 行为一致）
-    if ((originalAsyncModule.enabled || false) !== (currentAsyncModule.enabled || false)) {
+    // 模块异步开关变化：刷新每条消息小 Cc 按钮显隐
+    if ((originalAsyncConfig.enabled || false) !== (currentAsyncConfig.enabled || false)) {
         try {
-            addAiButtonsToAllMessages();
+            try { addAiButtonsToAllMessages(); } catch { /* iframe 内无 #chat，交给主窗口 */ }
+            window.parent?.ccoreRefreshAiButtons?.();
         } catch (err) {
             debugLog("[ModuleEditor] 刷新小 Cc 按钮失败:", err);
         }
@@ -1179,7 +1196,7 @@ function saveAll() {
     originalModules = JSON.parse(JSON.stringify(currentModules));
     originalGlobalSettings = JSON.parse(JSON.stringify(currentGlobalSettings));
     originalAsyncConfig = JSON.parse(JSON.stringify(currentAsyncConfig));
-    originalAsyncModule = JSON.parse(JSON.stringify(currentAsyncModule));
+    originalGlobalAsyncConfig = JSON.parse(JSON.stringify(currentGlobalAsyncConfig));
 
     checkForChanges(); // 更新按钮状态（应变为禁用）
     showSavedFeedback();
@@ -1189,10 +1206,17 @@ function restoreAll() {
     currentModules = JSON.parse(JSON.stringify(originalModules));
     currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
     currentAsyncConfig = JSON.parse(JSON.stringify(originalAsyncConfig));
-    currentAsyncModule = JSON.parse(JSON.stringify(originalAsyncModule));
+    currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
     renderModuleList();
     renderGlobalSettings(doc, currentGlobalSettings, checkForChanges);
-    renderAsyncSettings(doc, currentAsyncConfig, currentAsyncModule, checkForChanges);
+    renderAsyncSettings(doc, {
+        containerId: 'view-async', prefix: 'async', mode: 'module',
+        config: currentAsyncConfig, onChange: checkForChanges,
+    });
+    renderAsyncSettings(doc, {
+        containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
+        config: currentGlobalAsyncConfig, onChange: checkForChanges,
+    });
     renderToolbox(doc, currentModules);
 
     // 如果有模块被选中，需要重新渲染详情视图以反映撤销的更改

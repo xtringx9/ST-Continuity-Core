@@ -2,7 +2,8 @@
 import { extension_settings, getContext } from "../../../../../extensions.js";
 import { saveSettings } from "../../../../../../script.js";
 import { infoLog, errorLog, debugLog } from "../utils/logger.js";
-import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt, normalizeAsyncConfig, defaultAsyncConfig } from '../config/moduleConfigTemplate.js';
+import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt } from '../config/moduleConfigTemplate.js';
+import { normalizeAsyncConfig, defaultAsyncConfig, normalizeModuleAsync } from '../config/asyncConfigTemplate.js';
 import { normalizeGeneratorConfig, DEFAULT_GENERATOR_CONFIG_VALUES } from '../config/generatorConfigTemplate.js';
 import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/phoneConfigTemplate.js';
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
@@ -88,6 +89,7 @@ export const CONTINUITY_CORE_IDENTIFIER = "[CCore]";
 
 // 配置在扩展设置中的键名
 const MODULE_CONFIG_KEY = 'module_config';
+const ASYNC_CONFIG_KEY = 'async_config';
 const GENERATOR_CONFIG_KEY = 'generator_config';
 const PHONE_CONFIG_KEY = 'phone_config';
 const CHARACTER_BINDING_KEY = 'character_bindings';
@@ -103,6 +105,9 @@ class ConfigManager {
         this.isExtensionConfigLoaded = false; // 配置是否已加载
         this.moduleConfig = null; // 内存中的配置缓存
         this.isModuleConfigLoaded = false; // 配置是否已加载
+        this.globalAsyncConfig = null; // 全局异步配置缓存（顶层键 async_config）
+        this.isAsyncConfigLoaded = false;
+        this._legacyAsyncConfig = null; // 迁移暂存：旧 module_config.asyncConfig
         this.generatorConfig = null; // 生成内容配置缓存
         this.isGeneratorConfigLoaded = false;
         this.phoneConfig = null; // 手机模式配置缓存
@@ -298,6 +303,19 @@ class ConfigManager {
                         debugLog('补充迁移：旧 asyncModule.customApi 已并入 asyncConfig.customApi');
                     }
                 }
+                // 旧 module_config.asyncConfig → 顶层 async_config：先暂存，由 loadGlobalAsyncConfig 落盘
+                if (this.moduleConfig.asyncConfig !== undefined) {
+                    try {
+                        this._legacyAsyncConfig = JSON.parse(JSON.stringify(this.moduleConfig.asyncConfig));
+                    } catch {
+                        this._legacyAsyncConfig = { ...this.moduleConfig.asyncConfig };
+                    }
+                }
+                // 模块异步开关：旧 extension_config.module.asyncModule.enabled → module_config.async.enabled
+                if (this.moduleConfig.async === undefined) {
+                    const legacyEnabled = extension_settings[extensionName]?.[EXTENSION_CONFIG_KEY]?.module?.asyncModule?.enabled;
+                    this.moduleConfig.async = normalizeModuleAsync({ enabled: legacyEnabled === true });
+                }
                 // 加载时整体规范化（就地，幂等：每次保存已 normalize 过）：
                 // 补齐新增字段默认值（summaryMode/keepFull 等），旧配置缺失的字段不再以 undefined 出现，
                 // 否则 ChangesSummary 对新增字段会显示 "N/A → 值"（旧值 undefined）。
@@ -306,19 +324,63 @@ class ConfigManager {
                 // ⚠️ 用 Object.assign 就地替换而非直接赋值，保持 this.moduleConfig 与
                 //    extension_settings[KEY] 为同一引用（赋值新对象会造成两者脱节）。
                 Object.assign(this.moduleConfig, normalizeConfig(this.moduleConfig));
+                delete this.moduleConfig.asyncConfig;
                 debugLog('模块配置已从扩展设置加载到内存缓存:', this.moduleConfig);
                 return;
             }
 
             // 如果没有配置，使用默认配置
-            this.moduleConfig = { ...DEFAULT_CONFIG_VALUES, asyncConfig: defaultAsyncConfig() };
+            this.moduleConfig = { ...DEFAULT_CONFIG_VALUES };
             this.isModuleConfigLoaded = true;
             debugLog('使用默认配置初始化内存缓存');
         } catch (error) {
             errorLog('加载模块配置失败:', error);
             // 加载失败时使用默认配置
-            this.moduleConfig = { ...DEFAULT_CONFIG_VALUES, asyncConfig: defaultAsyncConfig() };
+            this.moduleConfig = { ...DEFAULT_CONFIG_VALUES };
             this.isModuleConfigLoaded = true;
+        }
+    }
+
+    /**
+     * 加载全局异步配置（顶层键 async_config）。
+     * 首次加载时把旧 module_config.asyncConfig 迁移到顶层，并清理旧 asyncModule.enabled。
+     */
+    loadGlobalAsyncConfig() {
+        try {
+            extension_settings[extensionName] = extension_settings[extensionName] || {};
+            const stored = extension_settings[extensionName]?.[ASYNC_CONFIG_KEY];
+            if (stored !== undefined && stored !== null) {
+                this.globalAsyncConfig = normalizeAsyncConfig(stored);
+                this.isAsyncConfigLoaded = true;
+                debugLog('全局异步配置已从扩展设置加载到内存缓存:', this.globalAsyncConfig);
+                return;
+            }
+
+            // 迁移：旧 module_config.asyncConfig → 顶层 async_config
+            this.globalAsyncConfig = normalizeAsyncConfig(this._legacyAsyncConfig);
+            this._legacyAsyncConfig = null;
+            extension_settings[extensionName][ASYNC_CONFIG_KEY] = this.globalAsyncConfig;
+
+            if (this.moduleConfig?.asyncConfig !== undefined) {
+                delete this.moduleConfig.asyncConfig;
+                extension_settings[extensionName][MODULE_CONFIG_KEY] = this.moduleConfig;
+            }
+            // 清理旧 extension_config.module.asyncModule.enabled（已迁入 module_config.async.enabled）
+            const extModule = extension_settings[extensionName]?.[EXTENSION_CONFIG_KEY]?.module;
+            if (extModule?.asyncModule && extModule.asyncModule.enabled !== undefined) {
+                delete extModule.asyncModule.enabled;
+                if (this.extensionConfig?.module?.asyncModule) {
+                    delete this.extensionConfig.module.asyncModule.enabled;
+                }
+            }
+
+            saveSettings();
+            this.isAsyncConfigLoaded = true;
+            debugLog('异步配置已迁移到顶层 async_config');
+        } catch (error) {
+            errorLog('加载全局异步配置失败:', error);
+            this.globalAsyncConfig = defaultAsyncConfig();
+            this.isAsyncConfigLoaded = true;
         }
     }
 
@@ -472,8 +534,17 @@ class ConfigManager {
             debugLog(`开始加载生成内容配置，配置键名: ${GENERATOR_CONFIG_KEY}`);
 
             if (extension_settings[extensionName] && extension_settings[extensionName][GENERATOR_CONFIG_KEY]) {
-                this.generatorConfig = extension_settings[extensionName][GENERATOR_CONFIG_KEY];
+                const raw = extension_settings[extensionName][GENERATOR_CONFIG_KEY];
+                // 旧版 generator.presetName → generator.async.presetName（normalize 内完成），检测到旧字段则落盘
+                const needMigration = Array.isArray(raw?.generators)
+                    && raw.generators.some(g => g && g.presetName !== undefined);
+                this.generatorConfig = normalizeGeneratorConfig(raw);
                 this.isGeneratorConfigLoaded = true;
+                if (needMigration) {
+                    extension_settings[extensionName][GENERATOR_CONFIG_KEY] = this.generatorConfig;
+                    saveSettings();
+                    debugLog('生成内容旧 presetName 已迁入 async.presetName');
+                }
                 debugLog('生成内容配置已从扩展设置加载到内存缓存:', this.generatorConfig);
                 return;
             }
@@ -518,6 +589,7 @@ class ConfigManager {
     load() {
         this.loadExtensionConfig();
         this.loadModuleConfig();
+        this.loadGlobalAsyncConfig();
         this.loadGeneratorConfig();
         this.loadPhoneConfig();
         this.loadCharacterBindingConfig();
@@ -818,32 +890,54 @@ class ConfigManager {
     }
 
     /**
-     * 获取异步生成配置（module_config.asyncConfig，与 globalSettings/modules 平级）。
-     * 2026-08-17 迁移：旧 extension_config.module.asyncModule 的非 enabled/customApi 字段已整体移入。
-     * @returns {Object} asyncConfig（含默认值合并）
+     * 获取全局异步配置（顶层键 async_config）。
+     * @returns {Object}
      */
-    getAsyncConfig() {
-        if (!this.isModuleConfigLoaded) {
-            this.loadModuleConfig();
+    getGlobalAsyncConfig() {
+        if (!this.isAsyncConfigLoaded) {
+            this.loadGlobalAsyncConfig();
         }
-        const raw = this.moduleConfig?.asyncConfig;
-        return normalizeAsyncConfig(raw);
+        return normalizeAsyncConfig(this.globalAsyncConfig);
     }
 
     /**
-     * 写入并落盘异步生成配置（module_config.asyncConfig）。
+     * 写入并落盘全局异步配置（顶层键 async_config）。
      * @param {Object} config
      */
-    setAsyncConfig(config) {
+    setGlobalAsyncConfig(config) {
         if (!ENABLE_DEV_SAVE_GUARD) {
-            infoLog('[DEV_GUARD] 当前为开发模式，setAsyncConfig 阻止自动保存。');
+            infoLog('[DEV_GUARD] 当前为开发模式，setGlobalAsyncConfig 阻止自动保存。');
+            return;
+        }
+        if (typeof config !== 'object' || config === null) return;
+        this.globalAsyncConfig = normalizeAsyncConfig(config);
+        extension_settings[extensionName][ASYNC_CONFIG_KEY] = this.globalAsyncConfig;
+        saveSettings();
+        debugLog('全局异步配置已更新到内存缓存');
+    }
+
+    /**
+     * 获取模块域异步配置块（module_config.async，未做全局合并）。
+     * @returns {Object}
+     */
+    getModuleAsyncConfig() {
+        return normalizeModuleAsync(this.getModuleConfig()?.async);
+    }
+
+    /**
+     * 写入模块域异步配置块（module_config.async）。
+     * @param {Object} config
+     */
+    setModuleAsyncConfig(config) {
+        if (!ENABLE_DEV_SAVE_GUARD) {
+            infoLog('[DEV_GUARD] 当前为开发模式，setModuleAsyncConfig 阻止自动保存。');
             return;
         }
         if (typeof config !== 'object' || config === null) return;
         const mc = this.getModuleConfig();
-        mc.asyncConfig = normalizeAsyncConfig(config);
+        mc.async = normalizeModuleAsync(config);
         this.scheduleAutoSave();
-        debugLog('异步生成配置已更新到内存缓存');
+        debugLog('模块异步配置已更新到内存缓存');
     }
 
     /**
@@ -1401,13 +1495,12 @@ class ConfigManager {
             if (!newConfig.generators || !Array.isArray(newConfig.generators)) {
                 throw new Error('无效的生成内容配置结构：缺少generators数组');
             }
-            this.generatorConfig = {
-                ...newConfig,
-                metadata: {
-                    ...(newConfig.metadata || {}),
-                    lastUpdated: new Date().toISOString(),
-                },
+            const normalized = normalizeGeneratorConfig(newConfig);
+            normalized.metadata = {
+                ...(normalized.metadata || {}),
+                lastUpdated: new Date().toISOString(),
             };
+            this.generatorConfig = normalized;
             debugLog('生成内容配置已更新到内存缓存');
             this.scheduleGeneratorAutoSave();
         } catch (error) {
