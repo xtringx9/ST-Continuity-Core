@@ -44,8 +44,8 @@ import { extension_settings } from '../../../../../../extensions.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
 import { renderMarkdownToSafeHtml } from '../../shared/messageRenderer.js';
-import { initChatManager, setChatManagerDoc } from './ChatManager.js';
-import { initGeneratorExtras, activateExtrasView } from './GeneratorExtras.js';
+import { initChatManager, setChatManagerDoc, refreshChatManager } from './ChatManager.js';
+import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen } from './GeneratorExtras.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
@@ -102,7 +102,12 @@ export function initChatReader(iframeDoc) {
             // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
             if (!isInChatPage()) {
                 doc.getElementById('reader-nav-read')?.click();
+            } else {
+                // 停在番外 tab 时重开：刷新角色/聊天与当前会话内容（会话 A→B 在这里纠正）
+                refreshExtrasOnOpen();
             }
+            // 管理页角色列表也按当前角色重排（重开不重新 init，避免重复绑定事件）
+            refreshChatManager();
         }
         return;
     }

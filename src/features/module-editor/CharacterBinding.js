@@ -91,6 +91,16 @@ export function initCharacterBinding(iframeDocument) {
     });
 }
 
+/**
+ * 重开编辑器时的轻量刷新：只重渲角色树，不重跑 init（避免重复绑定事件），
+ * 也不动未保存的编辑状态。仅当角色绑定视图当前可见时执行。
+ */
+export function refreshCharacterBinding() {
+    if (!doc) return;
+    if (!doc.getElementById('view-profiles')?.classList.contains('active')) return;
+    renderTree();
+}
+
 /* ===================== 左栏角色树 ===================== */
 
 // ST 实时数据：经 import 的 getContext 直接取（iframe 内可用，见文件头说明）

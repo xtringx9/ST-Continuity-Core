@@ -1358,13 +1358,13 @@
 .extras-article .ccore-article {
     max-width: 720px;
     margin: 0 auto;
-    /* 字体族/字号跟随 ST（ST 的 body 就是这两个变量），否则 iframe 会用系统默认字体，观感偏细 */
+    /* 字体族/字号/颜色跟随 ST 变量（不复制 .mes_text 计算样式，避免观感差异不可控） */
     font-family: var(--mainFontFamily, inherit);
     font-size: var(--mainFontSize, 15px);
     line-height: 1.85;
+    color: var(--SmartThemeBodyColor, var(--text-primary, #111827));
     overflow-wrap: break-word;
     word-break: break-word;
-    color: var(--SmartThemeBodyColor, var(--text-primary, #111827));
 }
 
 /* 可选：正文套用 ST 消息气泡背景（按钮切换，默认关） */

@@ -1,6 +1,7 @@
 import { IframeModal } from '../../shared/IframeModal.js';
 import configManager from '../../singleton/configManager.js';
 import { initModuleEditor, syncModuleTheme } from '../module-editor/ModuleEditor.js';
+import { refreshCharacterBinding } from '../module-editor/CharacterBinding.js';
 import { initNaiPresetSwitcher, syncNaiTheme, syncNaiPresetData } from '../nai-preset-switcher/NaiPresetSwitcher.js';
 import { initChatReader, syncChatReaderTheme } from '../chat-reader/ChatReader.js';
 import { warnLog } from '../../utils/logger.js';
@@ -597,6 +598,9 @@ export class EntryButton {
                 });
                 // keepAlive 重开不重新 onLoad，补取一次主题
                 syncChatReaderTheme(this.readerIframe?.contentDocument);
+                // 重开时补一次初始化：同 doc 会走轻量刷新分支（回到首页 / 刷新番外与管理列表）
+                const reopenDoc = this.readerIframe?.contentDocument;
+                if (reopenDoc) initChatReader(reopenDoc);
                 break;
             }
             case 'history':
@@ -653,5 +657,7 @@ export class EntryButton {
         });
         // keepAlive 重开不重新 onLoad，补取一次主题让抽屉与当前设置一致
         syncModuleTheme(this.editorIframe?.contentDocument);
+        // 重开时若停在角色绑定页，只重渲角色树（保留未保存编辑）
+        if (this.editorIframe?.contentDocument) refreshCharacterBinding();
     }
 }
