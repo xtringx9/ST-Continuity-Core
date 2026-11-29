@@ -79,6 +79,8 @@ let filterTestOpen = false;
 const expandedKeys = new Set();
 // 正文滚动位置记忆（内存，仅本次会话）：key = `角色:聊天:条目::v版本`
 const scrollMap = new Map();
+// 角色列表渲染签名（用于跳过无变化的重建）
+let lastCharListSig = '';
 // 正在编辑当前版本（期间忽略后台刷新，避免覆盖 textarea）
 let isEditing = false;
 let floorRefreshTimer = null;
@@ -277,7 +279,8 @@ export function refreshExtrasOnOpen() {
     if (!doc) return;
     if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
     renderCharList(charSearchEl?.value || '');
-    if (isCurrentChat) refreshCurrentChatEntries();
+    // rerenderBody:false —— 内容未变则保留现有 DOM，避免重开时重跑 markdown/过滤/消毒
+    if (isCurrentChat) refreshCurrentChatEntries({ rerenderBody: false });
 }
 
 /** 重读当前聊天（内存 chat）的生成内容，保留当前选中项与版本位置 */
@@ -378,6 +381,12 @@ function readStBg() {
 
 function renderCharList(query) {
     if (!charListEl) return;
+    // 角色列表未变化时跳过重建（重开抽屉时避免重复创建头像元素）
+    const sig = `${query || ''}|${activeCharIdx}|${getCurrentChatDetails()?.characterName || ''}|`
+        + characters.map((c) => `${c?.name || ''}:${c?.avatar || ''}`).join(',');
+    if (sig === lastCharListSig && charListEl.childElementCount > 0) return;
+    lastCharListSig = sig;
+
     charListEl.innerHTML = '';
     const q = String(query || '').trim().toLowerCase();
     const curCharName = getCurrentChatDetails()?.characterName || '';
@@ -702,7 +711,10 @@ function renderToc() {
             e.versions.forEach((v, i) => {
                 const vb = doc.createElement('button');
                 vb.type = 'button';
-                vb.className = 'extras-toc-ver' + (i === e.index ? ' active' : '');
+                // 选中楼层：当前版本用强调色；未选中楼层：仅用弱高亮标出「指针所在版本」
+                const isSel = e.key === selectedKey;
+                vb.className = 'extras-toc-ver'
+                    + (i === e.index ? (isSel ? ' active' : ' current') : '');
                 vb.innerHTML = `<span class="extras-toc-ver-idx">${i + 1}</span>`
                     + `<span class="extras-toc-ver-sum">${escapeHtml(getVersionSummary(e, i))}</span>`;
                 vb.addEventListener('click', (ev) => {

@@ -1417,6 +1417,16 @@
     color: var(--accent-color, #2563eb);
 }
 
+/* 未选中楼层里的「当前版本指针」：弱高亮，明显区别于选中态 */
+.extras-toc-ver.current {
+    background: var(--bg-hover, rgba(128, 128, 128, 0.08));
+    color: var(--text-secondary, #4b5563);
+}
+
+.extras-toc-ver.current .extras-toc-ver-idx {
+    font-weight: 600;
+}
+
 .extras-toc-ver-idx {
     flex-shrink: 0;
     font-family: var(--font-mono, ui-monospace, monospace);
