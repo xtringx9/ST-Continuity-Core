@@ -87,6 +87,31 @@ export function getFiltersFor(genName, fallback = []) {
 }
 
 /**
+ * 与 ST messageFormatting 一致：把引号包裹的对话包成 `<q>`。
+ * ST 在渲染消息时会做这一步，所以 `.mes_text q` 的引用色样式才有效；
+ * 生成内容走自己的管线，必须显式补上，否则只有普通文本。
+ * 保留原引号在标签内（ST 同样如此，CSS 只清浏览器额外加的 ::before/::after）。
+ */
+const QUOTE_WRAP_RE = /<style>[\s\S]*?<\/style>|```[\s\S]*?```|~~~[\s\S]*?~~~|``[\s\S]*?``|`[\s\S]*?`|(".*?")|(\u201C.*?\u201D)|(\u00AB.*?\u00BB)|(\u300C.*?\u300D)|(\u300E.*?\u300F)|(\uFF02.*?\uFF02)/gim;
+
+export function wrapQuotesInQ(text) {
+    let src = String(text ?? '');
+    if (!src) return src;
+    // 与 ST 相同：先把标签属性里的引号换成占位符，避免把 class="x" 当成对话
+    src = src.replace(/<([^>]+)>/g, (_, contents) => '<' + contents.replace(/"/g, '\uFFFE') + '>');
+    src = src.replace(QUOTE_WRAP_RE, (match, p1, p2, p3, p4, p5, p6) => {
+        if (p1) return `<q>"${p1.slice(1, -1)}"</q>`;
+        if (p2) return `<q>“${p2.slice(1, -1)}”</q>`;
+        if (p3) return `<q>«${p3.slice(1, -1)}»</q>`;
+        if (p4) return `<q>「${p4.slice(1, -1)}」</q>`;
+        if (p5) return `<q>『${p5.slice(1, -1)}』</q>`;
+        if (p6) return `<q>＂${p6.slice(1, -1)}＂</q>`;
+        return match;
+    });
+    return src.replace(/\uFFFE/g, '"');
+}
+
+/**
  * 正文渲染：先识别整页 HTML，再决定过滤范围。
  * - 命中整页：doc 段原文不动（避免正则改坏标签/样式/脚本），只对前后文字跑 filters；
  * - 未命中：整段跑 filters 后走 markdown。
@@ -100,11 +125,11 @@ export function renderContent(text, filters) {
         try {
             const parts = [];
             if (split.before) {
-                parts.push(renderMarkdownToSafeHtml(applyFilters(split.before, filters), { stylePrefix: '.ccore-article ' }));
+                parts.push(renderMarkdownToSafeHtml(wrapQuotesInQ(applyFilters(split.before, filters)), { stylePrefix: '.ccore-article ' }));
             }
             parts.push(buildDocumentIframe(split.doc));
             if (split.after) {
-                parts.push(renderMarkdownToSafeHtml(applyFilters(split.after, filters), { stylePrefix: '.ccore-article ' }));
+                parts.push(renderMarkdownToSafeHtml(wrapQuotesInQ(applyFilters(split.after, filters)), { stylePrefix: '.ccore-article ' }));
             }
             return parts.join('');
         } catch (e) {
@@ -113,7 +138,7 @@ export function renderContent(text, filters) {
     }
     const filtered = applyFilters(text, filters);
     try {
-        return renderMarkdownToSafeHtml(filtered, { stylePrefix: '.ccore-article ' });
+        return renderMarkdownToSafeHtml(wrapQuotesInQ(filtered), { stylePrefix: '.ccore-article ' });
     } catch (e) {
         errorLog(LOG_TAG, 'markdown 渲染失败，回退纯文本', e);
         return String(filtered ?? '')
