@@ -26,7 +26,7 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
-import { renameGeneratorKey } from '../../core/floorModuleStore.js';
+import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 
 const LOG_TAG = '[ReaderExtras]';
@@ -67,6 +67,8 @@ let bodyEl = null;
 let entries = [];
 let selectedKey = null;
 let filterTestOpen = false;
+let floorRefreshTimer = null;
+let floorListenerBound = false;
 
 /** 过滤测试结果预览上限：超大整页文档避免纯文本预览卡顿 */
 const FILTER_TEST_PREVIEW_LIMIT = 20000;
@@ -101,11 +103,32 @@ export function initGeneratorExtras(iframeDoc, context) {
         installDocHeightBridge(doc.defaultView);
         applyStScopeTheme();
         applyAsideCollapsed(readAsideCollapsed());
+        bindFloorUpdates();
         infoLog(LOG_TAG, '番外视图初始化完成');
     } else if (context) {
         ctx = context;
     }
     renderCharList('');
+}
+
+/**
+ * 监听写侧事件（生成内容落库 / 编辑），轻量刷新目录。
+ * 仅在「当前聊天 + 番外可见」时生效，防抖 300ms，避免频繁重建列表。
+ */
+function bindFloorUpdates() {
+    if (floorListenerBound) return;
+    floorListenerBound = true;
+    window.addEventListener(FLOOR_MODULES_UPDATED_EVENT, onFloorModulesUpdated);
+}
+
+function onFloorModulesUpdated() {
+    if (!doc || !isCurrentChat) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    if (floorRefreshTimer) clearTimeout(floorRefreshTimer);
+    floorRefreshTimer = setTimeout(() => {
+        floorRefreshTimer = null;
+        refreshCurrentChatEntries({ rerenderBody: false });
+    }, 300);
 }
 
 /** 正文区继承 ST 主题变量（作用域限定，不外溢到其它视图） */
@@ -181,10 +204,11 @@ export function activateExtrasView() {
 }
 
 /** 重读当前聊天（内存 chat）的生成内容，保留当前选中项与版本位置 */
-function refreshCurrentChatEntries() {
+function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
     const prev = getCurrentEntry();
     const prevKey = selectedKey;
     const prevIndex = prev ? prev.index : 0;
+    const prevVersionCount = prev ? prev.versions.length : -1;
 
     entries = collectEntries(Array.isArray(chat) ? chat : []);
     renderToc();
@@ -198,6 +222,13 @@ function refreshCurrentChatEntries() {
     }
     const target = entries.find((e) => e.key === prevKey) || entries[0];
     if (target.key === prevKey) target.index = Math.min(prevIndex, target.versions.length - 1);
+
+    // 后台刷新：当前条目与版本都没变（只是别处新增内容）时不动正文，避免打断阅读
+    if (!rerenderBody && target.key === prevKey
+        && target.versions.length === prevVersionCount
+        && target.index === prevIndex) {
+        return;
+    }
     selectEntry(target.key);
 }
 
