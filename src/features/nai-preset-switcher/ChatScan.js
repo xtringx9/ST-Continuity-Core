@@ -253,12 +253,17 @@ function resolveStorageKey(rawTag, storage) {
         .replace(/[《》]/g, (c) => c === '《' ? '<' : '>')
         .replace(/\n/g, '');
     candidates.push(link);
-    // 候选2：原文（去包裹后原样，保留内部空白）
+    // 候选2：反斜杠转义还原后再去换行。
+    // 正文里的 \( \) 等是聊天文本的转义写法，智绘姬生成时用还原后的纯提示词做 md5；
+    // 不还原会对不上 key（同楼层多条提示词时，往往只有未转义的能扫出来）
+    const unescaped = String(rawTag).trim().replace(/\\(.)/g, '$1').replace(/\n/g, '');
+    candidates.push(unescaped);
+    // 候选3：原文（去包裹后原样，保留内部空白）
     candidates.push(rawTag);
-    // 候选3：折叠空白后（兼容手动输入/其它写入路径）
+    // 候选4：折叠空白后（兼容手动输入/其它写入路径）
     const collapsed = normalizeTag(rawTag);
     if (collapsed !== link) candidates.push(collapsed);
-    // 候选4：带 startTag 包裹的原始 tag（老版本可能按包裹存）
+    // 候选5：带 startTag 包裹的原始 tag（老版本可能按包裹存）
     const { startTag, endTag } = getImageTags();
     const wrapped = `${startTag}${rawTag}${endTag}`;
     if (wrapped !== link) candidates.push(wrapped);
