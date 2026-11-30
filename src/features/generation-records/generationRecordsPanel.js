@@ -249,7 +249,7 @@ function bindPanel(doc) {
             const respLen = r.debugData?.response ? String(r.debugData.response).length : 0;
             const metaSub = respLen > 0 ? ` · ${respLen} 字符` : '';
 
-            // 列表卡片纯展示，不提供操作按钮（保存/抛弃等操作统一在详情页底部操作栏）
+            // 列表卡片：仅运行中记录带「中止」快捷按钮；保存/抛弃等操作统一在详情页底部操作栏
             const card = document.createElement('div');
             card.className = `ccore-records-card ccore-records-${r.status}`;
             card.innerHTML = `
@@ -262,6 +262,21 @@ function bindPanel(doc) {
                     <span class="ccore-records-gen">${r.generatorName || 'modules'}${metaSub}</span>
                 </div>
             `;
+            // 运行中：卡片上直接给「中止」，不用点进详情再中止
+            if (r.isRunning) {
+                const abortBtn = document.createElement('button');
+                abortBtn.type = 'button';
+                abortBtn.className = 'ccore-records-card-abort';
+                abortBtn.textContent = '中止';
+                abortBtn.title = '中止该生成任务';
+                abortBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation(); // 不要顺带进入运行中详情
+                    try { r.debugData?.onAbort?.(); } catch (e) { /* 忽略中止异常 */ }
+                    abortBtn.disabled = true;
+                    abortBtn.textContent = '已中止';
+                });
+                card.querySelector('.ccore-records-card-head')?.appendChild(abortBtn);
+            }
             card.addEventListener('click', () => {
                 if (r.isRunning) {
                     // 运行中记录：进入运行中详情（流式更新 + 中止）

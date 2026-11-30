@@ -249,6 +249,28 @@
             flex: 0 0 auto;
         }
 
+        /* 列表里运行中记录的「中止」快捷按钮 */
+        .ccore-records-card-abort {
+            flex: 0 0 auto;
+            font-size: 11px;
+            padding: 1px 8px;
+            border-radius: 4px;
+            border: 1px solid rgba(244, 67, 54, 0.6);
+            background: none;
+            color: #f44336;
+            cursor: pointer;
+        }
+
+        .ccore-records-card-abort:hover {
+            background: rgba(244, 67, 54, 0.1);
+        }
+
+        .ccore-records-card-abort:disabled {
+            color: var(--text-muted, #999);
+            border-color: var(--border-color, rgba(128, 128, 128, 0.3));
+            cursor: default;
+        }
+
         .ccore-records-card-body {
             display: flex;
             gap: 8px;

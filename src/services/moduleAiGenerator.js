@@ -866,36 +866,36 @@ export const moduleAiGenerator = {
             _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId);
         }
 
+        // ⚠️ 每次生成独立的运行中 debugData（下方创建）。回调只能改这一个对象：
+        //   以前用 taskRegistry.get(chatKey, mesId, generatorName) 取任务，同楼层同 generator 并发时
+        //   该 key 被后来者覆盖 → 多个运行中共用同一对象、响应长度互相覆盖（列表数字来回跳）。
+        let runningDebugData = null;
+
         // 中止能力：aiCaller 暴露 abort 后注入对应任务（调试面板「中止」按钮用）
         callOptions.onAbort = (abortFn) => {
             for (const k of taskKeys) taskRegistry.setAbort(k, abortFn);
+            // 按 runId 记录中止函数：并发同 key 时 taskRegistry 只留最后一个，列表里的中止按钮需精确到本条
+            const entry = runningTasks.get(runId);
+            if (entry) entry.abortFn = abortFn;
         };
 
-        // 流式增量（阶段 2）：aiCaller 每收到 chunk 就推送，更新 taskRegistry debugData + 已打开的生成记录面板（运行中详情）
+        // 流式增量（阶段 2）：aiCaller 每收到 chunk 就推送，更新本任务 debugData + 已打开的生成记录面板（运行中详情）
         callOptions.onStream = (text) => {
-            if (taskKeys.length === 0) return;
-            const k = taskKeys[0];
-            // 更新任务 debugData（后续「重新打开面板」显示最终响应）
-            const task = taskRegistry.get(taskChatKey, messages[0]?.mesId, generatorName);
-            if (task?.debugData) {
-                task.debugData.response = text;
-                task.debugData.statusLabel = `${isModule ? '生成调试' : `生成调试 [${generatorName}]`}（生成中）`;
-                _updateRunningTask(runId, task.debugData);
-            }
+            if (!runningDebugData) return;
+            runningDebugData.response = text;
+            runningDebugData.statusLabel = `${isModule ? '生成调试' : `生成调试 [${generatorName}]`}（生成中）`;
+            _updateRunningTask(runId, runningDebugData);
             // 实时更新已打开的生成记录面板「运行中详情」（按 runId 定位）
-            window.updateRunningRecord?.(runId, task?.debugData || {});
+            window.updateRunningRecord?.(runId, runningDebugData);
         };
 
         // 捕获到提示词后实时推送（阶段 2：生成中面板显示「实际发送」而非「未捕获到」）
         callOptions.onPrompt = (prompt) => {
-            if (taskKeys.length === 0) return;
-            const k = taskKeys[0];
-            const task = taskRegistry.get(taskChatKey, messages[0]?.mesId, generatorName);
-            if (task?.debugData) {
-                task.debugData.capturedPrompt = prompt;
-                _updateRunningTask(runId, task.debugData);
+            if (runningDebugData) {
+                runningDebugData.capturedPrompt = prompt;
+                _updateRunningTask(runId, runningDebugData);
             }
-            window.updateRunningRecord?.(runId, task?.debugData || {});
+            window.updateRunningRecord?.(runId, runningDebugData || {});
             // ⚠️ 2026-08-25 窗口收窄：onPrompt 在 dryRun 组装完成（CHAT_COMPLETION_PROMPT_READY）时触发，
             //   此时宏已全部展开消费完毕，async-alone 不再需要 → 立即归还上下文，让主聊天提示词尽快回到 async-body。
             //   幂等（_clearGenContextIfOwned），随后 finally 为兜底。
@@ -904,14 +904,10 @@ export const moduleAiGenerator = {
 
         // 捕获到 API 信息后实时推送（阶段 2：生成中面板显示「API 信息」）
         callOptions.onApiUsed = (apiUsed) => {
-            if (taskKeys.length === 0) return;
-            const k = taskKeys[0];
-            const task = taskRegistry.get(taskChatKey, messages[0]?.mesId, generatorName);
-            if (task?.debugData) {
-                task.debugData.apiUsed = apiUsed;
-                _updateRunningTask(runId, task.debugData);
-            }
-            window.updateRunningRecord?.(runId, task?.debugData || {});
+            if (!runningDebugData) return;
+            runningDebugData.apiUsed = apiUsed;
+            _updateRunningTask(runId, runningDebugData);
+            window.updateRunningRecord?.(runId, runningDebugData);
         };
 
         // 生成中 debugData（供「生成中点击按钮打开调试面板」用；完整响应生成后由 finish 更新）
@@ -922,7 +918,7 @@ export const moduleAiGenerator = {
             const titleBody = `${scope} - ${details?.characterName || ''} / ${details?.sessionName || ''}`;
             const titleLabel = isModule ? '生成调试' : `生成调试 [${generatorName}]`;
             const runningTaskKey = taskKeys[0];
-            const runningDebugData = {
+            runningDebugData = {
                 title: `${titleLabel} ${titleBody}`,
                 statusLabel: `${titleLabel}（生成中）`,
                 statusType: 'info',
@@ -939,8 +935,11 @@ export const moduleAiGenerator = {
                 taskKey: runningTaskKey,
                 // runId：本次生成唯一标识（运行中详情定位/流式更新用）
                 runId,
-                // 中止按钮（生成中打开面板时显示）
-                onAbort: () => taskRegistry.abortTask(runningTaskKey),
+                // 中止按钮（生成中打开面板/列表卡片时显示）；按 runId 精确定位本次调用
+                onAbort: () => {
+                    const entry = runningTasks.get(runId);
+                    try { entry?.abortFn?.(); } catch (e) { /* 忽略中止异常 */ }
+                },
             };
             taskRegistry.setDebugData(runningTaskKey, runningDebugData);
             _updateRunningTask(runId, runningDebugData);
