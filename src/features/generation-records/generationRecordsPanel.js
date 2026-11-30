@@ -16,6 +16,7 @@ import { showToast } from '../../shared/Toast.js';
 import { translate } from '../../../../../../i18n.js';
 import { getAllPendingRecords, getPendingCount, buildRecordCallbacks, clearHandledRecords } from '../../services/moduleAiGenerator.js';
 import { taskRegistry } from '../../core/taskRegistry.js';
+import configManager from '../../singleton/configManager.js';
 
 const PANEL_HTML_URL = new URL('generationRecordsPanel.html', import.meta.url).href;
 
@@ -43,6 +44,27 @@ function statusLabelFor(r) {
         return `${base}(${mode})`;
     }
     return base;
+}
+
+/**
+ * 记录来源提示词标题：只存 id，标题按当前 generator 配置现算。
+ * @param {object} r 记录（含 context.promptIds / generatorName）
+ * @returns {string} 空字符串 = 无来源记录
+ */
+function recordSourceLabel(r) {
+    const ids = r?.context?.promptIds;
+    if (!Array.isArray(ids) || ids.length === 0) return '';
+    const generator = configManager.getGeneratorByName(r.generatorName);
+    const prompts = Array.isArray(generator?.prompts) ? generator.prompts : [];
+    const labels = [];
+    let missing = false;
+    for (const id of ids) {
+        const p = prompts.find(x => x.id === id);
+        if (p) labels.push(p.label || id);
+        else missing = true;
+    }
+    if (labels.length === 0) return '来源未映射';
+    return labels.join('、') + (missing ? ' …' : '');
 }
 
 /**
@@ -248,6 +270,7 @@ function bindPanel(doc) {
             const time = r.createdAt ? new Date(r.createdAt).toLocaleString() : '';
             const respLen = r.debugData?.response ? String(r.debugData.response).length : 0;
             const metaSub = respLen > 0 ? ` · ${respLen} 字符` : '';
+            const srcLabel = recordSourceLabel(r);
 
             // 列表卡片：仅运行中记录带「中止」快捷按钮；保存/抛弃等操作统一在详情页底部操作栏
             const card = document.createElement('div');
@@ -260,6 +283,7 @@ function bindPanel(doc) {
                 </div>
                 <div class="ccore-records-card-body">
                     <span class="ccore-records-gen">${r.generatorName || 'modules'}${metaSub}</span>
+                    ${srcLabel ? `<span class="ccore-records-src" title="生成来源提示词">${escapeHtml(srcLabel)}</span>` : ''}
                 </div>
             `;
             // 运行中：卡片上直接给「中止」，不用点进详情再中止

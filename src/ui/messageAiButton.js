@@ -924,6 +924,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
     const groupItems = groups.filter(g => !g.compose);
     const promptItems = groups.filter(g => g.compose);
+    // 本次弹窗里选中的「内容提示词」id（用于记录生成来源；选提示词组/未选则为 null）
+    let pickedPromptId = null;
 
     // 第一排：提示词下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
     const $groupSelect = $('<select>')
@@ -983,6 +985,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
 
     $groupSelect.on('change', () => {
         const g = groups.find(x => String(x.id) === String($groupSelect.val()));
+        // 只有「内容提示词」有稳定 id；提示词组不是生成内容的条目，记来源时记 null
+        pickedPromptId = (g && g.compose && g.promptId) ? g.promptId : null;
         if (g) {
             // 只有生成内容自身的提示词才套前置/后置；普通提示词组原样填入
             if (g.compose) {
@@ -1021,9 +1025,9 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         const role = String($roleSelect.val() || 'user');
         if (text.trim() === '') {
             showToast.warning('提示词为空，已使用默认提示词');
-            return { prompt: defaultPrompt, role: null };
+            return { prompt: defaultPrompt, role: null, promptId: null };
         }
-        return { prompt: text, role };
+        return { prompt: text, role, promptId: pickedPromptId };
     } catch (err) {
         errorLog(LOG_TAG, '生成前提示词编辑弹窗失败:', err);
         return null;
@@ -1122,7 +1126,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
         // 生成内容弹窗额外列出它自己的 prompts，方便临时挑一条，不用先在配置页改「当前条目」
         const generatorPrompts = isModule ? [] : (generator?.prompts || []).map((p, i) => ({
-            id: `genprompt:${i}`,
+            id: `genprompt:${p.id || i}`,
+            promptId: p.id || null,
             name: p.label || `#${i + 1}`,
             prompt: p.content || '',
             role: null,
@@ -1142,6 +1147,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         if (edited.prompt) options.pipelineModifier = edited.prompt;
         else if (!isModule) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
+        // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
+        // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
+        options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
     }
 
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);

@@ -327,7 +327,8 @@ function _createSaveCallback(ctx) {
                 targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                 overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
                 // 覆盖写入不改 meta → 手动指定来源（这次生成用的是另一条提示词）
-                if (meta) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, meta);
+                // 显式空数组（弹窗选「不使用提示词组」/提示词组）也要写入，清掉旧版本的来源，避免残留
+                if (Array.isArray(promptIds)) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, { promptIds });
             } else {
                 targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText, meta);
                 if (targetInnerSwipe < 0) {
@@ -656,6 +657,7 @@ export const moduleAiGenerator = {
      * @param {string} [options.rawUserPrompt] - raw 模式用户提示词模板
      * @param {string} [options.pipelineModifier] - pipeline 模式追加指令(模块用,其他从 generator_config 读)
      * @param {string[]} [options.selectedPrompts] - select 模式已选提示词 label 数组(其他生成内容用)
+     * @param {string[]} [options.selectedPromptIds] - 显式指定的来源提示词 id（生成前弹窗临时选择），只写 meta
      * @param {number} [options.responseLength] - 响应长度
      * @param {boolean} [options.showDebug=true] - 是否显示 debug 面板
      * @param {boolean} [options.skipStorage=false] - 是否跳过存储
@@ -671,6 +673,7 @@ export const moduleAiGenerator = {
             rawUserPrompt,
             pipelineModifier,
             selectedPrompts,
+            selectedPromptIds, // 显式指定的来源提示词 id（生成前弹窗里临时选的那条），仅用于 meta，不参与提示词拼接
             responseLength,
             showDebug: shouldShowDebug = true,
             skipStorage = false, // ⚠️ 历史参数（原「是否跳过存储」）；统一路径后不再参与行为判定，保留兼容
@@ -766,6 +769,10 @@ export const moduleAiGenerator = {
             }
 
             promptIds = selectedItems.map(p => p?.id).filter(Boolean);
+            // 生成前弹窗里选的那条优先；传 [] 表示"显式无来源"（选了提示词组/不使用），不回退模式默认值
+            if (Array.isArray(selectedPromptIds)) {
+                promptIds = selectedPromptIds.filter(Boolean);
+            }
 
             // 合并提示词 content
             const combinedPrompt = selectedItems.map(p => p.content).join('\n\n');
@@ -990,7 +997,7 @@ export const moduleAiGenerator = {
                                 showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds ? { promptIds } : null);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds?.length ? { promptIds } : null);
                             if (newId >= 0) {
                                 storedCount = 1;
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -1003,7 +1010,7 @@ export const moduleAiGenerator = {
                     } else {
                         let savedCount = 0;
                         for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds ? { promptIds } : null);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds?.length ? { promptIds } : null);
                             if (newId >= 0) {
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                 savedCount++;
