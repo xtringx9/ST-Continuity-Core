@@ -98,6 +98,7 @@
                             <div class="detail-tab-item active" data-target="manage-tab-health">分析</div>
                             <div class="detail-tab-item" data-target="manage-tab-extract">提取</div>
                             <div class="detail-tab-item" data-target="manage-tab-year">改年份</div>
+                            <div class="detail-tab-item" data-target="manage-tab-weekday">周几校验</div>
                         </div>
                         <div class="manage-detail-head">
                             <select class="manage-chat-select" id="manage-chat-select" disabled>
@@ -183,24 +184,36 @@
                         <div class="detail-tab-panel" id="manage-tab-year">
                             <div class="extract-controls">
                                 <div class="extract-row">
-                                    <label class="extract-label">旧年份</label>
+                                    <label class="extract-label">扫描</label>
                                     <div class="extract-field">
-                                        <input type="text" id="year-old" placeholder="2023" />
+                                        <div class="reader-manage-actions">
+                                            <button class="btn-secondary" id="year-scan" disabled>扫描日期</button>
+                                            <span style="font-size:12px;color:var(--text-muted,#9ca3af);">先看看这个聊天里出现过哪些年 / 年月 / 年月日</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="extract-row" style="align-items:flex-start;">
+                                    <label class="extract-label">日期</label>
+                                    <div class="extract-field" id="year-scan-results" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">旧日期</label>
+                                    <div class="extract-field">
+                                        <input type="text" id="year-old" placeholder="2023 / 2023-05 / 2023-05-01" />
                                     </div>
                                 </div>
                                 <div class="extract-row">
-                                    <label class="extract-label">新年份</label>
+                                    <label class="extract-label">新日期</label>
                                     <div class="extract-field">
-                                        <input type="text" id="year-new" placeholder="2024" />
+                                        <input type="text" id="year-new" placeholder="2024 / 2024-06 / 2024-06-02" />
                                     </div>
                                 </div>
                                 <div class="extract-row">
                                     <label class="extract-label">选项</label>
                                     <div class="extract-field">
-                                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                            <input type="checkbox" id="year-fix-weekday" />
-                                            <span>同时按日期修正周几（可选）</span>
-                                        </label>
+                                        <span class="extract-role-opts">
+                                            <label><input type="checkbox" id="year-fix-weekday" /> 同时按日期修正周几（可选）</label>
+                                        </span>
                                     </div>
                                 </div>
                                 <div class="extract-row">
@@ -215,6 +228,30 @@
                             </div>
                             <div class="extract-warn" id="year-warn" style="display:none;"></div>
                             <div class="reader-manage-report" id="year-results"></div>
+                        </div>
+                        <!-- 周几校验 -->
+                        <div class="detail-tab-panel" id="manage-tab-weekday">
+                            <div class="extract-controls">
+                                <div class="extract-row">
+                                    <label class="extract-label">扫描</label>
+                                    <div class="extract-field">
+                                        <div class="reader-manage-actions">
+                                            <button class="btn-secondary" id="weekday-scan" disabled>扫描周几</button>
+                                            <span style="font-size:12px;color:var(--text-muted,#9ca3af);">检查「年月日 + 周几」是否匹配</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">修正</label>
+                                    <div class="extract-field">
+                                        <div class="reader-manage-actions">
+                                            <button class="btn-primary" id="weekday-fix" disabled>修正全部</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="extract-warn" id="weekday-warn" style="display:none;"></div>
+                            <div class="reader-manage-report" id="weekday-results"></div>
                         </div>
                     </section>
                 </div>
