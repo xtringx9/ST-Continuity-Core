@@ -32,6 +32,7 @@ import {
 } from '../../core/chatModuleEntryStore.js';
 import { createEmptyBoundVariable } from '../../config/characterBindingTemplate.js';
 import { applyCurrentVariables } from '../variable-binding/variableBindingState.js';
+import { getCharMacroText, setCharMacroText } from '../../core/charMacroStore.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 
@@ -428,8 +429,8 @@ async function renderDetail() {
     const isChatScope = selected.scope === 'chat';
     // 角色级只显示「模块覆盖 / 变量设置」；聊天级额外显示「模块条目 / 聊天操作」
     const tabDefs = isChatScope
-        ? [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量设置'], ['binding-tab-entries', '模块条目'], ['binding-tab-chatops', '聊天操作']]
-        : [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量设置']];
+        ? [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量与宏'], ['binding-tab-entries', '模块条目'], ['binding-tab-chatops', '聊天操作']]
+        : [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量与宏']];
     // 记忆上次选中的 Tab；若它在当前 scope 下不存在（如从聊天级切回角色级，无「模块条目/聊天操作」），回退到第一个
     const activeTab = tabDefs.some(([t]) => t === activeBindingTab) ? activeBindingTab : tabDefs[0][0];
     const tabItemsHtml = tabDefs.map(([t, label]) => `<div class="detail-tab-item ${t === activeTab ? 'active' : ''}" data-target="${t}">${label}</div>`).join('');
@@ -492,6 +493,7 @@ async function renderDetail() {
             </div>
             <div class="detail-tab-panel ${activeTab === 'binding-tab-vars' ? 'active' : ''}" id="binding-tab-vars">
                 ${renderVarBindingSection()}
+                ${renderCharMacroSection()}
             </div>
             ${isChatScope ? `
             <div class="detail-tab-panel ${activeTab === 'binding-tab-entries' ? 'active' : ''}" id="binding-tab-entries">
@@ -542,6 +544,7 @@ async function renderDetail() {
     bindModuleBlocks();
     bindChatModuleEntries();
     bindVarBinding();
+    bindCharMacro();
     bindChatOpMigrateButton();
     bindBindingTabs();
 }
@@ -679,6 +682,36 @@ function renderVarBindingSection() {
         </div>`;
 }
 
+/**
+ * 渲染「角色宏」区块（{{char}} / <char> / <BOT> 的替代文本）。
+ * 数据存当前聊天的 chat_metadata.ccore.charMacroText，per-chat 无继承：
+ * 只有选中「当前打开的聊天」时才可编辑，其余节点显示提示，避免误写。
+ */
+function renderCharMacroSection() {
+    const current = getCurrentChat();
+    const isCurrentChat = selected.scope === 'chat'
+        && !!current.chatFile
+        && selected.charName === current.charName
+        && selected.chatFile === current.chatFile;
+    const hint = selected.scope !== 'chat'
+        ? translate('ccore_char_macro_hint_role')
+        : (isCurrentChat ? '' : translate('ccore_char_macro_hint_other'));
+    const text = isCurrentChat ? getCharMacroText() : '';
+    const defaultName = selected.charName || current.charName || '';
+    const placeholder = translate('ccore_char_macro_ph').replace('{name}', defaultName);
+    return `
+        <div class="form-section-title binding-section-head">
+            <span>${translate('ccore_char_macro_title')}</span>
+        </div>
+        <div class="binding-section-body">
+            ${hint ? `<p style="color:var(--text-muted);font-size:12px;margin:0 0 6px;">${escapeHtml(hint)}</p>` : ''}
+            <textarea class="char-macro-text" rows="4" ${isCurrentChat ? '' : 'disabled'}
+                placeholder="${escapeAttr(escapeHtml(placeholder))}"
+                style="width:100%;padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);font-size:12px;resize:vertical;box-sizing:border-box;${isCurrentChat ? '' : 'opacity:0.6;cursor:not-allowed;'}">${escapeHtml(text)}</textarea>
+            <p style="color:var(--text-muted);font-size:11px;margin:6px 0 0;">${escapeHtml(translate('ccore_char_macro_desc'))}</p>
+        </div>`;
+}
+
 function renderVarBindingRow(v, idx) {
     const fallback = fallbackHint(v);
     return `
@@ -776,6 +809,13 @@ function bindVarBinding() {
     bindField('.var-binding-name', (v, val) => { v.name = val; });
     bindField('.var-binding-value', (v, val) => { v.value = val; });
     bindField('.var-binding-comment', (v, val) => { v.comment = val; });
+}
+
+/** 绑定「角色宏」textarea：失焦保存（空 = 清除，回退 ST 原生 {{char}}） */
+function bindCharMacro() {
+    const ta = detailEl.querySelector('.char-macro-text');
+    if (!ta || ta.disabled) return;
+    ta.addEventListener('change', () => setCharMacroText(ta.value));
 }
 
 /** 按索引更新当前节点绑定的一个变量（回调后保存） */

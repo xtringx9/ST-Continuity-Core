@@ -35,6 +35,11 @@
     <div class="app-container">
         <!-- 1. 主导航栏 (Sidebar)：单列 + 分组折叠（.has-groups） -->
         <nav class="main-nav has-groups">
+            <!-- 顶层项：角色绑定（置顶） -->
+            <div class="nav-item" data-target="view-profiles">
+                <span class="nav-text" data-i18n="ccore_nav_profiles">角色绑定</span>
+            </div>
+
             <!-- 分组：模块（模块配置 / 全局设置 / 异步配置） -->
             <div class="nav-group" data-group="module">
                 <div class="nav-group-head" data-group="module">
@@ -67,9 +72,6 @@
             <!-- 顶层项：不属于任何分组 -->
             <div class="nav-item" data-target="view-global-async">
                 <span class="nav-text" data-i18n="ccore_nav_global_async">全局异步</span>
-            </div>
-            <div class="nav-item" data-target="view-profiles">
-                <span class="nav-text" data-i18n="ccore_nav_profiles">角色绑定</span>
             </div>
             <div class="nav-item" data-target="view-tools">
                 <span class="nav-text" data-i18n="ccore_nav_tools">工具箱</span>
