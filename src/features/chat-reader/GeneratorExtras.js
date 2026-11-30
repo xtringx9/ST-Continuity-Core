@@ -692,6 +692,7 @@ function getVersionSummary(entry, index) {
 function renderToc() {
     if (!tocEl) return;
     tocEl.innerHTML = '';
+    pruneScrollMap();
     if (!entries.length) {
         tocEl.innerHTML = '<div class="extras-toc-empty">暂无生成内容</div>';
         return;
@@ -783,10 +784,9 @@ function restoreScrollPos() {
     const key = currentScrollKey();
     const pos = (key && scrollMap.get(key)) || 0;
     const token = ++restoreToken;
-    // 内容高度尚未稳定（图片/整页 HTML 未加载），先记下来，加载后再对齐
-    pendingRestore = pos > 0 ? { pos, token } : null;
+    // 无记录也必须持续对齐 0：浏览器滚动锚定 / 迟到的布局会把旧偏移带回来
+    pendingRestore = { pos, token };
     bodyEl.scrollTop = pos;
-    if (pos <= 0) return;
 
     const reapply = () => {
         if (!pendingRestore || pendingRestore.token !== token) return;
@@ -794,10 +794,12 @@ function restoreScrollPos() {
     };
     const win = doc?.defaultView;
     win?.requestAnimationFrame(reapply);
-    // 图片加载完会撑高内容，逐个对齐
-    bodyEl.querySelectorAll('img').forEach((img) => {
-        if (!img.complete) img.addEventListener('load', reapply, { once: true });
-    });
+    if (pos > 0) {
+        // 图片加载完会撑高内容，逐个对齐
+        bodyEl.querySelectorAll('img').forEach((img) => {
+            if (!img.complete) img.addEventListener('load', reapply, { once: true });
+        });
+    }
     // 整页 HTML iframe 高度回填较晚，延迟再对齐几次
     win?.setTimeout(reapply, 120);
     win?.setTimeout(reapply, 400);
@@ -805,6 +807,22 @@ function restoreScrollPos() {
     const cancel = () => { pendingRestore = null; };
     for (const type of ['wheel', 'touchstart', 'keydown', 'mousedown']) {
         bodyEl.addEventListener(type, cancel, { passive: true, once: true });
+    }
+}
+
+/**
+ * 清理失效的滚动记忆。
+ * 版本 id 是「当前最大值 + 1」，删掉最大版本后新增会复用同一个 id，
+ * 若不清理，新版本会继承被删版本的滚动位置。
+ */
+function pruneScrollMap() {
+    const prefix = `${activeCharIdx}:${chatSelectEl?.value || ''}:`;
+    const live = new Set();
+    for (const e of entries) {
+        for (const v of e.versions) live.add(`${prefix}${e.key}::v${v.id}`);
+    }
+    for (const k of [...scrollMap.keys()]) {
+        if (k.startsWith(prefix) && !live.has(k)) scrollMap.delete(k);
     }
 }
 

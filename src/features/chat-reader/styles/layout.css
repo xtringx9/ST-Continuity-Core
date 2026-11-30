@@ -1487,6 +1487,11 @@
 }
 
 /* 编辑态：textarea 撑满正文区高度（随窗口自适应） */
+#extras-reader-body {
+    /* 关闭滚动锚定：切换版本时浏览器会尝试保留旧偏移，导致新版本不在顶部 */
+    overflow-anchor: none;
+}
+
 #extras-reader-body.extras-editing {
     display: flex;
     flex-direction: column;
