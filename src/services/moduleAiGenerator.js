@@ -12,7 +12,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, clearGenerationContext } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -306,7 +306,7 @@ function _savePendingToStorage() {
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds } = ctx;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -322,11 +322,14 @@ function _createSaveCallback(ctx) {
 
         try {
             let targetInnerSwipe;
+            const meta = promptIds && promptIds.length ? { promptIds } : null;
             if (mode === 'overwrite') {
                 targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                 overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
+                // 覆盖写入不改 meta → 手动指定来源（这次生成用的是另一条提示词）
+                if (meta) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, meta);
             } else {
-                targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText);
+                targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText, meta);
                 if (targetInnerSwipe < 0) {
                     const msg = `保存失败：楼层 ${mesId} ${generatorName} 无法追加新版本（楼层可能已不存在）`;
                     errorLog(LOG_TAG, msg);
@@ -720,6 +723,8 @@ export const moduleAiGenerator = {
         // 优先级：显式 options.presetName > 当前 scope 解析后的 presetName（跟随全局或自身覆写）
         const resolvedAsync = resolveAsyncConfig(isModule ? 'modules' : generatorName);
         let generator = null;
+        /** 本次生成用到的提示词 id（写入番外版本 meta，供「来源」显示与重映射） */
+        let promptIds = null;
         let effectivePresetName = presetName || resolvedAsync.presetName || null;
 
         if (!isModule) {
@@ -743,9 +748,12 @@ export const moduleAiGenerator = {
                     selectedItems = [generator.prompts[Math.floor(Math.random() * generator.prompts.length)]];
                 }
             } else if (generator.promptMode === 'fixed') {
-                // fixed 模式：用界面上「设为当前条目」勾选的那一条（越界/空数组时留空，走统一报错）
+                // fixed 模式：用界面上「设为当前条目」勾选的那一条（按 id 记住；旧配置没有 id 时回退下标）
+                const byId = generator.activePromptId
+                    ? generator.prompts.find(p => p.id === generator.activePromptId)
+                    : null;
                 const idx = Math.min(Math.max(Number(generator.activePromptIndex) || 0, 0), generator.prompts.length - 1);
-                const pinned = generator.prompts[idx];
+                const pinned = byId || generator.prompts[idx];
                 if (pinned) selectedItems = [pinned];
             } else {
                 // all 模式（含旧 select）：全部提示词合并成一次调用
@@ -756,6 +764,8 @@ export const moduleAiGenerator = {
                 warnLog(LOG_TAG, `生成内容 ${generatorName} 没有可用提示词`);
                 return { success: false, text: '', debug: null, storedCount: 0 };
             }
+
+            promptIds = selectedItems.map(p => p?.id).filter(Boolean);
 
             // 合并提示词 content
             const combinedPrompt = selectedItems.map(p => p.content).join('\n\n');
@@ -980,7 +990,7 @@ export const moduleAiGenerator = {
                                 showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds ? { promptIds } : null);
                             if (newId >= 0) {
                                 storedCount = 1;
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -993,7 +1003,7 @@ export const moduleAiGenerator = {
                     } else {
                         let savedCount = 0;
                         for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds ? { promptIds } : null);
                             if (newId >= 0) {
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                 savedCount++;
@@ -1090,6 +1100,7 @@ export const moduleAiGenerator = {
                     text: result.text,
                     chatKey: taskChatKey, // 生成归属聊天，保存校验用
                     recordId,            // 处理时只标记本条记录
+                    promptIds,           // 本版来源提示词 id（写入 meta）
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];

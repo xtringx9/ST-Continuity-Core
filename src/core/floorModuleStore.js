@@ -32,6 +32,9 @@ export const CONTENT_KEY = 'swipes';
 /** 激活版本指针 key（swipe 节点内，沿用 ST 概念：chat[floor].swipe_id 即当前激活 swipe 索引） */
 export const ACTIVE_KEY = 'swipe_id';
 
+/** 版本元信息 key（swipe 节点内）：{ [innerSwipeId]: { promptIds: string[] } }，随节点整体搬运 */
+export const META_KEY = 'meta';
+
 /** 事件名：楼层模块数据变更 */
 export const FLOOR_MODULES_UPDATED_EVENT = 'ccore-floor-modules-updated';
 
@@ -201,6 +204,45 @@ export function readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId)
 }
 
 /**
+ * 读取某版本的元信息（来源提示词等）；没有则返回 null。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @param {number|string} innerSwipeId
+ * @returns {object|null}
+ */
+export function readGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId) {
+    const node = nodeOf(mesId, genName, outerSwipeId);
+    const metas = node?.[META_KEY];
+    if (!metas || typeof metas !== 'object') return null;
+    return metas[String(innerSwipeId)] || null;
+}
+
+/**
+ * 覆盖某版本的元信息（版本不存在则不写）。用于番外的「来源重映射」。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @param {number|string} innerSwipeId
+ * @param {object} meta
+ * @returns {boolean}
+ */
+export function writeGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId, meta) {
+    if (!meta || typeof meta !== 'object') return false;
+    const node = nodeOf(mesId, genName, outerSwipeId);
+    if (!node) return false;
+    const versions = node[CONTENT_KEY];
+    if (!Object.prototype.hasOwnProperty.call(versions, String(innerSwipeId))) return false;
+    if (!node[META_KEY] || typeof node[META_KEY] !== 'object') node[META_KEY] = {};
+    node[META_KEY][String(innerSwipeId)] = meta;
+    const gen = genBagOf(mesId, genName);
+    if (!gen) return false;
+    persistGen(mesId, genName, gen);
+    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    return true;
+}
+
+/**
  * 读取某楼层某 generator 指定外层 swipe 的全部版本。
  * @param {number} mesId
  * @param {string} genName
@@ -247,15 +289,20 @@ function mergeGeneratorBag(target, source) {
             continue;
         }
         const dstSwipes = { ...(dstNode[CONTENT_KEY] || {}) };
+        const dstMeta = { ...(dstNode[META_KEY] || {}) };
+        const srcMeta = srcNode[META_KEY] && typeof srcNode[META_KEY] === 'object' ? srcNode[META_KEY] : {};
         let maxId = Object.keys(dstSwipes)
             .map(Number)
             .filter(Number.isFinite)
             .reduce((max, n) => Math.max(max, n), -1);
-        for (const text of Object.values(srcNode[CONTENT_KEY] || {})) {
+        for (const [oldId, text] of Object.entries(srcNode[CONTENT_KEY] || {})) {
             maxId += 1;
             dstSwipes[String(maxId)] = text;
+            // 版本重编号 → 元信息跟着改 key（否则来源会对到别的版本上）
+            if (srcMeta[oldId]) dstMeta[String(maxId)] = srcMeta[oldId];
         }
         out[outerSwipeId] = { ...dstNode, [CONTENT_KEY]: dstSwipes };
+        if (Object.keys(dstMeta).length > 0) out[outerSwipeId][META_KEY] = dstMeta;
     }
     return out;
 }
@@ -307,9 +354,10 @@ export function renameGeneratorKey(oldName, newName) {
  * @param {string} genName
  * @param {number|string} outerSwipeId
  * @param {string} text
+ * @param {{promptIds?: string[]}|null} [meta] 版本元信息（来源提示词）；未传则清掉该 id 上可能残留的旧 meta
  * @returns {number} 新版本 innerSwipeId；失败返回 -1
  */
-export function appendGeneratorContent(mesId, genName, outerSwipeId, text) {
+export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta = null) {
     if (mesId === undefined || mesId === null) return -1;
     const gen = genBagOf(mesId, genName, { create: true });
     if (!gen) {
@@ -325,6 +373,12 @@ export function appendGeneratorContent(mesId, genName, outerSwipeId, text) {
     const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0;
     versions[nextId] = text;
     node.swipe_id = nextId;
+    // id 会被复用（删掉最大版本后再追加）→ 先清旧 meta，避免新版本顶着上一个版本的来源
+    if (node[META_KEY] && typeof node[META_KEY] === 'object') delete node[META_KEY][nextId];
+    if (meta && typeof meta === 'object') {
+        if (!node[META_KEY] || typeof node[META_KEY] !== 'object') node[META_KEY] = {};
+        node[META_KEY][nextId] = meta;
+    }
     persistGen(mesId, genName, gen);
     notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
     return nextId;
@@ -360,6 +414,8 @@ export function deleteGeneratorContent(mesId, genName, outerSwipeId, innerSwipeI
     const versions = node[CONTENT_KEY];
     if (!Object.prototype.hasOwnProperty.call(versions, String(innerSwipeId))) return false;
     delete versions[String(innerSwipeId)];
+    // 元信息与版本同生共死（否则 id 复用时会读到上一个版本的来源）
+    if (node[META_KEY] && typeof node[META_KEY] === 'object') delete node[META_KEY][String(innerSwipeId)];
     // 若删除的是激活版本，回退到剩余最大版本
     if (String(node.swipe_id) === String(innerSwipeId)) {
         const remaining = Object.keys(versions).map(Number).filter(n => Number.isFinite(n));

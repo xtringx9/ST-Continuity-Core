@@ -543,14 +543,18 @@ class ConfigManager {
             if (extension_settings[extensionName] && extension_settings[extensionName][GENERATOR_CONFIG_KEY]) {
                 const raw = extension_settings[extensionName][GENERATOR_CONFIG_KEY];
                 // 旧版 generator.presetName → generator.async.presetName（normalize 内完成），检测到旧字段则落盘
+                // 另外：提示词条目缺 id 时 normalize 会现场补，必须立即落盘，否则下次加载又换一批新 id
                 const needMigration = Array.isArray(raw?.generators)
-                    && raw.generators.some(g => g && g.presetName !== undefined);
+                    && raw.generators.some(g => g && (
+                        g.presetName !== undefined
+                        || (Array.isArray(g.prompts) && g.prompts.some(p => !p || typeof p.id !== 'string' || !p.id))
+                    ));
                 this.generatorConfig = normalizeGeneratorConfig(raw);
                 this.isGeneratorConfigLoaded = true;
                 if (needMigration) {
                     extension_settings[extensionName][GENERATOR_CONFIG_KEY] = this.generatorConfig;
                     saveSettings();
-                    debugLog('生成内容旧 presetName 已迁入 async.presetName');
+                    debugLog('生成内容配置已迁移并落盘（presetName / 提示词 id）');
                 }
                 debugLog('生成内容配置已从扩展设置加载到内存缓存:', this.generatorConfig);
                 return;

@@ -16,7 +16,7 @@ import { errorLog, infoLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
-import { confirmWithDialog } from '../../shared/IframeDialog.js';
+import { confirmWithDialog, IframeDialog } from '../../shared/IframeDialog.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { splitHtmlDocument } from '../../shared/htmlDocument.js';
 import {
@@ -27,7 +27,7 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
-import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent } from '../../core/floorModuleStore.js';
+import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 
 const LOG_TAG = '[ReaderExtras]';
@@ -66,6 +66,7 @@ let prevVerBtn = null;
 let nextVerBtn = null;
 let jumpBtn = null;
 let editBtn = null;
+let srcBtn = null;
 let delBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
@@ -189,6 +190,7 @@ function bindDom() {
     nextVerBtn = doc.getElementById('extras-ver-next');
     jumpBtn = doc.getElementById('extras-jump-btn');
     editBtn = doc.getElementById('extras-edit-btn');
+    srcBtn = doc.getElementById('extras-src-btn');
     delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
@@ -211,6 +213,7 @@ function bindDom() {
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
     jumpBtn?.addEventListener('click', onJump);
     editBtn?.addEventListener('click', startVersionEdit);
+    srcBtn?.addEventListener('click', openSourceRemapForCurrent);
     delBtn?.addEventListener('click', deleteCurrentVersion);
 
     // 记录正文滚动位置（抽屉开关 / 切条目 / 切版本返回时恢复）
@@ -634,6 +637,7 @@ function collectEntries(messages) {
             if (index < 0) index = ids.length - 1;
 
             const cfg = genConfigs.get(genName);
+            const metas = node.meta && typeof node.meta === 'object' ? node.meta : null;
             out.push({
                 key: `${mesId}::${genName}`,
                 mesId,
@@ -641,9 +645,12 @@ function collectEntries(messages) {
                 outer: Number(outer),
                 displayName: cfg?.displayName || genName,
                 filters: cfg?.filters || [],
+                // 来源标签靠「配置里的提示词 id → 当前 label」现算（配置改名/删除即时反映）
+                prompts: Array.isArray(cfg?.prompts) ? cfg.prompts : [],
                 versions: ids.map((id) => ({
                     id,
                     text: versions[String(id)],
+                    meta: metas?.[String(id)] || null,
                 })),
                 index,
             });
@@ -689,6 +696,25 @@ function getVersionSummary(entry, index) {
     return v.summary;
 }
 
+/**
+ * 版本来源：meta.promptIds → 当前配置里的提示词标题（只存 id，标题现算）。
+ * @returns {{text:string, missing:boolean}|null} null = 该版本没有记录来源
+ */
+function getVersionSource(entry, version) {
+    const ids = version?.meta?.promptIds;
+    if (!Array.isArray(ids) || ids.length === 0) return null;
+    const prompts = entry.prompts || [];
+    const labels = [];
+    let missing = false;
+    for (const id of ids) {
+        const p = prompts.find(x => x.id === id);
+        if (p) labels.push(p.label || id);
+        else missing = true;
+    }
+    if (labels.length === 0) return { text: '来源未映射', missing: true };
+    return { text: labels.join('、') + (missing ? ' …' : ''), missing };
+}
+
 function renderToc() {
     if (!tocEl) return;
     tocEl.innerHTML = '';
@@ -705,10 +731,20 @@ function renderToc() {
         btn.type = 'button';
         btn.className = 'extras-toc-item' + (e.key === selectedKey ? ' active' : '');
         btn.dataset.key = e.key;
+        const src = getVersionSource(e, e.versions[e.index]);
+        // 有来源时把提示词标题直接并进摘要；解析不到才单独显示可点击的「未映射」标签
+        const sumText = src && !src.missing
+            ? `${src.text} · ${getVersionSummary(e, e.index)}`
+            : getVersionSummary(e, e.index);
         btn.innerHTML = `<span class="extras-toc-floor">#${e.mesId}</span>`
             + `<span class="extras-toc-name">${escapeHtml(e.displayName)}</span>`
+            + (src?.missing ? `<span class="extras-toc-src unmapped" title="点击重映射提示词来源">${escapeHtml(src.text)}</span>` : '')
             + (e.versions.length > 1 ? `<span class="extras-toc-count">${e.versions.length}</span>` : '')
-            + `<span class="extras-toc-sum">${escapeHtml(getVersionSummary(e, e.index))}</span>`;
+            + `<span class="extras-toc-sum">${escapeHtml(sumText)}</span>`;
+        btn.querySelector('.extras-toc-src.unmapped')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            openSourceRemap(e, e.versions[e.index]);
+        });
         btn.addEventListener('click', () => {
             if (e.key === selectedKey) {
                 // 再点已选中楼层：展开/收起版本列表
@@ -731,8 +767,17 @@ function renderToc() {
                 const isSel = e.key === selectedKey;
                 vb.className = 'extras-toc-ver'
                     + (i === e.index ? (isSel ? ' active' : ' current') : '');
+                const src = getVersionSource(e, v);
+                const vSumText = src && !src.missing
+                    ? `${src.text} · ${getVersionSummary(e, i)}`
+                    : getVersionSummary(e, i);
                 vb.innerHTML = `<span class="extras-toc-ver-idx">${i + 1}</span>`
-                    + `<span class="extras-toc-ver-sum">${escapeHtml(getVersionSummary(e, i))}</span>`;
+                    + (src?.missing ? `<span class="extras-toc-ver-src unmapped" title="点击重映射提示词来源">${escapeHtml(src.text)}</span>` : '')
+                    + `<span class="extras-toc-ver-sum">${escapeHtml(vSumText)}</span>`;
+                vb.querySelector('.extras-toc-ver-src.unmapped')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    openSourceRemap(e, v);
+                });
                 vb.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     // ⚠️ 不要把 e.index 改在 selectEntry 之前：selectEntry 内部才保存滚动位置，
@@ -857,8 +902,9 @@ function renderReader(entry) {
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
     if (jumpBtn) jumpBtn.hidden = !isCurrentChat;
-    // 编辑/删除只对当前聊天开放；历史聊天是磁盘只读
+    // 编辑/删除/来源只对当前聊天开放；历史聊天是磁盘只读
     if (editBtn) editBtn.hidden = !isCurrentChat;
+    if (srcBtn) srcBtn.hidden = !isCurrentChat;
     if (delBtn) delBtn.hidden = !isCurrentChat;
     renderRemapBar(entry);
 
@@ -936,6 +982,84 @@ async function deleteCurrentVersion() {
     }
     showToast('已删除该版本', 'success');
     refreshCurrentChatEntries({ rerenderBody: true });
+}
+
+/** 头部「来源」按钮：给当前阅读的版本设置/重映射提示词来源 */
+function openSourceRemapForCurrent() {
+    const entry = getCurrentEntry();
+    const version = entry?.versions?.[entry.index];
+    if (!entry || !version) return;
+    openSourceRemap(entry, version);
+}
+
+/**
+ * 来源重映射：把某版本的 meta.promptIds 指到当前配置里的某条提示词。
+ * 只能在当前聊天操作（历史聊天只读）；写入后所有渲染按 id 重新解析标题。
+ */
+function openSourceRemap(entry, version) {
+    if (!isCurrentChat) {
+        showToast('历史聊天只读，无法重映射', 'warning');
+        return;
+    }
+    const prompts = Array.isArray(entry.prompts) ? entry.prompts : [];
+    if (prompts.length === 0) {
+        showToast('该生成内容没有可选的提示词', 'warning');
+        return;
+    }
+    const tags = [...new Set(prompts.flatMap(p => (Array.isArray(p.tags) ? p.tags : [])))];
+    const currentId = version?.meta?.promptIds?.[0] || '';
+    const rows = (tag) => prompts
+        .filter(p => !tag || (p.tags || []).includes(tag))
+        .map(p => `
+            <label class="extras-src-row">
+                <input type="radio" name="dlg-src-prompt" value="${escapeHtml(p.id)}" ${p.id === currentId ? 'checked' : ''}>
+                <span class="extras-src-name">${escapeHtml(p.label || p.id)}</span>
+                <span class="extras-src-tags">${(p.tags || []).map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`).join('')}</span>
+            </label>`)
+        .join('') || '<div class="extras-src-empty">该标签下没有提示词</div>';
+
+    const versionNo = entry.versions.findIndex(v => v.id === version?.id) + 1;
+    const curSrc = getVersionSource(entry, version);
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: '重映射提示词来源',
+        content: `
+            <div class="extras-src-dialog">
+                <div class="extras-src-hint">楼层 #${entry.mesId} · ${escapeHtml(entry.displayName)} · 第 ${versionNo} 版 · 当前来源：${curSrc ? escapeHtml(curSrc.text) : '未记录'}</div>
+                ${tags.length ? `<select id="dlg-src-tag"><option value="">全部标签</option>${tags.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>` : ''}
+                <div id="dlg-src-list" class="extras-src-list">${rows('')}</div>
+            </div>`,
+        buttons: [
+            { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
+            {
+                text: '应用',
+                className: 'btn-primary',
+                onClick: () => {
+                    const checked = dlg.dialogElement?.querySelector('input[name="dlg-src-prompt"]:checked');
+                    if (!checked) {
+                        showToast('请选择一条提示词', 'warning');
+                        return;
+                    }
+                    const ok = writeGeneratorMeta(
+                        entry.mesId, entry.genName, entry.outer, version.id,
+                        { promptIds: [checked.value] },
+                    );
+                    if (!ok) {
+                        showToast('重映射失败：版本不存在', 'error');
+                        return;
+                    }
+                    dlg.close();
+                    showToast('已更新来源', 'success');
+                    refreshCurrentChatEntries({ rerenderBody: false });
+                },
+            },
+        ],
+    });
+
+    const listEl = dlg.dialogElement?.querySelector('#dlg-src-list');
+    dlg.dialogElement?.querySelector('#dlg-src-tag')?.addEventListener('change', (e) => {
+        if (listEl) listEl.innerHTML = rows(e.target.value);
+    });
 }
 
 /* =====================================================
