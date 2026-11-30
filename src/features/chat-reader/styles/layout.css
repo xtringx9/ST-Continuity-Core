@@ -1491,6 +1491,12 @@
     background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
 }
 
+/* 整页作品本身就是一整张页面，气泡内边距只会把它压小，还撑出外层滚动条（高度按 100% 算，
+   再加 32px 上下内边距就溢出了），这里直接去掉。 */
+.extras-article.st-bg .ccore-article:has(iframe.ccore-gen-doc) {
+    padding: 0;
+}
+
 /* <q> 对齐酒馆：去掉浏览器自带引号，颜色取引用色 */
 .extras-article .ccore-article q {
     color: var(--SmartThemeQuoteColor, var(--accent-color, inherit));
