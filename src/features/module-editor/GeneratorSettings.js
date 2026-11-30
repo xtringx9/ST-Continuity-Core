@@ -189,6 +189,7 @@ function renderGeneratorDetail() {
                     <button id="btn-delete-gen" class="btn-delete-small" title="${escapeHtml(translate('ccore_gen_title_delete'))}">🗑️</button>
                 </div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-content' ? 'active' : ''}" data-target="gen-tab-content">${escapeHtml(translate('ccore_gen_tab_content'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_regex'))}</div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
             <div id="gen-tab-content" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-content' ? 'active' : ''}">
@@ -212,15 +213,10 @@ function renderGeneratorDetail() {
                         <option value="fixed" ${promptMode === 'fixed' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_fixed'))}</option>
                     </select>
                 </div>
-                <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_filters'))}</div>
-                <div id="gen-filters-container" class="form-full-width"></div>
-                <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
             </div>
+            <!-- 前置 / 后置提示词：独立一组，与下方提示词列表分开 -->
             <div class="prompts-section">
-                <h3>
-                    <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
-                </h3>
-                <div class="prompts-hint">${escapeHtml(translate('ccore_gen_prompts_macro_hint'))}</div>
+                <h3><span>${escapeHtml(translate('ccore_gen_title_wrappers'))}</span></h3>
                 <div class="form-group">
                     <label>${escapeHtml(translate('ccore_gen_label_prefix_prompt'))}</label>
                     <textarea id="gen-prefix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_prefix_prompt_ph'))}">${escapeHtml(gen.prefixPrompt || '')}</textarea>
@@ -229,10 +225,25 @@ function renderGeneratorDetail() {
                     <label>${escapeHtml(translate('ccore_gen_label_suffix_prompt'))}</label>
                     <textarea id="gen-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(gen.suffixPrompt || '')}</textarea>
                 </div>
+            </div>
+            <div class="prompts-section">
+                <h3>
+                    <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
+                </h3>
+                <div class="prompts-hint">${escapeHtml(translate('ccore_gen_prompts_macro_hint'))}</div>
                 <div id="prompts-container"></div>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
             </div>
             <div class="spacer-bottom"></div>
+            </div>
+            <!-- 正则（仅影响展示清洗，不改落库原文） -->
+            <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
+                <div class="form-grid">
+                    <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_filters'))}</div>
+                    <div class="prompts-hint form-full-width">${escapeHtml(translate('ccore_gen_regex_hint'))}</div>
+                    <div id="gen-filters-container" class="form-full-width"></div>
+                    <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
+                </div>
             </div>
             <!-- 异步配置（每个生成内容一套，随本页保存一起提交） -->
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
