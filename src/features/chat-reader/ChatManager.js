@@ -13,6 +13,7 @@
 
 import { characters, getPastCharacterChats, getRequestHeaders } from '../../../../../../../script.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
+import { saveChatConditional, reloadCurrentChat } from '../../../../../../../script.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
 import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue } from './ChatReader.js';
 import { compileRegex, matchAll, fillTemplate, applyGroupReplace } from './regexBridge.js';
@@ -21,6 +22,8 @@ import { showToast } from '../../shared/Toast.js';
 import { IframeDialog } from '../../shared/IframeDialog.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 import configManager from '../../singleton/configManager.js';
+import moduleCacheManager from '../../singleton/moduleCacheManager.js';
+import { scanChatArray, replaceChatArray } from '../year-fixer/YearFixer.js';
 
 const LOG_TAG = '[ChatManager]';
 
@@ -171,6 +174,15 @@ let extractCopyBtn = null;
 let manageDoc = null;   // 父窗口操作 iframe 文档的句柄（IframeDialog 弹窗用）
 let extractWarnEl = null;
 let extractResultsEl = null;
+// 改年份子tab
+let yearOldEl = null;
+let yearNewEl = null;
+let yearFixWeekdayEl = null;
+let yearPreviewBtn = null;
+let yearApplyBtn = null;
+let yearWarnEl = null;
+let yearResultsEl = null;
+let mYearScan = null;   // 最近一次预览结果（启用「执行替换」的门槛）
 let mChatList = [];               // 当前角色聊天列表（供下拉回查 chatMeta）
 let mLastExtract = null;          // 最近一次提取结果（复制用）
 
@@ -283,6 +295,14 @@ function bindManageDom() {
     extractCopyBtn = doc.getElementById('extract-copy');
     extractWarnEl = doc.getElementById('extract-warn');
     extractResultsEl = doc.getElementById('extract-results');
+    // 改年份子tab
+    yearOldEl = doc.getElementById('year-old');
+    yearNewEl = doc.getElementById('year-new');
+    yearFixWeekdayEl = doc.getElementById('year-fix-weekday');
+    yearPreviewBtn = doc.getElementById('year-preview');
+    yearApplyBtn = doc.getElementById('year-apply');
+    yearWarnEl = doc.getElementById('year-warn');
+    yearResultsEl = doc.getElementById('year-results');
     manageSubtabsEl = doc.getElementById('manage-detail-tabs');
 
     if (mCharSearchEl) {
@@ -295,6 +315,11 @@ function bindManageDom() {
     bindSubtabs();
     extractRunBtn?.addEventListener('click', runExtract);
     extractCopyBtn?.addEventListener('click', copyExtract);
+    // 改年份：输入变化即重置预览，避免旧预览与新输入不一致
+    yearPreviewBtn?.addEventListener('click', previewYearFix);
+    yearApplyBtn?.addEventListener('click', applyYearFix);
+    [yearOldEl, yearNewEl].forEach(el => el?.addEventListener('input', resetYearPreview));
+    yearFixWeekdayEl?.addEventListener('change', resetYearPreview);
 }
 
 /* =====================================================
@@ -453,6 +478,9 @@ async function enterManageDetail(chatMeta, isCurrent) {
     }
     if (analyzeBtn) analyzeBtn.style.display = '';
     if (extractRunBtn) extractRunBtn.disabled = false;
+    // 改年份：仅当前打开的聊天可用（历史聊天只读）
+    resetYearPreview();
+    updateYearFixAvailability();
 }
 
 async function startAnalysis() {
@@ -634,6 +662,8 @@ function resetManageChatPanel() {
     mActiveChar = null;
     mActiveCharIdx = -1;
     mChatList = [];
+    resetYearPreview();
+    updateYearFixAvailability();
 }
 
 /** 子tab 切换（分析 / 提取），复用共享 .detail-tab-item / .detail-tab-panel */
@@ -785,6 +815,137 @@ function copyExtract() {
         navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
     } else {
         fallbackCopy(text);
+    }
+}
+
+/* =====================================================
+ * 管理：改年份子tab（仅当前聊天可写；历史聊天只读）
+ * ===================================================== */
+
+/** 按当前选择刷新改年份表单可用性（历史聊天只读） */
+function updateYearFixAvailability() {
+    const available = !!mCurrentChat;
+    [yearOldEl, yearNewEl, yearFixWeekdayEl].forEach(el => { if (el) el.disabled = !available; });
+    if (yearPreviewBtn) yearPreviewBtn.disabled = !available;
+    if (yearApplyBtn) yearApplyBtn.disabled = !available || !mYearScan;
+    if (!available) {
+        showYearWarn('改年份仅支持当前打开的聊天；历史聊天为只读。请在上方聊天选择中选「当前聊天」。');
+        if (yearResultsEl) yearResultsEl.innerHTML = '';
+    } else {
+        showYearWarn('');
+    }
+}
+
+function showYearWarn(msg) {
+    if (!yearWarnEl) return;
+    if (!msg) { yearWarnEl.style.display = 'none'; yearWarnEl.textContent = ''; return; }
+    yearWarnEl.textContent = msg;
+    yearWarnEl.style.display = 'block';
+}
+
+/** 输入或选项变化后作废上次预览 */
+function resetYearPreview() {
+    mYearScan = null;
+    if (yearApplyBtn) yearApplyBtn.disabled = true;
+}
+
+/** 读取并校验年份输入，非法返回 null */
+function readYearInputs() {
+    const oldYear = String(yearOldEl?.value || '').trim();
+    const newYear = String(yearNewEl?.value || '').trim();
+    const fixWeekday = Boolean(yearFixWeekdayEl?.checked);
+    if (!/^\d{2,4}$/.test(oldYear) || !/^\d{2,4}$/.test(newYear)) {
+        showToast.warning('请输入 2~4 位数字年份');
+        return null;
+    }
+    if (oldYear === newYear) {
+        showToast.info('新旧年份相同，无需替换');
+        return null;
+    }
+    return { oldYear, newYear, fixWeekday };
+}
+
+/** 预览：扫描当前聊天，展示命中处数与楼层样例 */
+async function previewYearFix() {
+    if (!mCurrentChat) { updateYearFixAvailability(); return; }
+    const inputs = readYearInputs();
+    if (!inputs) return;
+    const messages = await getMemoryChat();
+    if (!Array.isArray(messages) || messages.length === 0) {
+        showToast.warning('当前没有聊天消息');
+        return;
+    }
+    const scan = scanChatArray(messages, inputs.oldYear);
+    mYearScan = scan.total > 0 ? { ...inputs } : null;
+    if (yearApplyBtn) yearApplyBtn.disabled = scan.total === 0;
+    renderYearPreview(inputs, scan);
+    if (scan.total === 0) showToast.info('没有找到该年份');
+}
+
+function renderYearPreview({ oldYear, newYear, fixWeekday }, scan) {
+    if (!yearResultsEl) return;
+    if (!scan || scan.total === 0) { yearResultsEl.innerHTML = ''; return; }
+
+    const container = doc.createElement('div');
+    container.className = 'cc-manage-report-inner';
+
+    const summary = doc.createElement('div');
+    summary.style.cssText = 'font-size:0.9em;margin-bottom:6px;';
+    summary.textContent = `将把 ${oldYear} 替换为 ${newYear}：预计 ${scan.total} 处，涉及 ${scan.floors.length} 层`
+        + (fixWeekday ? '，并同时按日期修正周几' : '');
+    container.appendChild(summary);
+
+    const MAX_FLOORS = 30;
+    scan.floors.slice(0, MAX_FLOORS).forEach((f) => {
+        const item = doc.createElement('div');
+        item.className = 'cc-extract-item';
+        const head = doc.createElement('div');
+        head.className = 'cc-extract-head';
+        head.textContent = `[楼层#${f.mesId}] ${f.count} 处`;
+        const body = doc.createElement('div');
+        body.className = 'cc-extract-body';
+        body.textContent = f.sample;
+        item.append(head, body);
+        container.appendChild(item);
+    });
+    if (scan.floors.length > MAX_FLOORS) {
+        const more = doc.createElement('div');
+        more.style.cssText = 'font-size:0.85em;opacity:0.7;';
+        more.textContent = `…另有 ${scan.floors.length - MAX_FLOORS} 层`;
+        container.appendChild(more);
+    }
+    yearResultsEl.innerHTML = '';
+    yearResultsEl.appendChild(container);
+}
+
+/** 执行替换：改内存 chat → 保存 → 刷新聊天 → 刷新模块缓存 */
+async function applyYearFix() {
+    if (!mCurrentChat || !mYearScan) return;
+    const { oldYear, newYear, fixWeekday } = mYearScan;
+    const messages = await getMemoryChat();
+    if (!Array.isArray(messages) || messages.length === 0) {
+        showToast.warning('当前没有聊天消息');
+        return;
+    }
+    const { yearTotal, weekdayTotal } = replaceChatArray(messages, oldYear, newYear, fixWeekday);
+    if (yearTotal === 0) {
+        showToast.info('没有找到该年份');
+        return;
+    }
+    try {
+        await saveChatConditional();
+        await reloadCurrentChat();
+        // 正文里的模块文本已变化，主动刷新模块缓存（reloadCurrentChat 不会触发 CHAT_CHANGED）
+        moduleCacheManager.updateModuleCacheImmediate(false);
+        const msg = (fixWeekday && weekdayTotal > 0)
+            ? `已替换 ${yearTotal} 处年份、修正 ${weekdayTotal} 处周几，已保存并刷新聊天`
+            : `已替换 ${yearTotal} 处，已保存并刷新聊天`;
+        showToast.success(msg);
+        resetYearPreview();
+        if (yearResultsEl) yearResultsEl.innerHTML = '';
+    } catch (e) {
+        errorLog(LOG_TAG, '改年份保存失败:', e);
+        showToast.error('替换完成，但保存聊天失败，请手动保存');
     }
 }
 
