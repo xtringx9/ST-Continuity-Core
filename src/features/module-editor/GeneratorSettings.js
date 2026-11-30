@@ -231,8 +231,8 @@ function renderGeneratorDetail() {
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
                 </h3>
                 <div class="prompts-hint">${escapeHtml(translate('ccore_gen_prompts_macro_hint'))}</div>
-                <div id="prompts-container"></div>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
+                <div id="prompts-container"></div>
             </div>
             <div class="spacer-bottom"></div>
             </div>
@@ -596,7 +596,7 @@ async function deleteGenerator(genId) {
 }
 
 /**
- * 新增 prompt
+ * 新增 prompt（弹窗填写标签 + 正文，避免长列表末尾跨屏操作）
  */
 function addPrompt() {
     collectCurrentDetail();
@@ -604,17 +604,44 @@ function addPrompt() {
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
 
-    gen.prompts = gen.prompts || [];
-    const newIndex = gen.prompts.length;
-    gen.prompts.push({ label: '', content: '' });
-    // 新建的这条默认展开，方便直接写正文
-    expandedPromptIdx.add(newIndex);
-    if (!Number.isInteger(gen.activePromptIndex) || gen.activePromptIndex < 0) gen.activePromptIndex = 0;
-
-    renderPrompts(gen);
-    checkForChanges();
-    const labelEl = doc.querySelector(`.prompt-label-input[data-prompt-index="${newIndex}"]`);
-    if (labelEl) labelEl.focus();
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: translate('ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
+        content: `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+                <input type="text" id="dlg-prompt-label" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
+                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
+                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;"></textarea>
+            </div>
+        `,
+        buttons: [
+            { text: translate('ccore_btn_cancel'), className: 'btn-primary', onClick: () => dlg.close() },
+            {
+                text: translate('ccore_btn_confirm'),
+                className: 'btn-secondary',
+                onClick: () => {
+                    const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
+                    const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
+                    const label = (labelEl?.value || '').trim();
+                    const content = (contentEl?.value || '').trim();
+                    if (!label && !content) {
+                        showToast(translate('ccore_gen_prompt_empty_hint'), 'warning');
+                        return;
+                    }
+                    gen.prompts = gen.prompts || [];
+                    const newIndex = gen.prompts.length;
+                    gen.prompts.push({ label, content });
+                    // 新建的这条默认展开，方便继续调整
+                    expandedPromptIdx.add(newIndex);
+                    if (!Number.isInteger(gen.activePromptIndex) || gen.activePromptIndex < 0) gen.activePromptIndex = 0;
+                    dlg.close();
+                    renderPrompts(gen);
+                    checkForChanges();
+                },
+            },
+        ],
+    });
 }
 
 /**
