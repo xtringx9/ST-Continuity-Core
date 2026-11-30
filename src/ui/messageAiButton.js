@@ -993,7 +993,6 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 $textarea.val(g.prompt || '');
             }
             if (g.role) $roleSelect.val(g.role);
-            showToast.info(`已载入「${g.name}」`);
         } else if (allowNone) {
             $textarea.val(defaultPrompt || '');
         }
