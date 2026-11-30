@@ -395,21 +395,58 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 5px;
     gap: 8px;
 }
 
-.prompt-item .prompt-label-input {
+/* 只读行：[当前条目单选][标签名][tags][字数][编辑][删除] */
+.prompt-item .prompt-label-text {
     flex: 1;
-    padding: 4px 8px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.prompt-item .prompt-tags,
+.prompt-item .prompt-tag {
+    flex: 0 0 auto;
+}
+
+.prompt-item .prompt-tags {
+    display: flex;
+    gap: 4px;
+    max-width: 40%;
+    overflow: hidden;
+}
+
+.prompt-item .prompt-tag {
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-muted);
+    background: var(--bg-hover);
+}
+
+.prompt-item .prompt-edit {
+    flex: 0 0 auto;
+    padding: 3px 8px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
     background: var(--bg-app);
-    color: var(--text-input);
-    font-size: 13px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
 }
 
-/* 提示词折叠行：[当前条目单选][条目名][字数][展开箭头][删除] */
+.prompt-item .prompt-edit:hover {
+    border-color: var(--accent-color);
+    color: var(--accent-color);
+}
+
+/* 当前条目单选 */
 .prompt-item .prompt-active-radio {
     flex: 0 0 auto;
     margin: 0;
@@ -429,40 +466,37 @@
     white-space: nowrap;
 }
 
-.prompt-item .prompt-toggle {
-    flex: 0 0 auto;
-    width: 22px;
-    height: 22px;
-    padding: 0;
+/* 标签筛选条（全部 / 未打标签 / 各标签） */
+.prompt-tag-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.prompt-tag-filter[hidden] {
+    display: none;
+}
+
+.prompt-filter-chip {
+    padding: 2px 10px;
     border: 1px solid var(--border-color);
-    border-radius: 4px;
+    border-radius: 10px;
     background: var(--bg-app);
     color: var(--text-secondary);
-    font-size: 11px;
-    line-height: 1;
+    font-size: 12px;
     cursor: pointer;
 }
 
-.prompt-item .prompt-toggle:hover {
+.prompt-filter-chip:hover {
     border-color: var(--accent-color);
     color: var(--accent-color);
 }
 
-.prompt-item.is-expanded textarea {
-    margin-top: 6px;
-}
-
-.prompt-item textarea {
-    width: 100%;
-    min-height: 80px;
-    padding: 5px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: var(--bg-app);
-    color: var(--text-input);
-    font-size: 13px;
-    font-family: var(--font-mono);
-    resize: vertical;
+.prompt-filter-chip.active {
+    border-color: var(--accent-color);
+    background: var(--accent-color);
+    color: var(--bg-app);
 }
 
 .btn-add-prompt {

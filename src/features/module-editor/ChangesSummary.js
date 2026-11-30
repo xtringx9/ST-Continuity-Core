@@ -520,7 +520,7 @@ const generatorKeyToI18nKey = {
     'name': 'ccore_gen_label_name',
     'displayName': 'ccore_label_display_name',
     'promptMode': 'ccore_gen_label_prompt_mode',
-    'activePromptIndex': 'ccore_gen_label_active_prompt',
+    'activePromptId': 'ccore_gen_label_active_prompt',
     'presetName': 'ccore_settings_generation_preset',
     'enabled': 'ccore_label_enabled',
     'prompts': 'ccore_gen_title_prompts',
@@ -537,7 +537,7 @@ function getGeneratorPropertyLabel(key) {
 }
 
 /**
- * 汇总提示词列表的差异（按 label 对齐）。
+ * 汇总提示词列表的差异（按 id 对齐，没有 id 的旧数据退回 label）。
  * @param {Array} p1 旧提示词
  * @param {Array} p2 新提示词
  * @returns {string} 差异描述（可为空串）
@@ -545,14 +545,16 @@ function getGeneratorPropertyLabel(key) {
 function summarizePromptChanges(p1, p2) {
     const a1 = p1 || [];
     const a2 = p2 || [];
-    const key = (p, i) => p?.label || `#${i + 1}`;
+    const key = (p, i) => p?.id || p?.label || `#${i + 1}`;
     const map1 = new Map(a1.map((p, i) => [key(p, i), p]));
     const map2 = new Map(a2.map((p, i) => [key(p, i), p]));
+    // 展示名用 label（key 可能是 id，直接显示会变成 p_xxx）
+    const display = (p) => p?.label || translate('ccore_gen_prompt_untitled');
     const parts = [];
-    [...map2.keys()].filter(k => !map1.has(k)).forEach(k => parts.push(`${translate('ccore_msg_added')} "${k}"`));
-    [...map1.keys()].filter(k => !map2.has(k)).forEach(k => parts.push(`${translate('ccore_msg_removed')} "${k}"`));
-    [...map2.keys()].filter(k => map1.has(k)).forEach(k => {
-        if (JSON.stringify(map1.get(k)) !== JSON.stringify(map2.get(k))) parts.push(`${translate('ccore_gen_msg_prompt_changed')} "${k}"`);
+    [...map2.entries()].filter(([k]) => !map1.has(k)).forEach(([, p]) => parts.push(`${translate('ccore_msg_added')} "${display(p)}"`));
+    [...map1.entries()].filter(([k]) => !map2.has(k)).forEach(([, p]) => parts.push(`${translate('ccore_msg_removed')} "${display(p)}"`));
+    [...map2.entries()].filter(([k]) => map1.has(k)).forEach(([k, p]) => {
+        if (JSON.stringify(map1.get(k)) !== JSON.stringify(p)) parts.push(`${translate('ccore_gen_msg_prompt_changed')} "${display(p)}"`);
     });
     return parts.join('; ');
 }

@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { label, content }'
+                description: '提示词数组(支持多情况),每项 { id, label, content, tags }'
             },
             prefixPrompt: {
                 type: 'string',
@@ -56,12 +56,12 @@ export const GENERATOR_CONFIG_TEMPLATE = {
                 type: 'string',
                 enum: ['random', 'all', 'fixed'],
                 default: 'random',
-                description: '提示词选择模式: random=随机选一条, all=全部合并成一次调用, fixed=用 activePromptIndex 指定的那一条（旧值 select 归一为 all）'
+                description: '提示词选择模式: random=随机选一条, all=全部合并成一次调用, fixed=用 activePromptId 指定的那一条（旧值 select 归一为 all）'
             },
-            activePromptIndex: {
-                type: 'number',
-                default: 0,
-                description: '「指定条目」模式下使用的提示词下标（越界/负数归一化到合法范围）'
+            activePromptId: {
+                type: 'string',
+                default: '',
+                description: '「指定条目」模式下使用的提示词 id（按 id 而非下标，重命名/重排序不影响；旧配置的 activePromptIndex 在 normalize 时换算成 id）'
             },
             async: {
                 type: 'object',
@@ -193,6 +193,16 @@ function normalizePromptMode(mode) {
 }
 
 /**
+ * 生成提示词条目的稳定 id。
+ * 用途：①「指定条目」模式记住是哪一条（重命名/删除/重排不影响）；②番外记录生成来源时引用。
+ * 注意：id 一旦生成必须立即落盘（见 configManager 的补 id 迁移），否则每次加载都会换新。
+ * @returns {string}
+ */
+export function createPromptId() {
+    return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
  * 「指定条目」索引归一：非负数、不越界；没有提示词时给 0（生成侧会再判空）。
  * @param {*} index
  * @param {Array} prompts
@@ -203,6 +213,20 @@ function normalizeActivePromptIndex(index, prompts) {
     const n = Number(index);
     if (!Number.isFinite(n) || n < 0) return 0;
     return max < 0 ? 0 : Math.min(Math.floor(n), max);
+}
+
+/**
+ * 「指定条目」归一：优先沿用仍存在的 activePromptId；否则把旧配置的 activePromptIndex 换算成 id。
+ * @param {*} activeId
+ * @param {Array} prompts
+ * @param {*} legacyIndex
+ * @returns {string}
+ */
+function normalizeActivePromptId(activeId, prompts, legacyIndex) {
+    if (!Array.isArray(prompts) || prompts.length === 0) return '';
+    if (typeof activeId === 'string' && prompts.some(p => p.id === activeId)) return activeId;
+    const idx = normalizeActivePromptIndex(legacyIndex, prompts);
+    return prompts[idx]?.id || prompts[0].id;
 }
 
 /**
@@ -225,35 +249,43 @@ export function normalizeGeneratorConfig(config) {
     };
 
     if (Array.isArray(config.generators)) {
-        normalized.generators = config.generators.map((gen, index) => ({
-            id: gen.id !== undefined ? Number(gen.id) : index + 1,
-            name: gen.name || '',
-            displayName: gen.displayName || gen.name || '',
-            enabled: gen.enabled !== undefined ? gen.enabled : true,
-            prompts: Array.isArray(gen.prompts)
+        normalized.generators = config.generators.map((gen, index) => {
+            // 提示词条目：id 缺失时现场补（loadGeneratorConfig 检测到补过会立即落盘）
+            const prompts = Array.isArray(gen.prompts)
                 ? gen.prompts.map(p => ({
-                    label: p.label || '',
-                    content: p.content || ''
+                    id: typeof p?.id === 'string' && p.id ? p.id : createPromptId(),
+                    label: p?.label || '',
+                    content: p?.content || '',
+                    tags: Array.isArray(p?.tags)
+                        ? [...new Set(p.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
+                        : [],
                 }))
-                : [],
-            // 生成内容自己的前置/后置提示词（发送时与选中提示词以空行拼接）
-            prefixPrompt: typeof gen.prefixPrompt === 'string' ? gen.prefixPrompt : '',
-            suffixPrompt: typeof gen.suffixPrompt === 'string' ? gen.suffixPrompt : '',
-            promptMode: normalizePromptMode(gen.promptMode),
-            // 「指定条目」模式下使用的那一条（下标；删除/越界由 normalize 收敛）
-            activePromptIndex: normalizeActivePromptIndex(gen.activePromptIndex, gen.prompts),
-            // 异步配置块（旧版顶层 presetName 迁入 async.presetName）
-            async: normalizeGeneratorAsync(gen.async, gen.presetName || ''),
-            customStyles: typeof gen.customStyles === 'string' ? gen.customStyles : '',
-            multiContainerStyles: typeof gen.multiContainerStyles === 'string' ? gen.multiContainerStyles : '',
-            filters: Array.isArray(gen.filters)
-                ? gen.filters.map(f => ({
-                    pattern: f?.pattern || '',
-                    flags: f?.flags || '',
-                    replacement: typeof f?.replacement === 'string' ? f.replacement : '',
-                })).filter(f => f.pattern)
-                : [],
-        }));
+                : [];
+            return {
+                id: gen.id !== undefined ? Number(gen.id) : index + 1,
+                name: gen.name || '',
+                displayName: gen.displayName || gen.name || '',
+                enabled: gen.enabled !== undefined ? gen.enabled : true,
+                prompts,
+                // 生成内容自己的前置/后置提示词（发送时与选中提示词以空行拼接）
+                prefixPrompt: typeof gen.prefixPrompt === 'string' ? gen.prefixPrompt : '',
+                suffixPrompt: typeof gen.suffixPrompt === 'string' ? gen.suffixPrompt : '',
+                promptMode: normalizePromptMode(gen.promptMode),
+                // 「指定条目」模式下使用的那一条（按 id；旧版下标在此换算，不再保留 activePromptIndex）
+                activePromptId: normalizeActivePromptId(gen.activePromptId, prompts, gen.activePromptIndex),
+                // 异步配置块（旧版顶层 presetName 迁入 async.presetName）
+                async: normalizeGeneratorAsync(gen.async, gen.presetName || ''),
+                customStyles: typeof gen.customStyles === 'string' ? gen.customStyles : '',
+                multiContainerStyles: typeof gen.multiContainerStyles === 'string' ? gen.multiContainerStyles : '',
+                filters: Array.isArray(gen.filters)
+                    ? gen.filters.map(f => ({
+                        pattern: f?.pattern || '',
+                        flags: f?.flags || '',
+                        replacement: typeof f?.replacement === 'string' ? f.replacement : '',
+                    })).filter(f => f.pattern)
+                    : [],
+            };
+        });
     }
 
     return normalized;

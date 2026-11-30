@@ -5,6 +5,7 @@
 // 不触碰 ModuleEditor 的模块保存流程（saveAll / checkForChanges / header-save-btn）。
 
 import configManager from '../../singleton/configManager.js';
+import { createPromptId } from '../../config/generatorConfigTemplate.js';
 import { showToast } from '../../shared/Toast.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
@@ -17,8 +18,9 @@ let currentGenerators = [];
 let selectedGenId = null;
 let savedGeneratorsJson = ''; // 保存后的 JSON 字符串（用于 hasChanges 检测）
 let genSearchTerm = ''; // 左侧列表搜索关键词（仅过滤列表显示，不影响数据）
-// 提示词列表的展开态（下标集合）。默认空 = 全部折叠，只显示条目名；切 generator 时清空。
-const expandedPromptIdx = new Set();
+// 提示词列表的标签筛选（空 = 全部；UNTAGGED = 只看未打标签）
+let promptTagFilter = '';
+const PROMPT_FILTER_UNTAGGED = '__untagged__';
 // 提示词列表分页：每页条数 + 当前页（0 起）；切 generator 时回到第一页。
 const PROMPTS_PAGE_SIZE = 20;
 let promptPage = 0;
@@ -175,9 +177,9 @@ function renderGeneratorDetail() {
     }
 
     const displayName = gen.displayName || gen.name || translate('ccore_gen_msg_new');
-    // 切到另一个 generator 时清空提示词展开态（下标是相对的，跨 generator 复用会错位）
+    // 切到另一个 generator 时清空筛选/分页（都是相对当前列表的状态）
     if (lastDetailGenId !== gen.id) {
-        expandedPromptIdx.clear();
+        promptTagFilter = '';
         promptPage = 0;
         lastDetailGenId = gen.id;
     }
@@ -235,6 +237,7 @@ function renderGeneratorDetail() {
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (<span id="prompts-count">${(gen.prompts || []).length}</span>)</span>
                 </h3>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
+                <div class="prompt-tag-filter" id="prompts-tag-filter" hidden></div>
                 <div id="prompts-container"></div>
             </div>
             <div class="spacer-bottom"></div>
@@ -398,14 +401,15 @@ function gotoPromptPage(gen, page) {
 
 /**
  * 渲染 prompts 列表。
- * 默认折叠：每行只显示「设为当前条目的单选 + 条目名 + 字数 + 展开箭头 + 删除」，点箭头才出 textarea。
- * ⚠️ 折叠时 textarea 不在 DOM 里，因此正文以 gen.prompts 为准：输入事件直接回写数组，
- *    collectCurrentDetail 也不能再按 DOM 重建数组（否则会清空未展开条目的内容）。
+ * 行只读：每行只显示「设为当前条目的单选 + 条目名 + 标签 + 字数 + 编辑 + 删除」，
+ * 点「编辑」在弹窗里改标签名/正文/标签（与「+ 新增提示词」共用同一个弹窗）。
+ * 数据始终以 gen.prompts 为准，DOM 只做展示，不做输入回写。
  */
 function renderPrompts(gen) {
     const container = doc.getElementById('prompts-container');
     if (!container) return;
     container.innerHTML = '';
+    renderPromptTagFilter(gen);
 
     const prompts = Array.isArray(gen.prompts) ? gen.prompts : [];
     // 标题里的条数同步刷新（增删条目后详情区不重渲，只重渲本列表）
@@ -416,62 +420,56 @@ function renderPrompts(gen) {
         return;
     }
 
-    const totalPages = Math.max(1, Math.ceil(prompts.length / PROMPTS_PAGE_SIZE));
+    // 标签筛选：保留原数组下标（编辑/删除按原下标定位）
+    const rows = prompts
+        .map((prompt, index) => ({ prompt, index }))
+        .filter(({ prompt }) => matchesPromptTagFilter(prompt));
+    if (rows.length === 0) {
+        container.innerHTML = `<div class="empty-hint">${escapeHtml(translate('ccore_gen_prompt_filter_empty'))}</div>`;
+        return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(rows.length / PROMPTS_PAGE_SIZE));
     // 删除条目 / 外部改动可能让当前页越界，这里夹紧
     promptPage = Math.min(Math.max(promptPage, 0), totalPages - 1);
     const start = promptPage * PROMPTS_PAGE_SIZE;
-    const end = Math.min(start + PROMPTS_PAGE_SIZE, prompts.length);
+    const end = Math.min(start + PROMPTS_PAGE_SIZE, rows.length);
 
-    const activeIdx = Math.min(Math.max(Number(gen.activePromptIndex) || 0, 0), prompts.length - 1);
+    const activeId = gen.activePromptId || '';
 
     if (totalPages > 1) container.appendChild(buildPromptsPager(gen, totalPages));
 
-    for (let index = start; index < end; index++) {
-        const prompt = prompts[index];
-        const expanded = expandedPromptIdx.has(index);
+    for (let i = start; i < end; i++) {
+        const { prompt, index } = rows[i];
         const item = doc.createElement('div');
-        item.className = 'prompt-item' + (expanded ? ' is-expanded' : '');
+        item.className = 'prompt-item';
         item.dataset.promptIndex = index;
+        const tagsHtml = (prompt.tags || [])
+            .map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`)
+            .join('');
+        const labelText = prompt.label || `#${index + 1}`;
         item.innerHTML = `
             <div class="prompt-header">
-                <input type="radio" class="prompt-active-radio" name="gen-active-prompt" data-prompt-index="${index}" ${index === activeIdx ? 'checked' : ''} title="${escapeHtml(translate('ccore_gen_active_entry'))}">
-                <input type="text" class="prompt-label-input" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}" data-prompt-index="${index}" data-field="label">
+                <input type="radio" class="prompt-active-radio" name="gen-active-prompt" data-prompt-index="${index}" ${prompt.id === activeId ? 'checked' : ''} title="${escapeHtml(translate('ccore_gen_active_entry'))}">
+                <span class="prompt-label-text" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</span>
+                ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                 <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
-                <button type="button" class="prompt-toggle" data-prompt-index="${index}" title="${escapeHtml(translate('ccore_gen_prompt_toggle'))}">${expanded ? '▾' : '▸'}</button>
+                <button type="button" class="prompt-edit" data-prompt-index="${index}" title="${escapeHtml(translate('ccore_gen_prompt_edit'))}">${escapeHtml(translate('ccore_gen_prompt_edit'))}</button>
                 <div class="btn-delete-prompt" data-prompt-index="${index}">${escapeHtml(translate('ccore_gen_title_delete'))}</div>
             </div>
-            ${expanded ? `<textarea class="prompt-content-input" data-prompt-index="${index}" data-field="content" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}">${escapeHtml(prompt.content || '')}</textarea>` : ''}
         `;
         container.appendChild(item);
     }
 
     if (totalPages > 1) container.appendChild(buildPromptsPager(gen, totalPages));
 
-    // 条目名：实时回写数组
-    container.querySelectorAll('.prompt-label-input').forEach(el => {
-        el.addEventListener('input', (e) => {
-            const idx = Number(e.target.dataset.promptIndex);
-            if (gen.prompts[idx]) gen.prompts[idx].label = e.target.value;
-            checkForChanges();
-        });
-    });
-
-    // 正文：实时回写数组 + 就地刷新字数
-    container.querySelectorAll('.prompt-content-input').forEach(el => {
-        el.addEventListener('input', (e) => {
-            const idx = Number(e.target.dataset.promptIndex);
-            if (!gen.prompts[idx]) return;
-            gen.prompts[idx].content = e.target.value;
-            const meta = e.target.closest('.prompt-item')?.querySelector('.prompt-meta');
-            if (meta) meta.textContent = promptCharsLabel(e.target.value);
-            checkForChanges();
-        });
-    });
-
-    // 「设为当前条目」（互斥）：勾选即切到「指定条目」模式，否则勾了不生效会让人困惑
+    // 「设为当前条目」（互斥）：按 id 记录，删/改其他条目不影响它
     container.querySelectorAll('.prompt-active-radio').forEach(el => {
         el.addEventListener('change', (e) => {
-            gen.activePromptIndex = Number(e.target.dataset.promptIndex) || 0;
+            const idx = Number(e.target.dataset.promptIndex);
+            const target = gen.prompts?.[idx];
+            if (!target) return;
+            gen.activePromptId = target.id;
             if (gen.promptMode !== 'fixed') {
                 gen.promptMode = 'fixed';
                 const modeEl = doc.getElementById('gen-prompt-mode');
@@ -483,13 +481,9 @@ function renderPrompts(gen) {
         });
     });
 
-    // 展开/折叠
-    container.querySelectorAll('.prompt-toggle').forEach(btn => {
+    container.querySelectorAll('.prompt-edit').forEach(btn => {
         btn.addEventListener('click', (e) => {
-            const idx = Number(e.currentTarget.dataset.promptIndex);
-            if (expandedPromptIdx.has(idx)) expandedPromptIdx.delete(idx);
-            else expandedPromptIdx.add(idx);
-            renderPrompts(gen);
+            editPrompt(Number(e.currentTarget.dataset.promptIndex));
         });
     });
 
@@ -497,6 +491,47 @@ function renderPrompts(gen) {
         btn.addEventListener('click', (e) => {
             const idx = parseInt(e.currentTarget.dataset.promptIndex, 10);
             deletePrompt(idx);
+        });
+    });
+}
+
+/** 当前标签筛选是否命中该提示词 */
+function matchesPromptTagFilter(prompt) {
+    if (!promptTagFilter) return true;
+    const tags = Array.isArray(prompt?.tags) ? prompt.tags : [];
+    if (promptTagFilter === PROMPT_FILTER_UNTAGGED) return tags.length === 0;
+    return tags.includes(promptTagFilter);
+}
+
+/**
+ * 渲染标签筛选条（全部 / 未打标签 / 各标签）。
+ * 没有任何标签时不占位；筛选的标签被全部删掉后自动回到「全部」。
+ */
+function renderPromptTagFilter(gen) {
+    const el = doc.getElementById('prompts-tag-filter');
+    if (!el) return;
+    const prompts = Array.isArray(gen.prompts) ? gen.prompts : [];
+    const tags = [...new Set(prompts.flatMap(p => (Array.isArray(p.tags) ? p.tags : [])))];
+    const hasUntagged = prompts.some(p => !(p.tags || []).length);
+    if (promptTagFilter && promptTagFilter !== PROMPT_FILTER_UNTAGGED && !tags.includes(promptTagFilter)) {
+        promptTagFilter = '';
+    }
+    if (tags.length === 0) {
+        el.hidden = true;
+        el.innerHTML = '';
+        return;
+    }
+    const chip = (value, text, active) =>
+        `<button type="button" class="prompt-filter-chip${active ? ' active' : ''}" data-tag="${escapeHtml(value)}">${escapeHtml(text)}</button>`;
+    el.hidden = false;
+    el.innerHTML = chip('', translate('ccore_gen_prompt_filter_all'), !promptTagFilter)
+        + (hasUntagged ? chip(PROMPT_FILTER_UNTAGGED, translate('ccore_gen_prompt_filter_untagged'), promptTagFilter === PROMPT_FILTER_UNTAGGED) : '')
+        + tags.map(t => chip(t, t, promptTagFilter === t)).join('');
+    el.querySelectorAll('.prompt-filter-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            promptTagFilter = btn.dataset.tag || '';
+            promptPage = 0;
+            renderPrompts(gen);
         });
     });
 }
@@ -575,17 +610,7 @@ function collectCurrentDetail() {
     if (prefixPromptEl) gen.prefixPrompt = prefixPromptEl.value;
     if (suffixPromptEl) gen.suffixPrompt = suffixPromptEl.value;
 
-    // 提示词：列表默认折叠，未展开的条目在 DOM 里没有 textarea → 不能用 DOM 重建数组，
-    // 只对仍然存在的控件做一次兜底同步（正常输入已由 input 事件实时回写）。
-    const prompts = Array.isArray(gen.prompts) ? gen.prompts : (gen.prompts = []);
-    prompts.forEach((p, i) => {
-        const labelEl = doc.querySelector(`.prompt-label-input[data-prompt-index="${i}"]`);
-        const contentEl = doc.querySelector(`.prompt-content-input[data-prompt-index="${i}"]`);
-        if (labelEl) p.label = labelEl.value;
-        if (contentEl) p.content = contentEl.value;
-    });
-    const activeRadio = doc.querySelector('.prompt-active-radio:checked');
-    if (activeRadio) gen.activePromptIndex = Number(activeRadio.dataset.promptIndex) || 0;
+    // 提示词列表是只读渲染（编辑走弹窗，改动直接写 gen.prompts），这里不需要从 DOM 回写
 
     const patternInputs = doc.querySelectorAll('.gen-filter-pattern');
     const flagsInputs = doc.querySelectorAll('.gen-filter-flags');
@@ -644,7 +669,7 @@ function addGenerator() {
         prefixPrompt: '',
         suffixPrompt: '',
         promptMode: 'random',
-        activePromptIndex: 0,
+        activePromptId: '',
         async: {},
         customStyles: '',
         multiContainerStyles: '',
@@ -684,23 +709,53 @@ async function deleteGenerator(genId) {
 }
 
 /**
- * 新增 prompt（弹窗填写标签 + 正文，避免长列表末尾跨屏操作）
+ * 新增 prompt（弹窗填写标签名 + 标签 + 正文）
  */
 function addPrompt() {
     collectCurrentDetail();
 
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
+    openPromptDialog(gen, -1, { label: '', content: '', tags: [] });
+}
 
+/**
+ * 编辑 prompt（与新增共用弹窗，避免长列表里的行内编辑）
+ * @param {number} index 数组下标
+ */
+function editPrompt(index) {
+    collectCurrentDetail();
+
+    const gen = currentGenerators.find(g => g.id === selectedGenId);
+    const prompt = gen?.prompts?.[index];
+    if (!prompt) return;
+    openPromptDialog(gen, index, prompt);
+}
+
+/** 标签输入解析：支持中英文逗号分隔，去空去重 */
+function parsePromptTags(raw) {
+    return [...new Set(String(raw || '').split(/[,，]/).map(s => s.trim()).filter(Boolean))];
+}
+
+/**
+ * 提示词编辑弹窗（新增 / 编辑共用）
+ * @param {object} gen 当前生成内容
+ * @param {number} index 编辑时的数组下标；新增传 -1
+ * @param {{label:string, content:string, tags:string[]}} prompt 初始值
+ */
+function openPromptDialog(gen, index, prompt) {
+    const isEdit = index >= 0;
     const dlg = new IframeDialog(doc);
     dlg.open({
-        title: translate('ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
+        title: translate(isEdit ? 'ccore_gen_prompt_edit' : 'ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
         content: `
             <div style="display:flex;flex-direction:column;gap:10px;">
-                <input type="text" id="dlg-prompt-label" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
+                <input type="text" id="dlg-prompt-label" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
+                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                <input type="text" id="dlg-prompt-tags" value="${escapeHtml((prompt.tags || []).join(', '))}" placeholder="${escapeHtml(translate('ccore_gen_prompt_tags_ph'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
-                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;"></textarea>
+                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.content || '')}</textarea>
             </div>
         `,
         buttons: [
@@ -710,23 +765,38 @@ function addPrompt() {
                 className: 'btn-primary',
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
+                    const tagsEl = dlg.dialogElement?.querySelector('#dlg-prompt-tags');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
                     const label = (labelEl?.value || '').trim();
                     const content = (contentEl?.value || '').trim();
+                    const tags = parsePromptTags(tagsEl?.value);
                     if (!label && !content) {
                         showToast(translate('ccore_gen_prompt_empty_hint'), 'warning');
                         return;
                     }
+                    if (isEdit) {
+                        if (!gen.prompts?.[index]) {
+                            dlg.close();
+                            return;
+                        }
+                        gen.prompts[index].label = label;
+                        gen.prompts[index].content = content;
+                        gen.prompts[index].tags = tags;
+                        dlg.close();
+                        renderPrompts(gen);
+                        checkForChanges();
+                        return;
+                    }
                     gen.prompts = gen.prompts || [];
                     const newIndex = gen.prompts.length;
-                    gen.prompts.push({ label, content });
-                    // 新建的这条默认展开，方便继续调整
-                    expandedPromptIdx.add(newIndex);
-                    if (!Number.isInteger(gen.activePromptIndex) || gen.activePromptIndex < 0) gen.activePromptIndex = 0;
-                    dlg.close();
-                    // 新条目在末尾：跳到它所在的页。⚠️ 不能走 gotoPromptPage 的「同页直接 return」——
-                    //   新条目落在当前页时那样不会重渲，用户看不到刚加的内容（要切页才出现）。
+                    const newId = createPromptId();
+                    gen.prompts.push({ id: newId, label, content, tags });
+                    // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
+                    if (!gen.activePromptId) gen.activePromptId = newId;
+                    // 新条目在末尾：清掉标签筛选并跳到它所在页，确保加完就能看到
+                    promptTagFilter = '';
                     promptPage = Math.floor(newIndex / PROMPTS_PAGE_SIZE);
+                    dlg.close();
                     renderPrompts(gen);
                     doc.getElementById('prompts-container')
                         ?.querySelector(`.prompt-item[data-prompt-index="${newIndex}"]`)
@@ -747,23 +817,13 @@ function deletePrompt(index) {
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen || !gen.prompts) return;
 
+    const removed = gen.prompts[index];
     gen.prompts.splice(index, 1);
 
-    // 「当前条目」与展开态都按数组下标记录，删一条后必须跟着平移，否则会指向错误的那一条
-    if (gen.prompts.length === 0) {
-        gen.activePromptIndex = 0;
-    } else if (gen.activePromptIndex > index) {
-        gen.activePromptIndex -= 1;
-    } else if (gen.activePromptIndex === index) {
-        gen.activePromptIndex = Math.min(index, gen.prompts.length - 1);
+    // 「当前条目」按 id 记：删的不是它就完全不受影响；删的正是它才顺移
+    if (removed && removed.id === gen.activePromptId) {
+        gen.activePromptId = gen.prompts[Math.min(index, gen.prompts.length - 1)]?.id || '';
     }
-    const shifted = new Set();
-    expandedPromptIdx.forEach(i => {
-        if (i === index) return;
-        shifted.add(i > index ? i - 1 : i);
-    });
-    expandedPromptIdx.clear();
-    shifted.forEach(i => expandedPromptIdx.add(i));
 
     renderPrompts(gen);
     checkForChanges();

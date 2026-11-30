@@ -1162,6 +1162,95 @@
     opacity: 0.7;
 }
 
+/* 生成来源（提示词标题）；解析不到时高亮成可点击的重映射入口 */
+.extras-toc-src,
+.extras-toc-ver-src {
+    flex: 0 0 auto;
+    max-width: 30%;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted, #6b7280);
+    background: var(--bg-muted, rgba(127, 127, 127, 0.12));
+}
+
+.extras-toc-src.unmapped,
+.extras-toc-ver-src.unmapped {
+    color: var(--accent-color, #b45309);
+    border: 1px dashed var(--accent-color, #b45309);
+    background: transparent;
+    cursor: pointer;
+}
+
+/* 来源重映射弹窗（IframeDialog 内容） */
+.extras-src-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(520px, 70vw);
+}
+
+.extras-src-hint {
+    font-size: 12px;
+    color: var(--text-muted, #6b7280);
+}
+
+.extras-src-list {
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid var(--border-color, #d1d5db);
+    border-radius: 6px;
+    padding: 4px;
+}
+
+.extras-src-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.extras-src-row:hover {
+    background: var(--bg-hover, rgba(127, 127, 127, 0.1));
+}
+
+.extras-src-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.extras-src-tags {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.extras-src-empty {
+    padding: 10px;
+    font-size: 12px;
+    color: var(--text-muted, #9ca3af);
+}
+
+.extras-src-dialog .prompt-tag {
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-muted, #6b7280);
+    background: var(--bg-muted, rgba(127, 127, 127, 0.12));
+}
+
+
 .extras-toc-empty {
     padding: 12px;
     color: var(--text-muted, #9ca3af);
