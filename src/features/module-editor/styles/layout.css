@@ -481,6 +481,8 @@
     color: var(--text-primary);
 }
 
+/* 提示词列表分页条：样式已抽到 editor-shell.css 的通用 .cc-pager 组件 */
+
 .btn-delete-prompt {
     cursor: pointer;
     padding: 4px 8px;
