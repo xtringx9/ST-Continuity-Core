@@ -165,7 +165,8 @@ export function installDocHeightBridge(win) {
         const h = Number(d.h);
         if (!/^[A-Za-z0-9_-]+$/.test(id) || !isFinite(h) || h <= 0) return;
         const f = w.document.querySelector(`.ccore-gen-doc[data-doc-id="${id}"]`);
-        if (f && Math.abs(parseFloat(f.style.height || '0') - h) > 1) {
+        // 依赖 vh 的页面高度由 CSS 固定：它量出来的高度恒等于自身高度，回填没有意义
+        if (f && !f.hasAttribute('data-doc-vh') && Math.abs(parseFloat(f.style.height || '0') - h) > 1) {
             f.style.minHeight = '0px';
             f.style.height = `${h}px`;
         }

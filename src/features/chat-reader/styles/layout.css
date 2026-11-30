@@ -1570,6 +1570,13 @@
     background: transparent;
 }
 
+/* 整页作品是独立页面，按自身设计宽度渲染：不套用正文阅读的 720px 栏宽，
+   否则 iframe 宽度被压到 768px 以下，会命中作品自带的移动端断点。
+   （依赖 vh 的页面，固定高度由 iframe 自带的内联样式给出，不在此处重复定义。） */
+.extras-article .ccore-article:has(iframe.ccore-gen-doc) {
+    max-width: none;
+}
+
 @media (max-width: 768px) {
     .extras-toc {
         display: none;
