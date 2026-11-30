@@ -372,8 +372,9 @@ export function buildDocumentFrame(rawHtml) {
  */
 export function buildDocumentIframe(rawHtml) {
     const { srcdoc, docId, usesViewportHeight } = assembleDocument(rawHtml);
-    // vh 页面：高度直接写死在 iframe 上（相对承载窗口视口），各宿主无需再各自写一条 CSS
+    // vh 页面：高度交给宿主容器（阅读区/面板内容区都撑满），页面内 100vh 即等于 iframe 高度，
+    // 固定成某个 vh 值反而会多出一点外层滚动条
     const vhAttr = usesViewportHeight ? ' data-doc-vh="1"' : '';
-    const vhStyle = usesViewportHeight ? ' style="height:75vh;max-height:900px;min-height:480px"' : '';
+    const vhStyle = usesViewportHeight ? ' style="height:100%"' : '';
     return `<iframe class="ccore-gen-doc" sandbox="${DOC_SANDBOX_TOKEN}" frameborder="0" data-doc-id="${docId}"${vhAttr}${vhStyle} srcdoc="${srcdoc}"></iframe>`;
 }

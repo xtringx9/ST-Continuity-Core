@@ -1572,9 +1572,16 @@
 
 /* 整页作品是独立页面，按自身设计宽度渲染：不套用正文阅读的 720px 栏宽，
    否则 iframe 宽度被压到 768px 以下，会命中作品自带的移动端断点。
-   （依赖 vh 的页面，固定高度由 iframe 自带的内联样式给出，不在此处重复定义。） */
+   （依赖 vh 的页面，高度由 iframe 自带的 100% 撑满阅读区，不在此处固定。）
+   */
 .extras-article .ccore-article:has(iframe.ccore-gen-doc) {
     max-width: none;
+}
+
+/* 整页作品撑满阅读区：正文容器拿到确定高度，iframe 的 100% 才有参照，
+   不然只按内容/默认高度显示，外层还会多出一点滚动条。 */
+.extras-body-scroll > .ccore-article:has(iframe.ccore-gen-doc) {
+    height: 100%;
 }
 
 @media (max-width: 768px) {

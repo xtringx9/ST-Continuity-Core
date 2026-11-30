@@ -438,6 +438,12 @@
             background: transparent;
         }
 
+        /* 整页作品：按自身宽度渲染并撑满内容区（与阅读器番外一致） */
+        .ccore-article:has(iframe.ccore-gen-doc) {
+            max-width: none;
+            height: 100%;
+        }
+
         /* === 窄屏：目录改为抽屉 === */
         @media (max-width: 720px) {
             #ccore-content-nav-toggle { display: flex; }
