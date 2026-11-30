@@ -1484,17 +1484,10 @@
     resize: none;
 }
 
-/* 可选：正文套用 ST 消息气泡背景（按钮切换，默认关） */
-.extras-article.st-bg .ccore-article {
-    padding: 16px 20px;
-    border-radius: 10px;
+/* 可选：正文套用 ST 消息背景（按钮切换，默认关）。
+   直接铺满整个阅读区，不再给正文套一个带内边距的"框"（那样既压缩内容，又会撑出外层滚动条）。 */
+.extras-article.st-bg {
     background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
-}
-
-/* 整页作品本身就是一整张页面，气泡内边距只会把它压小，还撑出外层滚动条（高度按 100% 算，
-   再加 32px 上下内边距就溢出了），这里直接去掉。 */
-.extras-article.st-bg .ccore-article:has(iframe.ccore-gen-doc) {
-    padding: 0;
 }
 
 /* <q> 对齐酒馆：去掉浏览器自带引号，颜色取引用色 */
@@ -1588,6 +1581,12 @@
    不然只按内容/默认高度显示，外层还会多出一点滚动条。 */
 .extras-body-scroll > .ccore-article:has(iframe.ccore-gen-doc) {
     height: 100%;
+}
+
+/* 整页作品满框显示：去掉阅读区四周的留白，让页面自己铺满整个区域
+   （作品内部的边距/背景是它自己的设计，不在这里干预）。 */
+.extras-body-scroll:has(> .ccore-article iframe.ccore-gen-doc) {
+    padding: 0;
 }
 
 @media (max-width: 768px) {
