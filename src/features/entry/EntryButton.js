@@ -4,13 +4,21 @@ import { initModuleEditor, syncModuleTheme } from '../module-editor/ModuleEditor
 import { refreshCharacterBinding } from '../module-editor/CharacterBinding.js';
 import { initNaiPresetSwitcher, syncNaiTheme, syncNaiPresetData } from '../nai-preset-switcher/NaiPresetSwitcher.js';
 import { initChatReader, syncChatReaderTheme } from '../chat-reader/ChatReader.js';
-import { warnLog } from '../../utils/logger.js';
+import { warnLog, infoLog } from '../../utils/logger.js';
 import { openContextBottomAsModal, isInChatPage } from '../../core/contextBottomUI.js';
 import { taskRegistry } from '../../core/taskRegistry.js';
 import { getPendingCount, getRunningCount } from '../../services/moduleAiGenerator.js';
 import { openPhoneModeModal } from '../../features/phone/phoneMode.js';
 import { eventSource, event_types } from '../../../../../../../script.js';
 import { getTheme } from '../../shared/themeScheme.js';
+import { makeDraggable, applyFloatingPosition, rememberFloatingPosition } from '../../shared/floatingDrag.js';
+
+// 编辑器主题配色（与浮动 Cc 按钮的 [data-theme] 规则保持一致）
+const ENTRY_THEME_PALETTE = {
+    light: { bg: '#ffffff', text: '#333333', border: '#cccccc' },
+    warm: { bg: '#fffdfa', text: '#2f2822', border: '#d8cbbd' },
+    dark: { bg: '#202123', text: '#ffffff', border: 'rgba(128,128,128,0.5)' },
+};
 
 export class EntryButton {
     /**
@@ -41,7 +49,11 @@ export class EntryButton {
      */
     _attachTaskBadge(btn) {
         this._badgeBtn = btn;
-        btn.style.position = 'relative';
+        // ⚠️ 只在 static 时才补 relative：浮动按钮是 position: fixed，
+        //    这里若无条件写 relative 会把 fixed 覆盖成文档流定位，按钮直接跑到视口外（"看不到"）
+        if (window.getComputedStyle(btn).position === 'static') {
+            btn.style.position = 'relative';
+        }
         // 移除旧角标
         btn.querySelector('.ccore-entry-task-badge')?.remove();
         const badge = document.createElement('span');
@@ -101,6 +113,7 @@ export class EntryButton {
         }
 
         const buttonType = configManager.getModuleDomainConfig().buttonType || 'embedded';
+        infoLog(`[EntryButton] 入口按钮类型: ${buttonType}`);
 
         if (buttonType === 'floating') {
             this._createFloatingButton();
@@ -144,6 +157,11 @@ export class EntryButton {
             window.removeEventListener('ccore-pending-cleared', this._taskBadgeListener);
             this._taskBadgeListener = null;
         }
+        if (this._fabLayoutListener) {
+            window.removeEventListener('resize', this._fabLayoutListener);
+            window.removeEventListener('orientationchange', this._fabLayoutListener);
+            this._fabLayoutListener = null;
+        }
         this._badgeBtn = null;
     }
 
@@ -182,7 +200,9 @@ export class EntryButton {
             borderRadius: '6px',
             width: '30px',
             height: '30px',
-            boxSizing: 'border-box'
+            boxSizing: 'border-box',
+            userSelect: 'none',
+            webkitUserSelect: 'none',
         });
 
         btn.addEventListener('click', () => {
@@ -199,7 +219,6 @@ export class EntryButton {
     _createFloatingButton() {
         const btn = document.createElement('div');
         btn.id = this.floatingId;
-        btn.title = 'Continuity 菜单';
         btn.innerHTML = 'Cc';
 
         // 初始化主题
@@ -209,6 +228,7 @@ export class EntryButton {
         this._themeListener = (e) => {
             if (e.type === 'storage' && e.key !== 'st_continuity_theme') return;
             this._updateButtonTheme(btn);
+            this._updateMenuTheme();
         };
         window.addEventListener('storage', this._themeListener);
         window.addEventListener('continuity-theme-change', this._themeListener);
@@ -216,7 +236,78 @@ export class EntryButton {
         btn.addEventListener('click', () => this._toggleMenu(btn));
 
         document.body.appendChild(btn);
+        // 拖拽位置优先；没拖过则用默认定位，并把默认位置也记成页边锚点
+        const restored = applyFloatingPosition(btn, 'cc-fab');
+        // 拖动时让已展开的浮动菜单一起跟随
+        makeDraggable(btn, 'cc-fab', { onDrag: () => this._syncFloatingMenuPosition(btn) });
+        // 窗口缩放/横竖屏：始终按页边锚点重算（默认定位同样生效）
+        if (!this._fabLayoutListener) {
+            this._fabLayoutListener = () => {
+                const el = document.getElementById(this.floatingId);
+                if (!el) return;
+                if (!applyFloatingPosition(el, 'cc-fab')) {
+                    el.style.left = '';
+                    this._positionFloatingButton(el);
+                    rememberFloatingPosition(el, 'cc-fab');
+                }
+            };
+            window.addEventListener('resize', this._fabLayoutListener);
+            window.addEventListener('orientationchange', this._fabLayoutListener);
+        }
         this._attachTaskBadge(btn);
+
+        requestAnimationFrame(() => {
+            // 首次创建（无保存位置）时，布局完成后算默认位置并记成锚点
+            if (!restored) {
+                this._positionFloatingButton(btn);
+                rememberFloatingPosition(btn, 'cc-fab');
+            }
+            // 可见性自检：布局异常导致跑到视口外时回退到左下角（避免"按钮存在但看不到"）
+            const r = btn.getBoundingClientRect();
+            const outside = r.width === 0 || r.height === 0
+                || r.bottom <= 0 || r.right <= 0
+                || r.top >= window.innerHeight || r.left >= window.innerWidth;
+            if (outside) {
+                warnLog('[EntryButton] 浮动按钮位置异常，已回退到左下角', r);
+                btn.style.left = '10px';
+                btn.style.top = 'auto';
+                btn.style.right = 'auto';
+                btn.style.bottom = '138px';
+                rememberFloatingPosition(btn, 'cc-fab');
+            }
+        });
+    }
+
+    /**
+     * 浮动菜单跟随触发器（拖动浮动 Cc 时同步移动已展开的菜单）
+     * @param {HTMLElement} trigger
+     */
+    _syncFloatingMenuPosition(trigger) {
+        const menu = this._activeMenu;
+        if (!menu || menu.style.position !== 'fixed') return;
+        const rect = trigger.getBoundingClientRect();
+        menu.style.left = `${rect.right + 4}px`;
+        menu.style.top = `${rect.top}px`;
+    }
+
+    /**
+     * 浮动按钮垂直避让：发送栏占据视口下半部分时抬到其上方，避免被输入区遮住。
+     * 发送栏正常高度时保持原有 138px 观感（只抬不压）。
+     * @param {HTMLElement} btn
+     */
+    _positionFloatingButton(btn) {
+        if (btn.style.left) return; // 用户拖过，保留其位置
+        const viewportH = window.innerHeight;
+        const form = document.getElementById('send_form') || document.getElementById('form_sheld');
+        let bottom = 138;
+        if (form) {
+            const rect = form.getBoundingClientRect();
+            // 只认视口内、下半屏的发送栏；布局未就绪时 rect 可能在视口外，相减会得到异常值
+            const usable = rect.height > 0 && rect.top > viewportH / 2 && rect.top < viewportH;
+            if (usable) bottom = Math.max(bottom, viewportH - rect.top + 10);
+        }
+        bottom = Math.min(bottom, Math.max(10, viewportH - 50));
+        btn.style.bottom = `${bottom}px`;
     }
 
     /**
@@ -325,6 +416,19 @@ export class EntryButton {
     }
 
     /**
+     * 浮动菜单配色：与浮动 Cc 按钮一致，跟随编辑器主题（light / warm / dark）
+     */
+    _updateMenuTheme() {
+        const menu = this._activeMenu;
+        if (!menu || menu.style.position !== 'fixed') return;
+        const palette = ENTRY_THEME_PALETTE[getTheme()] || ENTRY_THEME_PALETTE.dark;
+        menu.style.backgroundColor = palette.bg;
+        menu.style.borderColor = palette.border;
+        menu.style.color = palette.text;
+        menu.setAttribute('data-theme', getTheme());
+    }
+
+    /**
      * 注入按钮样式 (支持响应式)
      */
     _injectButtonStyles() {
@@ -335,7 +439,8 @@ export class EntryButton {
         style.id = styleId;
         style.textContent = `
             #${this.floatingId} {
-                position: absolute;
+                /* fixed：body 高度/滚动变化或移动端布局下 absolute 会按文档流定位而跑出视口 */
+                position: fixed;
                 bottom: 138px;
                 left: 10px;
                 width: 30px;
@@ -351,8 +456,11 @@ export class EntryButton {
                 font-size: 13px;
                 font-weight: bold;
                 cursor: pointer;
-                z-index: 2000;
+                z-index: 3000;
                 box-sizing: border-box;
+                touch-action: none; /* 触摸拖拽时不被页面滚动抢走 */
+                user-select: none;
+                -webkit-user-select: none; /* 文本 "Cc"，避免拖动时变成选择文字 */
                 transition: transform 0.2s ease, background-color 0.3s, color 0.3s, border-color 0.3s;
             }
             #${this.floatingId}:hover {
@@ -418,7 +526,6 @@ export class EntryButton {
             padding: '0',
             height: '30px', // 显式锁死，对齐触发器
             boxSizing: 'border-box',
-            backgroundColor: 'transparent',
         };
 
         if (isEmbedded) {
@@ -426,6 +533,7 @@ export class EntryButton {
                 width: 'auto', // inline 覆盖 #leftSendForm>div 的 width:var(--bottomFormBlockSize)
                 marginLeft: '2px',
                 order: '10000', // 排在 Cc 触发器(order:9999)之后，紧贴其右侧
+                backgroundColor: 'transparent',
             });
         } else {
             const rect = triggerBtn.getBoundingClientRect();
@@ -506,6 +614,8 @@ export class EntryButton {
         }
         this._activeMenu = menu;
         this._activeTrigger = triggerBtn;
+        // 浮动菜单与浮动 Cc 按钮同款主题底色（嵌入菜单保持透明、继承输入栏配色）
+        this._updateMenuTheme();
 
         // 依据当前聊天状态设置各按钮的禁用样式
         this._refreshMenuItemsState();

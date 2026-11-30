@@ -12,7 +12,21 @@ export const CHAT_TOOLS_KEY = 'chat_tools';
 export const DEFAULT_CHAT_TOOLS_VALUES = {
     version: 1,
     extractTemplates: [],
+    globalMemo: { text: '', updatedAt: 0 }, // 全局便签（跨聊天共享的纯文本草稿）
 };
+
+/**
+ * 归一化纯文本便签：{ text, updatedAt }
+ * @param {*} memo
+ * @returns {{ text: string, updatedAt: number }}
+ */
+export function normalizeTextMemo(memo) {
+    if (!memo || typeof memo !== 'object') return { text: '', updatedAt: 0 };
+    return {
+        text: typeof memo.text === 'string' ? memo.text : '',
+        updatedAt: Number.isFinite(memo.updatedAt) ? memo.updatedAt : 0,
+    };
+}
 
 export function normalizeExtractTemplate(t) {
     if (!t || typeof t !== 'object') return null;
@@ -62,5 +76,6 @@ export function normalizeChatToolsConfig(cfg) {
         extractTemplates: Array.isArray(cfg.extractTemplates)
             ? cfg.extractTemplates.map(normalizeExtractTemplate).filter(Boolean)
             : [],
+        globalMemo: normalizeTextMemo(cfg.globalMemo),
     };
 }
