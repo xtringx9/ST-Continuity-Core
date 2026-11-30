@@ -37,12 +37,6 @@
     transform: translateX(-100%);
 }
 
-/* 图文阅读器专用：抽屉加宽。番外里的整页作品按自身断点排布，
-   950px 减去角色栏(200)与目录(190)只剩 560px，会一直落到作品的移动端布局。 */
-.st-continuity-iframe-modal-backdrop.drawer-left.ccore-reader-modal .st-continuity-iframe-container {
-    max-width: 1200px;
-}
-
 /* Drawer Right */
 .st-continuity-iframe-modal-backdrop.drawer-right {
     justify-content: flex-end;
