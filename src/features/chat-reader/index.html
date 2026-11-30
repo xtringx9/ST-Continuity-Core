@@ -97,6 +97,7 @@
                             </div>
                             <div class="detail-tab-item active" data-target="manage-tab-health">分析</div>
                             <div class="detail-tab-item" data-target="manage-tab-extract">提取</div>
+                            <div class="detail-tab-item" data-target="manage-tab-year">改年份</div>
                         </div>
                         <div class="manage-detail-head">
                             <select class="manage-chat-select" id="manage-chat-select" disabled>
@@ -177,6 +178,43 @@
                             </div>
                             <div class="extract-warn" id="extract-warn" style="display:none;"></div>
                             <div class="reader-manage-report" id="extract-results"></div>
+                        </div>
+                        <!-- 改年份 -->
+                        <div class="detail-tab-panel" id="manage-tab-year">
+                            <div class="extract-controls">
+                                <div class="extract-row">
+                                    <label class="extract-label">旧年份</label>
+                                    <div class="extract-field">
+                                        <input type="text" id="year-old" placeholder="2023" />
+                                    </div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">新年份</label>
+                                    <div class="extract-field">
+                                        <input type="text" id="year-new" placeholder="2024" />
+                                    </div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">选项</label>
+                                    <div class="extract-field">
+                                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                            <input type="checkbox" id="year-fix-weekday" />
+                                            <span>同时按日期修正周几（可选）</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">操作</label>
+                                    <div class="extract-field">
+                                        <div class="reader-manage-actions">
+                                            <button class="btn-primary" id="year-preview" disabled>预览</button>
+                                            <button class="btn-secondary" id="year-apply" disabled>执行替换</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="extract-warn" id="year-warn" style="display:none;"></div>
+                            <div class="reader-manage-report" id="year-results"></div>
                         </div>
                     </section>
                 </div>

@@ -297,9 +297,9 @@ function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
     const prevVersionCount = prev ? prev.versions.length : -1;
 
     entries = collectEntries(Array.isArray(chat) ? chat : []);
-    renderToc();
 
     if (!entries.length) {
+        renderToc();
         selectedKey = null;
         if (headEl) headEl.hidden = true;
         if (remapBarEl) remapBarEl.hidden = true;
@@ -307,7 +307,10 @@ function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
         return;
     }
     const target = entries.find((e) => e.key === prevKey) || entries[0];
+    // 先保留「正在阅读的版本位置」，再渲染目录：
+    // 新番外生成只会新增按钮，不应把当前高亮/阅读位置挪到新版本上。
     if (target.key === prevKey) target.index = Math.min(prevIndex, target.versions.length - 1);
+    renderToc();
 
     // 后台刷新：当前条目与版本都没变（只是别处新增内容）时不动正文，避免打断阅读
     if (!rerenderBody && target.key === prevKey
