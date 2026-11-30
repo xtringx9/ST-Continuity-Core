@@ -19,6 +19,9 @@ let savedGeneratorsJson = ''; // 保存后的 JSON 字符串（用于 hasChanges
 let genSearchTerm = ''; // 左侧列表搜索关键词（仅过滤列表显示，不影响数据）
 // 提示词列表的展开态（下标集合）。默认空 = 全部折叠，只显示条目名；切 generator 时清空。
 const expandedPromptIdx = new Set();
+// 提示词列表分页：每页条数 + 当前页（0 起）；切 generator 时回到第一页。
+const PROMPTS_PAGE_SIZE = 20;
+let promptPage = 0;
 // 上一次渲染详情区的 generator id（用于判断是否切换了 generator）
 let lastDetailGenId = null;
 // 详情页当前分栏：内容配置 / 异步配置
@@ -175,6 +178,7 @@ function renderGeneratorDetail() {
     // 切到另一个 generator 时清空提示词展开态（下标是相对的，跨 generator 复用会错位）
     if (lastDetailGenId !== gen.id) {
         expandedPromptIdx.clear();
+        promptPage = 0;
         lastDetailGenId = gen.id;
     }
     // 提示词模式：兼容旧值 'select'（当时没有多选面板，实际行为就是全部合并）
@@ -230,7 +234,6 @@ function renderGeneratorDetail() {
                 <h3>
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
                 </h3>
-                <div class="prompts-hint">${escapeHtml(translate('ccore_gen_prompts_macro_hint'))}</div>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
                 <div id="prompts-container"></div>
             </div>
@@ -323,6 +326,77 @@ function promptCharsLabel(content) {
 }
 
 /**
+ * 构建分页条（列表上下各一条，长列表翻页时不必来回滚动）。
+ * 结构：« / ‹ / 页码按钮（含省略号）/ › / »，纯符号，文案放 title。
+ * 样式为 editor-shell.css 的通用 .cc-pager 组件。
+ * @param {object} gen 当前生成内容
+ * @param {number} totalPages 总页数
+ * @returns {HTMLElement}
+ */
+function buildPromptsPager(gen, totalPages) {
+    const pager = doc.createElement('div');
+    pager.className = 'cc-pager';
+
+    const navBtn = (page, symbol, titleKey, disabled) =>
+        `<button type="button" class="cc-pager-btn" data-page="${page}" title="${escapeHtml(translate(titleKey))}" ${disabled ? 'disabled' : ''}>${symbol}</button>`;
+
+    const nums = buildPagerPageList(totalPages).map(p => p === '...'
+        ? '<span class="cc-pager-ellipsis">…</span>'
+        : `<button type="button" class="cc-pager-num${p === promptPage ? ' active' : ''}" data-page="${p}">${p + 1}</button>`
+    ).join('');
+
+    pager.innerHTML = `
+        ${navBtn(0, '«', 'ccore_gen_page_first', promptPage <= 0)}
+        ${navBtn(promptPage - 1, '‹', 'ccore_gen_page_prev', promptPage <= 0)}
+        ${nums}
+        ${navBtn(promptPage + 1, '›', 'ccore_gen_page_next', promptPage >= totalPages - 1)}
+        ${navBtn(totalPages - 1, '»', 'ccore_gen_page_last', promptPage >= totalPages - 1)}
+    `;
+
+    pager.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-page]');
+        if (!el || el.disabled) return;
+        gotoPromptPage(gen, Number(el.dataset.page));
+    });
+    return pager;
+}
+
+/**
+ * 计算页码按钮序列（0 起），过长时用 '...' 省略中间页。
+ * @param {number} totalPages
+ * @returns {Array<number|string>}
+ */
+function buildPagerPageList(totalPages) {
+    if (totalPages <= 7) {
+        return Array.from({ length: totalPages }, (_, i) => i);
+    }
+    const cur = promptPage;
+    let start = Math.max(1, cur - 1);
+    let end = Math.min(totalPages - 2, cur + 1);
+    if (cur <= 2) {
+        start = 1;
+        end = 4;
+    } else if (cur >= totalPages - 3) {
+        start = totalPages - 5;
+        end = totalPages - 2;
+    }
+    const list = [0];
+    if (start > 1) list.push('...');
+    for (let i = start; i <= end; i++) list.push(i);
+    if (end < totalPages - 2) list.push('...');
+    list.push(totalPages - 1);
+    return list;
+}
+
+/** 切页并回到列表顶部（否则重渲后视口会停在底部） */
+function gotoPromptPage(gen, page) {
+    if (page === promptPage) return;
+    promptPage = page;
+    renderPrompts(gen);
+    doc.getElementById('prompts-container')?.querySelector('.prompt-item')?.scrollIntoView({ block: 'nearest' });
+}
+
+/**
  * 渲染 prompts 列表。
  * 默认折叠：每行只显示「设为当前条目的单选 + 条目名 + 字数 + 展开箭头 + 删除」，点箭头才出 textarea。
  * ⚠️ 折叠时 textarea 不在 DOM 里，因此正文以 gen.prompts 为准：输入事件直接回写数组，
@@ -339,9 +413,18 @@ function renderPrompts(gen) {
         return;
     }
 
+    const totalPages = Math.max(1, Math.ceil(prompts.length / PROMPTS_PAGE_SIZE));
+    // 删除条目 / 外部改动可能让当前页越界，这里夹紧
+    promptPage = Math.min(Math.max(promptPage, 0), totalPages - 1);
+    const start = promptPage * PROMPTS_PAGE_SIZE;
+    const end = Math.min(start + PROMPTS_PAGE_SIZE, prompts.length);
+
     const activeIdx = Math.min(Math.max(Number(gen.activePromptIndex) || 0, 0), prompts.length - 1);
 
-    prompts.forEach((prompt, index) => {
+    if (totalPages > 1) container.appendChild(buildPromptsPager(gen, totalPages));
+
+    for (let index = start; index < end; index++) {
+        const prompt = prompts[index];
         const expanded = expandedPromptIdx.has(index);
         const item = doc.createElement('div');
         item.className = 'prompt-item' + (expanded ? ' is-expanded' : '');
@@ -357,7 +440,9 @@ function renderPrompts(gen) {
             ${expanded ? `<textarea class="prompt-content-input" data-prompt-index="${index}" data-field="content" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}">${escapeHtml(prompt.content || '')}</textarea>` : ''}
         `;
         container.appendChild(item);
-    });
+    }
+
+    if (totalPages > 1) container.appendChild(buildPromptsPager(gen, totalPages));
 
     // 条目名：实时回写数组
     container.querySelectorAll('.prompt-label-input').forEach(el => {
@@ -636,7 +721,8 @@ function addPrompt() {
                     expandedPromptIdx.add(newIndex);
                     if (!Number.isInteger(gen.activePromptIndex) || gen.activePromptIndex < 0) gen.activePromptIndex = 0;
                     dlg.close();
-                    renderPrompts(gen);
+                    // 新条目在末尾：跳到它所在的页，否则用户看不到刚加的内容
+                    gotoPromptPage(gen, Math.floor(newIndex / PROMPTS_PAGE_SIZE));
                     checkForChanges();
                 },
             },
