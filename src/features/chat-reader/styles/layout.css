@@ -1362,6 +1362,24 @@
     min-height: 0;
     overflow-y: auto;
     padding: 24px 28px 48px;
+    /* 这个 iframe 里没有 ST 的滚动条样式，默认滚动条会占掉右侧十几像素，
+       导致正文看起来「右边空隙比左边大」；两侧都预留等宽槽位即可对称。 */
+    scrollbar-gutter: stable both-edges;
+}
+
+/* 阅读区滚动条：跟随主题的细滚动条（iframe 内没有 ST 的全局滚动条样式） */
+.extras-body-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.extras-body-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-color, rgba(128, 128, 128, 0.4));
+    border-radius: 4px;
+}
+
+.extras-body-scroll::-webkit-scrollbar-track {
+    background: transparent;
 }
 
 .extras-empty {
@@ -1587,6 +1605,7 @@
    （作品内部的边距/背景是它自己的设计，不在这里干预）。 */
 .extras-body-scroll:has(> .ccore-article iframe.ccore-gen-doc) {
     padding: 0;
+    scrollbar-gutter: auto;
 }
 
 @media (max-width: 768px) {
