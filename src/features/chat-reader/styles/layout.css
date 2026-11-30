@@ -1362,9 +1362,6 @@
     min-height: 0;
     overflow-y: auto;
     padding: 24px 28px 48px;
-    /* 这个 iframe 里没有 ST 的滚动条样式，默认滚动条会占掉右侧十几像素，
-       导致正文看起来「右边空隙比左边大」；两侧都预留等宽槽位即可对称。 */
-    scrollbar-gutter: stable both-edges;
 }
 
 /* 阅读区滚动条：跟随主题的细滚动条（iframe 内没有 ST 的全局滚动条样式） */
@@ -1503,9 +1500,12 @@
 }
 
 /* 可选：正文套用 ST 消息背景（按钮切换，默认关）。
-   直接铺满整个阅读区，不再给正文套一个带内边距的"框"（那样既压缩内容，又会撑出外层滚动条）。 */
+   直接铺满整个阅读区，不再给正文套一个带内边距的"框"（那样既压缩内容，又会撑出外层滚动条）。
+   background-clip 收到内边距盒：滚动条占的是内边距盒之外的那一条，这样背景不会延伸
+   到滚动条底下，滚动条属于阅读器本身而不是"背景的一部分"。 */
 .extras-article.st-bg {
     background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
+    background-clip: padding-box;
 }
 
 /* <q> 对齐酒馆：去掉浏览器自带引号，颜色取引用色 */
@@ -1605,7 +1605,6 @@
    （作品内部的边距/背景是它自己的设计，不在这里干预）。 */
 .extras-body-scroll:has(> .ccore-article iframe.ccore-gen-doc) {
     padding: 0;
-    scrollbar-gutter: auto;
 }
 
 @media (max-width: 768px) {
