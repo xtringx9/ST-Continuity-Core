@@ -596,6 +596,8 @@ export class EntryButton {
                         }
                     }
                 });
+                // 阅读器抽屉比其它编辑器更宽（整页作品需要足够宽度才会用桌面布局）
+                this.readerModal.backdrop?.classList.add('ccore-reader-modal');
                 // keepAlive 重开不重新 onLoad，补取一次主题
                 syncChatReaderTheme(this.readerIframe?.contentDocument);
                 // 重开时补一次初始化：同 doc 会走轻量刷新分支（回到首页 / 刷新番外与管理列表）

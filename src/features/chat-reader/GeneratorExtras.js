@@ -162,7 +162,14 @@ function onFloorModulesUpdated() {
 function applyStScopeTheme() {
     const iframe = doc?.defaultView?.frameElement;
     if (!iframe) return;
-    const opts = { scopeSelector: ST_SCOPE_SELECTOR, styleId: ST_SCOPE_STYLE_ID };
+    // extraScope：背景色开关直接作用在滚动容器上，它本身也要拿到该 ST 变量
+    // （只补这一个原始变量，项目 token 映射仍留在正文容器，避免滚动条等样式被改写）
+    const opts = {
+        scopeSelector: ST_SCOPE_SELECTOR,
+        styleId: ST_SCOPE_STYLE_ID,
+        extraScope: '.extras-article',
+        extraVars: ['--SmartThemeBotMesBlurTintColor'],
+    };
     syncStPanelTheme(iframe, opts);
     if (!themeDispose) themeDispose = watchStPanelTheme(iframe, opts);
 }
