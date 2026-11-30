@@ -616,10 +616,10 @@ function addPrompt() {
             </div>
         `,
         buttons: [
-            { text: translate('ccore_btn_cancel'), className: 'btn-primary', onClick: () => dlg.close() },
+            { text: translate('ccore_btn_cancel'), className: 'btn-secondary', onClick: () => dlg.close() },
             {
                 text: translate('ccore_btn_confirm'),
-                className: 'btn-secondary',
+                className: 'btn-primary',
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
