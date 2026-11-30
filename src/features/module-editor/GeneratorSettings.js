@@ -232,7 +232,7 @@ function renderGeneratorDetail() {
             </div>
             <div class="prompts-section">
                 <h3>
-                    <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (${(gen.prompts || []).length})</span>
+                    <span>${escapeHtml(translate('ccore_gen_title_prompts'))} (<span id="prompts-count">${(gen.prompts || []).length}</span>)</span>
                 </h3>
                 <div class="btn-add-prompt" id="btn-add-prompt">${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</div>
                 <div id="prompts-container"></div>
@@ -408,6 +408,9 @@ function renderPrompts(gen) {
     container.innerHTML = '';
 
     const prompts = Array.isArray(gen.prompts) ? gen.prompts : [];
+    // 标题里的条数同步刷新（增删条目后详情区不重渲，只重渲本列表）
+    const countEl = doc.getElementById('prompts-count');
+    if (countEl) countEl.textContent = String(prompts.length);
     if (prompts.length === 0) {
         container.innerHTML = `<div style="color:var(--text-muted);font-size:12px;padding:5px;">${escapeHtml(translate('ccore_gen_no_prompts'))}</div>`;
         return;
@@ -721,8 +724,13 @@ function addPrompt() {
                     expandedPromptIdx.add(newIndex);
                     if (!Number.isInteger(gen.activePromptIndex) || gen.activePromptIndex < 0) gen.activePromptIndex = 0;
                     dlg.close();
-                    // 新条目在末尾：跳到它所在的页，否则用户看不到刚加的内容
-                    gotoPromptPage(gen, Math.floor(newIndex / PROMPTS_PAGE_SIZE));
+                    // 新条目在末尾：跳到它所在的页。⚠️ 不能走 gotoPromptPage 的「同页直接 return」——
+                    //   新条目落在当前页时那样不会重渲，用户看不到刚加的内容（要切页才出现）。
+                    promptPage = Math.floor(newIndex / PROMPTS_PAGE_SIZE);
+                    renderPrompts(gen);
+                    doc.getElementById('prompts-container')
+                        ?.querySelector(`.prompt-item[data-prompt-index="${newIndex}"]`)
+                        ?.scrollIntoView({ block: 'nearest' });
                     checkForChanges();
                 },
             },
