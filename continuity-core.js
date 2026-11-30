@@ -29,6 +29,12 @@ import { initSendHijack, removeSendHijack } from "./src/features/send-hijack/Sen
 // 消息「滚动到顶部」按钮（手动版）
 import { initMessageScrollToTop } from "./src/features/messageScrollToTop.js";
 
+// 便利便签（右下角悬浮球：本次聊天 / 全局两份纯文本草稿）
+import { initMemoPanel } from "./src/features/memo/MemoPanel.js";
+
+// 供设置面板开关切换后即时生效（不刷新页面）
+window.ccoreRefreshMemoPanel = initMemoPanel;
+
 // 世界书条目·聊天绑定（给原生世界书条目加「绑定当前聊天」三态）
 import {
     initWorldBookBinding,
@@ -112,6 +118,9 @@ jQuery(async function () {
 
     // 消息「滚动到顶部」按钮（手动版，单一开关控制）
     initMessageScrollToTop();
+
+    // 便利便签（受自身开关门控，initMemoPanel 内部判定并创建/移除）
+    initMemoPanel();
 
     // 世界书条目·聊天绑定：在原生素世界书条目上支持「绑定当前聊天」三态
     initWorldBookBinding();

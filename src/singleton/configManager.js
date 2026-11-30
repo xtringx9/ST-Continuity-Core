@@ -8,7 +8,7 @@ import { normalizeGeneratorConfig, DEFAULT_GENERATOR_CONFIG_VALUES } from '../co
 import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/phoneConfigTemplate.js';
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
 import { normalizeNaiPresetConfig, DEFAULT_NAI_PRESET_CONFIG } from '../config/naiPresetConfigTemplate.js';
-import { normalizeChatToolsConfig, DEFAULT_CHAT_TOOLS_VALUES, CHAT_TOOLS_KEY } from '../config/chatToolsConfigTemplate.js';
+import { normalizeChatToolsConfig, DEFAULT_CHAT_TOOLS_VALUES, CHAT_TOOLS_KEY, normalizeTextMemo } from '../config/chatToolsConfigTemplate.js';
 
 // 扩展基本信息
 export const extensionName = "ST-Continuity-Core";
@@ -60,6 +60,9 @@ export const DEFAULT_EXTENSION_CONFIG = {
             defaultPreset: '', // 未绑定聊天的回退预设（最近一次用户手动切换的预设；init 时空则记录当前值）
         },
         chatReader: false, // 图文阅读器（Cc 菜单入口 / 独立按钮）
+        memo: { // 便利便签（右下角悬浮球：本次聊天 / 全局两份纯文本草稿，见 features/memo）
+            enabled: false,
+        },
         apiManager: { // API 连接管理：多套「自定义端点 URL + 对应密钥」一键填入 ST（见 features/api-manager）
             enabled: false,
             profiles: [], // [{ id, name, apiurl, secretId }]，secretId 指向 api_key_custom 下某条 secret
@@ -494,6 +497,10 @@ class ConfigManager {
                             ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.promptEntrySearch,
                             ...(migrated.stFeatureEnhance?.promptEntrySearch || {}),
                         },
+                        memo: {
+                            ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.memo,
+                            ...(migrated.stFeatureEnhance?.memo || {}),
+                        },
                     },
                 };
                 // 检查是否需要将迁移后的新结构写回落盘
@@ -638,6 +645,14 @@ class ConfigManager {
      */
     isChatReaderEnabled() {
         return this.getStFeatureEnhanceConfig()?.chatReader === true;
+    }
+
+    /**
+     * 判断便利便签是否开启（读 stFeatureEnhance.memo.enabled，默认关闭）
+     * @returns {boolean}
+     */
+    isMemoEnabled() {
+        return this.getStFeatureEnhanceConfig()?.memo?.enabled === true;
     }
 
     /**
@@ -1889,6 +1904,25 @@ class ConfigManager {
             errorLog('保存聊天工具配置失败:', error);
             return false;
         }
+    }
+
+    /**
+     * 读取全局便签（chat_tools.globalMemo）
+     * @returns {{ text: string, updatedAt: number }}
+     */
+    getGlobalMemo() {
+        return normalizeTextMemo(this.getChatToolsConfig()?.globalMemo);
+    }
+
+    /**
+     * 写入全局便签（归一化后立即落盘）
+     * @param {{ text: string, updatedAt: number }} memo
+     */
+    setGlobalMemo(memo) {
+        this.setChatToolsConfig({
+            ...this.getChatToolsConfig(),
+            globalMemo: normalizeTextMemo(memo),
+        });
     }
 
     /**

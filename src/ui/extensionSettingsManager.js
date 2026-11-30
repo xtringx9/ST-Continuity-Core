@@ -71,6 +71,7 @@ export function loadSettingsToUI() {
     $("#continuity_chatu8_launcher").prop("checked", configManager.isChatu8LauncherEnabled());
     $("#continuity_phone_mode").prop("checked", configManager.isPhoneModeEnabled());
     $("#continuity_chat_reader").prop("checked", extensionConfig.stFeatureEnhance?.chatReader !== false);
+    $("#continuity_memo").prop("checked", configManager.isMemoEnabled());
     $("#continuity_include_hidden_messages").prop("checked", extensionConfig.module?.includeHiddenMessages?.enabled !== false);
     $("#continuity_api_manager").prop("checked", configManager.isApiManagerEnabled());
 
@@ -191,6 +192,7 @@ export function onDebugInterceptSendToggle(event) {
  */
 export function onButtonTypeChange(event) {
     const buttonType = $(event.target).val();
+    infoLog(`[按钮类型] 切换为 ${buttonType}`);
     const extensionConfig = configManager.getExtensionConfig();
     extensionConfig.module = extensionConfig.module || {};
     extensionConfig.module.buttonType = buttonType;
@@ -520,6 +522,20 @@ export function onChatReaderToggle(event) {
     // 开关即时反映到 Cc 菜单 / 独立按钮（重建入口，门控在 EntryButton 内）
     new EntryButton(extensionFolderPath).init();
     infoLog(`[图文阅读器] ${enabled ? '已开启' : '已关闭'}`);
+}
+
+export function onMemoToggle(event) {
+    const enabled = Boolean($(event.target).prop("checked"));
+    const extensionConfig = configManager.getExtensionConfig();
+    extensionConfig.stFeatureEnhance ||= {};
+    extensionConfig.stFeatureEnhance.memo = {
+        ...(extensionConfig.stFeatureEnhance.memo || {}),
+        enabled,
+    };
+    configManager.setExtensionConfig(extensionConfig);
+    // 即时创建 / 移除悬浮球（initMemoPanel 内部按开关判定，移除前会先刷盘）
+    window.ccoreRefreshMemoPanel?.();
+    infoLog(`[便利便签] ${enabled ? '已开启' : '已关闭'}`);
 }
 
 /**
