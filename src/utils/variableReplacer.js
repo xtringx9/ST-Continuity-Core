@@ -6,6 +6,7 @@
 import { debugLog, errorLog } from './logger.js';
 // ST 官方宏展开（script.js 导出，父窗口可用）
 import { substituteParams } from '../../../../../../script.js';
+import { getCharMacroText } from '../core/charMacroStore.js';
 
 // {{ccore_msg_module}} 宏：由 moduleAiGenerator 通过 setMsgModuleResolver 注入解析器，
 // 避免 variableReplacer 反向依赖 promptGenerator（promptGenerator → variableReplacer 已存在）。
@@ -230,6 +231,8 @@ export function replaceVariables(prompt) {
  *   {{ccore_msg_module}}       → 指定楼层 mesId 的模块数据（经注入的解析器现算）
  *   {{ccore_msg_gen}}          → 当前正在生成的 generator 在该楼层已存的正文
  *   {{ccore_msg_gen::名称}}    → 指定 generator 在该楼层已存的正文
+ * 自定义角色文本（per-chat，存 chat_metadata.ccore.charMacroText）：
+ *   设置后 {{char}} / <char> / <BOT> 先在这里被替换，ST 不再展开成角色名；未设置则原样交给 ST。
  * 未注入解析器时回退为空（保持兼容）。
  * 用于提示词组/弹窗等生成的 quietPrompt——使其既支持模块宏又支持 ST 标准宏
  * （{{user}}/{{char}}/{{time}} 等），且不依赖 ST 组装路径（组装失败自建数组时同样生效）。
@@ -284,7 +287,19 @@ export function expandPrompts(text, mesId, options = {}) {
             debugLog("变量替换器: {{ccore_msg_gen}} 展开失败", e);
         }
     }
-    // 2. ST 全套宏
+    // 2. 自定义角色文本：设置了就先把 {{char}} / <char> / <BOT> 替换掉，
+    //    让 ST 的宏展开阶段看不到它们（否则 ST 会把 <CHAR>/<BOT> 继续展开成角色名）。
+    //    用回调返回文本，避免自定义文本里的 $& / $1 被当成替换模式。
+    try {
+        const customChar = getCharMacroText();
+        if (customChar) {
+            out = out.replace(/\{\{char\}\}|<char>|<bot>/gi, () => customChar);
+            debugLog(`变量替换器: {{char}} → 自定义文本 ${customChar.length} 字符`);
+        }
+    } catch (e) {
+        debugLog("变量替换器: 自定义 {{char}} 展开失败", e);
+    }
+    // 3. ST 全套宏
     try {
         return substituteParams(out);
     } catch (e) {

@@ -1379,6 +1379,11 @@ input[type="number"]::-webkit-inner-spin-button:hover {
         border-left: none;
     }
 
+    /* 顶层项置顶时它是首个 tab，不能带左边框 */
+    .main-nav.has-groups > .nav-item:first-child {
+        border-left: none;
+    }
+
     /* 组激活：与平铺 tab 的移动端高亮保持一致（透明底 + 顶部指示条） */
     .main-nav.has-groups .nav-group.active > .nav-group-head {
         background-color: transparent;
