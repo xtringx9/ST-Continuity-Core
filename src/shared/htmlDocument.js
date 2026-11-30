@@ -204,6 +204,45 @@ function sanitizeCss(css) {
     return out;
 }
 
+/**
+ * 固定高度页面（依赖 vh）的 flex 收缩修复。
+ * 生成页常见写法：外层 .shell{overflow:hidden;height:100vh} + 内部 .main{flex:1;flex-direction:column}
+ * + 滚动区 {flex:1;overflow-y:auto}。flex 子项默认 min-height:auto，滚动区会被内容撑高、
+ * 越过外壳被裁掉 —— 结果既看不到底部，也没有滚动条。给"父级是 flex 且自身可滚动"的元素补 min-height:0。
+ */
+function makeFlexShrinkScript() {
+    return `
+(function () {
+    function fix() {
+        try {
+            var nodes = document.querySelectorAll('*');
+            for (var i = 0; i < nodes.length; i++) {
+                var el = nodes[i];
+                var cs = getComputedStyle(el);
+                if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') continue;
+                // 滚动区自身允许被压缩
+                el.style.minHeight = '0';
+                // 只看父级不够：中间可能还夹着几层 flex 容器（如 .shell > .main > .messages），
+                // 它们的 min-height:auto 会把整条链路撑高，滚动区随之被顶出外壳、裁切。
+                // 一路向上直到最近的滚动祖先（或 body），把经过的 flex 项都放开收缩。
+                var p = el.parentElement;
+                var guard = 0;
+                while (p && p !== document.body && guard++ < 20) {
+                    var pcs = getComputedStyle(p);
+                    if (pcs.display && pcs.display.indexOf('flex') === 0) p.style.minHeight = '0';
+                    if (pcs.overflowY === 'auto' || pcs.overflowY === 'scroll') break;
+                    p = p.parentElement;
+                }
+            }
+        } catch (e) { /* 忽略：结构异常时保持原样 */ }
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fix);
+    else fix();
+    window.addEventListener('load', fix);
+})();
+`;
+}
+
 /** 子 iframe 高度自适应：沙盒（无 allow-same-origin）下拿不到 frameElement，改用 postMessage 回传高度 */
 function makeResizeScript(docId) {
     const idLiteral = JSON.stringify(docId);
@@ -239,9 +278,12 @@ function nextDocId() {
 /**
  * 整页 HTML → 完整文档串的核心管线（提取样式/脚本、剥壳、消毒、重组）。
  * @param {string} rawHtml 整页 HTML
- * @returns {{ srcdoc: string, docId: string }} 已转义的 srcdoc 与唯一 docId
+ * @param {{ viewportFix?: boolean }} [options] viewportFix=false 时不做 vh 页面的滚动条/flex 修正
+ *        （消息底部的惰性渲染路径保持原样，不受影响）
+ * @returns {{ srcdoc: string, docId: string, usesViewportHeight: boolean }}
  */
-function assembleDocument(rawHtml) {
+function assembleDocument(rawHtml, options = {}) {
+    const viewportFix = options.viewportFix !== false;
     let html = String(rawHtml || '').replace(/\r\n?/g, '\n');
 
     // 1) 把 <style> 全部提出来（可能在 head 里，混在正文里也一并提取）
@@ -280,14 +322,32 @@ function assembleDocument(rawHtml) {
         ? extracted.scripts.map(s => `<script>${s}</script>`).join('\n')
         : '';
     const docId = nextDocId();
+
+    // 6) 是否依赖视口高度（100vh / 100dvh 等）。
+    //    这类页面在"按内容自适应高度"的 iframe 里会形成死循环：vh = iframe 高度，
+    //    内容量出来的高度又等于 iframe 高度，于是一直停在被测量时的初始高度（看起来变矮）。
+    //    标记出来后由调用方改用固定高度（页面本来就是按视口设计的，固定高度才是它的原意）。
+    const usesViewportHeight = viewportFix && /[\d.]+(?:d|s|l)?vh\b/i.test(cssList.join('\n') + '\n' + bodyHtml);
+
+    // 固定高度下这类页面普遍有内部滚动区：部分环境（overlay scrollbar）看不到滚动条，
+    // 注入一套细滚动条样式（放在用户样式前，可被覆盖）
+    const scrollbarShim = usesViewportHeight
+        ? '<style>:root{scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.55) transparent}'
+          + '*::-webkit-scrollbar{width:8px;height:8px}'
+          + '*::-webkit-scrollbar-thumb{background:rgba(128,128,128,.5);border-radius:4px}'
+          + '*::-webkit-scrollbar-track{background:transparent}</style>'
+        : '';
+    const flexFixScript = usesViewportHeight ? `<script>${makeFlexShrinkScript()}</script>` : '';
+
     const documentHtml = '<!DOCTYPE html><html><head><meta charset="utf-8">'
         + '<style>html,body{margin:0;padding:0;}</style>'
+        + scrollbarShim
         + styleBlock
-        + `</head><body>${bodyHtml}${userScripts}<script>${makeResizeScript(docId)}</script></body></html>`;
+        + `</head><body>${bodyHtml}${userScripts}${flexFixScript}<script>${makeResizeScript(docId)}</script></body></html>`;
 
-    // 6) srcdoc 属性转义（& 先转，再转引号；属性用双引号包裹）
+    // 7) srcdoc 属性转义（& 先转，再转引号；属性用双引号包裹）
     const srcdoc = documentHtml.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-    return { srcdoc, docId };
+    return { srcdoc, docId, usesViewportHeight };
 }
 
 /** 沙盒令牌：脚本/交互能跑，但无 same-origin、不能导航顶层 */
@@ -299,7 +359,8 @@ const DOC_SANDBOX_TOKEN = 'allow-scripts allow-popups allow-forms';
  * @returns {string} `<div class="ccore-gen-lazy" data-doc-id="..." data-ccore-doc="..."></div>`
  */
 export function buildDocumentFrame(rawHtml) {
-    const { srcdoc, docId } = assembleDocument(rawHtml);
+    // 消息底部固定高度由 iframeRenderer 惰性挂载 + postMessage 回传，保持原有行为（不做 vh 修正）
+    const { srcdoc, docId } = assembleDocument(rawHtml, { viewportFix: false });
     // 文档串先存在属性里，是纯字符串、不触发解析，展开那一刻才会建文档。
     return `<div class="ccore-gen-lazy" data-doc-id="${docId}" data-ccore-doc="${srcdoc}"></div>`;
 }
@@ -310,6 +371,9 @@ export function buildDocumentFrame(rawHtml) {
  * @returns {string} `<iframe class="ccore-gen-doc" sandbox="..." data-doc-id="..." srcdoc="...">`
  */
 export function buildDocumentIframe(rawHtml) {
-    const { srcdoc, docId } = assembleDocument(rawHtml);
-    return `<iframe class="ccore-gen-doc" sandbox="${DOC_SANDBOX_TOKEN}" frameborder="0" data-doc-id="${docId}" srcdoc="${srcdoc}"></iframe>`;
+    const { srcdoc, docId, usesViewportHeight } = assembleDocument(rawHtml);
+    // vh 页面：高度直接写死在 iframe 上（相对承载窗口视口），各宿主无需再各自写一条 CSS
+    const vhAttr = usesViewportHeight ? ' data-doc-vh="1"' : '';
+    const vhStyle = usesViewportHeight ? ' style="height:75vh;max-height:900px;min-height:480px"' : '';
+    return `<iframe class="ccore-gen-doc" sandbox="${DOC_SANDBOX_TOKEN}" frameborder="0" data-doc-id="${docId}"${vhAttr}${vhStyle} srcdoc="${srcdoc}"></iframe>`;
 }
