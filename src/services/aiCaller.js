@@ -691,6 +691,11 @@ export const aiCaller = {
         let presetUiRefreshed = false;
 
         try {
+        // ⚠️ 单飞锁必须在改动 chat 之前获取：并发生成若先隐藏楼层/临时 push 生成指令再排队，
+        //   持锁者组装时会读到别人 push 的指令与隐藏状态 → 提示词互相污染，记录数据对不上。
+        //   锁覆盖「隐藏楼层 → push 指令 → 宏覆盖 → 应用预设 → Generate dryRun → 全部还原」，
+        //   网络发送阶段在锁释放之后，不占锁。
+        presetLockReleaseFn = await acquirePresetLock();
         // 记录需要临时隐藏的楼层及原 is_system 值
         // 隐藏起点（hideStart）规则（用户拍板，2026-08-17）：
         //   - 目标楼层为 user 消息 → 隐藏 truncateToMesId+1 .. 末尾（现状）
@@ -788,14 +793,10 @@ export const aiCaller = {
                     options.onPrompt?.(capture.prompt);
                 }
             };
+            // ⚠️ 提示词捕获器必须在持锁之后再注册：CHAT_COMPLETION_PROMPT_READY 是全局事件，
+            //   若在等锁期间注册，别的并发任务组装完成时会把本任务的 once 先触发掉（随即失效），
+            //   于是本次拿到的是别人的提示词 → 同楼层并发生成的多条记录「发送内容」一模一样。
             eventSource.once(event_types.CHAT_COMPLETION_PROMPT_READY, promptHandler);
-
-            // ⚠️ 2026-08-27 单飞锁（方案 A）：进入预设临界区前先获取锁，保证 apply→Generate→restore 串行，
-            //   避免重叠调用把 oai_settings 永久停在临时候选预设（被 ST saveSettings 落盘即"预设被覆盖保存"）。
-            //   锁在 restore 后（含 finally 兜底）release；网络发送阶段在 restore 之后，不占锁。
-            // ⚠️ 2026-08-28：acquire 现在返回本次的 release 函数（旧实现用全局 presetLockRelease，
-            //   并发 ≥2 时会互相覆盖导致永久挂起）。
-            presetLockReleaseFn = await acquirePresetLock();
             if (PRESET_APPLY_MODE === 'oaiSettings') {
                 // 路 a：临时写 oai_settings。防落盘：进入窗口前取消一次已排队的 debounced 设置保存，
                 //   避免它在「临时预设已写入 oai_settings」的窗口内 flush（ST 的 saveSettings 直接序列化
