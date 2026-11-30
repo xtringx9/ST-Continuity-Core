@@ -513,6 +513,11 @@
     margin-bottom: 12px;
 }
 
+/* 内容修正：首个小标题去除顶部间距（与 editor-shell 的 form-section-title 规则一致） */
+#manage-tab-correct>.form-section-title:first-child {
+    margin-top: 0;
+}
+
 .extract-row {
     display: grid;
     grid-template-columns: 68px minmax(0, 1fr);

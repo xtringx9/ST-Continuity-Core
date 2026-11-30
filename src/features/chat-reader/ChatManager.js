@@ -185,12 +185,11 @@ let yearApplyBtn = null;
 let yearWarnEl = null;
 let yearResultsEl = null;
 let mYearScan = null;   // 最近一次预览结果（启用「执行替换」的门槛）
-// 周几校验子tab
+// 星期校验子tab
 let weekdayScanBtn = null;
 let weekdayFixBtn = null;
-let weekdayWarnEl = null;
 let weekdayResultsEl = null;
-let mWeekdayScan = null;  // 最近一次周几扫描结果
+let mWeekdayScan = null;  // 最近一次星期扫描结果
 let mChatList = [];               // 当前角色聊天列表（供下拉回查 chatMeta）
 let mLastExtract = null;          // 最近一次提取结果（复制用）
 
@@ -313,10 +312,9 @@ function bindManageDom() {
     yearApplyBtn = doc.getElementById('year-apply');
     yearWarnEl = doc.getElementById('year-warn');
     yearResultsEl = doc.getElementById('year-results');
-    // 周几校验子tab
+    // 星期校验子tab
     weekdayScanBtn = doc.getElementById('weekday-scan');
     weekdayFixBtn = doc.getElementById('weekday-fix');
-    weekdayWarnEl = doc.getElementById('weekday-warn');
     weekdayResultsEl = doc.getElementById('weekday-results');
     manageSubtabsEl = doc.getElementById('manage-detail-tabs');
 
@@ -1034,7 +1032,7 @@ function renderYearPreview({ oldParsed, newParsed, fixWeekday }, scan) {
     const summary = doc.createElement('div');
     summary.style.cssText = 'font-size:13px;margin-bottom:6px;';
     summary.textContent = `将把 ${oldParsed.token} 替换为 ${newParsed.token}：预计 ${scan.total} 处，涉及 ${scan.floors.length} 层`
-        + (fixWeekday ? '，并同时按日期修正周几' : '');
+        + (fixWeekday ? '，并同时按日期修正星期' : '');
     container.appendChild(summary);
 
     const MAX_FLOORS = 30;
@@ -1075,7 +1073,7 @@ async function applyYearFix() {
         await saveMessagesForEdit(loaded);
         const suffix = loaded.isCurrent ? '，已保存并刷新聊天' : '，已写入聊天文件';
         const msg = (fixWeekday && weekdayCount > 0)
-            ? `已替换 ${count} 处日期、修正 ${weekdayCount} 处周几${suffix}`
+            ? `已替换 ${count} 处日期、修正 ${weekdayCount} 处星期${suffix}`
             : `已替换 ${count} 处${suffix}`;
         showToast.success(msg);
         resetYearPreview();
@@ -1089,23 +1087,14 @@ async function applyYearFix() {
 }
 
 /* =====================================================
- * 管理：周几校验子tab
+ * 管理：星期校验子tab
  * ===================================================== */
 
 function updateWeekdayFixAvailability() {
     const available = hasSelectedChat();
     if (weekdayScanBtn) weekdayScanBtn.disabled = !available;
     if (weekdayFixBtn) weekdayFixBtn.disabled = !available || !mWeekdayScan || mWeekdayScan.total === 0;
-    if (!available) {
-        if (weekdayWarnEl) {
-            weekdayWarnEl.textContent = '请先在上方选择一个聊天。';
-            weekdayWarnEl.style.display = 'block';
-        }
-        if (weekdayResultsEl) weekdayResultsEl.innerHTML = '';
-    } else if (weekdayWarnEl) {
-        weekdayWarnEl.style.display = 'none';
-        weekdayWarnEl.textContent = '';
-    }
+    if (!available && weekdayResultsEl) weekdayResultsEl.innerHTML = '';
 }
 
 function resetWeekdayScan() {
@@ -1114,7 +1103,7 @@ function resetWeekdayScan() {
     if (weekdayResultsEl) weekdayResultsEl.innerHTML = '';
 }
 
-/** 扫描：找出「年月日 + 周几」不匹配的项 */
+/** 扫描：找出「年月日 + 星期」不匹配的项 */
 async function scanWeekdays() {
     if (!hasSelectedChat()) { updateWeekdayFixAvailability(); return; }
     const loaded = await loadMessagesForEdit();
@@ -1123,21 +1112,21 @@ async function scanWeekdays() {
     mWeekdayScan = result;
     if (weekdayFixBtn) weekdayFixBtn.disabled = result.total === 0;
     renderWeekdayReport(result);
-    if (result.total === 0) showToast.success('周几全部匹配');
+    if (result.total === 0) showToast.success('星期全部匹配');
 }
 
 function renderWeekdayReport(result) {
     if (!weekdayResultsEl) return;
     weekdayResultsEl.innerHTML = '';
     if (!result || result.total === 0) {
-        weekdayResultsEl.innerHTML = '<div style="font-size:13px;color:var(--text-muted,#9ca3af);">所有「年月日 + 周几」都匹配。</div>';
+        weekdayResultsEl.innerHTML = '<div style="font-size:13px;color:var(--text-muted,#9ca3af);">所有「年月日 + 星期」都匹配。</div>';
         return;
     }
     const container = doc.createElement('div');
     container.className = 'cc-manage-report-inner';
     const summary = doc.createElement('div');
     summary.style.cssText = 'font-size:13px;margin-bottom:6px;';
-    summary.textContent = `发现 ${result.total} 处周几不匹配，涉及 ${result.floors.length} 层`;
+    summary.textContent = `发现 ${result.total} 处星期不匹配，涉及 ${result.floors.length} 层`;
     container.appendChild(summary);
 
     const MAX_FLOORS = 30;
@@ -1165,18 +1154,18 @@ function renderWeekdayReport(result) {
     weekdayResultsEl.appendChild(container);
 }
 
-/** 修正：把不匹配的周几按日期改写 */
+/** 修正：把不匹配的星期按日期改写 */
 async function fixWeekdays() {
     if (!hasSelectedChat() || !mWeekdayScan || mWeekdayScan.total === 0) return;
     const expected = mWeekdayScan.total;
     const loaded = await loadMessagesForEdit();
     if (!loaded) { showToast.error('读取聊天失败'); return; }
     const { count } = fixWeekdaysInChatArray(loaded.messages);
-    if (count === 0) { showToast.info('没有需要修正的周几'); return; }
+    if (count === 0) { showToast.info('没有需要修正的星期'); return; }
     try {
         await saveMessagesForEdit(loaded);
         const suffix = loaded.isCurrent ? '，已保存并刷新聊天' : '，已写入聊天文件';
-        showToast.success(`已修正 ${expected} 处周几${suffix}`);
+        showToast.success(`已修正 ${expected} 处星期${suffix}`);
         // 静默重扫，刷新报告
         resetWeekdayScan();
         const reloaded = await loadMessagesForEdit();
@@ -1187,7 +1176,7 @@ async function fixWeekdays() {
             renderWeekdayReport(result);
         }
     } catch (e) {
-        errorLog(LOG_TAG, '周几校验保存失败:', e);
+        errorLog(LOG_TAG, '星期校验保存失败:', e);
         showToast.error(`修正完成，但保存失败：${e?.message || e}`);
     }
 }

@@ -76,7 +76,8 @@ let entries = [];
 let selectedKey = null;
 let filterTestOpen = false;
 // 目录里已展开版本的楼层（key = mesId::genName）
-const expandedKeys = new Set();
+// 默认展开所有多版本条目；这里只记录用户主动收起的 key
+const collapsedKeys = new Set();
 // 正文滚动位置记忆（内存，仅本次会话）：key = `角色:聊天:条目::v版本`
 const scrollMap = new Map();
 // 滚动保存防抖 / 恢复令牌（避免旧内容的延迟回调覆盖新版本位置）
@@ -578,6 +579,7 @@ async function onChatChange() {
 
     entries = collectEntries(messages);
     selectedKey = null;
+    collapsedKeys.clear();
     renderToc();
     if (!entries.length) {
         if (headEl) headEl.hidden = true;
@@ -705,13 +707,13 @@ function renderToc() {
                 toggleExpanded(e.key);
                 return;
             }
-            expandedKeys.add(e.key);
+            collapsedKeys.delete(e.key);
             selectEntry(e.key);
         });
         group.appendChild(btn);
 
         // 多版本：在该楼层下方展开各版本按钮，附首句摘要便于分辨内容
-        if (expandedKeys.has(e.key) && e.versions.length > 1) {
+        if (!collapsedKeys.has(e.key) && e.versions.length > 1) {
             const wrap = doc.createElement('div');
             wrap.className = 'extras-toc-versions';
             e.versions.forEach((v, i) => {
@@ -737,8 +739,8 @@ function renderToc() {
 }
 
 function toggleExpanded(key) {
-    if (expandedKeys.has(key)) expandedKeys.delete(key);
-    else expandedKeys.add(key);
+    if (collapsedKeys.has(key)) collapsedKeys.delete(key);
+    else collapsedKeys.add(key);
     renderToc();
 }
 
