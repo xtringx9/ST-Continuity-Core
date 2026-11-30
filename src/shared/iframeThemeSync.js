@@ -188,9 +188,11 @@ function detectColorScheme(rootStyle) {
  * 变量只向其后代继承 —— 阅读器里用它把 ST 变量限制在正文容器，避免波及其它视图。
  *
  * @param {HTMLIFrameElement} iframe
- * @param {{scopeSelector?: string, styleId?: string}} [opts]
+ * @param {{scopeSelector?: string, styleId?: string, extraScope?: string, extraVars?: string[]}} [opts]
+ *        extraScope/extraVars：额外把少量 ST 原始变量写到另一个选择器上（不写项目 token 映射），
+ *        用于「选择器本身要用 ST 变量」的场景，避免把 --border-color 等映射一起外扩。
  */
-export function syncStPanelTheme(iframe, { scopeSelector = ':root', styleId = 'ccore-st-panel-theme' } = {}) {
+export function syncStPanelTheme(iframe, { scopeSelector = ':root', styleId = 'ccore-st-panel-theme', extraScope = '', extraVars = [] } = {}) {
     const doc = iframe?.contentDocument;
     if (!doc || !doc.head) return;
 
@@ -215,7 +217,12 @@ ${stDecls.join('\n')}
 ${mapDecls.join('\n')}
     color-scheme: ${scheme};
 }
-`;
+${extraScope && extraVars.length
+        ? `${extraScope} {
+${extraVars.map((name) => `    ${name}: ${rootStyle.getPropertyValue(name).trim() || 'initial'};`).join('\n')}
+}
+`
+        : ''}`;
 }
 
 /**
