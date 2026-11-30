@@ -282,6 +282,19 @@
             color: var(--accent-color, #2563eb);
         }
 
+        .ccore-records-src {
+            color: var(--text-secondary, #666);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+        }
+
+        .ccore-records-src::before {
+            content: '· ';
+            opacity: 0.6;
+        }
+
         .ccore-records-actions {
             margin-left: auto;
             flex: 0 0 auto;
