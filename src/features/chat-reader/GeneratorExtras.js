@@ -735,8 +735,9 @@ function renderToc() {
                     + `<span class="extras-toc-ver-sum">${escapeHtml(getVersionSummary(e, i))}</span>`;
                 vb.addEventListener('click', (ev) => {
                     ev.stopPropagation();
-                    e.index = i;
-                    selectEntry(e.key);
+                    // ⚠️ 不要把 e.index 改在 selectEntry 之前：selectEntry 内部才保存滚动位置，
+                    //   先改 index 会把旧版本的滚动位置记到新版本 key 上（‹ › 按钮走 switchVersion 先存后改，无此问题）
+                    selectEntry(e.key, i);
                 });
                 wrap.appendChild(vb);
             });
@@ -826,10 +827,18 @@ function pruneScrollMap() {
     }
 }
 
-function selectEntry(key) {
+/**
+ * 选中条目（可同时指定版本）。
+ * ⚠️ 必须先 saveScrollPos 再改 entry.index：滚动记忆 key 含版本号，
+ *   顺序反了会把旧版本的滚动位置写到新版本名下。
+ * @param {string} key 条目 key
+ * @param {number|null} [versionIndex] 目标版本下标（null=保持当前版本）
+ */
+function selectEntry(key, versionIndex = null) {
     const entry = entries.find((e) => e.key === key);
     if (!entry) return;
     saveScrollPos();
+    if (versionIndex !== null) entry.index = versionIndex;
     selectedKey = key;
     isEditing = false;
     renderToc();
