@@ -582,6 +582,9 @@ function describePromptDiff(o, n) {
     if (tagDiff) {
         parts.push(`${translate('ccore_gen_prompt_field_tags')} ${tagDiff}`);
     }
+    if (!!o?.useLatestFloor !== !!n?.useLatestFloor) {
+        parts.push(translate('ccore_gen_prompt_use_latest_floor'));
+    }
     return parts.join('；');
 }
 

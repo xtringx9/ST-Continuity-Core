@@ -964,6 +964,10 @@ function openPromptDialog(gen, index, prompt) {
                 </div>
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.content || '')}</textarea>
+                <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;" title="${escapeHtml(translate('ccore_gen_prompt_use_latest_floor_title'))}">
+                    <input type="checkbox" id="dlg-prompt-latest-floor" ${prompt.useLatestFloor ? 'checked' : ''}>
+                    <span>${escapeHtml(translate('ccore_gen_prompt_use_latest_floor'))}</span>
+                </label>
                 ${isEdit && otherGenerators.length > 0 ? `
                 <div class="cc-prompt-transfer">
                     <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
@@ -1004,8 +1008,10 @@ function openPromptDialog(gen, index, prompt) {
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
+                    const latestFloorEl = dlg.dialogElement?.querySelector('#dlg-prompt-latest-floor');
                     const label = (labelEl?.value || '').trim();
                     const content = (contentEl?.value || '').trim();
+                    const useLatestFloor = !!latestFloorEl?.checked;
                     const tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
                     if (!label && !content) {
                         showToast(translate('ccore_gen_prompt_empty_hint'), 'warning');
@@ -1019,6 +1025,7 @@ function openPromptDialog(gen, index, prompt) {
                         gen.prompts[index].label = label;
                         gen.prompts[index].content = content;
                         gen.prompts[index].tags = tags;
+                        gen.prompts[index].useLatestFloor = useLatestFloor;
                         dlg.close();
                         renderPrompts(gen);
                         checkForChanges();
@@ -1027,7 +1034,7 @@ function openPromptDialog(gen, index, prompt) {
                     gen.prompts = gen.prompts || [];
                     const newIndex = gen.prompts.length;
                     const newId = createPromptId();
-                    gen.prompts.push({ id: newId, label, content, tags });
+                    gen.prompts.push({ id: newId, label, content, tags, useLatestFloor });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
                     // 新条目在末尾：清掉标签筛选并跳到它所在页，确保加完就能看到

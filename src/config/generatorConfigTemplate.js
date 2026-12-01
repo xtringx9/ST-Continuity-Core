@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { id, label, content, tags }'
+                description: '提示词数组(支持多情况),每项 { id, label, content, tags, useLatestFloor }'
             },
             prefixPrompt: {
                 type: 'string',
@@ -256,6 +256,8 @@ export function normalizeGeneratorConfig(config) {
                     id: typeof p?.id === 'string' && p.id ? p.id : createPromptId(),
                     label: p?.label || '',
                     content: p?.content || '',
+                    // 载入该提示词时自动把 module_data 锚点切到最新楼层（「楼层记忆」）
+                    useLatestFloor: p?.useLatestFloor === true,
                     tags: Array.isArray(p?.tags)
                         ? [...new Set(p.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
                         : [],

@@ -1170,6 +1170,11 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 $sourceLine.hide();
             }
             if (g.role) $roleSelect.val(g.role);
+            // 该提示词勾了「使用最新楼层」→ 楼层记忆自动切到最新楼层
+            if (g.useLatestFloor) {
+                $anchorSelect.val('latest');
+                $anchorInput.hide();
+            }
         } else {
             $sourceLine.hide();
             if (allowNone) $textarea.val(defaultPrompt || '');
@@ -1327,6 +1332,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             prompt: p.content || '',
             role: null,
             tags: Array.isArray(p.tags) ? p.tags : [],
+            useLatestFloor: p.useLatestFloor === true,
             compose: true,
         }));
         const edited = await _askPromptBeforeGenerate(
@@ -1347,10 +1353,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
-        // module_data 锚点（弹窗里选了「最新楼层/指定楼层」才覆盖本次生成）
-        if (edited.moduleDataAnchor !== null && edited.moduleDataAnchor !== undefined) {
-            options.moduleDataAnchor = edited.moduleDataAnchor;
-        }
+        // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「使用最新楼层」再覆盖
+        options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
     }
 
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);
