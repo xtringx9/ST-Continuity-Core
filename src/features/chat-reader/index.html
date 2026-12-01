@@ -271,7 +271,10 @@
                         </div>
                         <div class="extras-body">
                             <!-- 目录：楼层 × 生成内容 -->
-                            <aside class="extras-toc" id="extras-toc"></aside>
+                            <aside class="extras-toc">
+                                <input type="search" class="extras-toc-search" id="extras-toc-search" placeholder="搜索番外…" />
+                                <div class="extras-toc-list" id="extras-toc"></div>
+                            </aside>
                             <!-- 阅读区：头部版本切换 + 正文（仅此处继承 ST 主题变量） -->
                             <section class="extras-reader">
                                 <div class="extras-reader-head" id="extras-reader-head" hidden>
@@ -285,11 +288,16 @@
                                         </div>
                                         <button type="button" class="btn-secondary" id="extras-gen-btn" title="弹窗生成（选择提示词后生成，与消息底部 Cc 的弹窗生成一致）">生成</button>
                                         <button type="button" class="btn-secondary" id="extras-edit-btn" title="编辑当前版本">编辑</button>
-                                        <button type="button" class="btn-secondary" id="extras-src-btn" title="设置/重映射提示词来源">来源</button>
-                                        <button type="button" class="btn-secondary" id="extras-del-btn" title="删除当前版本">删除</button>
-                                        <button type="button" class="btn-secondary" id="extras-st-bg-btn" title="正文使用 ST 消息背景色">背景</button>
-                                        <button type="button" class="btn-secondary" id="extras-filter-test-btn" title="正则测试">正则</button>
-                                        <button type="button" class="btn-secondary" id="extras-jump-btn" title="跳到该楼层">跳转</button>
+                                        <button type="button" class="btn-secondary" id="extras-continue-btn" title="续写当前版本（与消息底部 Cc 的继续一致，结果覆盖该版本）">续写</button>
+                                        <details class="extras-more">
+                                            <summary class="btn-secondary" title="更多操作">⋯</summary>
+                                            <div class="extras-more-menu">
+                                                <button type="button" class="btn-secondary" id="extras-src-btn" title="设置/重映射提示词来源">来源</button>
+                                                <button type="button" class="btn-secondary" id="extras-st-bg-btn" title="正文使用 ST 消息背景色">背景</button>
+                                                <button type="button" class="btn-secondary" id="extras-filter-test-btn" title="正则测试">正则</button>
+                                                <button type="button" class="btn-secondary" id="extras-del-btn" title="删除当前版本">删除</button>
+                                            </div>
+                                        </details>
                                     </div>
                                 </div>
                                 <div class="extras-remap" id="extras-remap" hidden>

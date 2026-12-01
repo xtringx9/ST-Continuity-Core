@@ -26,6 +26,28 @@ const PROMPT_FILTER_UNTAGGED = '__untagged__';
 let promptPage = 0;
 /** 提示词列表搜索词（按条目名/正文/标签过滤） */
 let promptSearchTerm = '';
+
+/** 提示词排序方式（localStorage 记忆）：default / default-desc / name / name-desc */
+const PROMPT_SORT_KEY = 'ccore_gen_prompts_sort';
+let promptSortMode = (() => {
+    try {
+        const v = localStorage.getItem(PROMPT_SORT_KEY) || '';
+        return ['default', 'default-desc', 'name', 'name-desc'].includes(v) ? v : 'default';
+    } catch (e) {
+        return 'default';
+    }
+})();
+
+/** 按当前排序方式返回新数组（保留原下标，供编辑/删除定位） */
+function sortPromptRows(rows) {
+    const desc = promptSortMode.endsWith('-desc');
+    if (promptSortMode.startsWith('name')) {
+        const sorted = [...rows].sort((a, b) => String(a.prompt.label || '')
+            .localeCompare(String(b.prompt.label || ''), 'zh-Hans-CN', { numeric: true, sensitivity: 'base' }));
+        return desc ? sorted.reverse() : sorted;
+    }
+    return desc ? [...rows].reverse() : rows;
+}
 /** 最近一次实际使用的每页条数（新增条目时据此定位页码） */
 let lastPromptsPageSize = 20;
 /** 提示词行高估算（单行 35px + 8px 间距） */
@@ -230,6 +252,12 @@ function renderGeneratorDetail() {
                 <h3>
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))}</span>
                     <span class="variable-count" id="prompts-count"></span>
+                    <select class="cc-prompt-sort" id="prompts-sort" title="${escapeHtml(translate('ccore_gen_sort_title'))}">
+                        <option value="default" ${promptSortMode === 'default' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_default'))}</option>
+                        <option value="default-desc" ${promptSortMode === 'default-desc' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_default_desc'))}</option>
+                        <option value="name" ${promptSortMode === 'name' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_name'))}</option>
+                        <option value="name-desc" ${promptSortMode === 'name-desc' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_name_desc'))}</option>
+                    </select>
                     <button type="button" class="btn-secondary" id="btn-manage-tags">${escapeHtml(translate('ccore_gen_tag_manage_btn'))}</button>
                     <button type="button" class="btn-secondary" id="btn-add-prompt">+ ${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</button>
                 </h3>
@@ -326,6 +354,22 @@ function renderGeneratorDetail() {
     if (promptSearchEl) {
         promptSearchEl.addEventListener('input', () => {
             promptSearchTerm = promptSearchEl.value || '';
+            promptPage = 0;
+            renderPrompts(gen);
+        });
+    }
+
+    // 排序切换（localStorage 记忆）
+    const promptSortEl = doc.getElementById('prompts-sort');
+    if (promptSortEl) {
+        promptSortEl.value = promptSortMode;
+        promptSortEl.addEventListener('change', () => {
+            promptSortMode = promptSortEl.value;
+            try {
+                localStorage.setItem(PROMPT_SORT_KEY, promptSortMode);
+            } catch (e) {
+                // localStorage 不可用时仅本次生效
+            }
             promptPage = 0;
             renderPrompts(gen);
         });
@@ -511,13 +555,14 @@ function renderPrompts(gen) {
 
     // 标签筛选 + 搜索过滤：保留原数组下标（编辑/删除按原下标定位）
     const kw = promptSearchTerm.trim().toLowerCase();
-    const rows = prompts
+    let rows = prompts
         .map((prompt, index) => ({ prompt, index }))
         .filter(({ prompt }) => matchesPromptTagFilter(prompt))
         .filter(({ prompt }) => !kw
             || String(prompt.label || '').toLowerCase().includes(kw)
             || String(prompt.content || '').toLowerCase().includes(kw)
             || (prompt.tags || []).some(t => String(t).toLowerCase().includes(kw)));
+    rows = sortPromptRows(rows);
     if (rows.length === 0) {
         container.innerHTML = `<div class="empty-hint">${escapeHtml(translate(kw ? 'ccore_gen_prompt_search_empty' : 'ccore_gen_prompt_filter_empty'))}</div>`;
         return;
