@@ -29,7 +29,7 @@ import {
 } from '../../shared/generatorContentRender.js';
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
-import { generateWithPromptDialog } from '../../ui/messageAiButton.js';
+import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -65,9 +65,11 @@ let metaEl = null;
 let verLabelEl = null;
 let prevVerBtn = null;
 let nextVerBtn = null;
-let jumpBtn = null;
+let tocSearchEl = null;
+let tocSearchTerm = '';
 let editBtn = null;
 let genBtn = null;
+let continueBtn = null;
 let srcBtn = null;
 let delBtn = null;
 let remapBarEl = null;
@@ -184,15 +186,16 @@ function bindDom() {
     charLabelEl = doc.getElementById('extras-char-label');
     chatSelectEl = doc.getElementById('extras-chat-select');
     tocEl = doc.getElementById('extras-toc');
+    tocSearchEl = doc.getElementById('extras-toc-search');
     headEl = doc.getElementById('extras-reader-head');
     genEl = doc.getElementById('extras-reader-gen');
     metaEl = doc.getElementById('extras-reader-meta');
     verLabelEl = doc.getElementById('extras-ver-label');
     prevVerBtn = doc.getElementById('extras-ver-prev');
     nextVerBtn = doc.getElementById('extras-ver-next');
-    jumpBtn = doc.getElementById('extras-jump-btn');
     editBtn = doc.getElementById('extras-edit-btn');
     genBtn = doc.getElementById('extras-gen-btn');
+    continueBtn = doc.getElementById('extras-continue-btn');
     srcBtn = doc.getElementById('extras-src-btn');
     delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
@@ -210,15 +213,41 @@ function bindDom() {
         writeAsideCollapsed(next);
     });
     charSearchEl?.addEventListener('input', () => renderCharList(charSearchEl.value));
+    tocSearchEl?.addEventListener('input', () => {
+        tocSearchTerm = tocSearchEl.value || '';
+        renderToc();
+    });
     chatSelectEl?.addEventListener('change', onChatChange);
     prevVerBtn?.addEventListener('click', () => switchVersion(-1));
     nextVerBtn?.addEventListener('click', () => switchVersion(1));
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
-    jumpBtn?.addEventListener('click', onJump);
     editBtn?.addEventListener('click', startVersionEdit);
     genBtn?.addEventListener('click', onGenerateClick);
+    continueBtn?.addEventListener('click', onContinueClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
     delBtn?.addEventListener('click', deleteCurrentVersion);
+
+    // 「⋯」更多操作菜单：点菜单内按钮后收起；点外部也收起
+    doc.querySelectorAll('.extras-more-menu button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const box = btn.closest('details.extras-more');
+            if (box) box.open = false;
+        });
+    });
+    // summary 自己管理开合（避免与全局「点外部收起」互相干扰导致点 ⋯ 收不回）
+    doc.querySelectorAll('details.extras-more > summary').forEach((sum) => {
+        sum.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            const box = sum.closest('details.extras-more');
+            if (box) box.open = !box.open;
+        });
+    });
+    doc.addEventListener('click', (e) => {
+        // ⚠️ 本模块运行在父窗口，e.target 来自 iframe 文档，不能用父窗口的 Element 做 instanceof 判断
+        const inMore = !!e.target?.closest?.('.extras-more');
+        if (inMore) return;
+        doc.querySelectorAll('details.extras-more[open]').forEach((d) => { d.open = false; });
+    });
 
     // 记录正文滚动位置（抽屉开关 / 切条目 / 切版本返回时恢复）
     bodyEl?.addEventListener('scroll', () => {
@@ -321,7 +350,9 @@ function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
         showEmpty('该聊天还没有生成内容');
         return;
     }
-    const target = entries.find((e) => e.key === prevKey) || entries[0];
+    const target = entries.find((e) => e.key === prevKey)
+        || entries.find((e) => e.key === readLastEntryKey())
+        || entries[0];
     // 先保留「正在阅读的版本位置」，再渲染目录：
     // 新番外生成只会新增按钮，不应把当前高亮/阅读位置挪到新版本上。
     if (target.key === prevKey) target.index = Math.min(prevIndex, target.versions.length - 1);
@@ -601,7 +632,7 @@ async function onChatChange() {
         showEmpty('该聊天还没有生成内容');
         return;
     }
-    selectEntry(entries[0].key);
+    if (!restoreLastEntry()) selectEntry(entries[0].key);
 }
 
 /* =====================================================
@@ -687,6 +718,18 @@ function summarizeVersion(text) {
 }
 
 /**
+ * 目录搜索匹配：生成内容名 / 楼层号 / 当前版本摘要 / **所有版本正文** / 各版本来源提示词标题。
+ * @param {Object} entry
+ * @param {string} kw 小写关键词
+ */
+function matchesTocSearch(entry, kw) {
+    const srcTexts = entry.versions.map((v) => getVersionSource(entry, v)?.text || '');
+    const headParts = [entry.displayName, `#${entry.mesId}`, getVersionSummary(entry, entry.index), ...srcTexts];
+    if (headParts.some((p) => String(p || '').toLowerCase().includes(kw))) return true;
+    return entry.versions.some((v) => String(v.text || '').toLowerCase().includes(kw));
+}
+
+/**
  * 版本摘要（惰性 + 缓存）：先跑该 generator 的过滤正则，再取标题/首句。
  * 只喂前 4000 字符，控制大文本下的正则开销；摘要只用于辨认内容，不影响渲染。
  */
@@ -695,7 +738,7 @@ function getVersionSummary(entry, index) {
     if (!v) return '';
     if (v.summary == null) {
         const src = String(v.text ?? '').slice(0, 4000);
-        v.summary = summarizeVersion(applyFilters(src, getFiltersFor(entry.genName, entry.filters)));
+        v.summary = summarizeVersion(applyFilters(src, getFiltersFor(entry.genName, entry.filters), 'filter'));
     }
     return v.summary;
 }
@@ -727,7 +770,13 @@ function renderToc() {
         tocEl.innerHTML = '<div class="extras-toc-empty">暂无生成内容</div>';
         return;
     }
-    for (const e of entries) {
+    const kw = tocSearchTerm.trim().toLowerCase();
+    const list = kw ? entries.filter((e) => matchesTocSearch(e, kw)) : entries;
+    if (!list.length) {
+        tocEl.innerHTML = '<div class="extras-toc-empty">没有匹配的番外</div>';
+        return;
+    }
+    for (const e of list) {
         const group = doc.createElement('div');
         group.className = 'extras-toc-group';
 
@@ -890,8 +939,61 @@ function selectEntry(key, versionIndex = null) {
     if (versionIndex !== null) entry.index = versionIndex;
     selectedKey = key;
     isEditing = false;
+    rememberLastEntry(entry);
     renderToc();
     renderReader(entry);
+    // 目录滚动到当前条目（刷新后恢复上次阅读时，也要能直接看到它）
+    doc?.defaultView?.requestAnimationFrame(() => {
+        const item = Array.from(tocEl?.querySelectorAll('.extras-toc-item') || [])
+            .find((el) => el.dataset.key === key);
+        item?.scrollIntoView({ block: 'nearest' });
+    });
+}
+
+/** 上次阅读位置（localStorage，按 角色下标 + 聊天下拉值 隔离） */
+const LAST_ENTRY_KEY_PREFIX = 'ccore_reader_extras_last_entry_';
+
+function lastEntryStorageKey() {
+    return `${LAST_ENTRY_KEY_PREFIX}${activeCharIdx}:${chatSelectEl?.value || ''}`;
+}
+
+/** 记住当前条目与版本，刷新/重进后恢复 */
+function rememberLastEntry(entry) {
+    if (!entry || !selectedKey) return;
+    try {
+        localStorage.setItem(lastEntryStorageKey(), JSON.stringify({
+            key: entry.key,
+            versionId: entry.versions[entry.index]?.id,
+        }));
+    } catch (e) {
+        // localStorage 不可用时静默忽略
+    }
+}
+
+/** 读取上次阅读位置保存的条目 key（无则空串） */
+function readLastEntryKey() {
+    try {
+        return JSON.parse(localStorage.getItem(lastEntryStorageKey()) || 'null')?.key || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+/** 恢复上次阅读位置；成功选中返回 true */
+function restoreLastEntry() {
+    let saved = null;
+    try {
+        saved = JSON.parse(localStorage.getItem(lastEntryStorageKey()) || 'null');
+    } catch (e) {
+        saved = null;
+    }
+    const key = saved?.key;
+    if (!key) return false;
+    const entry = entries.find((e) => e.key === key);
+    if (!entry) return false;
+    const idx = entry.versions.findIndex((v) => v.id === saved.versionId);
+    selectEntry(entry.key, idx >= 0 ? idx : null);
+    return true;
 }
 
 function renderReader(entry) {
@@ -905,10 +1007,9 @@ function renderReader(entry) {
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
-    if (jumpBtn) jumpBtn.hidden = !isCurrentChat;
-    // 编辑/删除/来源只对当前聊天开放；历史聊天是磁盘只读
     if (editBtn) editBtn.hidden = !isCurrentChat;
     if (genBtn) genBtn.hidden = !isCurrentChat;
+    if (continueBtn) continueBtn.hidden = !isCurrentChat;
     if (srcBtn) srcBtn.hidden = !isCurrentChat;
     if (delBtn) delBtn.hidden = !isCurrentChat;
     renderRemapBar(entry);
@@ -1269,10 +1370,28 @@ async function doRemap() {
     }
 }
 
-function onJump() {
+/**
+ * 续写当前版本：与消息底部 Cc 菜单的「继续」同一逻辑（以该版本已存文本为前缀续写，结果覆盖回该版本）。
+ */
+async function onContinueClick() {
+    if (!isCurrentChat) return;
+    if (isEditing) {
+        showToast.info('请先完成或取消当前编辑');
+        return;
+    }
     const entry = getCurrentEntry();
-    if (!entry || !ctx?.jumpToMesId) return;
-    ctx.jumpToMesId(entry.mesId);
+    const version = entry?.versions?.[entry.index];
+    if (!entry || !version) return;
+    const prefix = String(version.text || '');
+    if (!prefix.trim()) {
+        showToast.info('该版本内容为空，无法续写');
+        return;
+    }
+    try {
+        await continueGeneratorContent(entry.mesId, entry.genName, prefix, version.id);
+    } catch (err) {
+        errorLog(LOG_TAG, '番外续写失败:', err);
+    }
 }
 
 /**

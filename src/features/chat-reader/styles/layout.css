@@ -1103,8 +1103,29 @@
 /* 目录 */
 .extras-toc {
     flex: 0 0 190px;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     border-right: 1px solid var(--border-light, #f3f4f6);
+}
+
+.extras-toc-search {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    margin: 6px 6px 0;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary, #111827);
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    border-radius: 6px;
+}
+
+.extras-toc-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     padding: 6px;
 }
 
@@ -1293,6 +1314,44 @@
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+/* 更多操作：折叠菜单（来源/背景/正则/删除） */
+.extras-more {
+    position: relative;
+}
+
+.extras-more > summary {
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    line-height: 1;
+}
+
+.extras-more > summary::-webkit-details-marker {
+    display: none;
+}
+
+.extras-more-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 86px;
+    padding: 6px;
+    background: var(--bg-card, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+.extras-more-menu .btn-secondary {
+    width: 100%;
+    text-align: left;
+    white-space: nowrap;
 }
 
 .extras-ver {

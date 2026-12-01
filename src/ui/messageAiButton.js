@@ -12,7 +12,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderCurrentMessageContext } from '../core/contextBottomUI.js';
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
-import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT } from '../core/floorModuleStore.js';
+import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -1446,9 +1446,12 @@ function onContinueGenerate(mesId, generatorName = 'modules') {
  * @param {string} prefix - 已生成文本前缀（非空）
  * @param {number} targetSwipe - 要覆盖的内层版本 id
  */
-function continueGeneratorContent(mesId, generatorName, prefix, targetSwipe) {
+export function continueGeneratorContent(mesId, generatorName, prefix, targetSwipe) {
     const isModule = generatorName === 'modules';
     const outerSwipeId = chat[mesId]?.swipe_id ?? 0;
+    // 沿用被续写版本的来源：提示词选取 + 记录 meta 都按该版本 meta 的 promptIds（空=显式无来源，不回退 fixed）
+    const srcMeta = isModule ? null : readGeneratorMeta?.(mesId, generatorName, outerSwipeId, targetSwipe);
+    const srcPromptIds = Array.isArray(srcMeta?.promptIds) ? srcMeta.promptIds.filter(Boolean) : [];
     setTimeout(() => {
         (async () => {
             try {
@@ -1467,6 +1470,8 @@ function continueGeneratorContent(mesId, generatorName, prefix, targetSwipe) {
                     showDebug: false,
                     continuePrefix: prefix,
                     continueOverwriteSwipe: targetSwipe,
+                    selectedPromptIds: srcPromptIds,
+                    versionPromptIds: srcPromptIds,
                 };
                 if (isModule) {
                     genOptions.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';

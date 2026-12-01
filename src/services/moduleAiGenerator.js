@@ -37,7 +37,11 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
         : getActiveGeneratorSwipe(mesId, genName, outerSwipeId);
     const raw = readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) || '';
     const filters = configManager.getGeneratorByName?.(genName)?.filters || [];
-    return applyFilters(raw, filters, 'filter');
+    const filtered = applyFilters(raw, filters, 'filter');
+    if (filtered !== raw) {
+        debugLog(LOG_TAG, `{{ccore_msg_gen}} 过滤生效（${genName} 楼层 ${mesId} 版本 ${innerSwipeId}：${raw.length}→${filtered.length} 字符）`);
+    }
+    return filtered;
 });
 
 const LOG_TAG = 'ModuleAiGenerator';
@@ -689,6 +693,7 @@ export const moduleAiGenerator = {
             presetName, // 可选：显式指定 ST OpenAI 预设（优先于 generator_config/asyncConfig 配置）
             continuePrefix, // 续写模式：已生成的截断文本前缀（照搬 ST continue 机制，注入 assistant 种子续写）
             continueOverwriteSwipe, // 续写模式：要覆盖的内层版本 id（结果 = continuePrefix + 续写，写回该版本）
+            versionPromptIds, // 续写：被续写版本已有的来源提示词 id（优先用于提示词选取，空=按模式默认）
         } = options;
 
         const isModule = generatorName === 'modules';
@@ -773,6 +778,12 @@ export const moduleAiGenerator = {
             } else {
                 // all 模式（含旧 select）：全部提示词合并成一次调用
                 selectedItems = generator.prompts;
+            }
+
+            // 续写：被续写版本已有来源提示词时，按它的来源选取提示词（避免改用 fixed 默认条目）
+            if (Array.isArray(versionPromptIds) && versionPromptIds.length > 0) {
+                const fromSource = generator.prompts.filter(p => versionPromptIds.includes(p.id));
+                if (fromSource.length > 0) selectedItems = fromSource;
             }
 
             if (selectedItems.length === 0) {
