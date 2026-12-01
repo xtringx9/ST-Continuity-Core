@@ -32,7 +32,7 @@ import {
 } from '../../core/chatModuleEntryStore.js';
 import { createEmptyBoundVariable } from '../../config/characterBindingTemplate.js';
 import { applyCurrentVariables } from '../variable-binding/variableBindingState.js';
-import { getCharMacroText, setCharMacroText } from '../../core/charMacroStore.js';
+import { getCharMacroConfig, saveCharMacroConfig } from '../../core/charMacroStore.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 
@@ -696,18 +696,29 @@ function renderCharMacroSection() {
     const hint = selected.scope !== 'chat'
         ? translate('ccore_char_macro_hint_role')
         : (isCurrentChat ? '' : translate('ccore_char_macro_hint_other'));
-    const text = isCurrentChat ? getCharMacroText() : '';
+    const cfg = isCurrentChat ? getCharMacroConfig() : { activeIndex: -1, options: [] };
     const defaultName = selected.charName || current.charName || '';
-    const placeholder = translate('ccore_char_macro_ph').replace('{name}', defaultName);
+    const textPh = translate('ccore_char_macro_ph').replace('{name}', defaultName);
+    const rows = cfg.options.map((text, idx) => {
+        const isActive = idx === cfg.activeIndex && !!String(text).trim();
+        return `
+            <div class="char-macro-row" data-idx="${idx}" style="display:flex;align-items:flex-start;gap:6px;margin-bottom:8px;">
+                <textarea class="char-macro-text" rows="3" placeholder="${escapeAttr(escapeHtml(textPh))}" ${isCurrentChat ? '' : 'disabled'} style="flex:1;min-width:0;padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);font-size:12px;resize:vertical;box-sizing:border-box;${isCurrentChat ? '' : 'opacity:0.6;cursor:not-allowed;'}">${escapeHtml(text)}</textarea>
+                <div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex-shrink:0;">
+                    ${isActive ? `<span style="color:var(--accent-color);font-size:11px;white-space:nowrap;">${translate('ccore_char_macro_active_tag')}</span>` : ''}
+                    <button class="btn-secondary char-macro-del" ${isCurrentChat ? '' : 'disabled'} title="${translate('ccore_binding_delete')}" style="padding:2px 8px;font-size:12px;">✕</button>
+                </div>
+            </div>`;
+    }).join('');
+
     return `
         <div class="form-section-title binding-section-head">
             <span>${translate('ccore_char_macro_title')}</span>
         </div>
         <div class="binding-section-body">
             ${hint ? `<p style="color:var(--text-muted);font-size:12px;margin:0 0 6px;">${escapeHtml(hint)}</p>` : ''}
-            <textarea class="char-macro-text" rows="4" ${isCurrentChat ? '' : 'disabled'}
-                placeholder="${escapeAttr(escapeHtml(placeholder))}"
-                style="width:100%;padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);font-size:12px;resize:vertical;box-sizing:border-box;${isCurrentChat ? '' : 'opacity:0.6;cursor:not-allowed;'}">${escapeHtml(text)}</textarea>
+            ${rows || `<p style="color:var(--text-muted);font-size:12px;margin:0 0 8px;">${escapeHtml(translate('ccore_char_macro_empty'))}</p>`}
+            <button class="btn-secondary char-macro-add" ${isCurrentChat ? '' : 'disabled'} style="padding:3px 10px;font-size:12px;">＋ ${translate('ccore_char_macro_add')}</button>
             <p style="color:var(--text-muted);font-size:11px;margin:6px 0 0;">${escapeHtml(translate('ccore_char_macro_desc'))}</p>
         </div>`;
 }
@@ -811,11 +822,49 @@ function bindVarBinding() {
     bindField('.var-binding-comment', (v, val) => { v.comment = val; });
 }
 
-/** 绑定「角色宏」textarea：失焦保存（空 = 清除，回退 ST 原生 {{char}}） */
+/** 绑定「角色宏」区块：增删选项 + 失焦保存（文本为空 = 该选项不覆盖，回退 ST 原生 {{char}}） */
 function bindCharMacro() {
-    const ta = detailEl.querySelector('.char-macro-text');
-    if (!ta || ta.disabled) return;
-    ta.addEventListener('change', () => setCharMacroText(ta.value));
+    const addBtn = detailEl.querySelector('.char-macro-add');
+    if (addBtn && !addBtn.disabled) {
+        addBtn.addEventListener('click', () => {
+            const cfg = getCharMacroConfig();
+            cfg.options.push('');
+            saveCharMacroConfig(cfg);
+            renderDetail();
+        });
+    }
+
+    detailEl.querySelectorAll('.char-macro-row').forEach((row) => {
+        const idx = Number(row.getAttribute('data-idx'));
+        const textArea = row.querySelector('.char-macro-text');
+        const delBtn = row.querySelector('.char-macro-del');
+        if (textArea && !textArea.disabled) {
+            textArea.addEventListener('change', () => updateCharMacroText(idx, textArea.value));
+        }
+        if (delBtn && !delBtn.disabled) {
+            delBtn.addEventListener('click', () => removeCharMacroOption(idx));
+        }
+    });
+}
+
+/** 更新单个角色宏选项文本并保存 */
+function updateCharMacroText(idx, text) {
+    const cfg = getCharMacroConfig();
+    if (idx < 0 || idx >= cfg.options.length) return;
+    cfg.options[idx] = typeof text === 'string' ? text : '';
+    saveCharMacroConfig(cfg);
+}
+
+/** 删除一个角色宏选项，并修正当前生效索引 */
+function removeCharMacroOption(idx) {
+    const cfg = getCharMacroConfig();
+    if (idx < 0 || idx >= cfg.options.length) return;
+    const options = cfg.options.filter((_, i) => i !== idx);
+    let activeIndex = cfg.activeIndex;
+    if (activeIndex === idx) activeIndex = -1;
+    else if (activeIndex > idx) activeIndex -= 1;
+    saveCharMacroConfig({ options, activeIndex });
+    renderDetail();
 }
 
 /** 按索引更新当前节点绑定的一个变量（回调后保存） */
