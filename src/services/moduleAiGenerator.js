@@ -13,7 +13,7 @@ import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
-import { setGenerationContextEndFloor, setGenerationContextMode, clearGenerationContext } from '../core/generationContext.js';
+import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 import { generateChatModuleDataForFloor, generateModuleDataPromptAt } from '../modules/promptGenerator.js';
@@ -60,11 +60,13 @@ let genContextOpSeq = 0;
 let genContextOwner = null;
 
 /** 开始 async-alone 生成期上下文，返回本操作的唯一 ID。 */
-function _beginGenContext(truncateToMesId) {
+function _beginGenContext(truncateToMesId, moduleDataAnchor = null) {
     const opId = ++genContextOpSeq;
     genContextOwner = opId;
     setGenerationContextEndFloor(truncateToMesId - 1);
     setGenerationContextMode('async-alone');
+    // 弹窗生成选定的 module_data 锚点（null=按原逻辑走生成期截断）
+    setGenerationContextModuleDataAnchor(moduleDataAnchor);
     return opId;
 }
 
@@ -698,6 +700,7 @@ export const moduleAiGenerator = {
             continuePrefix, // 续写模式：已生成的截断文本前缀（照搬 ST continue 机制，注入 assistant 种子续写）
             continueOverwriteSwipe, // 续写模式：要覆盖的内层版本 id（结果 = continuePrefix + 续写，写回该版本）
             versionPromptIds, // 续写：被续写版本已有的来源提示词 id（优先用于提示词选取，空=按模式默认）
+            moduleDataAnchor, // 可选：module_data 锚点（弹窗生成里选择的楼层；null/'latest'/number）
         } = options;
 
         const isModule = generatorName === 'modules';
@@ -893,7 +896,7 @@ export const moduleAiGenerator = {
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
-            genContextOpId = _beginGenContext(truncateToMesId);
+            genContextOpId = _beginGenContext(truncateToMesId, moduleDataAnchor ?? null);
             debugLog(LOG_TAG, `设置生成上下文截止楼层 ${truncateToMesId - 1} + 模式 async-alone（宏 moduleData 截断 + 三态分流），opId=${genContextOpId}`);
         }
 

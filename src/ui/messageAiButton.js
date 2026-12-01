@@ -1066,29 +1066,56 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         $charMacroSelect.val(activeValid ? String(active) : '-1');
 
         $charMacroGroup = $('<div>')
-            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 auto', minWidth: '0' })
+            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 140px', minWidth: '0' })
             .append(
                 $('<span>')
-                    .text(translate('ccore_char_macro_select_label'))
+                    .text('char名')
                     .css({ fontSize: '12px', whiteSpace: 'nowrap' }),
                 $charMacroSelect,
             );
     }
 
-    // 两行字段：第一行提示词组（独占，避免与标签行/其他控件挤压）；第二行消息角色 + {{char}}名
+    // 第一行：提示词组（占满）+ 消息角色下拉（不显示标题）；第二行：char名 + 楼层记忆 + 重置
     const fieldLabelCss = { fontSize: '12px', whiteSpace: 'nowrap', flex: '0 0 auto' };
     const $groupRow = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
-        .append($('<span>').text('提示词组').css(fieldLabelCss), $groupSelect);
+        .append($('<span>').text('提示词组').css(fieldLabelCss), $groupSelect, $roleSelect);
 
     const $fieldRow = $('<div>')
-        .css({ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
-        .append(
-            $('<div>')
-                .css({ display: 'flex', alignItems: 'center', gap: '6px', flex: '0 0 auto' })
-                .append($('<span>').text('消息角色').css(fieldLabelCss), $roleSelect),
-        );
+        .css({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' });
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
+
+    // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
+    // 默认=按原逻辑（生成期截断到目标层前一楼）；最新楼层/指定楼层用于「回忆视角」。
+    const maxFloor = Math.max(0, (chat?.length || 1) - 1);
+    const $anchorSelect = $('<select>')
+        .css({ flex: '0 0 118px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .append($('<option>').val('').text('默认'))
+        .append($('<option>').val('latest').text('最新楼层'))
+        .append($('<option>').val('custom').text('指定楼层…'))
+        .val('');
+    const $anchorInput = $('<input type="number">')
+        .addClass('text_pole')
+        .attr({ min: 0, max: maxFloor, step: 1 })
+        .val(String(maxFloor))
+        .css({ flex: '0 0 58px', fontSize: '12px', height: '28px', boxSizing: 'border-box' })
+        .hide();
+    $anchorSelect.on('change', () => {
+        if ($anchorSelect.val() === 'custom') $anchorInput.show();
+        else $anchorInput.hide();
+    });
+    $fieldRow.append(
+        $('<div>')
+            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', minWidth: '0' })
+            .append(
+                $('<span>')
+                    .text('楼层记忆')
+                    .attr('title', '仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 取数的楼层，不改世界书')
+                    .css(fieldLabelCss),
+                $anchorSelect,
+                $anchorInput,
+            ),
+    );
 
     const $textarea = $('<textarea>')
         .addClass('text_pole')
@@ -1102,14 +1129,14 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             fontSize: '13px',
         });
 
-    // 选中内容提示词时显示来源与标签；编辑区右上角「恢复默认」只重置正文
+    // 选中内容提示词时显示来源与标签；编辑区右上角「重置」只重置正文
     const $sourceLine = $('<div>')
         .css({ fontSize: '11px', opacity: 0.75, margin: '4px 0 0' })
         .hide();
     const $restoreBtn = $('<button>')
         .attr('type', 'button')
         .addClass('menu_button')
-        .text('恢复默认')
+        .text('重置')
         .css({
             fontSize: '11px',
             padding: '2px 8px',
@@ -1123,7 +1150,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             writingMode: 'horizontal-tb',
         })
         .on('click', () => $textarea.val(defaultPrompt || ''));
-    // 放到第二行「{{char}}名」下拉右侧，避免单独占一行留出大片空白
+    // 放到第二行最右侧，避免单独占一行留出大片空白
     $fieldRow.append($restoreBtn);
 
     $groupSelect.on('change', () => {
@@ -1177,11 +1204,20 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
         const text = String($textarea.val() ?? '');
         const role = String($roleSelect.val() || 'user');
+        // module_data 锚点：null=不覆盖（原逻辑）；'latest'；或夹到聊天范围内的楼层号
+        let moduleDataAnchor = null;
+        const anchorMode = String($anchorSelect.val() || '');
+        if (anchorMode === 'latest') {
+            moduleDataAnchor = 'latest';
+        } else if (anchorMode === 'custom') {
+            const n = Number($anchorInput.val());
+            moduleDataAnchor = Number.isFinite(n) ? Math.max(0, Math.min(Math.trunc(n), maxFloor)) : null;
+        }
         if (text.trim() === '') {
             showToast.warning('提示词为空，已使用默认提示词');
-            return { prompt: defaultPrompt, role: null, promptId: null };
+            return { prompt: defaultPrompt, role: null, promptId: null, moduleDataAnchor };
         }
-        return { prompt: text, role, promptId: pickedPromptId };
+        return { prompt: text, role, promptId: pickedPromptId, moduleDataAnchor };
     } catch (err) {
         errorLog(LOG_TAG, '生成前提示词编辑弹窗失败:', err);
         return null;
@@ -1311,6 +1347,10 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
+        // module_data 锚点（弹窗里选了「最新楼层/指定楼层」才覆盖本次生成）
+        if (edited.moduleDataAnchor !== null && edited.moduleDataAnchor !== undefined) {
+            options.moduleDataAnchor = edited.moduleDataAnchor;
+        }
     }
 
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);
