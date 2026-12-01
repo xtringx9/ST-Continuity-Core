@@ -7,6 +7,7 @@ import { aiCaller } from './aiCaller.js';
 // perMessageStorage 已停用（F 二期：统一走 floor 存储）；保留 import 注释以备将来回用
 // import perMessageStorage from './perMessageStorage.js';
 import configManager from '../singleton/configManager.js';
+import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
@@ -16,7 +17,7 @@ import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwri
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
-import { generateChatModuleDataForFloor, generateModuleDataPromptAt } from '../modules/promptGenerator.js';
+import { generateChatModuleDataForFloor, generateModuleDataPromptAt, generateModuleDataPromptAtCurrent, generateModuleDataPromptAtDefault } from '../modules/promptGenerator.js';
 import { applyFilters } from '../shared/generatorContentRender.js';
 
 // 注册 {{ccore_msg_module}} 自有宏的解析器 → generateChatModuleDataForFloor（管线现算，与 CONTINUITY_MSG_MODULE_X 同源）。
@@ -46,9 +47,14 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
 
 const LOG_TAG = 'ModuleAiGenerator';
 
-// 注册 {{CONTINUITY_MODULE_DATA::楼层}} 宏的解析器：带参写法由我们预展开（可指定楼层/ latest）；
+// 注册 {{CONTINUITY_MODULE_DATA::...}} 宏的解析器：带参写法由我们预展开
+// （楼层数字 / latest / current=含当前楼层 / default=同无参宏原有逻辑）；
 // 无参写法不在 expandPrompts 处理，仍由 ST 的 {{CONTINUITY_MODULE_DATA}} 宏按原逻辑展开。
-setModuleDataAtResolver(anchor => generateModuleDataPromptAt(anchor));
+setModuleDataAtResolver((anchor, ctx = {}) => {
+    if (anchor === 'current') return generateModuleDataPromptAtCurrent(ctx.mesId);
+    if (anchor === 'default') return generateModuleDataPromptAtDefault(ctx.mesId);
+    return generateModuleDataPromptAt(anchor);
+});
 
 // ⚠️ 2026-08-25 生成期上下文所有权管理（async-alone 窗口收窄 + 并发防误清 + 异常兜底）。
 //   背景：async-alone 用于「异步单独生成窗口内宏按 after_body 分流」，但仅组装期（宏展开）
@@ -745,6 +751,10 @@ export const moduleAiGenerator = {
         const truncateToMesId = Math.max(...messages.map(m => m.mesId));
         debugLog(LOG_TAG, `生成上下文截断到楼层 ${truncateToMesId}`);
 
+        // 本次生成的 module_data 锚点：调用方显式指定（弹窗）优先，其次由选中提示词的「楼层记忆」标记决定。
+        // 需在提示词宏展开前确定（::current 要复刻「无参宏 + 生成期截断」的取数）。
+        let effectiveModuleDataAnchor = hasExplicitModuleDataAnchor ? (moduleDataAnchor ?? null) : null;
+
         // 根据 generatorName 决定提示词来源
         let effectivePipelineModifier = pipelineModifier;
         let effectiveRawSystemPrompt = rawSystemPrompt;
@@ -754,8 +764,6 @@ export const moduleAiGenerator = {
         let generator = null;
         /** 本次生成用到的提示词 id（写入番外版本 meta，供「来源」显示与重映射） */
         let promptIds = null;
-        /** 选中的提示词里是否有勾了「使用最新楼层」的（无弹窗直连生成时自动锚定最新楼层） */
-        let promptWantsLatestFloor = false;
         let effectivePresetName = presetName || resolvedAsync.presetName || null;
 
         if (!isModule) {
@@ -803,7 +811,20 @@ export const moduleAiGenerator = {
             }
 
             promptIds = selectedItems.map(p => p?.id).filter(Boolean);
-            promptWantsLatestFloor = selectedItems.some(p => p?.useLatestFloor === true);
+            // 提示词的楼层记忆标记：latest 优先，其次 range（按百分比范围随机），最后 current（默认值，含目标层自身）
+            if (!hasExplicitModuleDataAnchor) {
+                if (selectedItems.some(p => p?.floorMode === 'latest')) {
+                    effectiveModuleDataAnchor = 'latest';
+                } else {
+                    const rangePrompt = selectedItems.find(p => p?.floorMode === 'range');
+                    if (rangePrompt) {
+                        const resolved = resolvePromptFloorRangeAnchor(rangePrompt, (chat?.length || 1) - 1);
+                        effectiveModuleDataAnchor = resolved ?? 'current';
+                    } else if (selectedItems.some(p => p?.floorMode === 'current')) {
+                        effectiveModuleDataAnchor = 'current';
+                    }
+                }
+            }
             // 生成前弹窗里选的那条优先；传 [] 表示"显式无来源"（选了提示词组/不使用），不回退模式默认值
             if (Array.isArray(selectedPromptIds)) {
                 promptIds = selectedPromptIds.filter(Boolean);
@@ -901,10 +922,6 @@ export const moduleAiGenerator = {
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
-            // 锚点优先级：调用方显式指定（弹窗） > 提示词「使用最新楼层」标记 > 原逻辑
-            const effectiveModuleDataAnchor = hasExplicitModuleDataAnchor
-                ? (moduleDataAnchor ?? null)
-                : (promptWantsLatestFloor ? 'latest' : null);
             genContextOpId = _beginGenContext(truncateToMesId, effectiveModuleDataAnchor);
             debugLog(LOG_TAG, `设置生成上下文截止楼层 ${truncateToMesId - 1} + 模式 async-alone（宏 moduleData 截断 + 三态分流），opId=${genContextOpId}`);
         }

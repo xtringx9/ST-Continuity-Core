@@ -818,21 +818,26 @@ function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null) {
     if (!chat || chat.length < 1) return null;
     let endIndex;
     const contextAnchor = getGenerationContextModuleDataAnchor();
+    const genEndFloor = getGenerationContextEndFloor();
     if (typeof anchorFloor === 'number' && Number.isFinite(anchorFloor)) {
         // 显式锚点（带参宏）：只夹到聊天范围内，不做任何生成期截断
         endIndex = Math.max(0, Math.min(Math.trunc(anchorFloor), chat.length - 1));
         debugLog(`[生成上下文] moduleData 宏按显式锚点取楼层 ${endIndex}`);
-    } else if (contextAnchor === 'latest' || (typeof contextAnchor === 'number' && Number.isFinite(contextAnchor))) {
-        // 生成期锚点（弹窗生成里选择的楼层）：覆盖默认推导与生成期截断
-        const resolved = contextAnchor === 'latest' ? chat.length - 1 : Math.trunc(contextAnchor);
+    } else if (contextAnchor === 'latest' || contextAnchor === 'current'
+        || (typeof contextAnchor === 'number' && Number.isFinite(contextAnchor))) {
+        // 生成期锚点（弹窗/提示词选择）：latest=最新楼层；current=含当前楼层（目标层自身）；数字=指定楼层
+        const resolved = contextAnchor === 'latest'
+            ? chat.length - 1
+            : contextAnchor === 'current'
+                ? (typeof genEndFloor === 'number' && genEndFloor >= 0 ? genEndFloor + 1 : chat.length - 1)
+                : Math.trunc(contextAnchor);
         endIndex = Math.max(0, Math.min(resolved, chat.length - 1));
-        debugLog(`[生成上下文] moduleData 宏按生成期锚点取楼层 ${endIndex}`);
+        debugLog(`[生成上下文] moduleData 宏按生成期锚点(${contextAnchor}) 取楼层 ${endIndex}`);
     } else {
         const lastMsg = chat[chat.length - 1];
         const isUserMessage = lastMsg.is_user || lastMsg.role === 'user';
         endIndex = chat.length - 1 - (isUserMessage ? 0 : 1);
         // 生成期上下文截断：重新生成模块时，宏只读到「目标层前一楼」的数据（目标层模块正要生成）
-        const genEndFloor = getGenerationContextEndFloor();
         if (typeof genEndFloor === 'number' && genEndFloor >= 0 && genEndFloor < endIndex) {
             endIndex = genEndFloor;
             debugLog(`[生成上下文] moduleData 宏截断到楼层 ${endIndex}`);
@@ -880,6 +885,32 @@ export function generateModuleDataPromptAt(anchorFloor, mode) {
         anchor = anchorFloor;
     }
     return buildModuleDataPrompt(mode, anchor);
+}
+
+/** 生成期三态口径（与无参宏在 dryRun 组装时一致）：异步开启=async-alone，否则 sync */
+function _generationPromptMode() {
+    return configManager.getModuleAsyncConfig().enabled ? 'async-alone' : 'sync';
+}
+
+/**
+ * {{CONTINUITY_MODULE_DATA::current}}：含当前楼层（目标层自身）的模块数据。
+ * @param {number} [mesId] 本次生成的目标楼层
+ * @returns {string}
+ */
+export function generateModuleDataPromptAtCurrent(mesId) {
+    const anchor = typeof mesId === 'number' && Number.isFinite(mesId) ? Math.max(0, Math.trunc(mesId)) : null;
+    return buildModuleDataPrompt(_generationPromptMode(), anchor);
+}
+
+/**
+ * {{CONTINUITY_MODULE_DATA::default}}：与无参宏原有逻辑一致（目标层前一楼，目标层为 0 时退回默认推导）。
+ * 不读取弹窗「楼层记忆」锚点，保证显式写法行为固定。
+ * @param {number} [mesId] 本次生成的目标楼层
+ * @returns {string}
+ */
+export function generateModuleDataPromptAtDefault(mesId) {
+    const anchor = typeof mesId === 'number' && mesId - 1 >= 0 ? mesId - 1 : null;
+    return buildModuleDataPrompt(_generationPromptMode(), anchor);
 }
 
 function buildModuleDataPrompt(mode, anchorFloor) {

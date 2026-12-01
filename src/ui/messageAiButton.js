@@ -23,6 +23,7 @@ import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/contex
 import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
+import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
 
 const LOG_TAG = '[MessageAiButton]';
 const BUTTON_CLASS = 'mes_ai_generate';
@@ -1086,14 +1087,16 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
-    // 默认=按原逻辑（生成期截断到目标层前一楼）；最新楼层/指定楼层用于「回忆视角」。
+    // 默认=当前（含目标层自身）；上一楼=按原逻辑（生成期截断到目标层前一楼）；
+    // 最新楼层/指定楼层用于「回忆视角」。
     const maxFloor = Math.max(0, (chat?.length || 1) - 1);
     const $anchorSelect = $('<select>')
         .css({ flex: '0 0 118px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
-        .append($('<option>').val('').text('默认'))
+        .append($('<option>').val('current').text('当前'))
+        .append($('<option>').val('prev').text('上一楼'))
         .append($('<option>').val('latest').text('最新楼层'))
         .append($('<option>').val('custom').text('指定楼层…'))
-        .val('');
+        .val('current');
     const $anchorInput = $('<input type="number">')
         .addClass('text_pole')
         .attr({ min: 0, max: maxFloor, step: 1 })
@@ -1170,10 +1173,16 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 $sourceLine.hide();
             }
             if (g.role) $roleSelect.val(g.role);
-            // 该提示词勾了「使用最新楼层」→ 楼层记忆自动切到最新楼层
-            if (g.useLatestFloor) {
-                $anchorSelect.val('latest');
+            // 该提示词的楼层记忆模式 → 弹窗下拉同步（当前/最新楼层/指定楼层）
+            if (g.floorMode === 'latest' || g.floorMode === 'current') {
+                $anchorSelect.val(g.floorMode);
                 $anchorInput.hide();
+            } else if (g.floorMode === 'range') {
+                // 指定楼层：按百分比范围当场随机一层，预填进「指定楼层…」输入框（用户仍可改）
+                const resolved = resolvePromptFloorRangeAnchor(g, maxFloor);
+                $anchorSelect.val('custom');
+                if (resolved !== null) $anchorInput.val(String(resolved));
+                $anchorInput.show();
             }
         } else {
             $sourceLine.hide();
@@ -1209,10 +1218,12 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
         const text = String($textarea.val() ?? '');
         const role = String($roleSelect.val() || 'user');
-        // module_data 锚点：null=不覆盖（原逻辑）；'latest'；或夹到聊天范围内的楼层号
+        // module_data 锚点：'current'=含目标层自身；null=原逻辑（目标层前一楼）；'latest'；或夹到聊天范围内的楼层号
         let moduleDataAnchor = null;
         const anchorMode = String($anchorSelect.val() || '');
-        if (anchorMode === 'latest') {
+        if (anchorMode === 'current') {
+            moduleDataAnchor = 'current';
+        } else if (anchorMode === 'latest') {
             moduleDataAnchor = 'latest';
         } else if (anchorMode === 'custom') {
             const n = Number($anchorInput.val());
@@ -1332,7 +1343,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             prompt: p.content || '',
             role: null,
             tags: Array.isArray(p.tags) ? p.tags : [],
-            useLatestFloor: p.useLatestFloor === true,
+            floorMode: p.floorMode === 'latest' ? 'latest' : (p.floorMode === 'range' ? 'range' : 'current'),
+            floorRange: p.floorRange || { start: 0, end: 100 },
             compose: true,
         }));
         const edited = await _askPromptBeforeGenerate(
@@ -1353,7 +1365,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
-        // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「使用最新楼层」再覆盖
+        // 弹窗里已决定锚点：即使选「上一楼」也显式传 null，避免被提示词的「楼层记忆」再覆盖
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
     }
 

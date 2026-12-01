@@ -582,8 +582,16 @@ function describePromptDiff(o, n) {
     if (tagDiff) {
         parts.push(`${translate('ccore_gen_prompt_field_tags')} ${tagDiff}`);
     }
-    if (!!o?.useLatestFloor !== !!n?.useLatestFloor) {
-        parts.push(translate('ccore_gen_prompt_use_latest_floor'));
+    const normMode = p => p?.floorMode === 'latest' ? 'latest' : (p?.floorMode === 'range' ? 'range' : 'current');
+    const modeLabel = v => translate(v === 'latest' ? 'ccore_gen_prompt_floor_latest'
+        : v === 'range' ? 'ccore_gen_prompt_floor_range' : 'ccore_gen_prompt_floor_current');
+    const ofm = normMode(o);
+    const nfm = normMode(n);
+    const fmtRange = p => `${p?.floorRange?.start ?? 0}%–${p?.floorRange?.end ?? 100}%`;
+    if (ofm !== nfm) {
+        parts.push(`${translate('ccore_gen_prompt_floor_mode')} ${modeLabel(ofm)}→${modeLabel(nfm)}`);
+    } else if (ofm === 'range' && fmtRange(o) !== fmtRange(n)) {
+        parts.push(`${translate('ccore_gen_prompt_floor_mode')} ${translate('ccore_gen_prompt_floor_range')} ${fmtRange(o)}→${fmtRange(n)}`);
     }
     return parts.join('；');
 }

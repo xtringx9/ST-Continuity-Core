@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { id, label, content, tags, useLatestFloor }'
+                description: '提示词数组(支持多情况),每项 { id, label, content, tags, floorMode, floorRange }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比）'
             },
             prefixPrompt: {
                 type: 'string',
@@ -193,6 +193,37 @@ function normalizePromptMode(mode) {
 }
 
 /**
+ * 楼层记忆的百分比归一：0–100 的整数，非法值用 fallback。
+ * @param {*} value
+ * @param {number} fallback
+ * @returns {number}
+ */
+function normalizeFloorPercent(value, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+/**
+ * 把提示词「指定楼层」的百分比范围解析成一个具体楼层锚点（范围内随机）。
+ * 基准 = 聊天总层数（100% = 最新楼层）；非 range 模式返回 null。
+ * @param {Object} prompt 提示词条目（floorMode/floorRange）
+ * @param {number} totalFloors 聊天末层下标（chat.length - 1）
+ * @returns {number|null}
+ */
+export function resolvePromptFloorRangeAnchor(prompt, totalFloors) {
+    if (!prompt || prompt.floorMode !== 'range') return null;
+    const max = Math.max(0, Math.trunc(Number(totalFloors) || 0));
+    let start = normalizeFloorPercent(prompt.floorRange?.start, 0);
+    let end = normalizeFloorPercent(prompt.floorRange?.end, 100);
+    if (start > end) [start, end] = [end, start];
+    const toFloor = pct => Math.max(0, Math.min(max, Math.round(pct / 100 * max)));
+    const lo = toFloor(start);
+    const hi = toFloor(end);
+    return lo === hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
+}
+
+/**
  * 生成提示词条目的稳定 id。
  * 用途：①「指定条目」模式记住是哪一条（重命名/删除/重排不影响）；②番外记录生成来源时引用。
  * 注意：id 一旦生成必须立即落盘（见 configManager 的补 id 迁移），否则每次加载都会换新。
@@ -256,8 +287,16 @@ export function normalizeGeneratorConfig(config) {
                     id: typeof p?.id === 'string' && p.id ? p.id : createPromptId(),
                     label: p?.label || '',
                     content: p?.content || '',
-                    // 载入该提示词时自动把 module_data 锚点切到最新楼层（「楼层记忆」）
-                    useLatestFloor: p?.useLatestFloor === true,
+                    // 楼层记忆模式：'current'=含当前楼层（默认）；'latest'=最新楼层；'range'=指定楼层（百分比范围随机）
+                    // 兼容旧字段 useLatestFloor（true → 'latest'）
+                    floorMode: p?.floorMode === 'latest' ? 'latest'
+                        : p?.floorMode === 'range' ? 'range'
+                        : p?.useLatestFloor === true ? 'latest' : 'current',
+                    // 'range' 模式使用的百分比范围（基准=聊天总层数，100% 即最新楼层）
+                    floorRange: {
+                        start: normalizeFloorPercent(p?.floorRange?.start, 0),
+                        end: normalizeFloorPercent(p?.floorRange?.end, 100),
+                    },
                     tags: Array.isArray(p?.tags)
                         ? [...new Set(p.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
                         : [],

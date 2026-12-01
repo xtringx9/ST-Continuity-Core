@@ -980,9 +980,21 @@ function openPromptDialog(gen, index, prompt) {
                 </div>
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.content || '')}</textarea>
-                <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;" title="${escapeHtml(translate('ccore_gen_prompt_use_latest_floor_title'))}">
-                    <input type="checkbox" id="dlg-prompt-latest-floor" ${prompt.useLatestFloor ? 'checked' : ''}>
-                    <span>${escapeHtml(translate('ccore_gen_prompt_use_latest_floor'))}</span>
+                <label style="display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap;" title="${escapeHtml(translate('ccore_gen_prompt_floor_mode_title'))}">
+                    <span>${escapeHtml(translate('ccore_gen_prompt_floor_mode'))}</span>
+                    <select id="dlg-prompt-floor-mode" style="padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                        <option value="current" ${prompt.floorMode === 'latest' || prompt.floorMode === 'range' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_prompt_floor_current'))}</option>
+                        <option value="latest" ${prompt.floorMode === 'latest' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_latest'))}</option>
+                        <option value="range" ${prompt.floorMode === 'range' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_range'))}</option>
+                    </select>
+                    <span id="dlg-prompt-floor-range" title="${escapeHtml(translate('ccore_gen_prompt_floor_range_hint'))}" style="display:${prompt.floorMode === 'range' ? 'inline-flex' : 'none'};align-items:center;gap:4px;">
+                        <input type="number" id="dlg-prompt-floor-start" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.start ?? 0))}"
+                            style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                        <span>% –</span>
+                        <input type="number" id="dlg-prompt-floor-end" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.end ?? 100))}"
+                            style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                        <span>%</span>
+                    </span>
                 </label>
                 ${isEdit && otherGenerators.length > 0 ? `
                 <div class="cc-prompt-transfer">
@@ -1024,10 +1036,20 @@ function openPromptDialog(gen, index, prompt) {
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
-                    const latestFloorEl = dlg.dialogElement?.querySelector('#dlg-prompt-latest-floor');
+                    const floorModeEl = dlg.dialogElement?.querySelector('#dlg-prompt-floor-mode');
                     const label = (labelEl?.value || '').trim();
                     const content = (contentEl?.value || '').trim();
-                    const useLatestFloor = !!latestFloorEl?.checked;
+                    const modeVal = floorModeEl?.value;
+                    const floorMode = modeVal === 'latest' ? 'latest' : (modeVal === 'range' ? 'range' : 'current');
+                    // 指定楼层的百分比范围（0–100），仅在 range 模式生效
+                    const readPct = (sel, fallback) => {
+                        const n = Number(dlg.dialogElement?.querySelector(sel)?.value);
+                        return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
+                    };
+                    const floorRange = {
+                        start: readPct('#dlg-prompt-floor-start', 0),
+                        end: readPct('#dlg-prompt-floor-end', 100),
+                    };
                     const tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
                     if (!label && !content) {
                         showToast(translate('ccore_gen_prompt_empty_hint'), 'warning');
@@ -1041,7 +1063,8 @@ function openPromptDialog(gen, index, prompt) {
                         gen.prompts[index].label = label;
                         gen.prompts[index].content = content;
                         gen.prompts[index].tags = tags;
-                        gen.prompts[index].useLatestFloor = useLatestFloor;
+                        gen.prompts[index].floorMode = floorMode;
+                        gen.prompts[index].floorRange = floorRange;
                         dlg.close();
                         renderPrompts(gen);
                         checkForChanges();
@@ -1049,7 +1072,7 @@ function openPromptDialog(gen, index, prompt) {
                     }
                     gen.prompts = gen.prompts || [];
                     const newId = createPromptId();
-                    gen.prompts.push({ id: newId, label, content, tags, useLatestFloor });
+                    gen.prompts.push({ id: newId, label, content, tags, floorMode, floorRange });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
                     // 排序模式可变，新条目位置不固定 → 只清掉标签筛选，不跳页/不滚动
@@ -1061,6 +1084,15 @@ function openPromptDialog(gen, index, prompt) {
             },
         ],
     });
+
+    // 楼层记忆：切到「指定楼层」时显示百分比范围输入
+    const floorModeSel = dlg.dialogElement?.querySelector('#dlg-prompt-floor-mode');
+    const floorRangeWrap = dlg.dialogElement?.querySelector('#dlg-prompt-floor-range');
+    if (floorModeSel && floorRangeWrap) {
+        floorModeSel.addEventListener('change', () => {
+            floorRangeWrap.style.display = floorModeSel.value === 'range' ? 'inline-flex' : 'none';
+        });
+    }
 
     // 标签编辑：内嵌在弹窗里（仿 NAI 预设编辑：已选展示 + 标签池 + 新建并选中）
     const tagEditorEl = dlg.dialogElement?.querySelector('#dlg-prompt-tag-editor');
