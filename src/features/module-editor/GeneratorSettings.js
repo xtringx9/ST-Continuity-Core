@@ -12,6 +12,7 @@ import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { mountTagEditor } from '../../shared/TagPicker.js';
+import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
 
 let doc = null;
@@ -767,8 +768,9 @@ function renderFilterList(gen) {
         container.innerHTML = `<div class="empty-hint">${escapeHtml(translate('ccore_gen_no_filters'))}</div>`;
     } else {
         container.innerHTML = filters.map((f, index) => `
-            <div class="gen-filter-row" data-filter-idx="${index}">
+            <div class="gen-filter-row" data-filter-idx="${index}" data-index="${index}">
                 <div class="gen-filter-fields">
+                    <span class="drag-handle" draggable="true" title="${escapeHtml(translate('ccore_title_drag_sort'))}">⋮⋮</span>
                     <select class="gen-filter-mode" data-filter-idx="${index}" title="${escapeHtml(translate('ccore_gen_filter_mode_title'))}">
                         <option value="filter" ${f.mode === 'style' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_filter_mode_filter'))}</option>
                         <option value="style" ${f.mode === 'style' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_filter_mode_style'))}</option>
@@ -793,6 +795,21 @@ function renderFilterList(gen) {
             const idx = parseInt(e.target.dataset.filterIdx, 10);
             deleteFilter(idx);
         });
+    });
+
+    // 拖拽排序：顺序 = 执行顺序（applyFilters 按数组顺序依次 replace）
+    container.querySelectorAll('.gen-filter-row').forEach(item => {
+        const handle = item.querySelector('.drag-handle');
+        if (!handle) return;
+        handle.addEventListener('dragstart', (e) => handleDragStart(e, item, 'filter', item));
+        item.addEventListener('dragover', handleDragOver);
+        item.addEventListener('dragenter', handleDragEnter);
+        item.addEventListener('dragleave', handleDragLeave);
+        item.addEventListener('drop', (e) => handleDrop(e, item, 'filter', gen.filters, () => {
+            renderFilterList(gen);
+            checkForChanges();
+        }));
+        item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
     });
 }
 

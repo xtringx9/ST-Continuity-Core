@@ -5,7 +5,7 @@
 
 // 拖拽状态
 let dragSrcEl = null;
-let dragType = null; // 'module' or 'variable'
+let dragType = null; // 'module' | 'variable' | 'filter'
 let dropPosition = null; // 'before' or 'after'
 
 export function getDragState() {
@@ -36,6 +36,7 @@ export function handleDragOver(e) {
     const target = e.currentTarget;
     if (dragType === 'module' && !target.classList.contains('module-list-item')) return false;
     if (dragType === 'variable' && !target.classList.contains('variable-edit-item')) return false;
+    if (dragType === 'filter' && !target.classList.contains('gen-filter-row')) return false;
     if (target === dragSrcEl) return false;
 
     const rect = target.getBoundingClientRect();
@@ -98,7 +99,9 @@ export function handleDragEnd(e, doc) {
     const srcEl = e.currentTarget || this;
     if (srcEl) srcEl.classList.remove('dragging');
 
-    const selector = dragType === 'module' ? '.module-list-item' : '.variable-edit-item';
+    const selector = dragType === 'module' ? '.module-list-item'
+        : dragType === 'variable' ? '.variable-edit-item'
+        : '.gen-filter-row';
     doc.querySelectorAll(selector).forEach(el => {
         el.classList.remove('over-top');
         el.classList.remove('over-bottom');

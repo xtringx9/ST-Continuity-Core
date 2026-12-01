@@ -1237,7 +1237,8 @@ section.module-detail-panel {
 }
 
 .module-list-item.dragging,
-.variable-edit-item.dragging {
+.variable-edit-item.dragging,
+.gen-filter-row.dragging {
     opacity: 0;
     /* 拖拽时原位置完全透明，模拟"被拿走"的效果 */
     border: 1px dashed var(--accent-color);
