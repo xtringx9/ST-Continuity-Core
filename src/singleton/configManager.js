@@ -644,11 +644,14 @@ class ConfigManager {
     }
 
     /**
-     * 判断图文阅读器是否开启（读 stFeatureEnhance.chatReader，默认关闭）
+     * 判断图文阅读器入口是否显示：
+     * 开关 stFeatureEnhance.chatReader 打开，或至少启用了一个生成内容（番外）。
      * @returns {boolean}
      */
     isChatReaderEnabled() {
-        return this.getStFeatureEnhanceConfig()?.chatReader === true;
+        if (this.getStFeatureEnhanceConfig()?.chatReader === true) return true;
+        // 生成内容（番外）也是阅读器的一部分，有启用的 generator 就提供入口
+        return this.getGenerators().length > 0;
     }
 
     /**
