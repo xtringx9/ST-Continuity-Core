@@ -467,6 +467,7 @@
     "ccore_gen_prompt_content_placeholder": "提示词内容...",
     "ccore_gen_prompt_use_latest_floor": "使用最新楼层",
     "ccore_gen_prompt_use_latest_floor_title": "载入/使用该提示词生成时，楼层记忆自动切到「最新楼层」",
+    "ccore_gen_prompt_search_clear": "清空搜索",
     "ccore_gen_prompt_empty_hint": "标签和内容至少填一项",
     "ccore_gen_no_prompts": "暂无提示词，点击下方\"新增提示词\"添加。",
     "ccore_gen_confirm_delete": "确认删除此生成内容？",

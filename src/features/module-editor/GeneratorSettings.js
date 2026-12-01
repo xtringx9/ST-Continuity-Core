@@ -264,7 +264,10 @@ function renderGeneratorDetail() {
                 <div class="prompt-tag-filter" id="prompts-tag-filter" hidden></div>
                 <!-- 工具条：搜索固定左侧，分页固定靠右 -->
                 <div class="cc-prompt-toolbar">
-                    <input type="text" class="cc-prompt-search" id="prompts-search" placeholder="${escapeHtml(translate('ccore_gen_prompt_search_ph'))}">
+                    <div class="cc-prompt-search-wrap">
+                        <input type="text" class="cc-prompt-search" id="prompts-search" placeholder="${escapeHtml(translate('ccore_gen_prompt_search_ph'))}">
+                        <button type="button" class="cc-prompt-search-clear" id="prompts-search-clear" title="${escapeHtml(translate('ccore_gen_prompt_search_clear'))}" hidden>×</button>
+                    </div>
                     <div class="cc-prompt-pager" id="prompts-pager-top"></div>
                 </div>
                 <div id="prompts-container"></div>
@@ -351,11 +354,24 @@ function renderGeneratorDetail() {
 
     // 提示词搜索：输入即过滤（重置回第一页）；输入框不在列表重渲范围内，不会丢焦点
     const promptSearchEl = doc.getElementById('prompts-search');
+    const promptSearchClearEl = doc.getElementById('prompts-search-clear');
+    const syncSearchClear = () => {
+        if (promptSearchClearEl) promptSearchClearEl.hidden = !promptSearchEl?.value;
+    };
     if (promptSearchEl) {
         promptSearchEl.addEventListener('input', () => {
             promptSearchTerm = promptSearchEl.value || '';
             promptPage = 0;
+            syncSearchClear();
             renderPrompts(gen);
+        });
+    }
+    if (promptSearchClearEl && promptSearchEl) {
+        syncSearchClear();
+        promptSearchClearEl.addEventListener('click', () => {
+            promptSearchEl.value = '';
+            promptSearchEl.dispatchEvent(new Event('input', { bubbles: true }));
+            promptSearchEl.focus();
         });
     }
 
@@ -1032,19 +1048,14 @@ function openPromptDialog(gen, index, prompt) {
                         return;
                     }
                     gen.prompts = gen.prompts || [];
-                    const newIndex = gen.prompts.length;
                     const newId = createPromptId();
                     gen.prompts.push({ id: newId, label, content, tags, useLatestFloor });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
-                    // 新条目在末尾：清掉标签筛选并跳到它所在页，确保加完就能看到
+                    // 排序模式可变，新条目位置不固定 → 只清掉标签筛选，不跳页/不滚动
                     promptTagFilter = '';
-                    promptPage = Math.floor(newIndex / Math.max(1, lastPromptsPageSize));
                     dlg.close();
                     renderPrompts(gen);
-                    doc.getElementById('prompts-container')
-                        ?.querySelector(`.prompt-item[data-prompt-index="${newIndex}"]`)
-                        ?.scrollIntoView({ block: 'nearest' });
                     checkForChanges();
                 },
             },

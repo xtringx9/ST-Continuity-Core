@@ -1778,6 +1778,40 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     border-radius: 6px;
 }
 
+/* 搜索框 + 清空按钮（按钮绝对定位在输入框右内侧） */
+.cc-prompt-search-wrap {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.cc-prompt-search-wrap .cc-prompt-search {
+    padding-right: 26px;
+}
+
+.cc-prompt-search-clear {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.cc-prompt-search-clear:hover {
+    color: var(--text-primary);
+    background: rgba(128, 128, 128, 0.22);
+}
+
 .cc-prompt-sort {
     flex: 0 0 auto;
     box-sizing: border-box;

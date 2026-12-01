@@ -467,6 +467,7 @@
     "ccore_gen_prompt_content_placeholder": "Prompt content...",
     "ccore_gen_prompt_use_latest_floor": "Use latest floor",
     "ccore_gen_prompt_use_latest_floor_title": "When this prompt is loaded/used, floor memory automatically switches to \"Latest floor\"",
+    "ccore_gen_prompt_search_clear": "Clear search",
     "ccore_gen_prompt_empty_hint": "Fill in at least a label or content",
     "ccore_gen_no_prompts": "No prompts yet. Click \"Add Prompt\" below.",
     "ccore_gen_confirm_delete": "Delete this generator?",
