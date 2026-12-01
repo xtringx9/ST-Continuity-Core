@@ -590,6 +590,13 @@ function buildCurrentChatJumpBtn() {
     </button>`;
 }
 
+/** 新增条目的默认楼层：当前楼层 - 2（当前楼层不足时取 0） */
+function getDefaultChatEntryFloor() {
+    const currentChat = getContext()?.chat;
+    const currentFloor = (currentChat && Array.isArray(currentChat)) ? currentChat.length - 1 : 0;
+    return Math.max(0, currentFloor - 2);
+}
+
 /**
  * 渲染「聊天级模块内容条目」区块。
  * 仅聊天级节点（selected.scope === 'chat'）显示；角色级显示提示「切到具体聊天配置」。
@@ -618,8 +625,7 @@ function renderChatModuleEntriesSection(isChatScope) {
     }
 
     const entries = getChatModuleEntries();
-    const currentChat = getContext()?.chat;
-    const defaultFloor = (currentChat && Array.isArray(currentChat)) ? currentChat.length - 1 : 0;
+    const defaultFloor = getDefaultChatEntryFloor();
 
     let listHtml = '';
     if (entries.length === 0) {
@@ -1004,7 +1010,7 @@ function bindModuleBlocks() {
 /**
  * 绑定「聊天级模块内容条目」区块事件。
  * - 总开关 → setChatModuleEntriesEnabled
- * - 新增 → 默认楼层号 = chat.length-1，追加空条目
+ * - 新增 → 默认楼层号 = 当前楼层-2（不足取 0），追加空条目
  * - 删除 → deleteChatModuleEntry
  * - 名称/内容/楼层号 input → 防抖 updateChatModuleEntry
  */
@@ -1022,8 +1028,7 @@ function bindChatModuleEntries() {
     const addBtn = detailEl.querySelector('.chat-entry-add');
     if (addBtn) {
         addBtn.addEventListener('click', () => {
-            const currentChat = getContext()?.chat;
-            const defaultFloor = (currentChat && Array.isArray(currentChat)) ? currentChat.length - 1 : 0;
+            const defaultFloor = getDefaultChatEntryFloor();
             addChatModuleEntry({ name: '', content: '', messageIndex: defaultFloor });
             renderDetail();
         });
