@@ -133,8 +133,8 @@ function _emitRunningTaskChanged() {
     window.dispatchEvent(new CustomEvent(taskRegistry.TASK_UPDATE_EVENT));
 }
 
-function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now()) {
-    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, debugData: {} });
+function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now(), promptIds = null) {
+    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, promptIds, debugData: {} });
     _emitRunningTaskChanged();
 }
 
@@ -472,7 +472,8 @@ export function getAllPendingRecords() {
             id: `running_${runId}`,
             status: 'running',
             createdAt: t.startedAt || Date.now(),
-            context: {},
+            // 运行中记录也带来源提示词 id（生成前已算好），列表卡片无需等生成完才有来源
+            context: t.promptIds?.length ? { promptIds: t.promptIds } : {},
             debugData: t.debugData || {},
             isRunning: true,
             taskKey: runId,
@@ -880,7 +881,7 @@ export const moduleAiGenerator = {
             const k = taskRegistry.start({ chatKey: taskChatKey, mesId: m.mesId, generatorName });
             taskKeys.push(k);
             // 独立跟踪运行中任务（taskRegistry 同 key 并发会覆盖；此 Map 按唯一 runId 记录）
-            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId);
+            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId, Date.now(), promptIds);
         }
 
         // ⚠️ 每次生成独立的运行中 debugData（下方创建）。回调只能改这一个对象：
