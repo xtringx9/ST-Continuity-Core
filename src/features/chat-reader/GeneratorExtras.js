@@ -1285,7 +1285,10 @@ async function onGenerateClick() {
     const entry = getCurrentEntry();
     if (!entry || !Number.isFinite(entry.mesId)) return;
     try {
-        await generateWithPromptDialog(entry.mesId, entry.genName);
+        // 带上当前阅读的版本：{{ccore_msg_gen}} 宏按该版本取值，而非激活版本
+        await generateWithPromptDialog(entry.mesId, entry.genName, {
+            sourceInnerSwipeId: entry.versions[entry.index]?.id,
+        });
     } catch (err) {
         errorLog(LOG_TAG, '番外弹窗生成失败:', err);
     }

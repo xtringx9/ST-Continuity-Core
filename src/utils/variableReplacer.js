@@ -240,6 +240,7 @@ export function replaceVariables(prompt) {
  * @param {number} mesId 目标楼层（宏取值对象）
  * @param {object} [options]
  * @param {string} [options.genName=''] 当前正在生成的 generator 名（{{ccore_msg_gen}} 不带参数时用它；空=不解析）
+ * @param {number} [options.sourceInnerSwipeId] 生成内容宏的来源版本（续写/番外指定版本时使用；缺省=激活版本）
  * @returns {string}
  */
 export function expandPrompts(text, mesId, options = {}) {
@@ -274,7 +275,10 @@ export function expandPrompts(text, mesId, options = {}) {
                     debugLog('变量替换器: {{ccore_msg_gen}} 无目标 generator（既未带参数也非生成内容场景），按空串处理');
                     return '';
                 }
-                const value = msgGenResolver(mesId, target) || '';
+                const value = msgGenResolver(mesId, target, {
+                    currentGenName: options.genName || '',
+                    sourceInnerSwipeId: options.sourceInnerSwipeId,
+                }) || '';
                 debugLog(`变量替换器: {{ccore_msg_gen}}(${target}) → ${value.length} 字符（楼层 ${mesId}）`);
                 return value;
             });
