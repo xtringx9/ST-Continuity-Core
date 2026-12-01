@@ -471,6 +471,7 @@
     "ccore_gen_prompt_floor_latest": "最新楼层",
     "ccore_gen_prompt_floor_range": "指定楼层",
     "ccore_gen_prompt_floor_range_hint": "按聊天总层数的百分比随机取一层（0% = 首层，100% = 最新楼层）",
+    "ccore_gen_prompt_actions": "操作",
     "ccore_gen_prompt_search_clear": "清空搜索",
     "ccore_gen_prompt_empty_hint": "标签和内容至少填一项",
     "ccore_gen_no_prompts": "暂无提示词，点击下方\"新增提示词\"添加。",
