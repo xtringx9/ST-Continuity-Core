@@ -62,6 +62,7 @@ let tocEl = null;
 let headEl = null;
 let genEl = null;
 let metaEl = null;
+let readerSrcEl = null;
 let verLabelEl = null;
 let prevVerBtn = null;
 let nextVerBtn = null;
@@ -71,6 +72,7 @@ let editBtn = null;
 let genBtn = null;
 let continueBtn = null;
 let srcBtn = null;
+let metaBtn = null;
 let delBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
@@ -192,6 +194,7 @@ function bindDom() {
     headEl = doc.getElementById('extras-reader-head');
     genEl = doc.getElementById('extras-reader-gen');
     metaEl = doc.getElementById('extras-reader-meta');
+    readerSrcEl = doc.getElementById('extras-reader-src');
     verLabelEl = doc.getElementById('extras-ver-label');
     prevVerBtn = doc.getElementById('extras-ver-prev');
     nextVerBtn = doc.getElementById('extras-ver-next');
@@ -199,6 +202,7 @@ function bindDom() {
     genBtn = doc.getElementById('extras-gen-btn');
     continueBtn = doc.getElementById('extras-continue-btn');
     srcBtn = doc.getElementById('extras-src-btn');
+    metaBtn = doc.getElementById('extras-meta-btn');
     delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
@@ -227,6 +231,7 @@ function bindDom() {
     genBtn?.addEventListener('click', onGenerateClick);
     continueBtn?.addEventListener('click', onContinueClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
+    metaBtn?.addEventListener('click', openVersionMetaEdit);
     delBtn?.addEventListener('click', deleteCurrentVersion);
 
     // 「⋯」更多操作菜单：点菜单内按钮后收起；点外部也收起
@@ -768,6 +773,21 @@ function getVersionSource(entry, version) {
     return { text: labels.join('、') + (missing ? ' …' : ''), missing };
 }
 
+/**
+ * 只刷新头部「标题右侧」的本版来源标签（不重渲正文）。
+ * 用于来源重映射后 meta 变了、但正文没变（refreshCurrentChatEntries 会提前返回）的场景。
+ * @param {Object|null} entry
+ */
+function renderReaderSourceLabel(entry) {
+    if (!readerSrcEl) return;
+    const version = entry?.versions?.[entry.index];
+    const src = version ? getVersionSource(entry, version) : null;
+    readerSrcEl.textContent = src ? src.text : '';
+    readerSrcEl.hidden = !src;
+    readerSrcEl.classList.toggle('unmapped', !!src?.missing);
+    readerSrcEl.title = src ? `本版来源：${src.text}` : '';
+}
+
 function renderToc() {
     if (!tocEl) return;
     tocEl.innerHTML = '';
@@ -1015,6 +1035,7 @@ function renderReader(entry) {
     if (headEl) headEl.hidden = false;
     if (genEl) genEl.textContent = entry.displayName;
     if (metaEl) metaEl.textContent = `#${entry.mesId}`;
+    renderReaderSourceLabel(entry);
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
@@ -1268,6 +1289,8 @@ function openSourceRemap(entry, version) {
                         dlg.close();
                         showToast('已更新来源', 'success');
                         refreshCurrentChatEntries({ rerenderBody: false });
+                        // 正文没变时上面会提前返回，头部来源标签需单独刷一次
+                        renderReaderSourceLabel(getCurrentEntry());
                         return;
                     }
                     // 历史聊天：写回聊天文件
@@ -1291,6 +1314,120 @@ function openSourceRemap(entry, version) {
     const listEl = dlg.dialogElement?.querySelector('#dlg-src-list');
     dlg.dialogElement?.querySelector('#dlg-src-tag')?.addEventListener('change', (e) => {
         if (listEl) listEl.innerHTML = rows(e.target.value);
+    });
+}
+
+/**
+ * 头部「⋯ → 楼层」：手动补录/修改当前版本的楼层记忆记录。
+ * 只改 meta.floorAnchor / meta.floorAnchorFloor，保留 promptIds 等既有字段；
+ * 当前聊天写内存存储，历史聊天写回聊天文件。旧版本没记录时也能补。
+ */
+function openVersionMetaEdit() {
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const meta = (version.meta && typeof version.meta === 'object') ? version.meta : {};
+    const rawAnchor = meta.floorAnchor;
+    const mode = rawAnchor === 'current' || rawAnchor === 'latest'
+        ? rawAnchor
+        : (typeof rawAnchor === 'number' && Number.isFinite(rawAnchor) ? 'custom' : 'default');
+    const customFloor = mode === 'custom' ? Math.trunc(rawAnchor) : '';
+    const resolvedFloor = typeof meta.floorAnchorFloor === 'number' && Number.isFinite(meta.floorAnchorFloor)
+        ? Math.trunc(meta.floorAnchorFloor)
+        : '';
+    const versionNo = entry.versions.findIndex(v => v.id === version.id) + 1;
+
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: '补录版本楼层',
+        content: `
+            <div class="extras-meta-dialog">
+                <div class="extras-src-hint">楼层 #${entry.mesId} · ${escapeHtml(entry.displayName)} · 第 ${versionNo} 版</div>
+                <label class="extras-meta-row">
+                    <span>楼层记忆</span>
+                    <select id="dlg-meta-anchor">
+                        <option value="default" ${mode === 'default' ? 'selected' : ''}>默认（目标层前一楼）</option>
+                        <option value="current" ${mode === 'current' ? 'selected' : ''}>当前（含目标层）</option>
+                        <option value="latest" ${mode === 'latest' ? 'selected' : ''}>最新楼层</option>
+                        <option value="custom" ${mode === 'custom' ? 'selected' : ''}>指定楼层</option>
+                    </select>
+                </label>
+                <label class="extras-meta-row">
+                    <span>指定楼层</span>
+                    <input type="number" id="dlg-meta-custom" min="0" step="1" value="${customFloor}" ${mode === 'custom' ? '' : 'disabled'}>
+                </label>
+                <label class="extras-meta-row">
+                    <span>解析楼层</span>
+                    <input type="number" id="dlg-meta-resolved" min="0" step="1" value="${resolvedFloor}" placeholder="留空=不记录">
+                </label>
+                <div class="extras-src-hint">这里只改楼层记录；来源提示词请用 ⋯ → 来源。</div>
+            </div>`,
+        buttons: [
+            { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
+            {
+                text: '应用',
+                className: 'btn-primary',
+                onClick: async () => {
+                    const modeVal = dlg.dialogElement?.querySelector('#dlg-meta-anchor')?.value || 'default';
+                    const customEl = dlg.dialogElement?.querySelector('#dlg-meta-custom');
+                    const resolvedEl = dlg.dialogElement?.querySelector('#dlg-meta-resolved');
+
+                    let floorAnchor = null;
+                    if (modeVal === 'current' || modeVal === 'latest') {
+                        floorAnchor = modeVal;
+                    } else if (modeVal === 'custom') {
+                        const n = Number(customEl?.value);
+                        if (!customEl || customEl.value === '' || !Number.isFinite(n) || n < 0) {
+                            showToast('请填写有效的指定楼层', 'warning');
+                            return;
+                        }
+                        floorAnchor = Math.trunc(n);
+                    }
+                    const resolvedNum = Number(resolvedEl?.value);
+                    const hasResolved = !!resolvedEl && resolvedEl.value.trim() !== '' && Number.isFinite(resolvedNum);
+
+                    // 保留 promptIds 等既有字段，只替换楼层相关字段
+                    const nextMeta = { ...meta };
+                    delete nextMeta.floorAnchor;
+                    delete nextMeta.floorAnchorFloor;
+                    if (floorAnchor !== null) {
+                        nextMeta.floorAnchor = floorAnchor;
+                        if (hasResolved) nextMeta.floorAnchorFloor = Math.trunc(resolvedNum);
+                    }
+
+                    if (isCurrentChat) {
+                        const ok = writeGeneratorMeta(entry.mesId, entry.genName, entry.outer, version.id, nextMeta);
+                        if (!ok) {
+                            showToast('写入失败：版本不存在', 'error');
+                            return;
+                        }
+                        dlg.close();
+                        showToast('已更新楼层记录', 'success');
+                        refreshCurrentChatEntries({ rerenderBody: false });
+                        renderReaderSourceLabel(getCurrentEntry());
+                        return;
+                    }
+                    const node = historyNode(entry.mesId, entry.genName, entry.outer);
+                    const key = String(version.id);
+                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+                        showToast('写入失败：版本不存在', 'error');
+                        return;
+                    }
+                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
+                    node.meta[key] = nextMeta;
+                    if (!await persistHistory()) return;
+                    dlg.close();
+                    showToast('已更新楼层记录', 'success');
+                    refreshHistoryEntries();
+                },
+            },
+        ],
+    });
+
+    const anchorEl = dlg.dialogElement?.querySelector('#dlg-meta-anchor');
+    const customInput = dlg.dialogElement?.querySelector('#dlg-meta-custom');
+    anchorEl?.addEventListener('change', () => {
+        if (customInput) customInput.disabled = anchorEl.value !== 'custom';
     });
 }
 

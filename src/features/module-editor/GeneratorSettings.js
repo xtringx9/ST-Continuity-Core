@@ -269,6 +269,11 @@ function renderGeneratorDetail() {
                         <input type="text" class="cc-prompt-search" id="prompts-search" placeholder="${escapeHtml(translate('ccore_gen_prompt_search_ph'))}">
                         <button type="button" class="cc-prompt-search-clear" id="prompts-search-clear" title="${escapeHtml(translate('ccore_gen_prompt_search_clear'))}" hidden>×</button>
                     </div>
+                    <select id="gen-prompt-mode" class="cc-prompt-mode" title="${escapeHtml(translate('ccore_gen_label_prompt_mode'))}">
+                        <option value="random" ${promptMode === 'random' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_random'))}</option>
+                        <option value="all" ${promptMode === 'all' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_all'))}</option>
+                        <option value="fixed" ${promptMode === 'fixed' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_fixed'))}</option>
+                    </select>
                     <div class="cc-prompt-pager" id="prompts-pager-top"></div>
                 </div>
                 <div id="prompts-container"></div>
@@ -288,24 +293,15 @@ function renderGeneratorDetail() {
                         <label>${escapeHtml(translate('ccore_label_display_name'))}</label>
                         <input type="text" id="gen-display-name" value="${escapeHtml(gen.displayName || '')}" placeholder="${escapeHtml(translate('ccore_gen_msg_new'))}">
                     </div>
-
-                    <div class="form-group">
-                        <label>${escapeHtml(translate('ccore_gen_label_prompt_mode'))}</label>
-                        <select id="gen-prompt-mode">
-                            <option value="random" ${promptMode === 'random' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_random'))}</option>
-                            <option value="all" ${promptMode === 'all' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_all'))}</option>
-                            <option value="fixed" ${promptMode === 'fixed' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_option_fixed'))}</option>
-                        </select>
-                    </div>
                 </div>
-                <!-- 前置 / 后置提示词：独立一组，与提示词列表分开 -->
-                <div class="prompts-section">
-                    <h3><span>${escapeHtml(translate('ccore_gen_title_wrappers'))}</span></h3>
-                    <div class="form-group">
+                <!-- 前后置提示词：独立分组（与基本信息/正则同级） -->
+                <div class="form-grid">
+                    <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_wrappers'))}</div>
+                    <div class="form-group form-full-width form-stacked">
                         <label>${escapeHtml(translate('ccore_gen_label_prefix_prompt'))}</label>
                         <textarea id="gen-prefix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_prefix_prompt_ph'))}">${escapeHtml(gen.prefixPrompt || '')}</textarea>
                     </div>
-                    <div class="form-group">
+                    <div class="form-group form-full-width form-stacked">
                         <label>${escapeHtml(translate('ccore_gen_label_suffix_prompt'))}</label>
                         <textarea id="gen-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(gen.suffixPrompt || '')}</textarea>
                     </div>

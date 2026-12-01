@@ -354,7 +354,7 @@ export function renameGeneratorKey(oldName, newName) {
  * @param {string} genName
  * @param {number|string} outerSwipeId
  * @param {string} text
- * @param {{promptIds?: string[]}|null} [meta] 版本元信息（来源提示词）；未传则清掉该 id 上可能残留的旧 meta
+ * @param {{promptIds?: string[], floorAnchor?: string|number, floorAnchorFloor?: number}|null} [meta] 版本元信息（来源提示词 / module_data 楼层锚点及其解析楼层）；未传则清掉该 id 上可能残留的旧 meta
  * @returns {number} 新版本 innerSwipeId；失败返回 -1
  */
 export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta = null) {

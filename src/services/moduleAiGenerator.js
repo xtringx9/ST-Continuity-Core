@@ -156,8 +156,8 @@ function _emitRunningTaskChanged() {
     window.dispatchEvent(new CustomEvent(taskRegistry.TASK_UPDATE_EVENT));
 }
 
-function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now(), promptIds = null) {
-    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, promptIds, debugData: {} });
+function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now(), promptIds = null, floorAnchor = null, floorAnchorFloor = null) {
+    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, promptIds, floorAnchor, floorAnchorFloor, debugData: {} });
     _emitRunningTaskChanged();
 }
 
@@ -323,13 +323,54 @@ function _savePendingToStorage() {
 }
 
 /**
+ * 把楼层锚点解析成具体楼层（用于 meta/记录展示）。
+ * 'latest'=聊天末层；'current'=本次生成目标层；数字=该层；null=原逻辑（目标层前一楼）。
+ * 结果夹在 [0, chat.length-1]。
+ * @param {string|number|null} anchor
+ * @param {number} truncateToMesId 本次生成的目标楼层
+ * @returns {number|null}
+ */
+function _resolveAnchorFloor(anchor, truncateToMesId) {
+    const max = chat && chat.length > 0 ? chat.length - 1 : 0;
+    let floor;
+    if (anchor === 'latest') floor = max;
+    else if (anchor === 'current') floor = truncateToMesId;
+    else if (typeof anchor === 'number' && Number.isFinite(anchor)) floor = Math.trunc(anchor);
+    else if (typeof truncateToMesId === 'number' && Number.isFinite(truncateToMesId)) floor = truncateToMesId - 1;
+    else return null;
+    return Math.max(0, Math.min(floor, max));
+}
+
+/**
+ * 版本 meta：来源提示词 id + 本次 module_data 楼层锚点。
+ * floorAnchor：'current' | 'latest' | 楼层号（指定楼层）；null/undefined = 原逻辑（目标层前一楼），不记录。
+ * floorAnchorFloor：锚点解析出的具体楼层（仅 floorAnchor 非空时记录）。
+ * 两者都空返回 null（append 时用于清掉旧 meta）。
+ * @param {string[]|null} promptIds
+ * @param {string|number|null} floorAnchor
+ * @param {number|null} [floorAnchorFloor]
+ * @returns {Object|null}
+ */
+function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor) {
+    const meta = {};
+    if (Array.isArray(promptIds)) meta.promptIds = promptIds;
+    if (floorAnchor !== null && floorAnchor !== undefined) {
+        meta.floorAnchor = floorAnchor;
+        if (typeof floorAnchorFloor === 'number' && Number.isFinite(floorAnchorFloor)) {
+            meta.floorAnchorFloor = floorAnchorFloor;
+        }
+    }
+    return Object.keys(meta).length ? meta : null;
+}
+
+/**
  * 创建保存回调（供调试面板"保存"按钮调用）
  * @param {Object} ctx 生成上下文
  * @param {Object} [ctx] 扩展字段
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor } = ctx;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -345,13 +386,15 @@ function _createSaveCallback(ctx) {
 
         try {
             let targetInnerSwipe;
-            const meta = promptIds && promptIds.length ? { promptIds } : null;
+            // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
+            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor);
+            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor);
             if (mode === 'overwrite') {
                 targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                 overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
                 // 覆盖写入不改 meta → 手动指定来源（这次生成用的是另一条提示词）
                 // 显式空数组（弹窗选「不使用提示词组」/提示词组）也要写入，清掉旧版本的来源，避免残留
-                if (Array.isArray(promptIds)) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, { promptIds });
+                if (metaForOverwrite) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, metaForOverwrite);
             } else {
                 targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText, meta);
                 if (targetInnerSwipe < 0) {
@@ -495,8 +538,16 @@ export function getAllPendingRecords() {
             id: `running_${runId}`,
             status: 'running',
             createdAt: t.startedAt || Date.now(),
-            // 运行中记录也带来源提示词 id（生成前已算好），列表卡片无需等生成完才有来源
-            context: t.promptIds?.length ? { promptIds: t.promptIds } : {},
+            // 运行中记录也带来源提示词 id + 楼层锚点（生成前已算好），列表卡片无需等生成完才有来源
+            context: {
+                ...(t.promptIds?.length ? { promptIds: t.promptIds } : {}),
+                ...(t.floorAnchor !== null && t.floorAnchor !== undefined
+                    ? {
+                        floorAnchor: t.floorAnchor,
+                        ...(typeof t.floorAnchorFloor === 'number' ? { floorAnchorFloor: t.floorAnchorFloor } : {}),
+                    }
+                    : {}),
+            },
             debugData: t.debugData || {},
             isRunning: true,
             taskKey: runId,
@@ -919,6 +970,8 @@ export const moduleAiGenerator = {
         // ⚠️ 2026-08-25 窗口收窄：上下文只在组装期需要（宏展开消费），组装完成后
         //   onPrompt 回调即 _clearGenContextIfOwned 提前清理，不再覆盖整个（可能很长的）发送期。
         const isPipeline = mode === 'pipeline';
+        // 锚点解析成具体楼层（记录用；latest/current 也留下实际楼层号）
+        const effectiveFloorAnchor = _resolveAnchorFloor(effectiveModuleDataAnchor, truncateToMesId);
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
@@ -936,7 +989,7 @@ export const moduleAiGenerator = {
             const k = taskRegistry.start({ chatKey: taskChatKey, mesId: m.mesId, generatorName });
             taskKeys.push(k);
             // 独立跟踪运行中任务（taskRegistry 同 key 并发会覆盖；此 Map 按唯一 runId 记录）
-            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId, Date.now(), promptIds);
+            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId, Date.now(), promptIds, effectiveModuleDataAnchor, effectiveFloorAnchor);
         }
 
         // ⚠️ 每次生成独立的运行中 debugData（下方创建）。回调只能改这一个对象：
@@ -1053,7 +1106,7 @@ export const moduleAiGenerator = {
                                 showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds?.length ? { promptIds } : null);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor));
                             if (newId >= 0) {
                                 storedCount = 1;
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -1066,7 +1119,7 @@ export const moduleAiGenerator = {
                     } else {
                         let savedCount = 0;
                         for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, promptIds?.length ? { promptIds } : null);
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor));
                             if (newId >= 0) {
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                 savedCount++;
@@ -1164,6 +1217,8 @@ export const moduleAiGenerator = {
                     chatKey: taskChatKey, // 生成归属聊天，保存校验用
                     recordId,            // 处理时只标记本条记录
                     promptIds,           // 本版来源提示词 id（写入 meta）
+                    floorAnchor: effectiveModuleDataAnchor, // 本次 module_data 楼层锚点（null=原逻辑；数字=指定楼层）
+                    floorAnchorFloor: effectiveFloorAnchor, // 锚点解析出的具体楼层（latest/current 也有实际楼层号）
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];

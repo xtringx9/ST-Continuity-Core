@@ -1220,6 +1220,44 @@
     color: var(--text-muted, #6b7280);
 }
 
+/* 「⋯ → 楼层」补录弹窗：表单行 */
+.extras-meta-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(460px, 70vw);
+}
+
+.extras-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.extras-meta-row > span {
+    flex: 0 0 76px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.extras-meta-row select,
+.extras-meta-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    padding: 3px 6px;
+    font-size: 13px;
+    border: 1px solid var(--border-color, #d1d5db);
+    border-radius: 6px;
+    background: var(--bg-app, #fff);
+    color: var(--text-primary, #111827);
+}
+
+.extras-meta-row input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .extras-src-list {
     max-height: 320px;
     overflow: auto;
@@ -1307,6 +1345,24 @@
 .extras-reader-meta {
     color: var(--text-muted, #9ca3af);
     font-size: 12px;
+}
+
+/* 头部标题右侧：本版来源提示词标题 */
+.extras-reader-src {
+    color: var(--text-muted, #9ca3af);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 260px;
+}
+
+.extras-reader-src.unmapped {
+    color: var(--accent-color, #2563eb);
+}
+
+.extras-reader-src[hidden] {
+    display: none;
 }
 
 .extras-reader-tools {

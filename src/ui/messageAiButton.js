@@ -923,9 +923,10 @@ function onRelocateAfterBodyToFloor(mesId) {
  * @param {boolean} [allowNone] 是否允许「不使用提示词组」（生成内容默认走自身 prompts，不预选默认组）
  * @param {{prefix?:string, suffix?:string}} [affixes] 选中组后与前后置提示词组合再填入
  * @param {{mesId?:number, title?:string}} [meta] 弹窗顶部元信息（楼层号 / 生成内容名）
+ * @param {'current'|'prev'} [defaultAnchor] 楼层记忆默认项：模块必须用 'prev'（=原逻辑，目标层前一楼），生成内容用 'current'
  * @returns {Promise<{prompt:string, role:string|null}|null>} 确认返回 {prompt, role}；取消/关闭返回 null
  */
-async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null, meta = null) {
+async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null, meta = null, defaultAnchor = 'current') {
     const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
     // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
     const groupItems = groups.filter(g => !g.compose);
@@ -1087,16 +1088,15 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
-    // 默认=当前（含目标层自身）；上一楼=按原逻辑（生成期截断到目标层前一楼）；
-    // 最新楼层/指定楼层用于「回忆视角」。
+    // 默认=按原逻辑（生成期截断到目标层前一楼）；当前=含目标层自身；最新楼层/指定楼层用于「回忆视角」。
     const maxFloor = Math.max(0, (chat?.length || 1) - 1);
     const $anchorSelect = $('<select>')
         .css({ flex: '0 0 118px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .append($('<option>').val('prev').text('默认'))
         .append($('<option>').val('current').text('当前'))
-        .append($('<option>').val('prev').text('上一楼'))
         .append($('<option>').val('latest').text('最新楼层'))
         .append($('<option>').val('custom').text('指定楼层…'))
-        .val('current');
+        .val(defaultAnchor === 'prev' ? 'prev' : 'current');
     const $anchorInput = $('<input type="number">')
         .addClass('text_pole')
         .attr({ min: 0, max: maxFloor, step: 1 })
@@ -1353,6 +1353,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName) },
+            // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容：默认「当前」
+            isModule ? 'prev' : 'current',
         );
         if (edited === null) {
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
@@ -1365,7 +1367,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
-        // 弹窗里已决定锚点：即使选「上一楼」也显式传 null，避免被提示词的「楼层记忆」再覆盖
+        // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「楼层记忆」再覆盖
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
     }
 
