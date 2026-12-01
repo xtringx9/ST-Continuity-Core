@@ -105,6 +105,8 @@ const FILTER_TEST_PREVIEW_LIMIT = 20000;
 let activeChar = null;
 let activeCharIdx = -1;
 let isCurrentChat = false;
+// 历史聊天消息数组（编辑/删除/重映射后写回聊天文件；当前聊天为 null）
+let historyMessages = null;
 let loadToken = 0;
 
 /**
@@ -339,6 +341,7 @@ function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
     const prevKey = selectedKey;
     const prevIndex = prev ? prev.index : 0;
     const prevVersionCount = prev ? prev.versions.length : -1;
+    const prevText = prev ? prev.versions[prev.index]?.text : null;
 
     entries = collectEntries(Array.isArray(chat) ? chat : []);
 
@@ -358,10 +361,11 @@ function refreshCurrentChatEntries({ rerenderBody = true } = {}) {
     if (target.key === prevKey) target.index = Math.min(prevIndex, target.versions.length - 1);
     renderToc();
 
-    // 后台刷新：当前条目与版本都没变（只是别处新增内容）时不动正文，避免打断阅读
+    // 后台刷新：当前条目、版本、正文都没变时才不动正文（续写是覆盖同版本，条数不变但正文会变）
     if (!rerenderBody && target.key === prevKey
         && target.versions.length === prevVersionCount
-        && target.index === prevIndex) {
+        && target.index === prevIndex
+        && target.versions[target.index]?.text === prevText) {
         return;
     }
     selectEntry(target.key);
@@ -607,6 +611,7 @@ async function onChatChange() {
     if (value === '__current__') {
         messages = Array.isArray(chat) ? chat : [];
         isCurrentChat = true;
+        historyMessages = null;
         currentChatSignature = getCurrentSignature();
     } else {
         isCurrentChat = false;
@@ -621,6 +626,7 @@ async function onChatChange() {
         showEmpty('聊天加载失败，请重试');
         return;
     }
+    historyMessages = isCurrentChat ? null : messages;
 
     entries = collectEntries(messages);
     selectedKey = null;
@@ -942,11 +948,16 @@ function selectEntry(key, versionIndex = null) {
     rememberLastEntry(entry);
     renderToc();
     renderReader(entry);
-    // 目录滚动到当前条目（刷新后恢复上次阅读时，也要能直接看到它）
+    // 目录滚动到当前条目（尽量居中；刷新后恢复上次阅读时也能直接看到它）
     doc?.defaultView?.requestAnimationFrame(() => {
-        const item = Array.from(tocEl?.querySelectorAll('.extras-toc-item') || [])
+        if (!tocEl) return;
+        const item = Array.from(tocEl.querySelectorAll('.extras-toc-item') || [])
             .find((el) => el.dataset.key === key);
-        item?.scrollIntoView({ block: 'nearest' });
+        if (!item) return;
+        const listRect = tocEl.getBoundingClientRect();
+        const itemRect = item.getBoundingClientRect();
+        const delta = (itemRect.top - listRect.top) - (tocEl.clientHeight - itemRect.height) / 2;
+        if (Math.abs(delta) > 2) tocEl.scrollTop += delta;
     });
 }
 
@@ -1007,11 +1018,20 @@ function renderReader(entry) {
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
-    if (editBtn) editBtn.hidden = !isCurrentChat;
-    if (genBtn) genBtn.hidden = !isCurrentChat;
-    if (continueBtn) continueBtn.hidden = !isCurrentChat;
-    if (srcBtn) srcBtn.hidden = !isCurrentChat;
-    if (delBtn) delBtn.hidden = !isCurrentChat;
+    // 编辑/删除/来源：历史聊天也可操作（写回聊天文件）；生成/续写仅当前聊天可用（依赖 ST 当前聊天管线）
+    if (editBtn) editBtn.hidden = false;
+    if (srcBtn) srcBtn.hidden = false;
+    if (delBtn) delBtn.hidden = false;
+    if (genBtn) {
+        genBtn.hidden = false;
+        genBtn.disabled = !isCurrentChat;
+        genBtn.title = isCurrentChat ? '弹窗生成（同消息底部 Cc）' : '历史聊天不可生成，请先切换到该聊天';
+    }
+    if (continueBtn) {
+        continueBtn.hidden = false;
+        continueBtn.disabled = !isCurrentChat;
+        continueBtn.title = isCurrentChat ? '续写当前版本（结果覆盖该版本）' : '历史聊天不可续写，请先切换到该聊天';
+    }
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
@@ -1027,13 +1047,73 @@ function renderReader(entry) {
 }
 
 /* =====================================================
- * 编辑 / 删除当前版本（仅当前聊天，历史聊天只读）
+ * 历史聊天写回（编辑/删除/来源重映射）
  * ===================================================== */
 
-/** 可写目标：当前条目 + 当前版本；历史聊天返回 null */
+/** 取/建历史聊天某楼层某 generator 的外层节点（结构同 chat[mesId].ccore.generators） */
+function historyNode(mesId, genName, outerSwipeId, { create = false } = {}) {
+    const msg = historyMessages?.[mesId];
+    if (!msg || typeof msg !== 'object') return null;
+    if (!msg.ccore || typeof msg.ccore !== 'object') {
+        if (!create) return null;
+        msg.ccore = {};
+    }
+    if (!msg.ccore.generators || typeof msg.ccore.generators !== 'object') {
+        if (!create) return null;
+        msg.ccore.generators = {};
+    }
+    const bag = msg.ccore.generators;
+    if (!bag[genName] || typeof bag[genName] !== 'object') {
+        if (!create) return null;
+        bag[genName] = {};
+    }
+    const key = String(outerSwipeId);
+    let node = bag[genName][key];
+    if (!node || typeof node !== 'object') {
+        if (!create) return null;
+        node = { swipe_id: Number(outerSwipeId) || 0, swipes: {}, meta: {} };
+        bag[genName][key] = node;
+    }
+    if (!node.swipes || typeof node.swipes !== 'object') node.swipes = {};
+    return node;
+}
+
+/** 把历史聊天消息数组写回聊天文件 */
+async function persistHistory() {
+    if (isCurrentChat || !historyMessages) return true;
+    if (typeof ctx?.saveMessages !== 'function') {
+        showToast('当前视图不支持写回历史聊天', 'error');
+        return false;
+    }
+    try {
+        await ctx.saveMessages(chatSelectEl?.value || '', activeChar, historyMessages);
+        return true;
+    } catch (e) {
+        errorLog(LOG_TAG, '写回历史聊天失败:', e);
+        showToast(`写回历史聊天失败：${e?.message || '未知错误'}`, 'error');
+        return false;
+    }
+}
+
+/** 历史聊天改动后重建目录并保持当前选择 */
+function refreshHistoryEntries() {
+    const prev = selectedKey;
+    entries = collectEntries(historyMessages || []);
+    renderToc();
+    const target = entries.find((e) => e.key === prev) || entries[0];
+    if (target) {
+        selectEntry(target.key);
+    } else {
+        if (headEl) headEl.hidden = true;
+        if (remapBarEl) remapBarEl.hidden = true;
+        showEmpty('该聊天还没有生成内容');
+    }
+}
+
+/** 可写目标：当前条目 + 当前版本（历史聊天同样可写，写回聊天文件） */
 function writableTarget() {
     const entry = getCurrentEntry();
-    if (!entry || !isCurrentChat) return null;
+    if (!entry) return null;
     const version = entry.versions[entry.index];
     return version ? { entry, version } : null;
 }
@@ -1055,10 +1135,25 @@ function startVersionEdit() {
     ta.value = t.version.text;
     ta.focus();
 
-    bodyEl.querySelector('[data-act="save"]')?.addEventListener('click', () => {
-        writeGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id, ta.value);
+    bodyEl.querySelector('[data-act="save"]')?.addEventListener('click', async () => {
+        const text = ta.value;
+        if (isCurrentChat) {
+            writeGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id, ta.value);
+            isEditing = false;
+            refreshCurrentChatEntries({ rerenderBody: true });
+            showToast('已保存当前版本', 'success');
+            return;
+        }
+        const node = historyNode(t.entry.mesId, t.entry.genName, t.entry.outer, { create: true });
+        if (!node) {
+            showToast('保存失败：楼层数据异常', 'error');
+            return;
+        }
+        node.swipes[String(t.version.id)] = text;
+        const ok = await persistHistory();
+        if (!ok) return;
         isEditing = false;
-        refreshCurrentChatEntries({ rerenderBody: true });
+        refreshHistoryEntries();
         showToast('已保存当前版本', 'success');
     });
     bodyEl.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
@@ -1081,13 +1176,32 @@ async function deleteCurrentVersion() {
         confirmText: '删除',
     });
     if (!confirmed) return;
-    const ok = deleteGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id);
-    if (!ok) {
+    if (isCurrentChat) {
+        const ok = deleteGeneratorContent(t.entry.mesId, t.entry.genName, t.entry.outer, t.version.id);
+        if (!ok) {
+            showToast('删除失败：版本不存在', 'error');
+            return;
+        }
+        showToast('已删除该版本', 'success');
+        refreshCurrentChatEntries({ rerenderBody: true });
+        return;
+    }
+    // 历史聊天：就地删除并写回聊天文件
+    const node = historyNode(t.entry.mesId, t.entry.genName, t.entry.outer);
+    const key = String(t.version.id);
+    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
         showToast('删除失败：版本不存在', 'error');
         return;
     }
+    delete node.swipes[key];
+    if (node.meta && typeof node.meta === 'object') delete node.meta[key];
+    if (String(node.swipe_id) === key) {
+        const ids = Object.keys(node.swipes).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+        node.swipe_id = ids.length ? ids[ids.length - 1] : 0;
+    }
+    if (!await persistHistory()) return;
     showToast('已删除该版本', 'success');
-    refreshCurrentChatEntries({ rerenderBody: true });
+    refreshHistoryEntries();
 }
 
 /** 头部「来源」按钮：给当前阅读的版本设置/重映射提示词来源 */
@@ -1100,13 +1214,9 @@ function openSourceRemapForCurrent() {
 
 /**
  * 来源重映射：把某版本的 meta.promptIds 指到当前配置里的某条提示词。
- * 只能在当前聊天操作（历史聊天只读）；写入后所有渲染按 id 重新解析标题。
+ * 当前聊天写内存存储，历史聊天写回聊天文件；写入后所有渲染按 id 重新解析标题。
  */
 function openSourceRemap(entry, version) {
-    if (!isCurrentChat) {
-        showToast('历史聊天只读，无法重映射', 'warning');
-        return;
-    }
     const prompts = Array.isArray(entry.prompts) ? entry.prompts : [];
     if (prompts.length === 0) {
         showToast('该生成内容没有可选的提示词', 'warning');
@@ -1140,23 +1250,39 @@ function openSourceRemap(entry, version) {
             {
                 text: '应用',
                 className: 'btn-primary',
-                onClick: () => {
+                onClick: async () => {
                     const checked = dlg.dialogElement?.querySelector('input[name="dlg-src-prompt"]:checked');
                     if (!checked) {
                         showToast('请选择一条提示词', 'warning');
                         return;
                     }
-                    const ok = writeGeneratorMeta(
-                        entry.mesId, entry.genName, entry.outer, version.id,
-                        { promptIds: [checked.value] },
-                    );
-                    if (!ok) {
+                    if (isCurrentChat) {
+                        const ok = writeGeneratorMeta(
+                            entry.mesId, entry.genName, entry.outer, version.id,
+                            { promptIds: [checked.value] },
+                        );
+                        if (!ok) {
+                            showToast('重映射失败：版本不存在', 'error');
+                            return;
+                        }
+                        dlg.close();
+                        showToast('已更新来源', 'success');
+                        refreshCurrentChatEntries({ rerenderBody: false });
+                        return;
+                    }
+                    // 历史聊天：写回聊天文件
+                    const node = historyNode(entry.mesId, entry.genName, entry.outer);
+                    const key = String(version.id);
+                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
                         showToast('重映射失败：版本不存在', 'error');
                         return;
                     }
+                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
+                    node.meta[key] = { promptIds: [checked.value] };
+                    if (!await persistHistory()) return;
                     dlg.close();
                     showToast('已更新来源', 'success');
-                    refreshCurrentChatEntries({ rerenderBody: false });
+                    refreshHistoryEntries();
                 },
             },
         ],
