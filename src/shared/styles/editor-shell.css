@@ -1495,3 +1495,204 @@ input[type="number"]::-webkit-inner-spin-button:hover {
         -webkit-overflow-scrolling: touch;
     }
 }
+
+/* === 通用标签编辑区（编辑壳共用，src/shared/TagPicker.js，对齐 NAI 预设切换的标签编辑） === */
+.cc-tag-editor-title {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+
+/* 已选标签区：chip 可移除 */
+.cc-tag-editor .cc-tag-selected {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-height: 30px;
+    padding: 5px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+}
+
+.cc-tag-editor-empty {
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 2px 0;
+}
+
+.cc-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    cursor: default;
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    user-select: none;
+}
+
+.cc-tag-chip-x {
+    cursor: pointer;
+    color: var(--text-muted);
+    font-weight: 700;
+    margin-left: 4px;
+}
+
+/* 标签池：搜索 / 全选 / 清空 / 计数 + chips */
+.cc-tag-pool-wrap {
+    margin-top: 6px;
+}
+
+.cc-tag-pool-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.cc-tag-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 5px 9px;
+    font-size: 13px;
+    height: 30px;
+    border-radius: 6px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+}
+
+.cc-tag-editor .cc-tag-pool-btn {
+    flex: 0 0 auto;
+    padding: 0 10px;
+    height: 30px;
+    font-size: 12px;
+    line-height: 1;
+    border-radius: 6px;
+}
+
+.cc-tag-pool-count {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.cc-tag-pool {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 132px;
+    overflow-y: auto;
+    padding: 7px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    align-content: flex-start;
+}
+
+.cc-tag-pool-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 14px;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-secondary);
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.cc-tag-pool-chip:hover {
+    border-color: var(--accent-color);
+    color: var(--accent-color);
+}
+
+.cc-tag-pool-chip.selected {
+    background: var(--accent-color);
+    border-color: var(--accent-color);
+    color: #fff;
+}
+
+.cc-tag-pool-empty {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+/* 新建标签并选中 */
+.cc-tag-add {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.cc-tag-add-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 5px 9px;
+    font-size: 13px;
+    height: 30px;
+    border-radius: 6px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+}
+
+.cc-tag-editor .cc-tag-add-btn {
+    flex: 0 0 auto;
+    padding: 0 14px;
+    height: 30px;
+    font-size: 13px;
+    line-height: 1;
+    border-radius: 6px;
+}
+
+/* === 列表工具条：搜索固定左、分页固定右（通用） === */
+.cc-prompt-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+}
+
+.cc-prompt-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 5px 9px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.cc-prompt-pager {
+    flex: 0 0 auto;
+}
+
+.cc-prompt-pager:empty {
+    display: none;
+}
+
+.cc-prompt-toolbar .cc-pager {
+    padding: 0;
+    margin: 0;
+    flex-wrap: nowrap;
+}
+
+#prompts-pager-bottom .cc-pager {
+    padding: 6px 4px;
+    margin: 4px 0 0;
+}
