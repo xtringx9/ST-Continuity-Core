@@ -111,6 +111,8 @@ export function addAiButtonToMessage(messageId) {
                 cursor: 'pointer',
                 opacity: 0.5,
                 transition: 'opacity 0.2s, background-color 0.3s, border-color 0.3s, color 0.3s',
+                userSelect: 'none',
+                webkitUserSelect: 'none', // 文本 "Cc"，避免拖动时变成选择文字
             })
             .text('Cc');
 
