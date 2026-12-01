@@ -1334,6 +1334,16 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
 }
 
 /**
+ * 弹窗生成（供番外等外部入口复用）：与消息底部 Cc 菜单的「弹窗生成」完全同一逻辑。
+ * 打开提示词编辑弹窗 → 确认后生成 → 结果按生成内容常规流程落盘（showDebug 决定待处理/自动保存）。
+ * @param {number} mesId 楼层
+ * @param {string} generatorName 生成内容名（'modules' 或 generator.name）
+ */
+export async function generateWithPromptDialog(mesId, generatorName = 'modules') {
+    return onRegenerate(null, mesId, generatorName, { forcePrompt: true, silent: true });
+}
+
+/**
  * 设置"重新生成"按钮状态（图标替换式）
  * 与 setButtonState(Cc 触发器) 不同，这里通过替换 fa 图标展示状态
  * @param {jQuery} button - 被点击的菜单按钮

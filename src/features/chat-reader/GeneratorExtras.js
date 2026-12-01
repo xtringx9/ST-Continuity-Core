@@ -29,6 +29,7 @@ import {
 } from '../../shared/generatorContentRender.js';
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
+import { generateWithPromptDialog } from '../../ui/messageAiButton.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -66,6 +67,7 @@ let prevVerBtn = null;
 let nextVerBtn = null;
 let jumpBtn = null;
 let editBtn = null;
+let genBtn = null;
 let srcBtn = null;
 let delBtn = null;
 let remapBarEl = null;
@@ -190,6 +192,7 @@ function bindDom() {
     nextVerBtn = doc.getElementById('extras-ver-next');
     jumpBtn = doc.getElementById('extras-jump-btn');
     editBtn = doc.getElementById('extras-edit-btn');
+    genBtn = doc.getElementById('extras-gen-btn');
     srcBtn = doc.getElementById('extras-src-btn');
     delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
@@ -213,6 +216,7 @@ function bindDom() {
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
     jumpBtn?.addEventListener('click', onJump);
     editBtn?.addEventListener('click', startVersionEdit);
+    genBtn?.addEventListener('click', onGenerateClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
     delBtn?.addEventListener('click', deleteCurrentVersion);
 
@@ -904,6 +908,7 @@ function renderReader(entry) {
     if (jumpBtn) jumpBtn.hidden = !isCurrentChat;
     // 编辑/删除/来源只对当前聊天开放；历史聊天是磁盘只读
     if (editBtn) editBtn.hidden = !isCurrentChat;
+    if (genBtn) genBtn.hidden = !isCurrentChat;
     if (srcBtn) srcBtn.hidden = !isCurrentChat;
     if (delBtn) delBtn.hidden = !isCurrentChat;
     renderRemapBar(entry);
@@ -1268,6 +1273,22 @@ function onJump() {
     const entry = getCurrentEntry();
     if (!entry || !ctx?.jumpToMesId) return;
     ctx.jumpToMesId(entry.mesId);
+}
+
+/**
+ * 弹窗生成：与消息底部 Cc 菜单的「弹窗生成」完全同一逻辑。
+ * 打开提示词编辑弹窗 → 确认后生成 → 结果按常规流程写入该楼层生成内容（追加新版本），
+ * 番外通过 FLOOR_MODULES_UPDATED_EVENT 自动刷新。
+ */
+async function onGenerateClick() {
+    if (!isCurrentChat) return;
+    const entry = getCurrentEntry();
+    if (!entry || !Number.isFinite(entry.mesId)) return;
+    try {
+        await generateWithPromptDialog(entry.mesId, entry.genName);
+    } catch (err) {
+        errorLog(LOG_TAG, '番外弹窗生成失败:', err);
+    }
 }
 
 /* =====================================================
