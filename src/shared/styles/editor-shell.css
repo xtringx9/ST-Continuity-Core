@@ -1725,6 +1725,62 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     color: var(--text-muted);
 }
 
+/* 提示词编辑弹窗：标签在左（占主要宽度），楼层记忆/转移在右 */
+.cc-prompt-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 250px;
+    gap: 14px;
+    align-items: start;
+}
+
+.cc-prompt-split-main {
+    min-width: 0;
+}
+
+.cc-prompt-split-side {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    /* 撑满整行高度，使「操作」分组能用 margin-top:auto 靠下 */
+    align-self: stretch;
+}
+
+/* 右栏分组：标题 + 内容（标题复用 .cc-tag-editor-title 保持样式一致） */
+.cc-prompt-side-group {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* 「操作」分组靠下 */
+.cc-prompt-split-side .cc-prompt-side-bottom {
+    margin-top: auto;
+}
+
+.cc-prompt-floor-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.cc-prompt-floor-row select {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* 右栏较窄：转移区允许换行，避免控件被挤爆 */
+.cc-prompt-split-side .cc-prompt-transfer {
+    flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+    .cc-prompt-split {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* 提示词编辑弹窗：转移到其他生成内容 */
 .cc-prompt-transfer {
     display: flex;

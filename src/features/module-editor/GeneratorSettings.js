@@ -974,36 +974,45 @@ function openPromptDialog(gen, index, prompt) {
             <div style="display:flex;flex-direction:column;gap:10px;">
                 <input type="text" id="dlg-prompt-label" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
-                <div>
-                    <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_label_tags'))}</div>
-                    <div id="dlg-prompt-tag-editor"></div>
+                <div class="cc-prompt-split">
+                    <div class="cc-prompt-split-main">
+                        <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_label_tags'))}</div>
+                        <div id="dlg-prompt-tag-editor"></div>
+                    </div>
+                    <div class="cc-prompt-split-side">
+                        <div class="cc-prompt-side-group" title="${escapeHtml(translate('ccore_gen_prompt_floor_mode_title'))}">
+                            <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_floor_mode'))}</div>
+                            <div class="cc-prompt-floor-row">
+                                <select id="dlg-prompt-floor-mode" style="padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                                    <option value="current" ${prompt.floorMode === 'latest' || prompt.floorMode === 'range' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_prompt_floor_current'))}</option>
+                                    <option value="latest" ${prompt.floorMode === 'latest' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_latest'))}</option>
+                                    <option value="range" ${prompt.floorMode === 'range' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_range'))}</option>
+                                </select>
+                                <span id="dlg-prompt-floor-range" title="${escapeHtml(translate('ccore_gen_prompt_floor_range_hint'))}" style="display:${prompt.floorMode === 'range' ? 'inline-flex' : 'none'};align-items:center;gap:4px;">
+                                    <input type="number" id="dlg-prompt-floor-start" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.start ?? 0))}"
+                                        style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                                    <span>% –</span>
+                                    <input type="number" id="dlg-prompt-floor-end" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.end ?? 100))}"
+                                        style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                                    <span>%</span>
+                                </span>
+                            </div>
+                        </div>
+                        ${isEdit && otherGenerators.length > 0 ? `
+                        <div class="cc-prompt-side-group cc-prompt-side-bottom">
+                            <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_actions'))}</div>
+                            <div class="cc-prompt-transfer">
+                                <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
+                                <select id="dlg-prompt-transfer-target">
+                                    ${otherGenerators.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.displayName || g.name || '')}</option>`).join('')}
+                                </select>
+                                <button type="button" class="btn-secondary" id="dlg-prompt-transfer-btn">${escapeHtml(translate('ccore_gen_prompt_transfer'))}</button>
+                            </div>
+                        </div>` : ''}
+                    </div>
                 </div>
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.content || '')}</textarea>
-                <label style="display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap;" title="${escapeHtml(translate('ccore_gen_prompt_floor_mode_title'))}">
-                    <span>${escapeHtml(translate('ccore_gen_prompt_floor_mode'))}</span>
-                    <select id="dlg-prompt-floor-mode" style="padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
-                        <option value="current" ${prompt.floorMode === 'latest' || prompt.floorMode === 'range' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_prompt_floor_current'))}</option>
-                        <option value="latest" ${prompt.floorMode === 'latest' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_latest'))}</option>
-                        <option value="range" ${prompt.floorMode === 'range' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_range'))}</option>
-                    </select>
-                    <span id="dlg-prompt-floor-range" title="${escapeHtml(translate('ccore_gen_prompt_floor_range_hint'))}" style="display:${prompt.floorMode === 'range' ? 'inline-flex' : 'none'};align-items:center;gap:4px;">
-                        <input type="number" id="dlg-prompt-floor-start" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.start ?? 0))}"
-                            style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
-                        <span>% –</span>
-                        <input type="number" id="dlg-prompt-floor-end" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.end ?? 100))}"
-                            style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
-                        <span>%</span>
-                    </span>
-                </label>
-                ${isEdit && otherGenerators.length > 0 ? `
-                <div class="cc-prompt-transfer">
-                    <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
-                    <select id="dlg-prompt-transfer-target">
-                        ${otherGenerators.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.displayName || g.name || '')}</option>`).join('')}
-                    </select>
-                    <button type="button" class="btn-secondary" id="dlg-prompt-transfer-btn">${escapeHtml(translate('ccore_gen_prompt_transfer'))}</button>
-                </div>` : ''}
             </div>
         `,
         buttons: [
