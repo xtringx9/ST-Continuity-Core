@@ -43,11 +43,17 @@ export function toRegExp(pattern, flags) {
     return new RegExp(raw, merged);
 }
 
-/** 顺序应用过滤正则（只影响展示，不改动落库原文） */
-export function applyFilters(text, filters) {
+/**
+ * 顺序应用过滤正则（只影响展示，不改动落库原文）
+ * @param {string} text
+ * @param {Array} filters
+ * @param {'filter'|'style'|null} [mode] 只应用指定用途的正则：filter=过滤（会用于宏取值）；style=样式美化；null=全部
+ */
+export function applyFilters(text, filters, mode = null) {
     let out = String(text ?? '');
     for (const f of filters || []) {
         if (!f || !f.pattern) continue;
+        if (mode && (f?.mode === 'style' ? 'style' : 'filter') !== mode) continue;
         try {
             const re = toRegExp(f.pattern, f.flags);
             if (!re) continue;

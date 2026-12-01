@@ -708,6 +708,10 @@ function renderFilterList(gen) {
         container.innerHTML = filters.map((f, index) => `
             <div class="gen-filter-row" data-filter-idx="${index}">
                 <div class="gen-filter-fields">
+                    <select class="gen-filter-mode" data-filter-idx="${index}" title="${escapeHtml(translate('ccore_gen_filter_mode_title'))}">
+                        <option value="filter" ${f.mode === 'style' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_filter_mode_filter'))}</option>
+                        <option value="style" ${f.mode === 'style' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_filter_mode_style'))}</option>
+                    </select>
                     <input type="text" class="gen-filter-pattern" value="${escapeHtml(f.pattern || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_pattern_ph'))}">
                     <input type="text" class="gen-filter-flags" value="${escapeHtml(f.flags || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_flags_ph'))}">
                     <button class="btn-secondary gen-filter-del" data-filter-idx="${index}">✕</button>
@@ -718,7 +722,7 @@ function renderFilterList(gen) {
     }
 
     // 过滤行会随「新增过滤」局部重渲，故监听必须在这里绑定（detail 初次渲染时的统一绑定覆盖不到新行）
-    container.querySelectorAll('.gen-filter-pattern, .gen-filter-flags, .gen-filter-replacement').forEach(el => {
+    container.querySelectorAll('.gen-filter-mode, .gen-filter-pattern, .gen-filter-flags, .gen-filter-replacement').forEach(el => {
         el.addEventListener('input', checkForChanges);
         el.addEventListener('change', checkForChanges);
     });
@@ -771,6 +775,7 @@ function collectCurrentDetail() {
 
     // 提示词列表是只读渲染（编辑走弹窗，改动直接写 gen.prompts），这里不需要从 DOM 回写
 
+    const modeSelects = doc.querySelectorAll('.gen-filter-mode');
     const patternInputs = doc.querySelectorAll('.gen-filter-pattern');
     const flagsInputs = doc.querySelectorAll('.gen-filter-flags');
     const replacementInputs = doc.querySelectorAll('.gen-filter-replacement');
@@ -782,6 +787,7 @@ function collectCurrentDetail() {
             pattern,
             flags: (flagsInputs[i].value || '').trim(),
             replacement: replacementInputs[i] ? replacementInputs[i].value : '',
+            mode: modeSelects[i]?.value === 'style' ? 'style' : 'filter',
         });
     }
 }
@@ -794,7 +800,7 @@ function addFilter() {
     if (!gen) return;
     collectCurrentDetail();
     gen.filters = gen.filters || [];
-    gen.filters.push({ pattern: '', flags: '', replacement: '' });
+    gen.filters.push({ pattern: '', flags: '', replacement: '', mode: 'filter' });
     renderFilterList(gen);
     checkForChanges();
 }

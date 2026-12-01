@@ -547,6 +547,18 @@
     margin-bottom: 5px;
 }
 
+.gen-filter-fields .gen-filter-mode {
+    flex: 0 0 auto;
+    width: 68px;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
 .gen-filter-fields .gen-filter-pattern {
     flex: 1;
 }

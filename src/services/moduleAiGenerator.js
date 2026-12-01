@@ -17,6 +17,7 @@ import { setGenerationContextEndFloor, setGenerationContextMode, clearGeneration
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 import { generateChatModuleDataForFloor } from '../modules/promptGenerator.js';
+import { applyFilters } from '../shared/generatorContentRender.js';
 
 // 注册 {{ccore_msg_module}} 自有宏的解析器 → generateChatModuleDataForFloor（管线现算，与 CONTINUITY_MSG_MODULE_X 同源）。
 // 固定传 async-alone：该宏用于取「当前楼层正文后(after_body)模块数据」注入提示词。
@@ -25,13 +26,18 @@ import { generateChatModuleDataForFloor } from '../modules/promptGenerator.js';
 setMsgModuleResolver(mesId => generateChatModuleDataForFloor(mesId, 'async-alone'));
 
 // 注册 {{ccore_msg_gen}} 自有宏的解析器：读目标楼层上该 generator 已存的正文
-// （当前激活的内层版本；没存过 → 空串）。让提示词能引用本层已有产出，例如"基于上一版改写"
-// 或"让 A 参考 B 在本层写了什么"。只读存储，不触发任何生成/缓存刷新。
-setMsgGenResolver((mesId, genName) => {
+// （默认当前激活的内层版本；续写/番外生成时可用 sourceInnerSwipeId 指定来源版本）。
+// 文本会应用该 generator 中「用途=过滤」的正则（mode!=='style'），样式正则不影响宏取值。
+setMsgGenResolver((mesId, genName, opts = {}) => {
     if (!genName) return '';
     const outerSwipeId = chat?.[mesId]?.swipe_id ?? 0;
-    const innerSwipeId = getActiveGeneratorSwipe(mesId, genName, outerSwipeId);
-    return readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) || '';
+    const sameGen = !opts.currentGenName || opts.currentGenName === genName;
+    const innerSwipeId = (sameGen && typeof opts.sourceInnerSwipeId === 'number')
+        ? opts.sourceInnerSwipeId
+        : getActiveGeneratorSwipe(mesId, genName, outerSwipeId);
+    const raw = readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) || '';
+    const filters = configManager.getGeneratorByName?.(genName)?.filters || [];
+    return applyFilters(raw, filters, 'filter');
 });
 
 const LOG_TAG = 'ModuleAiGenerator';
@@ -104,10 +110,11 @@ function _extractTopLevelModules(text) {
  * @param {string} text 提示词文本
  * @param {number} mesId 目标楼层
  * @param {string} [genName=''] 当前生成的 generator 名（{{ccore_msg_gen}} 不带参数时用它；模块传空）
+ * @param {number} [sourceInnerSwipeId] 宏取值的来源内层版本（续写/番外指定版本时使用）
  * @returns {string}
  */
-function _expandPromptMacros(text, mesId, genName = '') {
-    return expandPrompts(text, mesId, { genName });
+function _expandPromptMacros(text, mesId, genName = '', sourceInnerSwipeId) {
+    return expandPrompts(text, mesId, { genName, sourceInnerSwipeId });
 }
 
 // === 待处理结果状态管理 ===
@@ -687,6 +694,10 @@ export const moduleAiGenerator = {
         const isModule = generatorName === 'modules';
         // 续写模式标志：pipeline 且带了被续写文本 + 目标版本 → 不注入生成指令，只续写
         const isContinueMode = mode === 'pipeline' && typeof continueOverwriteSwipe === 'number' && typeof continuePrefix === 'string' && continuePrefix;
+        // {{ccore_msg_gen}} 宏的来源版本：续写取被续写的版本；番外等入口可显式指定（缺省=激活版本）
+        const macroSourceInnerSwipeId = typeof continueOverwriteSwipe === 'number'
+            ? continueOverwriteSwipe
+            : (typeof options.sourceInnerSwipeId === 'number' ? options.sourceInnerSwipeId : undefined);
 
         // 统一为数组
         const ids = Array.isArray(mesIds) ? mesIds : [mesIds];
@@ -836,7 +847,7 @@ export const moduleAiGenerator = {
 
             // 生成指令作为最后一条 user 消息（先展开简单宏，如 {{ccore_msg_module}} → 该楼层正文现算的模块数据；
             // {{ccore_msg_gen}} 需要知道当前 generator 名，模块场景传空 = 不带参数的 gen 宏解析为空）
-            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName);
+            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName, isModule ? undefined : macroSourceInnerSwipeId);
 
             // 开关：true=push 进 chat 作为最后 user 消息（{{lastUserMessage}} 可取）；false=经 quietPrompt（system 角色末尾）
             const pushAsLastUser = !!resolvedAsync.pushUserMessageAsLast;

@@ -1262,6 +1262,11 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         skipStorage: true, // ⚠️ 历史参数，不再参与行为判定（统一由 showDebug 决定弹窗/自动保存）
     };
 
+    // 番外等入口：指定 {{ccore_msg_gen}} 宏读取的版本（缺省=激活版本）
+    if (typeof opts.sourceInnerSwipeId === 'number') {
+        options.sourceInnerSwipeId = opts.sourceInnerSwipeId;
+    }
+
     // 模块才需要传提示词配置(其他生成内容从 generator_config 读)
     if (isModule) {
         options.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
@@ -1338,9 +1343,15 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
  * 打开提示词编辑弹窗 → 确认后生成 → 结果按生成内容常规流程落盘（showDebug 决定待处理/自动保存）。
  * @param {number} mesId 楼层
  * @param {string} generatorName 生成内容名（'modules' 或 generator.name）
+ * @param {Object} [opts]
+ * @param {number} [opts.sourceInnerSwipeId] 指定 {{ccore_msg_gen}} 宏读取的来源版本（番外当前版本）
  */
-export async function generateWithPromptDialog(mesId, generatorName = 'modules') {
-    return onRegenerate(null, mesId, generatorName, { forcePrompt: true, silent: true });
+export async function generateWithPromptDialog(mesId, generatorName = 'modules', opts = {}) {
+    return onRegenerate(null, mesId, generatorName, {
+        forcePrompt: true,
+        silent: true,
+        sourceInnerSwipeId: opts.sourceInnerSwipeId,
+    });
 }
 
 /**
