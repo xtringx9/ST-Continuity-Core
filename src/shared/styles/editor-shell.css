@@ -647,6 +647,17 @@ button:disabled,
     margin-bottom: 0;
 }
 
+/* 纵向表单组：标签在上、控件在下（用于占满整行的多行文本） */
+.form-group.form-stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+}
+
+.form-group.form-stacked label {
+    margin-right: 0;
+}
+
 .form-group label {
     width: auto;
     min-width: 0;
@@ -1819,6 +1830,19 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     align-items: center;
     gap: 8px;
     margin: 8px 0;
+}
+
+/* 提示词模式下拉：放在工具条里，不额外占一行 */
+.cc-prompt-mode {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
 }
 
 .cc-prompt-search {
