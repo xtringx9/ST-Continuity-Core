@@ -17,7 +17,7 @@
 
 let generationContextEndFloor = null; // number | null
 let generationContextMode = null;     // 'async-alone' | 'async-body' | null
-let generationContextModuleDataAnchor = null; // number | 'latest' | null（module_data 显式锚点，覆盖生成期截断）
+let generationContextModuleDataAnchor = null; // number | 'latest' | 'current' | null（module_data 显式锚点，覆盖生成期截断）
 
 /**
  * 设置生成期上下文截止楼层（含该层）。
@@ -56,7 +56,7 @@ export function getGenerationContextMode() {
 /**
  * 设置生成期 module_data 锚点（弹窗生成里选择的楼层）。
  * 设置后 {{CONTINUITY_MODULE_DATA}} 取该楼层的数据，不再走生成期截断；null=不覆盖。
- * @param {number|'latest'|null} anchor
+ * @param {number|'latest'|'current'|null} anchor
  */
 export function setGenerationContextModuleDataAnchor(anchor) {
     generationContextModuleDataAnchor = anchor ?? null;
@@ -64,7 +64,7 @@ export function setGenerationContextModuleDataAnchor(anchor) {
 
 /**
  * 读取生成期 module_data 锚点；未设置返回 null。
- * @returns {number|'latest'|null}
+ * @returns {number|'latest'|'current'|null}
  */
 export function getGenerationContextModuleDataAnchor() {
     return generationContextModuleDataAnchor;

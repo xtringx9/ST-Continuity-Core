@@ -31,13 +31,14 @@ export function setMsgGenResolver(fn) {
     msgGenResolver = fn;
 }
 
-// {{CONTINUITY_MODULE_DATA::楼层}} / ::latest：仅「带参写法」由我们预展开（可指定楼层）；
+// {{CONTINUITY_MODULE_DATA::...}}：仅「带参写法」由我们预展开；
+// 楼层数字 / latest / current（含当前楼层）/ default（同无参宏原有逻辑）。
 // 不带参的 {{CONTINUITY_MODULE_DATA}} 原样保留，交回 ST 用其注册的宏按原逻辑展开。
 // 由 moduleAiGenerator 注入解析器，避免 variableReplacer 反向依赖 promptGenerator。
 let moduleDataAtResolver = null;
 /**
- * 注册 {{CONTINUITY_MODULE_DATA::楼层}} 宏的解析器（生成期专用）。
- * @param {(anchor:number|'latest')=>string} fn
+ * 注册 {{CONTINUITY_MODULE_DATA::...}} 宏的解析器（生成期专用）。
+ * @param {(anchor:number|'latest'|'current'|'default', ctx:{mesId:number})=>string} fn
  */
 export function setModuleDataAtResolver(fn) {
     moduleDataAtResolver = fn;
@@ -312,17 +313,23 @@ export function expandPrompts(text, mesId, options = {}) {
                 let anchor;
                 if (/^latest$/i.test(arg)) {
                     anchor = 'latest';
+                } else if (/^current$/i.test(arg)) {
+                    // 含当前楼层（目标层自身）
+                    anchor = 'current';
+                } else if (/^default$/i.test(arg)) {
+                    // 与无参宏原有逻辑一致（目标层前一楼）
+                    anchor = 'default';
                 } else if (/^\d+$/.test(arg)) {
                     anchor = Number(arg);
                 } else {
-                    debugLog(`变量替换器: {{CONTINUITY_MODULE_DATA::${arg}}} 参数非法（仅支持楼层数字或 latest），清空该宏`);
+                    debugLog(`变量替换器: {{CONTINUITY_MODULE_DATA::${arg}}} 参数非法（仅支持楼层数字、latest、current、default），清空该宏`);
                     return '';
                 }
                 if (!moduleDataAtResolver) {
                     debugLog('变量替换器: {{CONTINUITY_MODULE_DATA::}} 解析器未注入，清空该宏');
                     return '';
                 }
-                const value = moduleDataAtResolver(anchor) || '';
+                const value = moduleDataAtResolver(anchor, { mesId }) || '';
                 debugLog(`变量替换器: {{CONTINUITY_MODULE_DATA::${arg}}} → ${value.length} 字符（锚点 ${anchor}）`);
                 return value;
             });
