@@ -683,6 +683,8 @@ export const moduleAiGenerator = {
      * @returns {Promise<{success: boolean, text: string, debug: object, hasModules: boolean, storedCount: number}>}
      */
     async generate(mesIds, options = {}) {
+        // 调用方是否显式指定了 module_data 锚点（弹窗返回 null 也算显式，避免被提示词标记覆盖）
+        const hasExplicitModuleDataAnchor = Object.prototype.hasOwnProperty.call(options, 'moduleDataAnchor');
         const {
             generatorName = 'modules',
             mode = 'pipeline',
@@ -752,6 +754,8 @@ export const moduleAiGenerator = {
         let generator = null;
         /** 本次生成用到的提示词 id（写入番外版本 meta，供「来源」显示与重映射） */
         let promptIds = null;
+        /** 选中的提示词里是否有勾了「使用最新楼层」的（无弹窗直连生成时自动锚定最新楼层） */
+        let promptWantsLatestFloor = false;
         let effectivePresetName = presetName || resolvedAsync.presetName || null;
 
         if (!isModule) {
@@ -799,6 +803,7 @@ export const moduleAiGenerator = {
             }
 
             promptIds = selectedItems.map(p => p?.id).filter(Boolean);
+            promptWantsLatestFloor = selectedItems.some(p => p?.useLatestFloor === true);
             // 生成前弹窗里选的那条优先；传 [] 表示"显式无来源"（选了提示词组/不使用），不回退模式默认值
             if (Array.isArray(selectedPromptIds)) {
                 promptIds = selectedPromptIds.filter(Boolean);
@@ -896,7 +901,11 @@ export const moduleAiGenerator = {
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
-            genContextOpId = _beginGenContext(truncateToMesId, moduleDataAnchor ?? null);
+            // 锚点优先级：调用方显式指定（弹窗） > 提示词「使用最新楼层」标记 > 原逻辑
+            const effectiveModuleDataAnchor = hasExplicitModuleDataAnchor
+                ? (moduleDataAnchor ?? null)
+                : (promptWantsLatestFloor ? 'latest' : null);
+            genContextOpId = _beginGenContext(truncateToMesId, effectiveModuleDataAnchor);
             debugLog(LOG_TAG, `设置生成上下文截止楼层 ${truncateToMesId - 1} + 模式 async-alone（宏 moduleData 截断 + 三态分流），opId=${genContextOpId}`);
         }
 
