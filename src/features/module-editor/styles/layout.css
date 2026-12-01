@@ -383,13 +383,7 @@
     word-break: break-word;
 }
 
-.prompt-item {
-    border: 1px solid var(--border-color);
-    padding: 8px;
-    margin-bottom: 8px;
-    border-radius: 4px;
-    background: var(--bg-input);
-}
+/* 提示词卡片视觉（.prompt-item 及其内部结构）已抽到 editor-shell.css 共用 */
 
 /* 列表网格：宽屏两列，窄屏（含手机）自动一列；整卡可点即编辑 */
 #prompts-container {
@@ -415,63 +409,9 @@
     }
 }
 
-.prompt-item .prompt-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-}
-
-/* 只读行：[当前条目单选][标签名][tags][字数][编辑][删除] */
-.prompt-item .prompt-label-text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 13px;
-    color: var(--text-primary);
-}
-
-.prompt-item .prompt-tags,
-.prompt-item .prompt-tag {
-    flex: 0 0 auto;
-}
-
-.prompt-item .prompt-tags {
-    display: flex;
-    gap: 4px;
-    max-width: 40%;
-    overflow: hidden;
-}
-
-.prompt-item .prompt-tag {
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 11px;
-    line-height: 16px;
-    color: var(--text-muted);
-    background: var(--bg-hover);
-}
-
-/* 当前条目单选 */
-.prompt-item .prompt-active-radio {
-    flex: 0 0 auto;
-    margin: 0;
-    accent-color: var(--accent-color);
-    cursor: pointer;
-}
-
 /* 非「指定条目」模式时，单选不生效 → 淡出提示 */
 .prompts-not-fixed .prompt-active-radio {
     opacity: 0.45;
-}
-
-.prompt-item .prompt-meta {
-    flex: 0 0 auto;
-    font-size: 11px;
-    color: var(--text-muted);
-    white-space: nowrap;
 }
 
 /* 标签筛选条（全部 / 未打标签 / 各标签） */

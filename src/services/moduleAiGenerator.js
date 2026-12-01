@@ -344,8 +344,8 @@ function _resolveAnchorFloor(anchor, truncateToMesId) {
 /**
  * 版本 meta：来源提示词 id + 本次 module_data 楼层锚点。
  * floorAnchor：'current' | 'latest' | 楼层号（指定楼层）；null/undefined = 原逻辑（目标层前一楼），不记录。
- * floorAnchorFloor：锚点解析出的具体楼层（仅 floorAnchor 非空时记录）。
- * 两者都空返回 null（append 时用于清掉旧 meta）。
+ * floorAnchorFloor：锚点解析出的具体楼层；「默认」也会记录（= 目标层前一楼），便于回溯。
+ * 全空返回 null（append 时用于清掉旧 meta）。
  * @param {string[]|null} promptIds
  * @param {string|number|null} floorAnchor
  * @param {number|null} [floorAnchorFloor]
@@ -354,11 +354,9 @@ function _resolveAnchorFloor(anchor, truncateToMesId) {
 function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor) {
     const meta = {};
     if (Array.isArray(promptIds)) meta.promptIds = promptIds;
-    if (floorAnchor !== null && floorAnchor !== undefined) {
-        meta.floorAnchor = floorAnchor;
-        if (typeof floorAnchorFloor === 'number' && Number.isFinite(floorAnchorFloor)) {
-            meta.floorAnchorFloor = floorAnchorFloor;
-        }
+    if (floorAnchor !== null && floorAnchor !== undefined) meta.floorAnchor = floorAnchor;
+    if (typeof floorAnchorFloor === 'number' && Number.isFinite(floorAnchorFloor)) {
+        meta.floorAnchorFloor = floorAnchorFloor;
     }
     return Object.keys(meta).length ? meta : null;
 }
@@ -541,12 +539,8 @@ export function getAllPendingRecords() {
             // 运行中记录也带来源提示词 id + 楼层锚点（生成前已算好），列表卡片无需等生成完才有来源
             context: {
                 ...(t.promptIds?.length ? { promptIds: t.promptIds } : {}),
-                ...(t.floorAnchor !== null && t.floorAnchor !== undefined
-                    ? {
-                        floorAnchor: t.floorAnchor,
-                        ...(typeof t.floorAnchorFloor === 'number' ? { floorAnchorFloor: t.floorAnchorFloor } : {}),
-                    }
-                    : {}),
+                ...(t.floorAnchor !== null && t.floorAnchor !== undefined ? { floorAnchor: t.floorAnchor } : {}),
+                ...(typeof t.floorAnchorFloor === 'number' ? { floorAnchorFloor: t.floorAnchorFloor } : {}),
             },
             debugData: t.debugData || {},
             isRunning: true,
