@@ -6,7 +6,7 @@ import { debugLog, errorLog, infoLog, isDebugLogsEnabled } from "../utils/logger
 import { extension_settings } from "../../../../../extensions.js";
 import { replaceVariables } from "../utils/variableReplacer.js";
 import { showToast } from "../shared/Toast.js";
-import { getGenerationContextEndFloor, getGenerationContextMode } from "../core/generationContext.js";
+import { getGenerationContextEndFloor, getGenerationContextMode, getGenerationContextModuleDataAnchor } from "../core/generationContext.js";
 
 /**
  * 三态提示词模式：
@@ -817,10 +817,16 @@ function getOutputModePrompt(module) {
 function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null) {
     if (!chat || chat.length < 1) return null;
     let endIndex;
+    const contextAnchor = getGenerationContextModuleDataAnchor();
     if (typeof anchorFloor === 'number' && Number.isFinite(anchorFloor)) {
-        // 显式锚点：只夹到聊天范围内，不做任何生成期截断
+        // 显式锚点（带参宏）：只夹到聊天范围内，不做任何生成期截断
         endIndex = Math.max(0, Math.min(Math.trunc(anchorFloor), chat.length - 1));
         debugLog(`[生成上下文] moduleData 宏按显式锚点取楼层 ${endIndex}`);
+    } else if (contextAnchor === 'latest' || (typeof contextAnchor === 'number' && Number.isFinite(contextAnchor))) {
+        // 生成期锚点（弹窗生成里选择的楼层）：覆盖默认推导与生成期截断
+        const resolved = contextAnchor === 'latest' ? chat.length - 1 : Math.trunc(contextAnchor);
+        endIndex = Math.max(0, Math.min(resolved, chat.length - 1));
+        debugLog(`[生成上下文] moduleData 宏按生成期锚点取楼层 ${endIndex}`);
     } else {
         const lastMsg = chat[chat.length - 1];
         const isUserMessage = lastMsg.is_user || lastMsg.role === 'user';
