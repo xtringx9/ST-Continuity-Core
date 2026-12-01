@@ -230,6 +230,7 @@ function renderGeneratorDetail() {
                 <h3>
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))}</span>
                     <span class="variable-count" id="prompts-count"></span>
+                    <button type="button" class="btn-secondary" id="btn-manage-tags">${escapeHtml(translate('ccore_gen_tag_manage_btn'))}</button>
                     <button type="button" class="btn-secondary" id="btn-add-prompt">+ ${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</button>
                 </h3>
                 <div class="prompt-tag-filter" id="prompts-tag-filter" hidden></div>
@@ -315,6 +316,11 @@ function renderGeneratorDetail() {
         addPromptBtn.addEventListener('click', addPrompt);
     }
 
+    const manageTagsBtn = doc.getElementById('btn-manage-tags');
+    if (manageTagsBtn) {
+        manageTagsBtn.addEventListener('click', openTagManager);
+    }
+
     // 提示词搜索：输入即过滤（重置回第一页）；输入框不在列表重渲范围内，不会丢焦点
     const promptSearchEl = doc.getElementById('prompts-search');
     if (promptSearchEl) {
@@ -322,6 +328,20 @@ function renderGeneratorDetail() {
             promptSearchTerm = promptSearchEl.value || '';
             promptPage = 0;
             renderPrompts(gen);
+        });
+    }
+
+    // 点击条目即打开编辑弹窗（单选框只负责「设为当前条目」）
+    const promptsContainerEl = doc.getElementById('prompts-container');
+    if (promptsContainerEl) {
+        promptsContainerEl.addEventListener('click', (e) => {
+            if (e.target.closest('.prompt-active-radio')) return;
+            const item = e.target.closest('.prompt-item');
+            if (!item) return;
+            const idx = parseInt(item.dataset.promptIndex, 10);
+            const curGen = currentGenerators.find(g => g.id === selectedGenId);
+            if (isNaN(idx) || !curGen?.prompts?.[idx]) return;
+            openPromptDialog(curGen, idx, curGen.prompts[idx]);
         });
     }
 
@@ -369,13 +389,18 @@ function renderGeneratorDetail() {
  * 按详情区可见高度计算每页条数（不再固定条数；最小 5 条，避免极端窗口只显示 1-2 条）。
  * @returns {number}
  */
-function computePromptsPageSize() {
+/**
+ * 按容器实际列数估算每页条数（列表为自适应网格：宽屏 2 列、窄屏 1 列）。
+ * @param {number} [cols] 列数，缺省按 1 列
+ */
+function computePromptsPageSize(cols = 1) {
     // ⚠️ 生成内容视图的滚动容器就是 #gen-detail 自身（class="detail-content"）。
     // 不能用 querySelector('.detail-content')——会命中模块管理页的第一个容器，量错高度。
     const scrollEl = doc?.getElementById('gen-detail');
     const viewportH = scrollEl?.clientHeight || 0;
     if (viewportH <= 0) return 20;
-    return Math.max(5, Math.floor((viewportH - PROMPTS_CHROME_HEIGHT) / PROMPT_ROW_HEIGHT));
+    const rowCount = Math.max(1, Math.floor((viewportH - PROMPTS_CHROME_HEIGHT) / PROMPT_ROW_HEIGHT));
+    return Math.max(2, rowCount * Math.max(1, cols));
 }
 
 /**
@@ -549,8 +574,6 @@ function renderPrompts(gen) {
                     <span class="prompt-label-text" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</span>
                     ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                     <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
-                    <button type="button" class="prompt-edit" data-prompt-index="${index}" title="${escapeHtml(translate('ccore_gen_prompt_edit'))}">${escapeHtml(translate('ccore_gen_prompt_edit'))}</button>
-                    <div class="btn-delete-prompt" data-prompt-index="${index}">${escapeHtml(translate('ccore_gen_title_delete'))}</div>
                 </div>
             `;
             container.appendChild(item);
@@ -563,11 +586,24 @@ function renderPrompts(gen) {
         return h && h > 0 ? h + 8 : PROMPT_ROW_HEIGHT;
     };
 
+    /** 网格实际列数（宽屏 2 列 / 窄屏 1 列，由 CSS 决定；未渲染时 computed style 也能拿到） */
+    const countColumns = () => {
+        try {
+            const view = container.ownerDocument?.defaultView;
+            const tpl = view ? view.getComputedStyle(container).gridTemplateColumns : '';
+            const n = String(tpl || '').split(' ').filter(Boolean).length;
+            return n > 0 ? n : 1;
+        } catch {
+            return 1;
+        }
+    };
+    const cols = countColumns();
+
     // 分页按可见高度计算：估算 → 溢出则收缩 → 放得下再尝试加一行，尽量填满底部。
     // ⚠️ 测量阶段固定渲染第一页（满页）：末页行数少，用它测量会得出偏大的每页条数，导致页数忽多忽少。
     const canMeasure = activeGenDetailTab === 'gen-tab-content';
     const measurePage = 0;
-    let pageSize = Math.max(1, Math.min(rows.length, computePromptsPageSize()));
+    let pageSize = Math.max(1, Math.min(rows.length, computePromptsPageSize(cols)));
     let bestFit = 0;
     let knownOverflow = Infinity;
     let lastRendered = 0;
@@ -590,7 +626,8 @@ function renderPrompts(gen) {
         if (bestFit && pageSize - bestFit <= 1) break; // 已在可行值附近，不再收缩
         const scrollEl = doc.getElementById('gen-detail');
         const overflow = scrollEl ? (scrollEl.scrollHeight - scrollEl.clientHeight) : 0;
-        const shrink = Math.max(1, Math.ceil(overflow / measuredRowH()));
+        // 网格：一行 = cols 条，收缩量按整行折算
+        const shrink = Math.max(1, Math.ceil(overflow / measuredRowH())) * cols;
         pageSize = Math.max(1, pageSize - shrink);
     }
     // 定稿条数确定后，按请求页码渲染一次（测量阶段渲染的是第一页）
@@ -613,19 +650,6 @@ function renderPrompts(gen) {
                 container.classList.remove('prompts-not-fixed');
             }
             checkForChanges();
-        });
-    });
-
-    container.querySelectorAll('.prompt-edit').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            editPrompt(Number(e.currentTarget.dataset.promptIndex));
-        });
-    });
-
-    container.querySelectorAll('.btn-delete-prompt').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const idx = parseInt(e.currentTarget.dataset.promptIndex, 10);
-            deletePrompt(idx);
         });
     });
 }
@@ -855,19 +879,6 @@ function addPrompt() {
 }
 
 /**
- * 编辑 prompt（与新增共用弹窗，避免长列表里的行内编辑）
- * @param {number} index 数组下标
- */
-function editPrompt(index) {
-    collectCurrentDetail();
-
-    const gen = currentGenerators.find(g => g.id === selectedGenId);
-    const prompt = gen?.prompts?.[index];
-    if (!prompt) return;
-    openPromptDialog(gen, index, prompt);
-}
-
-/**
  * 提示词编辑弹窗（新增 / 编辑共用）
  * 标签编辑内嵌在弹窗里（参考 NAI 预设编辑）：搜索 / 全选 / 清空 / 标签云 / 新建并选中。
  * @param {object} gen 当前生成内容
@@ -887,6 +898,8 @@ function openPromptDialog(gen, index, prompt) {
     const selectedTags = new Set(prompt.tags || []);
     /** 内嵌标签编辑区（open 之后挂载，确认时读取） */
     let tagEditor = null;
+    /** 可转移到的其他生成内容 */
+    const otherGenerators = currentGenerators.filter(g => g.id !== gen.id);
 
     dlg.open({
         title: translate(isEdit ? 'ccore_gen_prompt_edit' : 'ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
@@ -900,9 +913,39 @@ function openPromptDialog(gen, index, prompt) {
                 </div>
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
                     style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.content || '')}</textarea>
+                ${isEdit && otherGenerators.length > 0 ? `
+                <div class="cc-prompt-transfer">
+                    <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
+                    <select id="dlg-prompt-transfer-target">
+                        ${otherGenerators.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.displayName || g.name || '')}</option>`).join('')}
+                    </select>
+                    <button type="button" class="btn-secondary" id="dlg-prompt-transfer-btn">${escapeHtml(translate('ccore_gen_prompt_transfer'))}</button>
+                </div>` : ''}
             </div>
         `,
         buttons: [
+            ...(isEdit ? [{
+                text: translate('ccore_gen_title_delete'),
+                className: 'btn-secondary',
+                align: 'left',
+                onClick: async () => {
+                    const confirmed = await confirmWithDialog(doc, {
+                        title: translate('ccore_gen_prompt_edit'),
+                        message: translate('ccore_gen_prompt_confirm_delete'),
+                        confirmText: translate('ccore_gen_title_delete'),
+                        cancelText: translate('ccore_btn_cancel'),
+                    });
+                    if (!confirmed) return;
+                    gen.prompts.splice(index, 1);
+                    if (gen.activePromptId === prompt.id) {
+                        gen.activePromptId = gen.prompts[0]?.id || '';
+                    }
+                    dlg.close();
+                    renderPrompts(gen);
+                    renderGeneratorList();
+                    checkForChanges();
+                },
+            }] : []),
             { text: translate('ccore_btn_cancel'), className: 'btn-secondary', onClick: () => dlg.close() },
             {
                 text: translate('ccore_btn_confirm'),
@@ -958,27 +1001,160 @@ function openPromptDialog(gen, index, prompt) {
     if (tagEditorEl) {
         tagEditor = mountTagEditor(doc, tagEditorEl, { allTags: collectAllTags(), selected: [...selectedTags] });
     }
+
+    // 转移提示词到其他生成内容：先应用弹窗内的未保存修改，再移动
+    const transferBtn = dlg.dialogElement?.querySelector('#dlg-prompt-transfer-btn');
+    if (transferBtn) {
+        transferBtn.addEventListener('click', () => {
+            const targetId = dlg.dialogElement?.querySelector('#dlg-prompt-transfer-target')?.value;
+            const target = currentGenerators.find(g => String(g.id) === String(targetId));
+            const current = gen.prompts?.[index];
+            if (!target || !current) return;
+            current.label = (dlg.dialogElement?.querySelector('#dlg-prompt-label')?.value || '').trim();
+            current.content = (dlg.dialogElement?.querySelector('#dlg-prompt-content')?.value || '').trim();
+            current.tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
+            const [moved] = gen.prompts.splice(index, 1);
+            if (gen.activePromptId === moved.id) gen.activePromptId = gen.prompts[0]?.id || '';
+            target.prompts = Array.isArray(target.prompts) ? target.prompts : [];
+            if (!moved.id) moved.id = createPromptId();
+            target.prompts.push(moved);
+            if (!target.activePromptId) target.activePromptId = moved.id;
+            dlg.close();
+            renderPrompts(gen);
+            renderGeneratorList();
+            checkForChanges();
+            showToast(translate('ccore_gen_prompt_transfer_done'), 'info');
+        });
+    }
 }
 
 /**
- * 删除 prompt
+ * 标签管理（参考 NAI 预设切换的标签管理）：列出全部生成内容里用到的标签，支持行内重命名、删除。
+ * 只修改内存里的 currentGenerators，持久化仍走编辑器「保存」按钮。
  */
-function deletePrompt(index) {
-    collectCurrentDetail();
+function openTagManager() {
+    /** 统计标签使用处数：tag → 使用该标签的提示词条数（同一提示词重复标签只算一次） */
+    const countUsages = () => {
+        const map = new Map();
+        currentGenerators.forEach(g => (g.prompts || []).forEach(p => {
+            [...new Set(p.tags || [])].forEach(t => map.set(t, (map.get(t) || 0) + 1));
+        }));
+        return map;
+    };
 
-    const gen = currentGenerators.find(g => g.id === selectedGenId);
-    if (!gen || !gen.prompts) return;
+    const dlg = new IframeDialog(doc);
+    const LIST_ID = 'cc-tag-manage-list';
 
-    const removed = gen.prompts[index];
-    gen.prompts.splice(index, 1);
+    const renderRows = () => {
+        const listEl = dlg.dialogElement?.querySelector(`#${LIST_ID}`);
+        if (!listEl) return;
+        const usage = [...countUsages().entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'));
+        listEl.innerHTML = usage.length
+            ? usage.map(([tag, count]) => `
+                <div class="cc-tag-manage-row" data-tag="${escapeHtml(tag)}">
+                    <span class="cc-tag-manage-name" title="${escapeHtml(tag)}">${escapeHtml(tag)}</span>
+                    <span class="cc-tag-manage-usage">${escapeHtml((translate('ccore_gen_tag_manage_usage') || '{{count}} 处使用').replace('{{count}}', String(count)))}</span>
+                    <button type="button" class="btn-secondary cc-tag-manage-btn" data-act="rename">${escapeHtml(translate('ccore_gen_tag_manage_rename'))}</button>
+                    <button type="button" class="btn-secondary cc-tag-manage-btn" data-act="delete">${escapeHtml(translate('ccore_gen_title_delete'))}</button>
+                </div>
+            `).join('')
+            : `<div class="cc-tag-manage-empty">${escapeHtml(translate('ccore_gen_tag_manage_empty'))}</div>`;
+    };
 
-    // 「当前条目」按 id 记：删的不是它就完全不受影响；删的正是它才顺移
-    if (removed && removed.id === gen.activePromptId) {
-        gen.activePromptId = gen.prompts[Math.min(index, gen.prompts.length - 1)]?.id || '';
-    }
+    dlg.open({
+        title: translate('ccore_gen_tag_manage_title'),
+        content: `<div class="cc-tag-manage"><div class="cc-tag-manage-list" id="${LIST_ID}"></div></div>`,
+        buttons: [
+            { text: translate('ccore_btn_close'), className: 'btn-secondary', onClick: (d) => d.close() },
+        ],
+    });
 
-    renderPrompts(gen);
-    checkForChanges();
+    const root = dlg.dialogElement;
+    if (!root) return;
+
+    /** 改动后刷新管理列表 + 详情页（标签筛选/列表/变更检测） */
+    const refreshAfterChange = () => {
+        renderRows();
+        renderGeneratorDetail();
+        checkForChanges();
+    };
+
+    root.querySelector(`#${LIST_ID}`)?.addEventListener('click', async (e) => {
+        const row = e.target.closest('.cc-tag-manage-row');
+        const act = e.target.closest('button')?.dataset.act;
+        const tag = row?.dataset.tag;
+        if (!row || !act || !tag) return;
+
+        if (act === 'delete') {
+            const confirmed = await confirmWithDialog(doc, {
+                title: translate('ccore_gen_tag_manage_title'),
+                message: (translate('ccore_gen_tag_manage_confirm_delete') || '确定删除标签「{{tag}}」？将从所有提示词中移除。').replace('{{tag}}', tag),
+                confirmText: translate('ccore_gen_title_delete'),
+                cancelText: translate('ccore_btn_cancel'),
+            });
+            if (!confirmed) return;
+            currentGenerators.forEach(g => (g.prompts || []).forEach(p => {
+                if (Array.isArray(p.tags)) p.tags = p.tags.filter(t => t !== tag);
+            }));
+            if (promptTagFilter === tag) promptTagFilter = '';
+            refreshAfterChange();
+            return;
+        }
+
+        // 重命名：行内输入
+        if (row.querySelector('.cc-tag-manage-input')) return;
+        const nameEl = row.querySelector('.cc-tag-manage-name');
+        if (!nameEl) return;
+        const input = doc.createElement('input');
+        input.type = 'text';
+        input.className = 'cc-tag-manage-input';
+        input.value = tag;
+        nameEl.replaceWith(input);
+        row.querySelector('.cc-tag-manage-usage')?.remove();
+        row.querySelectorAll('.cc-tag-manage-btn').forEach(b => b.remove());
+
+        const okBtn = doc.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'btn-secondary cc-tag-manage-btn';
+        okBtn.textContent = translate('ccore_btn_confirm');
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn-secondary cc-tag-manage-btn';
+        cancelBtn.textContent = translate('ccore_btn_cancel');
+        row.appendChild(okBtn);
+        row.appendChild(cancelBtn);
+        input.focus();
+        input.select();
+
+        const applyRename = () => {
+            const newTag = String(input.value || '').trim();
+            if (!newTag || newTag === tag) {
+                refreshAfterChange();
+                return;
+            }
+            currentGenerators.forEach(g => (g.prompts || []).forEach(p => {
+                if (Array.isArray(p.tags) && p.tags.includes(tag)) {
+                    p.tags = [...new Set(p.tags.map(t => (t === tag ? newTag : t)))];
+                }
+            }));
+            if (promptTagFilter === tag) promptTagFilter = newTag;
+            refreshAfterChange();
+        };
+        okBtn.addEventListener('click', applyRename);
+        cancelBtn.addEventListener('click', () => refreshAfterChange());
+        input.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                applyRename();
+            } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                refreshAfterChange();
+            }
+        });
+    });
+
+    // 初始渲染（open 后 dialogElement 才存在）
+    renderRows();
 }
 
 /**

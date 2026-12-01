@@ -391,6 +391,30 @@
     background: var(--bg-input);
 }
 
+/* 列表网格：宽屏两列，窄屏（含手机）自动一列；整卡可点即编辑 */
+#prompts-container {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-content: start;
+}
+
+#prompts-container .prompt-item {
+    margin-bottom: 0;
+    cursor: pointer;
+    transition: border-color 0.12s;
+}
+
+#prompts-container .prompt-item:hover {
+    border-color: var(--accent-color);
+}
+
+@media (max-width: 768px) {
+    #prompts-container {
+        grid-template-columns: 1fr;
+    }
+}
+
 .prompt-item .prompt-header {
     display: flex;
     justify-content: space-between;
@@ -428,22 +452,6 @@
     line-height: 16px;
     color: var(--text-muted);
     background: var(--bg-hover);
-}
-
-.prompt-item .prompt-edit {
-    flex: 0 0 auto;
-    padding: 3px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: var(--bg-app);
-    color: var(--text-secondary);
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.prompt-item .prompt-edit:hover {
-    border-color: var(--accent-color);
-    color: var(--accent-color);
 }
 
 /* 当前条目单选 */
@@ -516,23 +524,6 @@
 }
 
 /* 提示词列表分页条：样式已抽到 editor-shell.css 的通用 .cc-pager 组件 */
-
-.btn-delete-prompt {
-    cursor: pointer;
-    padding: 4px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    font-size: 12px;
-    background: var(--bg-app);
-    color: var(--text-secondary);
-    flex-shrink: 0;
-}
-
-.btn-delete-prompt:hover {
-    background: var(--danger-color);
-    color: #fff;
-    border-color: var(--danger-color);
-}
 
 /* 生成内容：过滤正则行（复用 prompt-item 视觉，去掉内联样式） */
 .empty-hint {

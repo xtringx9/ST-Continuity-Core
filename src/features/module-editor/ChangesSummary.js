@@ -537,7 +537,69 @@ function getGeneratorPropertyLabel(key) {
 }
 
 /**
+ * 提示词展示名（无 label 时用占位文案）。
+ * @param {Object} p
+ * @returns {string}
+ */
+function promptDisplay(p) {
+    return p?.label || translate('ccore_gen_prompt_untitled');
+}
+
+/**
+ * 标签增删描述：`+新增 -移除`（顺序无关）。
+ * @param {string[]} oldTags
+ * @param {string[]} newTags
+ * @returns {string}
+ */
+function describeTagDiff(oldTags, newTags) {
+    const s1 = new Set(oldTags || []);
+    const s2 = new Set(newTags || []);
+    const added = [...s2].filter(t => !s1.has(t));
+    const removed = [...s1].filter(t => !s2.has(t));
+    const parts = [];
+    if (added.length > 0) parts.push(`+${added.join(' +')}`);
+    if (removed.length > 0) parts.push(`-${removed.join(' -')}`);
+    return parts.join(' ');
+}
+
+/**
+ * 描述单条提示词内部字段差异：标题 / 正文长度 / 标签。
+ * @param {Object} o 旧提示词
+ * @param {Object} n 新提示词
+ * @returns {string} 人类可读差异（空串 = 无字段级差异，如仅 id 变化）
+ */
+function describePromptDiff(o, n) {
+    const parts = [];
+    if ((o?.label || '') !== (n?.label || '')) {
+        parts.push(`${translate('ccore_gen_prompt_field_label')} "${o?.label || ''}"→"${n?.label || ''}"`);
+    }
+    const oc = String(o?.content || '');
+    const nc = String(n?.content || '');
+    if (oc !== nc) {
+        parts.push(`${translate('ccore_gen_prompt_field_content')} ${oc.length}→${nc.length}`);
+    }
+    const tagDiff = describeTagDiff(o?.tags, n?.tags);
+    if (tagDiff) {
+        parts.push(`${translate('ccore_gen_prompt_field_tags')} ${tagDiff}`);
+    }
+    return parts.join('；');
+}
+
+/**
+ * 按 id 列出「当前条目」的提示词名，用于把 activePromptId 的 id 变化翻译成标题变化。
+ * @param {Object} gen
+ * @param {string} id
+ * @returns {string}
+ */
+function promptLabelById(gen, id) {
+    if (!id) return '(空)';
+    const p = (gen?.prompts || []).find(x => x.id === id);
+    return p ? promptDisplay(p) : id;
+}
+
+/**
  * 汇总提示词列表的差异（按 id 对齐，没有 id 的旧数据退回 label）。
+ * 每条提示词给出字段级差异：标题 / 正文长度 / 标签增删，以及整体顺序变化。
  * @param {Array} p1 旧提示词
  * @param {Array} p2 新提示词
  * @returns {string} 差异描述（可为空串）
@@ -548,15 +610,35 @@ function summarizePromptChanges(p1, p2) {
     const key = (p, i) => p?.id || p?.label || `#${i + 1}`;
     const map1 = new Map(a1.map((p, i) => [key(p, i), p]));
     const map2 = new Map(a2.map((p, i) => [key(p, i), p]));
-    // 展示名用 label（key 可能是 id，直接显示会变成 p_xxx）
-    const display = (p) => p?.label || translate('ccore_gen_prompt_untitled');
-    const parts = [];
-    [...map2.entries()].filter(([k]) => !map1.has(k)).forEach(([, p]) => parts.push(`${translate('ccore_msg_added')} "${display(p)}"`));
-    [...map1.entries()].filter(([k]) => !map2.has(k)).forEach(([, p]) => parts.push(`${translate('ccore_msg_removed')} "${display(p)}"`));
-    [...map2.entries()].filter(([k]) => map1.has(k)).forEach(([k, p]) => {
-        if (JSON.stringify(map1.get(k)) !== JSON.stringify(p)) parts.push(`${translate('ccore_gen_msg_prompt_changed')} "${display(p)}"`);
+    const lines = [];
+
+    [...map2.entries()].filter(([k]) => !map1.has(k)).forEach(([, p]) => {
+        lines.push(`${translate('ccore_msg_added')} "${promptDisplay(p)}"`);
     });
-    return parts.join('; ');
+    [...map1.entries()].filter(([k]) => !map2.has(k)).forEach(([, p]) => {
+        lines.push(`${translate('ccore_msg_removed')} "${promptDisplay(p)}"`);
+    });
+    [...map2.entries()].filter(([k]) => map1.has(k)).forEach(([k, n]) => {
+        const o = map1.get(k);
+        if (JSON.stringify(o) !== JSON.stringify(n)) {
+            const diff = describePromptDiff(o, n);
+            lines.push(`${translate('ccore_gen_msg_prompt_changed')} "${promptDisplay(n)}"${diff ? `（${diff}）` : ''}`);
+        }
+    });
+
+    // 顺序变化：同一批提示词但位置变了（extract/all 模式有影响）
+    const k1 = a1.map((p, i) => key(p, i));
+    const k2 = a2.map((p, i) => key(p, i));
+    const sameSet = k1.length === k2.length && k1.every(k => k2.includes(k));
+    if (sameSet && JSON.stringify(k1) !== JSON.stringify(k2)) {
+        for (let i = 0; i < k2.length; i++) {
+            if (k1[i] !== k2[i]) {
+                lines.push(`${translate('ccore_gen_msg_prompt_reordered')} "${promptDisplay(map2.get(k2[i]))}": #${k1.indexOf(k2[i]) + 1} → #${i + 1}`);
+            }
+        }
+    }
+
+    return lines.join('；');
 }
 
 function compareGeneratorLists(list1, list2) {
@@ -584,6 +666,13 @@ function compareGeneratorLists(list1, list2) {
             const g1 = map1.get(name);
             if (JSON.stringify(g1) !== JSON.stringify(g2)) {
                 const fieldChanges = compareObjects(g1, g2, ['prompts']);
+                // 当前条目：把 id 变化翻译成提示词标题变化，避免摘要里出现 p_xxx
+                fieldChanges.forEach(ch => {
+                    if (ch.key === 'activePromptId') {
+                        ch.oldValue = promptLabelById(g1, ch.oldValue);
+                        ch.newValue = promptLabelById(g2, ch.newValue);
+                    }
+                });
                 const p1 = g1.prompts || [];
                 const p2 = g2.prompts || [];
                 if (JSON.stringify(p1) !== JSON.stringify(p2)) {
