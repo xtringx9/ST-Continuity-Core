@@ -547,10 +547,10 @@ export class EntryButton {
 
         const items = [
             { action: 'editor', icon: 'fa-cog', title: '打开编辑器' },
-            { action: 'history', icon: 'fa-clock-rotate-left', title: '生成记录' },
             { action: 'reader', icon: 'fa-book-open', title: '图文阅读器' },
             { action: 'summary', icon: 'fa-table-list', title: '模块汇总' },
             { action: 'mobile', icon: 'fa-mobile-screen', title: '手机模式' },
+            { action: 'history', icon: 'fa-clock-rotate-left', title: '生成记录' },
             { action: 'nai-preset', icon: 'fa-palette', title: '智绘姬NAI预设切换' },
         ];
 
