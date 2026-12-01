@@ -1245,15 +1245,35 @@ function openSourceRemap(entry, version) {
     }
     const tags = [...new Set(prompts.flatMap(p => (Array.isArray(p.tags) ? p.tags : [])))];
     const currentId = version?.meta?.promptIds?.[0] || '';
-    const rows = (tag) => prompts
-        .filter(p => !tag || (p.tags || []).includes(tag))
-        .map(p => `
-            <label class="extras-src-row">
-                <input type="radio" name="dlg-src-prompt" value="${escapeHtml(p.id)}" ${p.id === currentId ? 'checked' : ''}>
-                <span class="extras-src-name">${escapeHtml(p.label || p.id)}</span>
-                <span class="extras-src-tags">${(p.tags || []).map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`).join('')}</span>
-            </label>`)
-        .join('') || '<div class="extras-src-empty">该标签下没有提示词</div>';
+    let selectedId = currentId;
+    let activeTag = '';
+    let keyword = '';
+
+    const visiblePrompts = () => prompts.filter(p => {
+        if (activeTag && !(p.tags || []).includes(activeTag)) return false;
+        if (keyword) {
+            const hay = `${p.label || ''} ${p.id || ''}`.toLowerCase();
+            if (!hay.includes(keyword)) return false;
+        }
+        return true;
+    });
+
+    // 复用生成内容配置里的提示词卡片（.prompt-item / .prompt-grid，宽屏双列）
+    const cardHtml = (p) => `
+        <label class="prompt-item ${p.id === selectedId ? 'selected' : ''}">
+            <div class="prompt-header">
+                <input type="radio" class="prompt-active-radio" name="dlg-src-prompt" value="${escapeHtml(p.id)}" ${p.id === selectedId ? 'checked' : ''}>
+                <span class="prompt-label-text" title="${escapeHtml(p.label || p.id)}">${escapeHtml(p.label || p.id)}</span>
+                ${(p.tags || []).length
+                    ? `<span class="prompt-tags">${p.tags.map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`).join('')}</span>`
+                    : ''}
+            </div>
+        </label>`;
+
+    const tagbarHtml = () => [
+        `<button type="button" class="cc-tag-pool-chip ${activeTag ? '' : 'selected'}" data-tag="">全部</button>`,
+        ...tags.map(t => `<button type="button" class="cc-tag-pool-chip ${activeTag === t ? 'selected' : ''}" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</button>`),
+    ].join('');
 
     const versionNo = entry.versions.findIndex(v => v.id === version?.id) + 1;
     const curSrc = getVersionSource(entry, version);
@@ -1263,8 +1283,9 @@ function openSourceRemap(entry, version) {
         content: `
             <div class="extras-src-dialog">
                 <div class="extras-src-hint">楼层 #${entry.mesId} · ${escapeHtml(entry.displayName)} · 第 ${versionNo} 版 · 当前来源：${curSrc ? escapeHtml(curSrc.text) : '未记录'}</div>
-                ${tags.length ? `<select id="dlg-src-tag"><option value="">全部标签</option>${tags.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>` : ''}
-                <div id="dlg-src-list" class="extras-src-list">${rows('')}</div>
+                <input type="search" id="dlg-src-search" class="extras-src-search" placeholder="搜索提示词…" spellcheck="false">
+                ${tags.length ? `<div class="extras-src-tagbar" id="dlg-src-tagbar">${tagbarHtml()}</div>` : ''}
+                <div id="dlg-src-list" class="extras-src-list prompt-grid"></div>
             </div>`,
         buttons: [
             { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
@@ -1278,9 +1299,11 @@ function openSourceRemap(entry, version) {
                         return;
                     }
                     if (isCurrentChat) {
+                        // 保留 meta 里的楼层记录等其他字段，只替换 promptIds
+                        const prevMeta = (version.meta && typeof version.meta === 'object') ? version.meta : {};
                         const ok = writeGeneratorMeta(
                             entry.mesId, entry.genName, entry.outer, version.id,
-                            { promptIds: [checked.value] },
+                            { ...prevMeta, promptIds: [checked.value] },
                         );
                         if (!ok) {
                             showToast('重映射失败：版本不存在', 'error');
@@ -1301,7 +1324,8 @@ function openSourceRemap(entry, version) {
                         return;
                     }
                     if (!node.meta || typeof node.meta !== 'object') node.meta = {};
-                    node.meta[key] = { promptIds: [checked.value] };
+                    const prevMeta = (node.meta[key] && typeof node.meta[key] === 'object') ? node.meta[key] : {};
+                    node.meta[key] = { ...prevMeta, promptIds: [checked.value] };
                     if (!await persistHistory()) return;
                     dlg.close();
                     showToast('已更新来源', 'success');
@@ -1312,8 +1336,40 @@ function openSourceRemap(entry, version) {
     });
 
     const listEl = dlg.dialogElement?.querySelector('#dlg-src-list');
-    dlg.dialogElement?.querySelector('#dlg-src-tag')?.addEventListener('change', (e) => {
-        if (listEl) listEl.innerHTML = rows(e.target.value);
+    const tagbarEl = dlg.dialogElement?.querySelector('#dlg-src-tagbar');
+
+    const renderList = () => {
+        if (!listEl) return;
+        const items = visiblePrompts();
+        listEl.innerHTML = items.length
+            ? items.map(cardHtml).join('')
+            : '<div class="extras-src-empty">没有匹配的提示词</div>';
+    };
+    renderList();
+
+    // 标签筛选：点击胶囊切换，列表重渲但保留已选提示词
+    tagbarEl?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.cc-tag-pool-chip');
+        if (!btn) return;
+        activeTag = btn.dataset.tag || '';
+        tagbarEl.querySelectorAll('.cc-tag-pool-chip').forEach(el => {
+            el.classList.toggle('selected', (el.dataset.tag || '') === activeTag);
+        });
+        renderList();
+    });
+
+    dlg.dialogElement?.querySelector('#dlg-src-search')?.addEventListener('input', (e) => {
+        keyword = String(e.target.value || '').trim().toLowerCase();
+        renderList();
+    });
+
+    listEl?.addEventListener('change', (e) => {
+        const radio = e.target.closest('input[name="dlg-src-prompt"]');
+        if (!radio) return;
+        selectedId = radio.value;
+        listEl.querySelectorAll('.prompt-item').forEach(card => {
+            card.classList.toggle('selected', card.querySelector('input')?.checked === true);
+        });
     });
 }
 
@@ -1390,10 +1446,9 @@ function openVersionMetaEdit() {
                     const nextMeta = { ...meta };
                     delete nextMeta.floorAnchor;
                     delete nextMeta.floorAnchorFloor;
-                    if (floorAnchor !== null) {
-                        nextMeta.floorAnchor = floorAnchor;
-                        if (hasResolved) nextMeta.floorAnchorFloor = Math.trunc(resolvedNum);
-                    }
+                    if (floorAnchor !== null) nextMeta.floorAnchor = floorAnchor;
+                    // 「默认」也允许单独记录解析楼层（比如补录旧版本）
+                    if (hasResolved) nextMeta.floorAnchorFloor = Math.trunc(resolvedNum);
 
                     if (isCurrentChat) {
                         const ok = writeGeneratorMeta(entry.mesId, entry.genName, entry.outer, version.id, nextMeta);

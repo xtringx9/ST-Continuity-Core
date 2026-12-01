@@ -1922,3 +1922,79 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     padding: 6px 4px;
     margin: 4px 0 0;
 }
+
+/* === 提示词卡片（module-editor 生成内容视图 / chat-reader 来源弹窗共用） ===
+ * 从 module-editor/styles/layout.css 搬入，取值不变，见文件头「维护约定」第 2 条。
+ */
+.prompt-item {
+    border: 1px solid var(--border-color);
+    padding: 8px;
+    margin-bottom: 8px;
+    border-radius: 4px;
+    background: var(--bg-input);
+}
+
+.prompt-item .prompt-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.prompt-item .prompt-label-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.prompt-item .prompt-tags,
+.prompt-item .prompt-tag {
+    flex: 0 0 auto;
+}
+
+.prompt-item .prompt-tags {
+    display: flex;
+    gap: 4px;
+    max-width: 40%;
+    overflow: hidden;
+}
+
+.prompt-item .prompt-tag {
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-muted);
+    background: var(--bg-hover);
+}
+
+.prompt-item .prompt-active-radio {
+    flex: 0 0 auto;
+    margin: 0;
+    accent-color: var(--accent-color);
+    cursor: pointer;
+}
+
+.prompt-item .prompt-meta {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+/* 提示词网格：按可用宽度自动列数（宽屏多列，窄屏一列），避免固定两列被挤爆 */
+.prompt-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 8px;
+    align-content: start;
+}
+
+.prompt-grid .prompt-item {
+    margin-bottom: 0;
+    min-width: 0;
+}
