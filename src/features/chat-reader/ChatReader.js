@@ -176,6 +176,7 @@ export function initChatReader(iframeDoc) {
     // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
     initGeneratorExtras(doc, {
         loadMessages: (chatName, char) => fetchChatByCharacter(chatName, char),
+        saveMessages: (chatName, char, messages) => saveChatByCharacter(chatName, char, messages),
         jumpToMesId: (mesId) => {
             doc.getElementById('reader-nav-read')?.click();
             openCurrentChat();
@@ -548,6 +549,45 @@ async function fetchChatByCharacter(chatName, char) {
     if (!Array.isArray(data)) return null;
     // 移除首条元数据（与 ST getChatsFromFiles 一致）
     return data.slice(1);
+}
+
+/**
+ * 写回指定角色的历史聊天文件（保留首行元数据；与 ChatManager 的保存路径一致）。
+ * @param {string} chatName 聊天文件名（不含扩展名）
+ * @param {object} char 角色对象
+ * @param {Array} messages 不含元数据的消息数组
+ */
+async function saveChatByCharacter(chatName, char, messages) {
+    if (!char || !Array.isArray(messages)) throw new Error('参数不完整');
+    // 先取原始文件的首行元数据，原样写回
+    let meta = null;
+    try {
+        const rawResp = await fetch('/api/chats/get', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ ch_name: char.name, file_name: chatName, avatar_url: char.avatar }),
+            cache: 'no-cache',
+        });
+        if (rawResp.ok) {
+            const data = await rawResp.json();
+            if (Array.isArray(data) && data.length > 0) meta = data[0];
+        }
+    } catch (e) {
+        // 元数据读取失败时按无元数据写回
+    }
+    const response = await fetch('/api/chats/save', {
+        method: 'POST',
+        headers: getRequestHeaders(),
+        body: JSON.stringify({
+            file_name: chatName,
+            avatar_url: char.avatar,
+            chat: meta ? [meta, ...messages] : messages,
+            force: true,
+        }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json().catch(() => ({}));
+    if (result?.error) throw new Error(result.error);
 }
 
 /**

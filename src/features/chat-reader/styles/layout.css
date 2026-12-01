@@ -1370,6 +1370,12 @@
     line-height: 20px;
 }
 
+#extras-gen-btn:disabled,
+#extras-continue-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
 .extras-ver button:disabled {
     opacity: 0.4;
     cursor: not-allowed;
