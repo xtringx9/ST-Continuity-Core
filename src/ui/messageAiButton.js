@@ -21,6 +21,8 @@ import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeA
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
 import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
+import { translate } from '../../../../../i18n.js';
+import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 
 const LOG_TAG = '[MessageAiButton]';
 const BUTTON_CLASS = 'mes_ai_generate';
@@ -919,9 +921,10 @@ function onRelocateAfterBodyToFloor(mesId) {
  * @param {Array} [promptGroups] 提示词组 [{ id, name, role, prompt }]
  * @param {boolean} [allowNone] 是否允许「不使用提示词组」（生成内容默认走自身 prompts，不预选默认组）
  * @param {{prefix?:string, suffix?:string}} [affixes] 选中组后与前后置提示词组合再填入
+ * @param {{mesId?:number, title?:string}} [meta] 弹窗顶部元信息（楼层号 / 生成内容名）
  * @returns {Promise<{prompt:string, role:string|null}|null>} 确认返回 {prompt, role}；取消/关闭返回 null
  */
-async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null) {
+async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null, meta = null) {
     const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
     // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
     const groupItems = groups.filter(g => !g.compose);
@@ -929,7 +932,16 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 本次弹窗里选中的「内容提示词」id（用于记录生成来源；选提示词组/未选则为 null）
     let pickedPromptId = null;
 
-    // 第一排：提示词下拉 + 消息角色下拉（同排）；切提示词组时该组的 role 自动应用到角色下拉，玩家可再改
+    // 原生下拉的宽度会按最长选项撑开，超长名称截断显示，避免溢出弹窗
+    const shortLabel = (name, max = 24) => {
+        const s = String(name || '');
+        return s.length > max ? `${s.slice(0, max)}…` : s;
+    };
+    const makeOption = (g) => $('<option>')
+        .val(String(g.id))
+        .attr('title', g.name)
+        .text(shortLabel(g.name));
+
     const $groupSelect = $('<select>')
         .css({
             flex: '1',
@@ -941,25 +953,83 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             lineHeight: '1.2',
             padding: '3px 6px',
             height: '28px',
-        })
-        .append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
-    // 原生下拉的宽度会按最长选项撑开，超长名称截断显示，避免溢出弹窗
-    const shortLabel = (name, max = 24) => {
-        const s = String(name || '');
-        return s.length > max ? `${s.slice(0, max)}…` : s;
+        });
+
+    // 标签筛选：仅内容提示词带 tags；勾选后只显示命中项，并隐藏「提示词组」（它们没有标签）
+    const allTags = [...new Set(promptItems.flatMap(g => (Array.isArray(g.tags) ? g.tags : [])))].filter(Boolean);
+    const selectedTags = new Set();
+
+    const rebuildGroupSelect = () => {
+        const prev = String($groupSelect.val() ?? '');
+        $groupSelect.empty();
+        $groupSelect.append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
+
+        const filterOn = selectedTags.size > 0;
+        const visiblePromptItems = filterOn
+            ? promptItems.filter(g => (Array.isArray(g.tags) ? g.tags : []).some(t => selectedTags.has(t)))
+            : promptItems;
+        const visibleGroupItems = filterOn ? [] : groupItems;
+
+        if (visibleGroupItems.length && visiblePromptItems.length) {
+            const $g1 = $('<optgroup>').attr('label', '提示词组');
+            visibleGroupItems.forEach(g => $g1.append(makeOption(g)));
+            const $g2 = $('<optgroup>').attr('label', '内容提示词');
+            visiblePromptItems.forEach(g => $g2.append(makeOption(g)));
+            $groupSelect.append($g1, $g2);
+        } else if (visibleGroupItems.length || visiblePromptItems.length) {
+            [...visibleGroupItems, ...visiblePromptItems].forEach(g => $groupSelect.append(makeOption(g)));
+        } else {
+            $groupSelect.append($('<option>').val('').prop('disabled', true).text('无匹配条目'));
+        }
+
+        // 原选择仍可见则保留；被筛掉则回到占位（不动 textarea，避免丢失用户改动）
+        const stillVisible = $groupSelect.find('option')
+            .filter((_, el) => String(el.value) === prev && !el.disabled).length > 0;
+        $groupSelect.val(stillVisible && prev ? prev : '');
     };
-    const makeOption = (g) => $('<option>')
-        .val(String(g.id))
-        .attr('title', g.name)
-        .text(shortLabel(g.name));
-    if (groupItems.length && promptItems.length) {
-        const $g1 = $('<optgroup>').attr('label', '提示词组');
-        groupItems.forEach(g => $g1.append(makeOption(g)));
-        const $g2 = $('<optgroup>').attr('label', '内容提示词');
-        promptItems.forEach(g => $g2.append(makeOption(g)));
-        $groupSelect.append($g1, $g2);
-    } else {
-        groups.forEach(g => $groupSelect.append(makeOption(g)));
+    rebuildGroupSelect();
+
+    // 标签 chips（多选 = 或关系）；「全部」清空筛选。仅当存在标签时显示
+    let $tagBar = null;
+    if (allTags.length) {
+        $tagBar = $('<div>')
+            .css({ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '8px', alignItems: 'center' });
+        const styleChip = ($chip, active) => $chip.css({
+            padding: '2px 8px',
+            fontSize: '11px',
+            lineHeight: '1.4',
+            borderRadius: '999px',
+            cursor: 'pointer',
+            userSelect: 'none',
+            border: '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
+            background: active ? 'var(--SmartThemeQuoteColor, rgba(128,128,128,0.35))' : 'transparent',
+            color: 'inherit',
+        });
+        const $allChip = $('<span>').text('全部').on('click', () => {
+            selectedTags.clear();
+            syncChips();
+            rebuildGroupSelect();
+        });
+        $tagBar.append(
+            $('<span>').text('标签').css({ fontSize: '12px', marginRight: '2px' }),
+            $allChip,
+        );
+        const chipMap = new Map();
+        for (const tag of allTags) {
+            const $chip = $('<span>').text(tag).attr('title', tag).on('click', () => {
+                if (selectedTags.has(tag)) selectedTags.delete(tag);
+                else selectedTags.add(tag);
+                syncChips();
+                rebuildGroupSelect();
+            });
+            chipMap.set(tag, $chip);
+            $tagBar.append($chip);
+        }
+        const syncChips = () => {
+            styleChip($allChip, selectedTags.size === 0);
+            chipMap.forEach(($chip, tag) => styleChip($chip, selectedTags.has(tag)));
+        };
+        syncChips();
     }
 
     const $roleSelect = $('<select>')
@@ -969,9 +1039,56 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .append('<option value="system">system</option>')
         .val('user');
 
-    const $selectRow = $('<div>')
-        .css({ display: 'flex', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
-        .append($groupSelect, $roleSelect);
+    // 角色宏选择：配置了选项时出现，选择本次生成使用的 {{char}} 替代文本（含原生角色名）
+    let $charMacroGroup = null;
+    const macroCfg = getCharMacroConfig();
+    if (macroCfg.options.some(t => String(t || '').trim())) {
+        const $charMacroSelect = $('<select>')
+            .css({
+                flex: '1 1 auto',
+                minWidth: '0',
+                boxSizing: 'border-box',
+                fontSize: '12px',
+                lineHeight: '1.2',
+                padding: '3px 6px',
+                height: '28px',
+            })
+            .attr('title', translate('ccore_char_macro_menu_title'))
+            .append($('<option>').val('-1').text(translate('ccore_char_macro_native')));
+        macroCfg.options.forEach((t, idx) => {
+            const text = String(t || '');
+            if (!text.trim()) return;
+            $charMacroSelect.append($('<option>').val(String(idx)).attr('title', text).text(shortLabel(text)));
+        });
+        const active = macroCfg.activeIndex;
+        const activeValid = Number.isInteger(active) && active >= 0 && active < macroCfg.options.length
+            && String(macroCfg.options[active] || '').trim();
+        $charMacroSelect.val(activeValid ? String(active) : '-1');
+
+        $charMacroGroup = $('<div>')
+            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 auto', minWidth: '0' })
+            .append(
+                $('<span>')
+                    .text(translate('ccore_char_macro_select_label'))
+                    .css({ fontSize: '12px', whiteSpace: 'nowrap' }),
+                $charMacroSelect,
+            );
+    }
+
+    // 两行字段：第一行提示词组（独占，避免与标签行/其他控件挤压）；第二行消息角色 + {{char}}名
+    const fieldLabelCss = { fontSize: '12px', whiteSpace: 'nowrap', flex: '0 0 auto' };
+    const $groupRow = $('<div>')
+        .css({ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
+        .append($('<span>').text('提示词组').css(fieldLabelCss), $groupSelect);
+
+    const $fieldRow = $('<div>')
+        .css({ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
+        .append(
+            $('<div>')
+                .css({ display: 'flex', alignItems: 'center', gap: '6px', flex: '0 0 auto' })
+                .append($('<span>').text('消息角色').css(fieldLabelCss), $roleSelect),
+        );
+    if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     const $textarea = $('<textarea>')
         .addClass('text_pole')
@@ -985,6 +1102,30 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             fontSize: '13px',
         });
 
+    // 选中内容提示词时显示来源与标签；编辑区右上角「恢复默认」只重置正文
+    const $sourceLine = $('<div>')
+        .css({ fontSize: '11px', opacity: 0.75, margin: '4px 0 0' })
+        .hide();
+    const $restoreBtn = $('<button>')
+        .attr('type', 'button')
+        .addClass('menu_button')
+        .text('恢复默认')
+        .css({
+            fontSize: '11px',
+            padding: '2px 8px',
+            height: '28px',
+            boxSizing: 'border-box',
+            flex: '0 0 auto',
+            width: 'auto',
+            minWidth: 'max-content',
+            marginLeft: 'auto', // 固定在行最右
+            whiteSpace: 'nowrap',
+            writingMode: 'horizontal-tb',
+        })
+        .on('click', () => $textarea.val(defaultPrompt || ''));
+    // 放到第二行「{{char}}名」下拉右侧，避免单独占一行留出大片空白
+    $fieldRow.append($restoreBtn);
+
     $groupSelect.on('change', () => {
         const g = groups.find(x => String(x.id) === String($groupSelect.val()));
         // 只有「内容提示词」有稳定 id；提示词组不是生成内容的条目，记来源时记 null
@@ -995,12 +1136,16 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
                     .filter(s => typeof s === 'string' && s.trim());
                 $textarea.val(parts.join('\n\n'));
+                const tagText = (Array.isArray(g.tags) ? g.tags : []).map(t => `〔${t}〕`).join(' ');
+                $sourceLine.text(`来源：${g.name}${tagText ? ` ${tagText}` : ''}`).show();
             } else {
                 $textarea.val(g.prompt || '');
+                $sourceLine.hide();
             }
             if (g.role) $roleSelect.val(g.role);
-        } else if (allowNone) {
-            $textarea.val(defaultPrompt || '');
+        } else {
+            $sourceLine.hide();
+            if (allowNone) $textarea.val(defaultPrompt || '');
         }
     });
 
@@ -1012,17 +1157,24 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         if (defaultGroup.role) $roleSelect.val(defaultGroup.role);
     }
 
-    const $body = $('<div>').append(
-        $('<p>').text('提示词组 / 消息角色：').css({ margin: '0 0 4px 0' }),
-        $selectRow,
-        $textarea,
-    );
+    const $body = $('<div>');
+    if (meta && meta.mesId !== undefined && meta.mesId !== null) {
+        const metaText = `#${meta.mesId}${meta.title ? ` · ${meta.title}` : ''}`;
+        $body.append($('<p>').text(metaText).css({ margin: '0 0 8px 0', fontSize: '11px', opacity: 0.7 }));
+    }
+    if ($tagBar) $body.append($tagBar);
+    $body.append($groupRow, $fieldRow, $textarea, $sourceLine);
     try {
         const result = await new Popup($body, POPUP_TYPE.CONFIRM, '生成提示词', {
             okButton: '生成',
             cancelButton: '取消',
         }).show();
         if (result !== POPUP_RESULT.AFFIRMATIVE) return null;
+        // 角色宏选择持久化到当前聊天（影响后续生成）
+        if ($charMacroGroup) {
+            const $sel = $charMacroGroup.find('select');
+            setActiveCharMacro(Number($sel.val()));
+        }
         const text = String($textarea.val() ?? '');
         const role = String($roleSelect.val() || 'user');
         if (text.trim() === '') {
@@ -1133,6 +1285,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             name: p.label || `#${i + 1}`,
             prompt: p.content || '',
             role: null,
+            tags: Array.isArray(p.tags) ? p.tags : [],
             compose: true,
         }));
         const edited = await _askPromptBeforeGenerate(
@@ -1140,6 +1293,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             [...resolvePromptGroups(generatorName), ...generatorPrompts],
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
+            { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName) },
         );
         if (edited === null) {
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
