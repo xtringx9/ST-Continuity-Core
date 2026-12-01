@@ -811,26 +811,34 @@ function getOutputModePrompt(module) {
  * 提取当前上下文的模块数据（{{CONTINUITY_MODULE_DATA}} 与 {{USAGE_GUIDE}} 同源提取）。
  * 提取参数：getContextBottomFilteredModuleConfigs + 生成期楼层截断（genEndFloor）。
  * @param {boolean} [skipEmpty] 构建 contentString 时跳过无数据模块（moduleCount===0）
+ * @param {number|null} [anchorFloor] 显式楼层锚点（带参宏预展开用）；非空时直接取该层，不受生成期截断影响
  * @returns {Object|null} runModulePipeline 结果；chat 为空时返回 null
  */
-function extractModuleDataForPrompt(skipEmpty = false) {
+function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null) {
     if (!chat || chat.length < 1) return null;
-    const lastMsg = chat[chat.length - 1];
-    const isUserMessage = lastMsg.is_user || lastMsg.role === 'user';
-    let endIndex = chat.length - 1 - (isUserMessage ? 0 : 1);
-    // 生成期上下文截断：重新生成模块时，宏只读到「目标层前一楼」的数据（目标层模块正要生成）
-    const genEndFloor = getGenerationContextEndFloor();
-    if (typeof genEndFloor === 'number' && genEndFloor >= 0 && genEndFloor < endIndex) {
-        endIndex = genEndFloor;
-        debugLog(`[生成上下文] moduleData 宏截断到楼层 ${endIndex}`);
-    }
-    // ⚠️ 临时诊断（定位 module_data 偶发包含末条）：单条 toast 分行显示，实际 endIndex 最醒目
-    if (isDebugLogsEnabled()) {
-        showToast(
-            `[MODULE_DATA诊断]\nchat.length=${chat.length} | 末条idx=${chat.length - 1} | is_user=${lastMsg.is_user} | role=${lastMsg.role} | isUserMessage=${isUserMessage} | genEndFloor=${genEndFloor}\n【实际 endIndex = ${endIndex}】`,
-            'info',
-            'auto',
-        );
+    let endIndex;
+    if (typeof anchorFloor === 'number' && Number.isFinite(anchorFloor)) {
+        // 显式锚点：只夹到聊天范围内，不做任何生成期截断
+        endIndex = Math.max(0, Math.min(Math.trunc(anchorFloor), chat.length - 1));
+        debugLog(`[生成上下文] moduleData 宏按显式锚点取楼层 ${endIndex}`);
+    } else {
+        const lastMsg = chat[chat.length - 1];
+        const isUserMessage = lastMsg.is_user || lastMsg.role === 'user';
+        endIndex = chat.length - 1 - (isUserMessage ? 0 : 1);
+        // 生成期上下文截断：重新生成模块时，宏只读到「目标层前一楼」的数据（目标层模块正要生成）
+        const genEndFloor = getGenerationContextEndFloor();
+        if (typeof genEndFloor === 'number' && genEndFloor >= 0 && genEndFloor < endIndex) {
+            endIndex = genEndFloor;
+            debugLog(`[生成上下文] moduleData 宏截断到楼层 ${endIndex}`);
+        }
+        // ⚠️ 临时诊断（定位 module_data 偶发包含末条）：单条 toast 分行显示，实际 endIndex 最醒目
+        if (isDebugLogsEnabled()) {
+            showToast(
+                `[MODULE_DATA诊断]\nchat.length=${chat.length} | 末条idx=${chat.length - 1} | is_user=${lastMsg.is_user} | role=${lastMsg.role} | isUserMessage=${isUserMessage} | genEndFloor=${genEndFloor}\n【实际 endIndex = ${endIndex}】`,
+                'info',
+                'auto',
+            );
+        }
     }
     // 提取全部聊天记录的所有模块数据（一次性获取）
     const moduleFilters = getContextBottomFilteredModuleConfigs(); // 只提取符合条件的模块
@@ -848,13 +856,34 @@ function extractModuleDataForPrompt(skipEmpty = false) {
 }
 
 export function generateModuleDataPrompt(mode) {
+    return buildModuleDataPrompt(mode, null);
+}
+
+/**
+ * 按指定楼层锚点生成模块数据提示词（供 {{CONTINUITY_MODULE_DATA::楼层}} 预展开使用）。
+ * 输出格式与 generateModuleDataPrompt 完全一致，仅取数楼层由锚点决定。
+ * @param {number|'latest'} anchorFloor 楼层号或 'latest'（当前聊天末层）
+ * @param {string} [mode] 三态模式；缺省按 getPromptMode 推导
+ * @returns {string}
+ */
+export function generateModuleDataPromptAt(anchorFloor, mode) {
+    let anchor = null;
+    if (anchorFloor === 'latest') {
+        anchor = chat && chat.length > 0 ? chat.length - 1 : null;
+    } else if (typeof anchorFloor === 'number' && Number.isFinite(anchorFloor)) {
+        anchor = anchorFloor;
+    }
+    return buildModuleDataPrompt(mode, anchor);
+}
+
+function buildModuleDataPrompt(mode, anchorFloor) {
     try {
         const effectiveMode = mode || getPromptMode();
         // 包裹标签（三态 tag 配置，空=不输出 <tag> 包裹）
         const promptTag = getTristatePromptTag('moduleData', effectiveMode);
         // 异步跟随正文（async-body）：只显示 count 非 0 的模块（正文内模块本就在正文里，数据量小）；
         // 同步跟随正文与异步单独生成保持全量输出。
-        const processResult = extractModuleDataForPrompt(effectiveMode === 'async-body');
+        const processResult = extractModuleDataForPrompt(effectiveMode === 'async-body', anchorFloor);
         if (!processResult) return promptTag ? `<${promptTag}>\n</${promptTag}>` : '';
         let moduleDataPrompt = promptTag ? `<${promptTag}>\n` : '';
         moduleDataPrompt += getOutputRulePrompt('moduleData', effectiveMode);

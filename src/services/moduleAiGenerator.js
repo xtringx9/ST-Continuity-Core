@@ -10,13 +10,13 @@ import configManager from '../singleton/configManager.js';
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
-import { expandPrompts, setMsgModuleResolver, setMsgGenResolver } from '../utils/variableReplacer.js';
+import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, clearGenerationContext } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
-import { generateChatModuleDataForFloor } from '../modules/promptGenerator.js';
+import { generateChatModuleDataForFloor, generateModuleDataPromptAt } from '../modules/promptGenerator.js';
 import { applyFilters } from '../shared/generatorContentRender.js';
 
 // 注册 {{ccore_msg_module}} 自有宏的解析器 → generateChatModuleDataForFloor（管线现算，与 CONTINUITY_MSG_MODULE_X 同源）。
@@ -45,6 +45,10 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
 });
 
 const LOG_TAG = 'ModuleAiGenerator';
+
+// 注册 {{CONTINUITY_MODULE_DATA::楼层}} 宏的解析器：带参写法由我们预展开（可指定楼层/ latest）；
+// 无参写法不在 expandPrompts 处理，仍由 ST 的 {{CONTINUITY_MODULE_DATA}} 宏按原逻辑展开。
+setModuleDataAtResolver(anchor => generateModuleDataPromptAt(anchor));
 
 // ⚠️ 2026-08-25 生成期上下文所有权管理（async-alone 窗口收窄 + 并发防误清 + 异常兜底）。
 //   背景：async-alone 用于「异步单独生成窗口内宏按 after_body 分流」，但仅组装期（宏展开）

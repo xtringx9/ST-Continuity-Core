@@ -31,6 +31,18 @@ export function setMsgGenResolver(fn) {
     msgGenResolver = fn;
 }
 
+// {{CONTINUITY_MODULE_DATA::楼层}} / ::latest：仅「带参写法」由我们预展开（可指定楼层）；
+// 不带参的 {{CONTINUITY_MODULE_DATA}} 原样保留，交回 ST 用其注册的宏按原逻辑展开。
+// 由 moduleAiGenerator 注入解析器，避免 variableReplacer 反向依赖 promptGenerator。
+let moduleDataAtResolver = null;
+/**
+ * 注册 {{CONTINUITY_MODULE_DATA::楼层}} 宏的解析器（生成期专用）。
+ * @param {(anchor:number|'latest')=>string} fn
+ */
+export function setModuleDataAtResolver(fn) {
+    moduleDataAtResolver = fn;
+}
+
 // 导入SillyTavern的getContext函数
 let getContext;
 try {
@@ -289,6 +301,33 @@ export function expandPrompts(text, mesId, options = {}) {
             });
         } catch (e) {
             debugLog("变量替换器: {{ccore_msg_gen}} 展开失败", e);
+        }
+    }
+    // {{CONTINUITY_MODULE_DATA::楼层}} / ::latest：带参写法才预展开（指定楼层取模块数据）；
+    // 无参写法不碰，保持原样交给 ST 的 {{CONTINUITY_MODULE_DATA}} 宏。
+    if (out.includes('{{CONTINUITY_MODULE_DATA::')) {
+        try {
+            out = out.replace(/\{\{CONTINUITY_MODULE_DATA::\s*([^}]*?)\s*\}\}/g, (_match, rawArg) => {
+                const arg = String(rawArg || '').trim();
+                let anchor;
+                if (/^latest$/i.test(arg)) {
+                    anchor = 'latest';
+                } else if (/^\d+$/.test(arg)) {
+                    anchor = Number(arg);
+                } else {
+                    debugLog(`变量替换器: {{CONTINUITY_MODULE_DATA::${arg}}} 参数非法（仅支持楼层数字或 latest），清空该宏`);
+                    return '';
+                }
+                if (!moduleDataAtResolver) {
+                    debugLog('变量替换器: {{CONTINUITY_MODULE_DATA::}} 解析器未注入，清空该宏');
+                    return '';
+                }
+                const value = moduleDataAtResolver(anchor) || '';
+                debugLog(`变量替换器: {{CONTINUITY_MODULE_DATA::${arg}}} → ${value.length} 字符（锚点 ${anchor}）`);
+                return value;
+            });
+        } catch (e) {
+            debugLog("变量替换器: {{CONTINUITY_MODULE_DATA::}} 展开失败", e);
         }
     }
     // 2. 自定义角色文本：当前聊天选了角色宏选项就先把 {{char}} / <char> / <BOT> 替换掉，
