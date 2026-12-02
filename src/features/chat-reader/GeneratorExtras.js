@@ -254,11 +254,17 @@ function bindDom() {
             if (box) box.open = !box.open;
         });
     });
+    // 冒泡阶段监听（临时回退版，用于验证文章内部点击是否会被拦截）
     doc.addEventListener('click', (e) => {
         // ⚠️ 本模块运行在父窗口，e.target 来自 iframe 文档，不能用父窗口的 Element 做 instanceof 判断
-        const inMore = !!e.target?.closest?.('.extras-more');
-        if (inMore) return;
-        doc.querySelectorAll('details.extras-more[open]').forEach((d) => { d.open = false; });
+        const target = e.target;
+        if (!target?.closest?.('.extras-more')) {
+            doc.querySelectorAll('details.extras-more[open]').forEach((d) => { d.open = false; });
+        }
+        // 引用下拉：点外部收起
+        if (!target?.closest?.('.extras-refs-menu')) {
+            doc.querySelectorAll('details.extras-refs-menu[open]').forEach((d) => { d.open = false; });
+        }
     });
 
     // 记录正文滚动位置（抽屉开关 / 切条目 / 切版本返回时恢复）
@@ -833,11 +839,30 @@ function getVersionRefs(version) {
 }
 
 /** 只刷新头部「本版引用的番外」标签（不重渲正文）；可点击跳转到对应番外版本。 */
+/** 追加一条引用节点：可解析时是可点击跳转按钮，否则只显示文本 */
+function appendRefNode(container, ref, afterClick) {
+    if (!ref.entryKey || ref.versionIndex === null) {
+        container.append(doc.createTextNode(ref.text));
+        return;
+    }
+    const link = doc.createElement('button');
+    link.type = 'button';
+    link.className = 'extras-ref-link';
+    link.textContent = ref.text;
+    link.title = `跳转：${ref.title}`;
+    link.addEventListener('click', () => {
+        afterClick?.();
+        selectEntry(ref.entryKey, ref.versionIndex);
+    });
+    container.append(link);
+}
+
 function renderReaderRefsLabel(entry) {
     if (!readerRefsEl) return;
     const version = entry?.versions?.[entry.index];
     const refs = version ? getVersionRefs(version) : [];
     readerRefsEl.textContent = '';
+    readerRefsEl.classList.remove('has-menu');
     if (refs.length === 0) {
         readerRefsEl.hidden = true;
         readerRefsEl.title = '';
@@ -845,22 +870,28 @@ function renderReaderRefsLabel(entry) {
     }
     readerRefsEl.hidden = false;
     readerRefsEl.title = `本版引用：\n${refs.map(r => r.title).join('\n')}`;
-    readerRefsEl.append(doc.createTextNode('↳ 来自 '));
-    refs.forEach((r, i) => {
-        if (i > 0) readerRefsEl.append(doc.createTextNode('；'));
-        if (!r.entryKey || r.versionIndex === null) {
-            // 目标已不存在（版本被删/生成内容被改名）→ 只显示文本，不做跳转
-            readerRefsEl.append(doc.createTextNode(r.text));
-            return;
-        }
-        const link = doc.createElement('button');
-        link.type = 'button';
-        link.className = 'extras-ref-link';
-        link.textContent = r.text;
-        link.title = `跳转：${r.title}`;
-        link.addEventListener('click', () => selectEntry(r.entryKey, r.versionIndex));
-        readerRefsEl.append(link);
+    // 单条直接显示，避免为了一个按钮多一次点击
+    if (refs.length === 1) {
+        readerRefsEl.append(doc.createTextNode('↳ 来自 '));
+        appendRefNode(readerRefsEl, refs[0]);
+        return;
+    }
+    // 多条：折叠成「↳ 来自 N 条」，点击展开下拉逐条跳转
+    readerRefsEl.classList.add('has-menu');
+    const details = doc.createElement('details');
+    details.className = 'extras-refs-menu';
+    const summary = doc.createElement('summary');
+    summary.textContent = `↳ 来自 ${refs.length} 条`;
+    const dropdown = doc.createElement('div');
+    dropdown.className = 'extras-refs-dropdown';
+    refs.forEach((r) => {
+        const item = doc.createElement('div');
+        item.className = 'extras-refs-item';
+        appendRefNode(item, r, () => { details.open = false; });
+        dropdown.append(item);
     });
+    details.append(summary, dropdown);
+    readerRefsEl.append(details);
 }
 
 function renderToc() {

@@ -1162,95 +1162,230 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         else if (refsModeOn) $refsSummary.text('随机');
         else $refsSummary.text('');
     };
-    // 候选池：某楼层某正文分支下的全部番外版本（含同类生成内容的历史版本，供手动指定）
-    const collectRefEntries = (floor, outer) => {
-        const entries = [];
-        for (const item of listGeneratorsAtFloor(floor, outer)) {
-            item.versionIds.forEach((id, idx) => {
-                entries.push({
-                    key: `${item.generatorName}::${floor}::${outer}::${id}`,
-                    generatorName: item.generatorName,
-                    mesId: floor,
-                    outerSwipeId: outer,
-                    versionId: id,
-                    index: idx + 1,
+    const openRefsPicker = async () => {
+        const targetFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
+        const targetOuter = chat?.[targetFloor]?.swipe_id ?? 0;
+        // 默认引用来源选当前正在生成的生成内容（模块没有番外，留空交给列表首个）
+        const currentGenName = meta?.genName && meta.genName !== 'modules' ? meta.genName : '';
+
+        // 已选 → 按「楼层::分支::生成内容」分组，一组一行（一行可勾多个版本）
+        const groupMap = new Map();
+        for (const s of genRefSelections) {
+            const floor = Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetFloor;
+            const outer = Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : (chat?.[floor]?.swipe_id ?? 0);
+            const key = `${floor}::${outer}::${s.generatorName}`;
+            if (!groupMap.has(key)) {
+                groupMap.set(key, { floor, outer, generatorName: s.generatorName, versionIds: new Set() });
+            }
+            if (Number.isFinite(Number(s.versionId))) groupMap.get(key).versionIds.add(String(s.versionId));
+        }
+
+        const $rows = $('<div>')
+            .css({ display: 'flex', flexDirection: 'column', gap: '6px' });
+        const rowStates = [];
+
+        const genNamesAt = (floor, outer) => listGeneratorsAtFloor(floor, outer).map(g => g.generatorName);
+        const versionIdsAt = (floor, outer, genName) => {
+            const item = listGeneratorsAtFloor(floor, outer).find(g => g.generatorName === genName);
+            return item ? item.versionIds : [];
+        };
+
+        const buildRow = (state) => {
+            const $floor = $('<input type="number">')
+                .addClass('text_pole')
+                .attr({ min: 0, max: maxFloor, step: 1 })
+                .css({ width: '62px', fontSize: '12px', height: '28px', boxSizing: 'border-box' })
+                .val(String(state.floor));
+            const $outer = $('<input type="number">')
+                .addClass('text_pole')
+                .attr({ min: 1, step: 1 })
+                .css({ width: '54px', fontSize: '12px', height: '28px', boxSizing: 'border-box' })
+                .val(String(state.outer + 1));
+            const $gen = $('<select>')
+                .css({ fontSize: '12px', height: '28px', flex: '1 1 90px', minWidth: '0', maxWidth: 'none' });
+            // 多选下拉：点一下即切换选中，不需要 Ctrl/⌘
+            // 面板挂到 body + position:fixed，避免被弹窗容器的 overflow 截断
+            const $verBox = $('<div>').css({ position: 'relative', flex: '1 1 90px', minWidth: '0' });
+            const $verBtn = $('<button type="button" class="menu_button">')
+                .text('选择版本')
+                .css({ fontSize: '12px', height: '28px', width: '100%', minWidth: '0', padding: '0 8px' });
+            const $verPanel = $('<div>')
+                .css({
+                    display: 'none',
+                    position: 'fixed',
+                    zIndex: 100000,
+                    flexDirection: 'column',
+                    gap: '4px',
+                    minWidth: '140px',
+                    maxWidth: '220px',
+                    maxHeight: '220px',
+                    overflowY: 'auto',
+                    padding: '6px',
+                    background: 'var(--SmartThemeBlurTintColor, #fff)',
+                    border: '1px solid var(--SmartThemeBorderColor, #d1d5db)',
+                    borderRadius: '6px',
+                    boxShadow: '0 6px 18px rgba(0, 0, 0, 0.18)',
+                });
+            $verBox.append($verBtn);
+            const $del = $('<button type="button" class="menu_button">')
+                .text('✕')
+                .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', padding: '0 8px', marginLeft: 'auto' });
+
+            const readScope = () => {
+                state.floor = Math.max(0, Math.min(maxFloor, Math.trunc(Number($floor.val()) || 0)));
+                state.outer = Math.max(0, (Math.trunc(Number($outer.val()) || 1)) - 1);
+            };
+            const updateVerBtn = () => {
+                const n = state.versionIds.size;
+                $verBtn.text(n ? `已选 ${n} 版` : '选择版本');
+            };
+            const fillVersions = () => {
+                const ids = versionIdsAt(state.floor, state.outer, state.generatorName);
+                const idSet = new Set(ids.map(String));
+                // 只保留当前范围仍存在的选择
+                state.versionIds = new Set([...state.versionIds].filter(v => idSet.has(v)));
+                $verPanel.empty();
+                if (!ids.length) {
+                    $verPanel.append($('<div>').text('无可引用版本').css({ fontSize: '12px', opacity: 0.6 }));
+                }
+                ids.forEach((id, idx) => {
+                    const $cb = $('<input type="checkbox">')
+                        .prop('checked', state.versionIds.has(String(id)))
+                        .on('change', () => {
+                            if ($cb.prop('checked')) state.versionIds.add(String(id));
+                            else state.versionIds.delete(String(id));
+                            updateVerBtn();
+                        });
+                    $verPanel.append(
+                        $('<label>')
+                            .css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
+                            .append($cb, $('<span>').text(`第 ${idx + 1} 版`)),
+                    );
+                });
+                updateVerBtn();
+            };
+            const fillGenerators = () => {
+                const names = genNamesAt(state.floor, state.outer);
+                const prev = state.generatorName;
+                $gen.empty();
+                if (!names.length) $gen.append($('<option>').val('').text('无可引用'));
+                names.forEach((n) => {
+                    const label = configManager.getGeneratorByName?.(n)?.displayName || n;
+                    $gen.append($('<option>').val(n).text(label));
+                });
+                state.generatorName = names.includes(prev) ? prev : (names[0] || '');
+                $gen.val(state.generatorName);
+                fillVersions();
+            };
+
+            $floor.on('change', () => { readScope(); state.versionIds.clear(); fillGenerators(); });
+            $outer.on('change', () => { readScope(); state.versionIds.clear(); fillGenerators(); });
+            $gen.on('change', () => { state.generatorName = String($gen.val() || ''); state.versionIds.clear(); fillVersions(); });
+
+            const closePanel = () => { $verPanel.hide(); };
+            state.closePanel = closePanel;
+            state.boxEl = $verBox[0];
+            state.panelEl = $verPanel[0];
+            $verBtn.on('click', (e) => {
+                e.stopPropagation();
+                const willOpen = !$verPanel.is(':visible');
+                rowStates.forEach(st => st.closePanel?.());
+                if (!willOpen) return;
+                // ST 弹窗是原生 <dialog>（最高层），面板必须放进弹窗内部才能显示在弹窗之上
+                const host = $verBtn[0].closest('dialog.popup, .popup') || document.body;
+                if ($verPanel.parent()[0] !== host) $verPanel.appendTo(host);
+                // 先量高度再定位，底部空间不足时向上展开
+                $verPanel.css({ display: 'flex', visibility: 'hidden', top: '0px', left: '0px' });
+                const r = $verBtn[0].getBoundingClientRect();
+                const ph = $verPanel.outerHeight();
+                const pw = $verPanel.outerWidth();
+                const openUp = r.bottom + 4 + ph > window.innerHeight && r.top - 4 - ph > 0;
+                const top = openUp ? r.top - 4 - ph : r.bottom + 4;
+                const left = Math.min(r.left, window.innerWidth - pw - 8);
+                $verPanel.css({
+                    top: `${Math.max(4, top)}px`,
+                    left: `${Math.max(4, left)}px`,
+                    visibility: 'visible',
                 });
             });
-        }
-        return entries;
-    };
-    const openRefsPicker = async () => {
-        const selectedMap = new Map(genRefSelections.map(s => [`${s.generatorName}::${s.mesId}::${s.outerSwipeId}::${s.versionId}`, { ...s }]));
-        const startFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
-        const $floor = $('<input type="number">')
-            .addClass('text_pole')
-            .attr({ min: 0, max: maxFloor, step: 1 })
-            .val(String(startFloor))
-            .css({ flex: '0 0 64px', fontSize: '12px', height: '28px', boxSizing: 'border-box' });
-        const $outer = $('<input type="number">')
-            .addClass('text_pole')
-            .attr({ min: 1, step: 1 })
-            .val(String((chat?.[startFloor]?.swipe_id ?? 0) + 1))
-            .css({ flex: '0 0 64px', fontSize: '12px', height: '28px', boxSizing: 'border-box' });
-        const $list = $('<div>')
-            .css({ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '260px', overflowY: 'auto', margin: '6px 0 0' });
-        const $count = $('<span>').css({ fontSize: '11px', opacity: 0.7 });
-        const renderList = () => {
-            const floor = Math.max(0, Math.min(maxFloor, Math.trunc(Number($floor.val()) || 0)));
-            const outer = Math.max(0, (Math.trunc(Number($outer.val()) || 1)) - 1);
-            $list.empty();
-            const entries = collectRefEntries(floor, outer);
-            if (!entries.length) {
-                $list.append($('<div>').text('该楼层/分支没有可引用的番外').css({ fontSize: '12px', opacity: 0.7 }));
-            }
-            entries.forEach(e => {
-                const $cb = $('<input type="checkbox">')
-                    .prop('checked', selectedMap.has(e.key))
-                    .on('change', () => {
-                        if ($cb.prop('checked')) {
-                            selectedMap.set(e.key, {
-                                generatorName: e.generatorName,
-                                mesId: e.mesId,
-                                outerSwipeId: e.outerSwipeId,
-                                versionId: e.versionId,
-                            });
-                        } else {
-                            selectedMap.delete(e.key);
-                        }
-                        $count.text(`已选 ${selectedMap.size} 条`);
-                    });
-                const genName = configManager.getGeneratorByName?.(e.generatorName)?.displayName || e.generatorName;
-                $list.append(
-                    $('<label>')
-                        .css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
-                        .append($cb, $('<span>').text(`${genName} · 第 ${e.index} 版（Swipe ${outer + 1}）`)),
-                );
-            });
-            $count.text(`已选 ${selectedMap.size} 条`);
-        };
-        const $refresh = $('<button type="button" class="menu_button">')
-            .text('刷新')
-            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content' })
-            .on('click', renderList);
-        $floor.on('change', renderList);
-        $outer.on('change', renderList);
-        renderList();
-        const $body = $('<div>').append(
-            $('<div>')
-                .css({ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' })
+
+            state.read = readScope;
+            readScope();
+            fillGenerators();
+
+            const $row = $('<div>')
+                .css({ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap', width: '100%' })
                 .append(
                     $('<span>').text('楼层').css(fieldLabelCss), $floor,
-                    $('<span>').text('正文 Swipe').css(fieldLabelCss), $outer,
-                    $refresh, $count,
-                ),
-            $list,
+                    $('<span>').text('Swipe').css(fieldLabelCss), $outer,
+                    $gen, $verBox, $del,
+                );
+            $del.on('click', () => {
+                const i = rowStates.indexOf(state);
+                if (i >= 0) rowStates.splice(i, 1);
+                $verPanel.remove();
+                $row.remove();
+            });
+            return $row;
+        };
+
+        const addRow = (state) => {
+            rowStates.push(state);
+            $rows.append(buildRow(state));
+        };
+
+        if (groupMap.size) {
+            [...groupMap.values()].forEach(st => addRow(st));
+        } else {
+            addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() });
+        }
+
+        const $add = $('<button type="button" class="menu_button">')
+            .text('+ 添加引用来源')
+            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', marginTop: '6px' })
+            .on('click', () => addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() }));
+
+        const $body = $('<div>').append(
+            $('<div>')
+                .text('点选版本即可多选；不同楼层/Swipe 用「添加引用来源」')
+                .css({ fontSize: '11px', opacity: 0.7, marginBottom: '6px' }),
+            $rows,
+            $add,
         );
+        // 点空白处收起版本下拉（临时回退为冒泡阶段）
+        const onDocClick = (e) => {
+            rowStates.forEach((st) => {
+                if (st.boxEl?.contains(e.target) || st.panelEl?.contains(e.target)) return;
+                st.closePanel?.();
+            });
+        };
+        $(document).on('click.ccoreRefPicker', onDocClick);
         const result = await new Popup($body, POPUP_TYPE.CONFIRM, '选择引用的番外', {
             okButton: '确定',
             cancelButton: '取消',
         }).show();
+        $(document).off('click.ccoreRefPicker', onDocClick);
+        // 面板不在弹窗 DOM 内，关闭时手动清理
+        rowStates.forEach((st) => { st.panelEl?.remove(); });
         if (result === POPUP_RESULT.AFFIRMATIVE) {
-            genRefSelections = [...selectedMap.values()];
+            rowStates.forEach(st => st.read?.());
+            const picked = [];
+            const seen = new Set();
+            for (const st of rowStates) {
+                if (!st.generatorName) continue;
+                for (const vid of st.versionIds) {
+                    const key = `${st.generatorName}::${st.floor}::${st.outer}::${vid}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    picked.push({
+                        generatorName: st.generatorName,
+                        mesId: st.floor,
+                        outerSwipeId: st.outer,
+                        versionId: Number(vid),
+                    });
+                }
+            }
+            genRefSelections = picked;
             updateRefsSummary();
         }
     };
@@ -1281,7 +1416,21 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             whiteSpace: 'nowrap',
             writingMode: 'horizontal-tb',
         })
-        .on('click', () => $textarea.val(defaultPrompt || ''));
+        .on('click', () => {
+            // 选中了提示词 → 恢复到该提示词的原文（含前置/后置）；未选 → 回到默认提示词
+            const g = groups.find(x => String(x.id) === String($groupSelect.val()));
+            if (!g) {
+                $textarea.val(defaultPrompt || '');
+                return;
+            }
+            if (g.compose) {
+                const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
+                    .filter(s => typeof s === 'string' && s.trim());
+                $textarea.val(parts.join('\n\n'));
+            } else {
+                $textarea.val(g.prompt || '');
+            }
+        });
     // 放到第二行最右侧，避免单独占一行留出大片空白
     $fieldRow.append($restoreBtn);
 
