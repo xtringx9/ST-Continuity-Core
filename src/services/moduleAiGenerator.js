@@ -13,7 +13,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds } from '../core/floorModuleStore.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, addGenerationContextExtraRef, getGenerationContextExtraRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -41,7 +41,10 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
     // 只跳过「续写覆盖自身」（结果写回同一版本，记了会自指）；番外阅读器里生成新版本属于有效引用，照记。
     const isSelfOverwrite = sameGen && opts.isContinueMode === true && typeof opts.sourceInnerSwipeId === 'number';
     if (!isSelfOverwrite && raw) {
-        addGenerationContextExtraRef({ generatorName: genName, mesId, versionId: innerSwipeId });
+        // 「第几版」快照（仅用于目标版本被删后的孤儿展示；定位始终按 versionId）
+        const ids = getGeneratorVersionIds(mesId, genName, outerSwipeId);
+        const versionIndex = ids.indexOf(Number(innerSwipeId)) + 1 || undefined;
+        addGenerationContextExtraRef({ generatorName: genName, mesId, outerSwipeId, versionId: innerSwipeId, versionIndex });
         debugLog(LOG_TAG, `记录番外引用：${genName} 楼层 ${mesId} 版本 ${innerSwipeId}`);
     } else if (!raw) {
         debugLog(LOG_TAG, `{{ccore_msg_gen}}(${genName}) 楼层 ${mesId} 无内容，不记录引用`);
