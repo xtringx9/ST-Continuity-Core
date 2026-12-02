@@ -2018,11 +2018,7 @@ body:has(#reader-view-read:not(.active)) #reader-timeline-toggle {
     display: none !important;
 }
 
-/* 时间线目录：复用 .extras-toc 外观（搜索 + 列表），默认收起 */
-.reader-timeline {
-    flex: 0 0 220px;
-}
-
+/* 时间线目录：复用 .extras-toc 外观与宽度（190px），仅补充 hidden 支持 */
 .reader-timeline[hidden] {
     display: none;
 }
