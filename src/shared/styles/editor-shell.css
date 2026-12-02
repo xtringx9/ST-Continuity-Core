@@ -1743,16 +1743,40 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     color: var(--text-muted);
 }
 
-/* 提示词编辑弹窗：标签在左（占主要宽度），楼层记忆/转移在右 */
+/* 提示词编辑弹窗：标签在左（占主要宽度），楼层记忆/引用/转移在右 */
 .cc-prompt-split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 250px;
     gap: 14px;
-    align-items: start;
+    /* 右栏变高时（展开引用前后置）左栏跟着拉高，标签池可用空间变大 */
+    align-items: stretch;
 }
 
 .cc-prompt-split-main {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 0;
+}
+
+/* 标签池跟随左栏高度伸展（TagPicker 把 .cc-tag-editor 加在挂载点上） */
+#dlg-prompt-tag-editor {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+#dlg-prompt-tag-editor .cc-tag-pool-wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+#dlg-prompt-tag-editor .cc-tag-pool {
+    flex: 1 1 auto;
+    max-height: none;
 }
 
 .cc-prompt-split-side {
@@ -1804,6 +1828,13 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+/* 提示词编辑弹窗：引用（无引用 / 自定引用） */
+#dlg-prompt-refs-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 /* 「操作」分组内容：纵向排列（复制正文 / 转移），触屏也能直接点 */

@@ -12,7 +12,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderCurrentMessageContext } from '../core/contextBottomUI.js';
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
-import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta } from '../core/floorModuleStore.js';
+import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -1068,7 +1068,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         $charMacroSelect.val(activeValid ? String(active) : '-1');
 
         $charMacroGroup = $('<div>')
-            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 140px', minWidth: '0' })
+            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0' })
             .append(
                 $('<span>')
                     .text('char名')
@@ -1084,14 +1084,14 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .append($('<span>').text('提示词组').css(fieldLabelCss), $groupSelect, $roleSelect);
 
     const $fieldRow = $('<div>')
-        .css({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' });
+        .css({ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' });
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
     // 默认=按原逻辑（生成期截断到目标层前一楼）；当前=含目标层自身；最新楼层/指定楼层用于「回忆视角」。
     const maxFloor = Math.max(0, (chat?.length || 1) - 1);
     const $anchorSelect = $('<select>')
-        .css({ flex: '0 0 118px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .css({ flex: '1 1 auto', minWidth: '0', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
         .append($('<option>').val('prev').text('默认'))
         .append($('<option>').val('current').text('当前'))
         .append($('<option>').val('latest').text('最新楼层'))
@@ -1109,7 +1109,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     });
     $fieldRow.append(
         $('<div>')
-            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', minWidth: '0' })
+            .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0' })
             .append(
                 $('<span>')
                     .text('楼层记忆')
@@ -1136,6 +1136,136 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $sourceLine = $('<div>')
         .css({ fontSize: '11px', opacity: 0.75, margin: '4px 0 0' })
         .hide();
+
+    // 引用：生成内容始终显示（模块除外）。默认随机；点「选择引用」可跨楼层/swipe 多选具体版本
+    let refsModeOn = false;
+    let genRefSelections = [];
+    const $refsSummary = $('<span>').css({
+        fontSize: '11px',
+        opacity: 0.75,
+        whiteSpace: 'nowrap',
+        flex: '1 1 auto',
+        minWidth: '0',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+    });
+    const $refsBtn = $('<button>')
+        .attr('type', 'button')
+        .addClass('menu_button')
+        .text('选择引用')
+        .css({ fontSize: '11px', padding: '2px 8px', height: '28px', width: 'auto', minWidth: 'max-content', whiteSpace: 'nowrap' });
+    const $refsControl = $('<div>')
+        .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0', overflow: 'hidden' })
+        .append($('<span>').text('引用').css(fieldLabelCss), $refsBtn, $refsSummary);
+    const updateRefsSummary = () => {
+        if (genRefSelections.length) $refsSummary.text(`已选 ${genRefSelections.length} 条`);
+        else if (refsModeOn) $refsSummary.text('随机');
+        else $refsSummary.text('');
+    };
+    // 候选池：某楼层某正文分支下的全部番外版本（含同类生成内容的历史版本，供手动指定）
+    const collectRefEntries = (floor, outer) => {
+        const entries = [];
+        for (const item of listGeneratorsAtFloor(floor, outer)) {
+            item.versionIds.forEach((id, idx) => {
+                entries.push({
+                    key: `${item.generatorName}::${floor}::${outer}::${id}`,
+                    generatorName: item.generatorName,
+                    mesId: floor,
+                    outerSwipeId: outer,
+                    versionId: id,
+                    index: idx + 1,
+                });
+            });
+        }
+        return entries;
+    };
+    const openRefsPicker = async () => {
+        const selectedMap = new Map(genRefSelections.map(s => [`${s.generatorName}::${s.mesId}::${s.outerSwipeId}::${s.versionId}`, { ...s }]));
+        const startFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
+        const $floor = $('<input type="number">')
+            .addClass('text_pole')
+            .attr({ min: 0, max: maxFloor, step: 1 })
+            .val(String(startFloor))
+            .css({ flex: '0 0 64px', fontSize: '12px', height: '28px', boxSizing: 'border-box' });
+        const $outer = $('<input type="number">')
+            .addClass('text_pole')
+            .attr({ min: 1, step: 1 })
+            .val(String((chat?.[startFloor]?.swipe_id ?? 0) + 1))
+            .css({ flex: '0 0 64px', fontSize: '12px', height: '28px', boxSizing: 'border-box' });
+        const $list = $('<div>')
+            .css({ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '260px', overflowY: 'auto', margin: '6px 0 0' });
+        const $count = $('<span>').css({ fontSize: '11px', opacity: 0.7 });
+        const renderList = () => {
+            const floor = Math.max(0, Math.min(maxFloor, Math.trunc(Number($floor.val()) || 0)));
+            const outer = Math.max(0, (Math.trunc(Number($outer.val()) || 1)) - 1);
+            $list.empty();
+            const entries = collectRefEntries(floor, outer);
+            if (!entries.length) {
+                $list.append($('<div>').text('该楼层/分支没有可引用的番外').css({ fontSize: '12px', opacity: 0.7 }));
+            }
+            entries.forEach(e => {
+                const $cb = $('<input type="checkbox">')
+                    .prop('checked', selectedMap.has(e.key))
+                    .on('change', () => {
+                        if ($cb.prop('checked')) {
+                            selectedMap.set(e.key, {
+                                generatorName: e.generatorName,
+                                mesId: e.mesId,
+                                outerSwipeId: e.outerSwipeId,
+                                versionId: e.versionId,
+                            });
+                        } else {
+                            selectedMap.delete(e.key);
+                        }
+                        $count.text(`已选 ${selectedMap.size} 条`);
+                    });
+                const genName = configManager.getGeneratorByName?.(e.generatorName)?.displayName || e.generatorName;
+                $list.append(
+                    $('<label>')
+                        .css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
+                        .append($cb, $('<span>').text(`${genName} · 第 ${e.index} 版（Swipe ${outer + 1}）`)),
+                );
+            });
+            $count.text(`已选 ${selectedMap.size} 条`);
+        };
+        const $refresh = $('<button type="button" class="menu_button">')
+            .text('刷新')
+            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content' })
+            .on('click', renderList);
+        $floor.on('change', renderList);
+        $outer.on('change', renderList);
+        renderList();
+        const $body = $('<div>').append(
+            $('<div>')
+                .css({ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' })
+                .append(
+                    $('<span>').text('楼层').css(fieldLabelCss), $floor,
+                    $('<span>').text('正文 Swipe').css(fieldLabelCss), $outer,
+                    $refresh, $count,
+                ),
+            $list,
+        );
+        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '选择引用的番外', {
+            okButton: '确定',
+            cancelButton: '取消',
+        }).show();
+        if (result === POPUP_RESULT.AFFIRMATIVE) {
+            genRefSelections = [...selectedMap.values()];
+            updateRefsSummary();
+        }
+    };
+    $refsBtn.on('click', openRefsPicker);
+
+    /** 切换到某条提示词时同步「引用」状态（引用选择每次切换重置，避免串到别的提示词） */
+    const syncRefsControl = (g) => {
+        refsModeOn = !!g && g.refsMode === 'custom';
+        genRefSelections = [];
+        updateRefsSummary();
+    };
+    updateRefsSummary();
+    // 生成内容（非模块）始终显示引用选择；放在楼层记忆右侧
+    if (allowNone) $fieldRow.append($refsControl);
+
     const $restoreBtn = $('<button>')
         .attr('type', 'button')
         .addClass('menu_button')
@@ -1148,7 +1278,6 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             flex: '0 0 auto',
             width: 'auto',
             minWidth: 'max-content',
-            marginLeft: 'auto', // 固定在行最右
             whiteSpace: 'nowrap',
             writingMode: 'horizontal-tb',
         })
@@ -1184,8 +1313,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 if (resolved !== null) $anchorInput.val(String(resolved));
                 $anchorInput.show();
             }
+            syncRefsControl(g);
         } else {
             $sourceLine.hide();
+            syncRefsControl(null);
             if (allowNone) $textarea.val(defaultPrompt || '');
         }
     });
@@ -1218,6 +1349,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
         const text = String($textarea.val() ?? '');
         const role = String($roleSelect.val() || 'user');
+        // 弹窗里手动勾选的引用（空数组 = 让生成侧随机）
+        const pickedRefs = genRefSelections.map(s => ({ ...s }));
         // module_data 锚点：'current'=含目标层自身；null=原逻辑（目标层前一楼）；'latest'；或夹到聊天范围内的楼层号
         let moduleDataAnchor = null;
         const anchorMode = String($anchorSelect.val() || '');
@@ -1231,9 +1364,9 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
         if (text.trim() === '') {
             showToast.warning('提示词为空，已使用默认提示词');
-            return { prompt: defaultPrompt, role: null, promptId: null, moduleDataAnchor };
+            return { prompt: defaultPrompt, role: null, promptId: null, moduleDataAnchor, genRefSelections: [] };
         }
-        return { prompt: text, role, promptId: pickedPromptId, moduleDataAnchor };
+        return { prompt: text, role, promptId: pickedPromptId, moduleDataAnchor, genRefSelections: pickedRefs };
     } catch (err) {
         errorLog(LOG_TAG, '生成前提示词编辑弹窗失败:', err);
         return null;
@@ -1346,13 +1479,15 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             floorMode: p.floorMode === 'latest' ? 'latest' : (p.floorMode === 'range' ? 'range' : 'current'),
             floorRange: p.floorRange || { start: 0, end: 100 },
             compose: true,
+            // 引用开关（custom 时正文含 {{ccore_gen_refs}}，弹窗里可手动选具体番外）
+            refsMode: p.refsMode === 'custom' ? 'custom' : 'none',
         }));
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
             [...resolvePromptGroups(generatorName), ...generatorPrompts],
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
-            { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName) },
+            { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName), genName: generatorName },
             // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容：默认「当前」
             isModule ? 'prev' : 'current',
         );
@@ -1369,6 +1504,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
         // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「楼层记忆」再覆盖
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
+        // 弹窗里手动勾选的引用（空 = 随机）
+        options.genRefSelections = Array.isArray(edited.genRefSelections) ? edited.genRefSelections : null;
     }
 
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);

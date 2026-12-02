@@ -986,6 +986,16 @@ function openPromptDialog(gen, index, prompt) {
     /** 可转移到的其他生成内容 */
     const otherGenerators = currentGenerators.filter(g => g.id !== gen.id);
 
+    /** 读取「引用」配置（确认 / 转移时共用）：开关 + 包裹每条引用的前后置文本 */
+    const readRefsFields = () => {
+        const mode = dlg.dialogElement?.querySelector('#dlg-prompt-refs-mode')?.value === 'custom' ? 'custom' : 'none';
+        return {
+            refsMode: mode,
+            refsPrefix: String(dlg.dialogElement?.querySelector('#dlg-prompt-refs-prefix')?.value ?? ''),
+            refsSuffix: String(dlg.dialogElement?.querySelector('#dlg-prompt-refs-suffix')?.value ?? ''),
+        };
+    };
+
     dlg.open({
         title: translate(isEdit ? 'ccore_gen_prompt_edit' : 'ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
         content: `
@@ -1019,6 +1029,21 @@ function openPromptDialog(gen, index, prompt) {
                                         style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
                                     <span>%</span>
                                 </span>
+                            </div>
+                        </div>
+                        <div class="cc-prompt-side-group">
+                            <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_refs'))}</div>
+                            <div class="cc-prompt-floor-row">
+                                <select id="dlg-prompt-refs-mode" style="padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                                    <option value="none" ${prompt.refsMode === 'custom' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_prompt_refs_none'))}</option>
+                                    <option value="custom" ${prompt.refsMode === 'custom' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_refs_list'))}</option>
+                                </select>
+                            </div>
+                            <div id="dlg-prompt-refs-editor" style="display:${prompt.refsMode === 'custom' ? 'flex' : 'none'};">
+                                <textarea id="dlg-prompt-refs-prefix" rows="2" placeholder="${escapeHtml(translate('ccore_gen_prompt_refs_prefix'))}"
+                                    style="width:100%;box-sizing:border-box;padding:6px;font-size:12px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.refsPrefix || '')}</textarea>
+                                <textarea id="dlg-prompt-refs-suffix" rows="2" placeholder="${escapeHtml(translate('ccore_gen_prompt_refs_suffix'))}"
+                                    style="width:100%;box-sizing:border-box;padding:6px;font-size:12px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;resize:vertical;">${escapeHtml(prompt.refsSuffix || '')}</textarea>
                             </div>
                         </div>
                         <div class="cc-prompt-side-group cc-prompt-side-bottom">
@@ -1088,6 +1113,7 @@ function openPromptDialog(gen, index, prompt) {
                         end: readPct('#dlg-prompt-floor-end', 100),
                     };
                     const tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
+                    const { refsMode, refsPrefix, refsSuffix } = readRefsFields();
                     if (!label && !content) {
                         showToast(translate('ccore_gen_prompt_empty_hint'), 'warning');
                         return;
@@ -1103,6 +1129,9 @@ function openPromptDialog(gen, index, prompt) {
                         gen.prompts[index].tags = tags;
                         gen.prompts[index].floorMode = floorMode;
                         gen.prompts[index].floorRange = floorRange;
+                        gen.prompts[index].refsMode = refsMode;
+                        gen.prompts[index].refsPrefix = refsPrefix;
+                        gen.prompts[index].refsSuffix = refsSuffix;
                         dlg.close();
                         renderPrompts(gen);
                         checkForChanges();
@@ -1110,7 +1139,7 @@ function openPromptDialog(gen, index, prompt) {
                     }
                     gen.prompts = gen.prompts || [];
                     const newId = createPromptId();
-                    gen.prompts.push({ id: newId, label, source, content, tags, floorMode, floorRange });
+                    gen.prompts.push({ id: newId, label, source, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
                     // 排序模式可变，新条目位置不固定 → 只清掉标签筛选，不跳页/不滚动
@@ -1121,6 +1150,13 @@ function openPromptDialog(gen, index, prompt) {
                 },
             },
         ],
+    });
+
+    // 引用：右栏开关（无引用 / 自定引用）；开启后只需前后置文本（具体引用在生成弹窗里选，直连生成随机）
+    const refsModeSel = dlg.dialogElement?.querySelector('#dlg-prompt-refs-mode');
+    const refsEditorEl = dlg.dialogElement?.querySelector('#dlg-prompt-refs-editor');
+    refsModeSel?.addEventListener('change', () => {
+        if (refsEditorEl) refsEditorEl.style.display = refsModeSel.value === 'custom' ? 'flex' : 'none';
     });
 
     // 楼层记忆：切到「指定楼层」时显示百分比范围输入
@@ -1153,6 +1189,10 @@ function openPromptDialog(gen, index, prompt) {
             current.source = (dlg.dialogElement?.querySelector('#dlg-prompt-source')?.value || '').trim();
             current.content = (dlg.dialogElement?.querySelector('#dlg-prompt-content')?.value || '').trim();
             current.tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
+            const refsFields = readRefsFields();
+            current.refsMode = refsFields.refsMode;
+            current.refsPrefix = refsFields.refsPrefix;
+            current.refsSuffix = refsFields.refsSuffix;
             const [moved] = gen.prompts.splice(index, 1);
             if (gen.activePromptId === moved.id) gen.activePromptId = gen.prompts[0]?.id || '';
             target.prompts = Array.isArray(target.prompts) ? target.prompts : [];

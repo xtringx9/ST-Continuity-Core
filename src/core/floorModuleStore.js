@@ -220,6 +220,32 @@ export function getGeneratorVersionIds(mesId, genName, outerSwipeId) {
 }
 
 /**
+ * 列出某楼层某外层 swipe 下所有非模块生成内容及其版本 id（升序）。
+ * 用于「引用」候选池：自动生成时随机挑一条番外、弹窗里手动选。
+ * @param {number} mesId
+ * @param {number|string} outerSwipeId
+ * @returns {Array<{generatorName:string, outerSwipeId:number, versionIds:number[]}>}
+ */
+export function listGeneratorsAtFloor(mesId, outerSwipeId) {
+    const bag = floorBridge.get(mesId, GENERATORS_KEY);
+    if (!bag || typeof bag !== 'object') return [];
+    const out = [];
+    for (const genName of Object.keys(bag)) {
+        if (genName === 'modules') continue;
+        const versions = versionsOf(mesId, genName, outerSwipeId);
+        if (!versions) continue;
+        const versionIds = Object.keys(versions)
+            .map(Number)
+            .filter(n => Number.isFinite(n))
+            .sort((a, b) => a - b);
+        if (versionIds.length) {
+            out.push({ generatorName: genName, outerSwipeId: Number(outerSwipeId) || 0, versionIds });
+        }
+    }
+    return out;
+}
+
+/**
  * 读取某版本的元信息（来源提示词等）；没有则返回 null。
  * @param {number} mesId
  * @param {string} genName

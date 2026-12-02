@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { id, label, source, content, tags, floorMode, floorRange }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比）'
+                description: '提示词数组(支持多情况),每项 { id, label, source, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比；refsMode: none|custom，custom 时正文用 {{ccore_gen_refs}} 占位，refsPrefix/refsSuffix 包裹每条引用）'
             },
             prefixPrompt: {
                 type: 'string',
@@ -140,6 +140,19 @@ export function validateGeneratorConfig(config) {
 
         if (gen.prompts && !Array.isArray(gen.prompts)) {
             warnings.push(`${prefix}: prompts字段应为数组`);
+        }
+        if (Array.isArray(gen.prompts)) {
+            gen.prompts.forEach((p, pIdx) => {
+                if (p?.refsMode !== undefined && p.refsMode !== 'none' && p.refsMode !== 'custom') {
+                    warnings.push(`${prefix}: prompts[${pIdx}].refsMode应为 none 或 custom`);
+                }
+                if (p?.refsPrefix !== undefined && typeof p.refsPrefix !== 'string') {
+                    warnings.push(`${prefix}: prompts[${pIdx}].refsPrefix字段应为字符串`);
+                }
+                if (p?.refsSuffix !== undefined && typeof p.refsSuffix !== 'string') {
+                    warnings.push(`${prefix}: prompts[${pIdx}].refsSuffix字段应为字符串`);
+                }
+            });
         }
         if (gen.prefixPrompt !== undefined && typeof gen.prefixPrompt !== 'string') {
             warnings.push(`${prefix}: prefixPrompt字段应为字符串`);
@@ -299,6 +312,11 @@ export function normalizeGeneratorConfig(config) {
                         start: normalizeFloorPercent(p?.floorRange?.start, 0),
                         end: normalizeFloorPercent(p?.floorRange?.end, 100),
                     },
+                    // 引用：none=不引用；custom=生成时随机/弹窗手动选一条同层番外，正文用 {{ccore_gen_refs}} 占位
+                    // 兼容早期配置的 refs 数组（有内容即视为 custom）
+                    refsMode: p?.refsMode === 'custom' || (Array.isArray(p?.refs) && p.refs.length) ? 'custom' : 'none',
+                    refsPrefix: typeof p?.refsPrefix === 'string' ? p.refsPrefix : '',
+                    refsSuffix: typeof p?.refsSuffix === 'string' ? p.refsSuffix : '',
                     tags: Array.isArray(p?.tags)
                         ? [...new Set(p.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
                         : [],
