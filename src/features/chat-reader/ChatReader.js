@@ -49,6 +49,8 @@ import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen } from './
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
+import { translate } from '../../../../../../i18n.js';
+import { buildTimelineIndex } from './timelineIndex.js';
 
 const LOG_TAG = '[ChatReader]';
 
@@ -81,6 +83,15 @@ let chatModalCloseBtn = null;
 
 let currentPage = 0; // 当前页（0-based）
 let lightboxEl = null;
+
+// 时间线抽屉（阅读视图）
+let timelineToggleBtn = null;
+let timelineDrawerEl = null;
+let timelineListEl = null;
+let timelineCloseBtn = null;
+let timelineOpen = false;
+// 时间线索引缓存：{ chatKey, entries }，切换聊天/重新进入阅读时失效
+let timelineCache = null;
 
 // 当前阅读的聊天（非当前打开会话时，缓存已加载的消息）
 let activeChatMessages = null;
@@ -129,6 +140,10 @@ export function initChatReader(iframeDoc) {
     chatModalTitleEl = doc.getElementById('reader-chat-modal-title');
     chatModalBodyEl = doc.getElementById('reader-chat-modal-body');
     chatModalCloseBtn = doc.getElementById('reader-chat-modal-close');
+    timelineToggleBtn = doc.getElementById('reader-timeline-toggle');
+    timelineDrawerEl = doc.getElementById('reader-timeline');
+    timelineListEl = doc.getElementById('reader-timeline-list');
+    timelineCloseBtn = doc.getElementById('reader-timeline-close');
 
     if (!bodyEl || !prevPageBtn || !nextPageBtn || !homeEl) {
         errorLog(LOG_TAG, '阅读器 DOM 不完整，初始化失败');
@@ -162,6 +177,26 @@ export function initChatReader(iframeDoc) {
 
     // 聊天选择弹窗（阅读/管理共用壳，绑定关闭交互）
     bindChatModal();
+
+    // 时间线抽屉
+    if (timelineToggleBtn) {
+        timelineToggleBtn.textContent = translate('ccore_timeline_title');
+        timelineToggleBtn.title = translate('ccore_timeline_title');
+        timelineToggleBtn.addEventListener('click', () => toggleTimeline());
+    }
+    const timelineTitleEl = doc.getElementById('reader-timeline-title');
+    if (timelineTitleEl) timelineTitleEl.textContent = translate('ccore_timeline_title');
+    if (timelineCloseBtn) {
+        timelineCloseBtn.addEventListener('click', () => toggleTimeline(false));
+    }
+    if (timelineListEl) {
+        timelineListEl.addEventListener('click', (e) => {
+            const item = /** @type {HTMLElement} */ (e.target)?.closest?.('.reader-timeline-item');
+            if (!item) return;
+            const mesId = Number(item.getAttribute('data-mes-id'));
+            if (Number.isFinite(mesId)) jumpToFloor(mesId);
+        });
+    }
 
     // 图片放大
     bodyEl.addEventListener('click', onBodyClick);
@@ -249,10 +284,15 @@ function showHome() {
     if (pageGoBtn) pageGoBtn.style.display = 'none';
     if (chatNameEl) chatNameEl.textContent = '';
 
+    // 时间线：首页隐藏入口并关闭抽屉
+    if (timelineToggleBtn) timelineToggleBtn.style.display = 'none';
+    toggleTimeline(false);
+
     // 重置阅读上下文，避免历史聊天状态残留
     activeChatMessages = null;
     activeChar = null;
     activeChatKey = '';
+    timelineCache = null;
 
     renderCharacterGrid('');
 }
@@ -628,6 +668,11 @@ function enterReadingView(messages, title) {
     if (pageGoBtn) pageGoBtn.style.display = '';
     if (chatNameEl) chatNameEl.textContent = title ? `· ${title}` : '';
 
+    // 时间线：进入阅读视图显示入口；切换聊天/重新进入时索引失效
+    if (timelineToggleBtn) timelineToggleBtn.style.display = '';
+    timelineCache = null;
+    toggleTimeline(false);
+
     // 恢复阅读位置（记忆页；无记录则第一页）
     currentPage = getSavedPage(activeChatKey, messages.length);
     renderPage();
@@ -717,6 +762,112 @@ function onPageJump() {
     gotoPage(val - 1);
 }
 
+/* =====================================================
+ * 时间线抽屉（阅读视图）
+ * ===================================================== */
+
+/**
+ * 展开/收起时间线抽屉。
+ * @param {boolean} [force] 不传则切换
+ */
+function toggleTimeline(force) {
+    const open = force === undefined ? !timelineOpen : !!force;
+    timelineOpen = open;
+    if (timelineDrawerEl) timelineDrawerEl.classList.toggle('open', open);
+    const view = doc?.getElementById('reader-view-read');
+    if (view) view.classList.toggle('timeline-open', open);
+    if (timelineToggleBtn) timelineToggleBtn.classList.toggle('active', open);
+    if (open) renderTimeline();
+}
+
+/**
+ * 渲染时间线列表（按日期分组）。索引按聊天缓存，只在打开抽屉时构建。
+ */
+function renderTimeline() {
+    if (!doc || !timelineListEl) return;
+
+    let entries = timelineCache && timelineCache.chatKey === activeChatKey ? timelineCache.entries : null;
+    if (!entries) {
+        try {
+            entries = buildTimelineIndex(getMessages());
+        } catch (e) {
+            errorLog(LOG_TAG, '时间线索引构建失败:', e);
+            entries = [];
+        }
+        timelineCache = { chatKey: activeChatKey, entries };
+    }
+
+    timelineListEl.innerHTML = '';
+    if (entries.length === 0) {
+        const empty = doc.createElement('div');
+        empty.className = 'reader-timeline-empty';
+        empty.textContent = translate('ccore_timeline_empty');
+        timelineListEl.appendChild(empty);
+        return;
+    }
+
+    let lastDay = null;
+    for (const entry of entries) {
+        if (entry.dayKey !== lastDay) {
+            const day = doc.createElement('div');
+            day.className = 'reader-timeline-day';
+            day.textContent = entry.dayKey || '—';
+            timelineListEl.appendChild(day);
+            lastDay = entry.dayKey;
+        }
+
+        const item = doc.createElement('div');
+        item.className = 'reader-timeline-item';
+        item.setAttribute('data-mes-id', String(entry.mesId));
+
+        const head = doc.createElement('div');
+        head.className = 'reader-timeline-item-head';
+        const floor = doc.createElement('span');
+        floor.className = 'reader-timeline-floor';
+        floor.textContent = `#${entry.mesId}`;
+        const time = doc.createElement('span');
+        time.className = 'reader-timeline-time';
+        time.textContent = entry.timeText || '—';
+        head.append(floor, time);
+        item.appendChild(head);
+
+        const addRow = (labelKey, text, className) => {
+            if (!text) return;
+            const row = doc.createElement('div');
+            row.className = `reader-timeline-row ${className || ''}`.trim();
+            const label = doc.createElement('span');
+            label.className = 'reader-timeline-label';
+            label.textContent = translate(labelKey);
+            const value = doc.createElement('span');
+            value.className = 'reader-timeline-value';
+            value.textContent = text;
+            row.append(label, value);
+            item.appendChild(row);
+        };
+        addRow('ccore_timeline_loc', entry.loc, 'reader-timeline-loc');
+        addRow('ccore_timeline_char', entry.char, 'reader-timeline-char');
+        addRow('ccore_timeline_key', entry.key, 'reader-timeline-key');
+        addRow('ccore_timeline_event', entry.event, 'reader-timeline-event');
+
+        timelineListEl.appendChild(item);
+    }
+}
+
+/**
+ * 跳到指定楼层：先把包含该楼层的页渲染出来，再滚动并短暂高亮该消息卡片。
+ * @param {number} mesId
+ */
+function jumpToFloor(mesId) {
+    const messages = getMessages();
+    if (!messages || messages.length === 0) return;
+    gotoPage(Math.floor(mesId / PAGE_SIZE));
+    const target = bodyEl?.querySelector?.(`[data-mes-id="${mesId}"]`);
+    if (!target) return;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.classList.add('reader-current');
+    setTimeout(() => target.classList.remove('reader-current'), 1600);
+}
+
 /**
  * 渲染单条消息。
  * @param {number} index
@@ -732,6 +883,7 @@ function renderMessage(index) {
 
     const card = doc.createElement('div');
     card.className = 'reader-message';
+    card.setAttribute('data-mes-id', String(index));
 
     // ---- 头部：头像 + 名字 + 时间 ----
     const header = doc.createElement('div');

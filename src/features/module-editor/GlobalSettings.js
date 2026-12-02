@@ -136,6 +136,11 @@ export function renderGlobalSettings(doc, settings, onChange) {
                     <input type="text" id="global-time-format" value="${settings.timeFormat || ''}">
                 </div>
 
+                <div class="form-group">
+                    <label>${translate('ccore_label_global_timeline_modules')}</label>
+                    <input type="text" id="global-timeline-modules" value="${(settings.timeline?.moduleNames || []).join(',')}" placeholder="${translate('ccore_placeholder_global_timeline_modules')}">
+                </div>
+
                 <div class="spacer-bottom"></div>
                 </div>
                 <!-- 模块域异步配置（由 ModuleEditor 调用 AsyncSettings.js 渲染） -->
@@ -184,6 +189,10 @@ export function renderGlobalSettings(doc, settings, onChange) {
         settings.externalStyles = doc.getElementById('global-external-styles').value;
         settings.bottomStyles = doc.getElementById('global-bottom-styles').value;
         settings.timeFormat = doc.getElementById('global-time-format').value;
+        settings.timeline = {
+            moduleNames: doc.getElementById('global-timeline-modules').value
+                .split(',').map(s => s.trim()).filter(Boolean),
+        };
         // 「消息底部内联显示生成内容」暂不开放：固定 false，等到用品总览面板查看
         settings.showGeneratorInMessages = false;
 

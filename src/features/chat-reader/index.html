@@ -25,6 +25,7 @@
         <div class="header-actions">
             <!-- 阅读视图专属：返回首页 + 页码跳转 -->
             <button id="reader-back-home" class="btn-back-icon" title="返回选择角色" style="display:none;">❮</button>
+            <button id="reader-timeline-toggle" class="btn-secondary" title="时间线" style="display:none;">时间线</button>
             <span id="reader-page-info" style="font-size:12px; color:var(--text-muted); white-space:nowrap; display:none;"></span>
             <input type="number" id="reader-page-input" min="1" placeholder="页" style="width:56px; padding:4px 6px; font-size:12px; background:var(--bg-input); color:var(--text-input); border:1px solid var(--border-color); border-radius:4px; display:none;" />
             <button id="reader-page-go" class="btn-secondary" title="跳转到该页" style="display:none;">跳</button>
@@ -74,6 +75,15 @@
                     </div>
                     <button id="reader-next-page" class="btn-secondary" title="下一页 (→)">下一页 ▶</button>
                 </footer>
+
+                <!-- 时间线抽屉（阅读视图内，右侧滑出；条目点击跳到对应楼层） -->
+                <aside class="reader-timeline" id="reader-timeline">
+                    <div class="reader-timeline-head">
+                        <span class="reader-timeline-title" id="reader-timeline-title">时间线</span>
+                        <button class="header-close-btn" id="reader-timeline-close" title="关闭">✕</button>
+                    </div>
+                    <div class="reader-timeline-list" id="reader-timeline-list"></div>
+                </aside>
             </section>
 
             <!-- ===== 管理视图（主从：左角色树 + 右详情[聊天下拉 + 体检/提取子tab]） ===== -->

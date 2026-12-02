@@ -149,6 +149,11 @@ export const MODULE_CONFIG_TEMPLATE = {
             default: '${year}-${month}-${day} ${weekday} ${hour}:${minute}:${second}',
             description: '时间格式，例如：${year}-${month}-${day} ${weekday} ${hour}:${minute}:${second}'
         },
+        timeline: {
+            type: 'object',
+            default: { moduleNames: ['sum'] },
+            description: '时间线（阅读器抽屉）参与提取的模块名白名单'
+        },
     },
 
     // 模块数组
@@ -390,6 +395,8 @@ export const DEFAULT_CONFIG_VALUES = {
         orderPrompt: tristatePrompt('module_output_rule'),
         usagePrompt: tristatePrompt('module_data_usage_guide'),
         moduleDataPrompt: tristatePrompt('module_data'),
+        // 时间线（阅读器抽屉）：参与提取的模块名白名单
+        timeline: { moduleNames: ['sum'] },
     },
     modules: [],
     async: normalizeModuleAsync(null),
@@ -558,6 +565,12 @@ export function normalizeConfig(config, extension_config = null) {
             timeFormat: config.globalSettings?.timeFormat || '${year}-${month}-${day} ${weekday} ${hour}:${minute}:${second}',
             // 生成内容是否在消息底部内联展示（默认关闭，走「生成内容总览」面板查看）
             showGeneratorInMessages: config.globalSettings?.showGeneratorInMessages === true,
+            // 时间线（阅读器抽屉）：参与提取的模块名白名单
+            timeline: {
+                moduleNames: Array.isArray(config.globalSettings?.timeline?.moduleNames)
+                    ? config.globalSettings.timeline.moduleNames.map(n => String(n ?? '').trim()).filter(Boolean)
+                    : ['sum'],
+            },
         },
         modules: [],
         async: normalizeModuleAsync(config.async),
