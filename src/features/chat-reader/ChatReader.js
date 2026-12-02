@@ -61,21 +61,22 @@ const POS_STORAGE_KEY = 'ccore_reader_pos';
 
 let doc = null;
 let bodyEl = null;
-let chatNameEl = null;
-let pageInfoEl = null;
 let pageInput = null;
 let prevPageBtn = null;
 let nextPageBtn = null;
 let pageIndicatorEl = null;
-let backHomeBtn = null;
+let footerEl = null;
 
-// 首页元素
-let homeEl = null;
-let charGridEl = null;
-let charTitleEl = null;
+// 阅读视图：左角色树 + 顶部聊天栏（与番外同构）
+let splitEl = null;
+let charListEl = null;
+let charLabelEl = null;
+let chatSelectEl = null;
+let asideToggleBtn = null;
 let charSearchEl = null;
+let activeCharIdx = -1;
 
-// 聊天选择弹窗（阅读/管理共用）
+// 聊天选择弹窗（保留给旧导出，阅读页已改用下拉）
 let chatModalEl = null;
 let chatModalTitleEl = null;
 let chatModalBodyEl = null;
@@ -89,7 +90,6 @@ let timelineToggleBtn = null;
 let timelineDrawerEl = null;
 let timelineListEl = null;
 let timelineSearchEl = null;
-let workbenchEl = null;
 let timelineOpen = false;
 // 时间线索引缓存：{ chatKey, entries }，切换聊天/重新进入阅读时失效
 let timelineCache = null;
@@ -107,9 +107,9 @@ let activeChatKey = '';
  */
 export function initChatReader(iframeDoc) {
     if (!iframeDoc || iframeDoc === doc) {
-        // 同 doc 重复调用：回到首页（keepAlive 重开抽屉时刷新）
+        // 同 doc 重复调用：重置阅读视图（keepAlive 重开抽屉时刷新）
         if (iframeDoc && iframeDoc === doc) {
-            showHome();
+            resetReadView();
             // 抽屉常驻，重开时「是否在聊天页」可能已变（例如从聊天退回角色页）。
             // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
             if (!isInChatPage()) {
@@ -126,16 +126,16 @@ export function initChatReader(iframeDoc) {
     doc = iframeDoc;
 
     bodyEl = doc.getElementById('reader-body');
-    chatNameEl = doc.getElementById('reader-chat-name');
-    pageInfoEl = doc.getElementById('reader-page-info');
+    footerEl = doc.getElementById('reader-footer');
+    splitEl = doc.querySelector('#reader-view-read .md-split');
     pageInput = doc.getElementById('reader-page-input');
     prevPageBtn = doc.getElementById('reader-prev-page');
     nextPageBtn = doc.getElementById('reader-next-page');
     pageIndicatorEl = doc.getElementById('reader-page-current');
-    backHomeBtn = doc.getElementById('reader-back-home');
-    homeEl = doc.getElementById('reader-home');
-    charGridEl = doc.getElementById('reader-char-grid');
-    charTitleEl = doc.getElementById('reader-char-title');
+    charListEl = doc.getElementById('reader-char-list');
+    charLabelEl = doc.getElementById('reader-char-label');
+    chatSelectEl = doc.getElementById('reader-chat-select');
+    asideToggleBtn = doc.getElementById('reader-aside-toggle');
     charSearchEl = doc.getElementById('reader-char-search');
     chatModalEl = doc.getElementById('reader-chat-modal');
     chatModalTitleEl = doc.getElementById('reader-chat-modal-title');
@@ -145,9 +145,9 @@ export function initChatReader(iframeDoc) {
     timelineDrawerEl = doc.getElementById('reader-timeline');
     timelineListEl = doc.getElementById('reader-timeline-list');
     timelineSearchEl = doc.getElementById('reader-timeline-search');
-    workbenchEl = doc.getElementById('reader-workbench');
+    // 角色/聊天选择：左侧角色树 + 顶部下拉（与番外同构）
 
-    if (!bodyEl || !prevPageBtn || !nextPageBtn || !homeEl) {
+    if (!bodyEl || !prevPageBtn || !nextPageBtn || !charListEl) {
         errorLog(LOG_TAG, '阅读器 DOM 不完整，初始化失败');
         return;
     }
@@ -156,7 +156,7 @@ export function initChatReader(iframeDoc) {
     prevPageBtn.addEventListener('click', () => gotoPage(currentPage - 1));
     nextPageBtn.addEventListener('click', () => gotoPage(currentPage + 1));
 
-    // 页码跳转
+    // 页码跳转（底部翻页栏）
     const pageGoBtn = doc.getElementById('reader-page-go');
     if (pageGoBtn) {
         pageGoBtn.addEventListener('click', onPageJump);
@@ -165,20 +165,36 @@ export function initChatReader(iframeDoc) {
         });
     }
 
-    // 返回首页
-    if (backHomeBtn) {
-        backHomeBtn.addEventListener('click', showHome);
-    }
-
     // 角色搜索（实时过滤）
     if (charSearchEl) {
-        charSearchEl.addEventListener('input', () => renderCharacterGrid(charSearchEl.value));
+        charSearchEl.addEventListener('input', () => renderReaderCharList(charSearchEl.value));
+    }
+
+    // 聊天下拉：当前聊天 / 历史聊天
+    if (chatSelectEl) {
+        chatSelectEl.addEventListener('change', onReaderChatChange);
+    }
+
+    // 桌面：收起/展开左角色栏
+    if (asideToggleBtn) {
+        const applyAsideState = (collapsed) => {
+            const split = splitEl || doc.querySelector('#reader-view-read .md-split');
+            if (!split) return;
+            split.classList.toggle('aside-collapsed', collapsed);
+            // 同步内联样式，避免样式表缓存导致规则未生效时按钮“没反应”
+            const aside = split.querySelector('.md-aside');
+            if (aside) aside.style.display = collapsed ? 'none' : '';
+            asideToggleBtn.textContent = collapsed ? '❯' : '❮';
+            asideToggleBtn.title = collapsed ? '展开角色栏' : '收起角色栏';
+        };
+        asideToggleBtn.addEventListener('click', () => {
+            const split = splitEl || doc.querySelector('#reader-view-read .md-split');
+            applyAsideState(!split?.classList.contains('aside-collapsed'));
+        });
+        applyAsideState(false);
     }
 
     // 关闭按钮：由父窗口 EntryButton 在 onLoad 绑定（对齐其它编辑器惯例）。
-
-    // 聊天选择弹窗（阅读/管理共用壳，绑定关闭交互）
-    bindChatModal();
 
     // 时间线目录
     if (timelineToggleBtn) {
@@ -220,7 +236,7 @@ export function initChatReader(iframeDoc) {
         },
     });
 
-    showHome();
+    resetReadView();
 
     // 默认页：在聊天页内落在「番外」，否则保持「阅读」
     if (isInChatPage()) {
@@ -267,36 +283,44 @@ export function syncChatReaderTheme(iframeDoc) {
  * 首页：角色 → 聊天 选择
  * ===================================================== */
 
+/* =====================================================
+ * 阅读视图：角色树 + 聊天选择（与番外同构）
+ * ===================================================== */
+
 /**
- * 显示首页（角色网格）。keepAlive 重开 / 返回首页时调用。
+ * 重置阅读视图（keepAlive 重开 / 切聊天时调用）。
+ * 清空正文与时间线，重新渲染角色树；在聊天页内默认打开当前聊天。
  */
-function showHome() {
+function resetReadView() {
     if (!doc) return;
 
-    // 切换视图状态：首页显示，阅读工作区隐藏
-    homeEl.style.display = '';
-    if (workbenchEl) workbenchEl.style.display = 'none';
-    bodyEl.style.display = 'none';
-    const footer = doc.getElementById('reader-footer');
-    if (footer) footer.style.display = 'none';
-    if (backHomeBtn) backHomeBtn.style.display = 'none';
-    if (pageInfoEl) pageInfoEl.style.display = 'none';
-    if (pageInput) pageInput.style.display = 'none';
-    const pageGoBtn = doc.getElementById('reader-page-go');
-    if (pageGoBtn) pageGoBtn.style.display = 'none';
-    if (chatNameEl) chatNameEl.textContent = '';
-
-    // 时间线：首页隐藏入口并收起目录
-    if (timelineToggleBtn) timelineToggleBtn.style.display = 'none';
-    toggleTimeline(false);
-
-    // 重置阅读上下文，避免历史聊天状态残留
     activeChatMessages = null;
     activeChar = null;
     activeChatKey = '';
+    activeCharIdx = -1;
     timelineCache = null;
+    currentPage = 0;
 
-    renderCharacterGrid('');
+    if (bodyEl) bodyEl.innerHTML = '';
+    if (footerEl) footerEl.style.display = 'none';
+    if (timelineToggleBtn) timelineToggleBtn.hidden = true;
+    toggleTimeline(false);
+    if (charLabelEl) charLabelEl.textContent = '';
+    if (chatSelectEl) {
+        chatSelectEl.innerHTML = '<option value="">请先在左侧选择角色…</option>';
+        chatSelectEl.disabled = true;
+    }
+
+    renderReaderCharList(charSearchEl?.value || '');
+
+    // 聊天页内：默认选中当前角色并打开当前聊天；否则提示先在左侧选择
+    const curName = isInChatPage() ? (getCurrentChatDetails()?.characterName || '') : '';
+    const idx = curName ? (characters || []).findIndex((c) => c && c.name === curName) : -1;
+    if (idx >= 0) {
+        selectReaderCharacter(idx);
+    } else if (bodyEl) {
+        bodyEl.innerHTML = '<div class="reader-empty"><div class="reader-empty-icon">📖</div><div>在左侧选择角色，再选择聊天</div></div>';
+    }
 }
 
 /**
@@ -405,35 +429,171 @@ export function renderCharPicker({ doc, gridEl, titleEl, query = '', onPick, onP
 }
 
 /**
- * 阅读视图：渲染角色选择列表（包一层默认 doc 引用）。
+ * 渲染左栏角色树（与番外/管理同款 .binding-tree-* 样式）。
  * @param {string} query 搜索词
  */
-function renderCharacterGrid(query) {
-    renderCharPicker({
-        doc,
-        gridEl: charGridEl,
-        titleEl: charTitleEl,
-        query,
-        onPick: (idx) => selectCharacter(idx),
-        onPickCurrent: () => openCurrentChat(),
-    });
+function renderReaderCharList(query) {
+    if (!charListEl) return;
+    charListEl.innerHTML = '';
+    const q = String(query || '').trim().toLowerCase();
+    const curCharName = getCurrentChatDetails()?.characterName || '';
+
+    let list = (characters || []).map((char, i) => ({ char, idx: i }));
+    if (q) list = list.filter(({ char }) => String(char?.name || '').toLowerCase().includes(q));
+    // 当前角色置顶
+    if (curCharName) {
+        const ci = list.findIndex(({ char }) => char && char.name === curCharName);
+        if (ci > 0) {
+            const [cur] = list.splice(ci, 1);
+            list.unshift(cur);
+        }
+    }
+
+    for (const { char, idx } of list) {
+        if (!char) continue;
+        const item = doc.createElement('div');
+        item.className = 'binding-tree-char';
+        const row = doc.createElement('div');
+        row.className = 'binding-tree-row' + (idx === activeCharIdx ? ' active' : '');
+        row.dataset.idx = String(idx);
+        row.appendChild(makeReaderAvatar(char.avatar, char.name));
+        const name = doc.createElement('span');
+        name.className = 'binding-tree-name';
+        name.textContent = char.name || '';
+        row.appendChild(name);
+        if (curCharName && char.name === curCharName) {
+            const dot = doc.createElement('span');
+            dot.className = 'binding-tree-current';
+            dot.textContent = '●';
+            dot.title = '当前角色';
+            row.appendChild(dot);
+        }
+        row.addEventListener('click', () => {
+            charListEl.querySelectorAll('.binding-tree-row.active').forEach((r) => r.classList.remove('active'));
+            row.classList.add('active');
+            selectReaderCharacter(idx);
+        });
+        item.appendChild(row);
+        charListEl.appendChild(item);
+    }
 }
 
 /**
- * 选择角色：弹出聊天选择弹窗（阅读视图进入阅读，管理视图进入分析）。
- * @param {number} characterId
+ * 角色头像（缩略图，失败回退首字母占位）。
+ * @param {string} avatarFile
+ * @param {string} name
+ * @returns {HTMLElement}
  */
-function selectCharacter(characterId) {
-    if (!characters[characterId]) return;
-    const char = characters[characterId];
-    openChatModal({
-        title: `选择聊天（${char.name}）`,
-        getChats: () => getPastCharacterChats(characterId),
-        onPick: (chatMeta) => {
-            const fileName = String(chatMeta.file_name || '').replace(/\.jsonl$/i, '');
-            openChatFromFiles(fileName, char);
-        },
-    });
+function makeReaderAvatar(avatarFile, name) {
+    const ph = String(name || '?').trim().charAt(0).toUpperCase();
+    const url = (avatarFile && avatarFile !== 'none') ? getAvatarThumbUrl(avatarFile) : '';
+    if (url) {
+        const img = doc.createElement('img');
+        img.className = 'binding-tree-avatar';
+        img.src = url;
+        img.dataset.ph = ph;
+        img.onerror = () => {
+            const s = doc.createElement('span');
+            s.className = 'binding-tree-avatar';
+            s.textContent = ph;
+            img.replaceWith(s);
+        };
+        return img;
+    }
+    const span = doc.createElement('span');
+    span.className = 'binding-tree-avatar';
+    span.textContent = ph;
+    return span;
+}
+
+/**
+ * 选中角色：填充聊天下拉并打开默认聊天。
+ * @param {number} idx
+ */
+function selectReaderCharacter(idx) {
+    if (!characters[idx]) return;
+    activeCharIdx = idx;
+    activeChar = characters[idx];
+    if (charLabelEl) charLabelEl.textContent = activeChar.name || '';
+    doc?.body.classList.add('mobile-view-detail-manage');
+    populateReaderChatSelect();
+}
+
+/**
+ * 填充聊天下拉：当前角色置顶「● 当前聊天」，其余为历史聊天文件。
+ * 有当前聊天时立即用内存 chat 渲染，不等历史列表接口。
+ */
+async function populateReaderChatSelect() {
+    if (!chatSelectEl) return;
+    const char = activeChar;
+    const charIdx = activeCharIdx;
+    const cur = getCurrentChatDetails();
+    const isCurChar = !!char && !!cur?.characterName && char.name === cur.characterName;
+
+    chatSelectEl.innerHTML = '';
+    chatSelectEl.disabled = true;
+
+    let hasCurrent = false;
+    if (isCurChar && cur?.sessionName) {
+        const opt = doc.createElement('option');
+        opt.value = '__current__';
+        opt.textContent = `● 当前聊天：${cur.sessionName}`;
+        chatSelectEl.appendChild(opt);
+        chatSelectEl.disabled = false;
+        chatSelectEl.value = '__current__';
+        hasCurrent = true;
+        openCurrentChat();
+    } else {
+        chatSelectEl.innerHTML = '<option value="">正在加载聊天列表…</option>';
+    }
+
+    let chats = [];
+    try {
+        chats = (await getPastCharacterChats(charIdx)) || [];
+    } catch (e) {
+        chats = [];
+    }
+    // 等待期间切换了角色：丢弃过期结果
+    if (activeCharIdx !== charIdx) return;
+
+    chats.sort((a, b) => chatTimeValue(b.last_mes) - chatTimeValue(a.last_mes));
+    // 没有当前聊天时先清掉「加载中」占位项，否则占位项会被当成第一个聊天
+    if (!hasCurrent) chatSelectEl.innerHTML = '';
+    const frag = doc.createDocumentFragment();
+    for (const meta of chats) {
+        const fileName = String(meta.file_name || '').replace(/\.jsonl$/i, '');
+        if (!fileName) continue;
+        if (isCurChar && fileName === String(cur?.sessionName || '')) continue;
+        const opt = doc.createElement('option');
+        opt.value = fileName;
+        opt.textContent = `${fileName}（${meta.chat_items ?? 0} 层）`;
+        frag.appendChild(opt);
+    }
+    chatSelectEl.appendChild(frag);
+
+    if (hasCurrent) return;
+    const first = chatSelectEl.options[0];
+    if (first) {
+        chatSelectEl.disabled = false;
+        chatSelectEl.value = first.value;
+        openChatFromFiles(first.value, activeChar);
+    } else {
+        chatSelectEl.innerHTML = '<option value="">该角色暂无聊天记录</option>';
+        if (bodyEl) bodyEl.innerHTML = '<div class="reader-empty"><div>该角色暂无聊天记录</div></div>';
+    }
+}
+
+/**
+ * 聊天下拉变化：当前聊天走内存，历史聊天按文件名加载。
+ */
+function onReaderChatChange() {
+    const value = chatSelectEl?.value || '';
+    if (!value) return;
+    if (value === '__current__') {
+        openCurrentChat();
+        return;
+    }
+    openChatFromFiles(value, activeChar);
 }
 
 /**
@@ -565,16 +725,16 @@ async function openChatFromFiles(chatName, char) {
     try {
         const messages = await fetchChatByCharacter(chatName, char);
         if (!Array.isArray(messages)) {
-            if (chatModalBodyEl) chatModalBodyEl.innerHTML = '<div class="reader-loading reader-loading-error">加载失败，请重试</div>';
+            if (bodyEl) bodyEl.innerHTML = '<div class="reader-loading reader-loading-error">加载失败，请重试</div>';
             return;
         }
         activeChatMessages = messages;
         activeChar = char;
         activeChatKey = `file:${chatName}`;
-        enterReadingView(messages, chatName);
+        enterReadingView(messages);
     } catch (e) {
         errorLog(LOG_TAG, '加载聊天消息失败:', e);
-        if (chatModalBodyEl) chatModalBodyEl.innerHTML = '<div class="reader-loading reader-loading-error">加载失败，请重试</div>';
+        if (bodyEl) bodyEl.innerHTML = '<div class="reader-loading reader-loading-error">加载失败，请重试</div>';
     }
 }
 
@@ -647,14 +807,14 @@ async function saveChatByCharacter(chatName, char, messages) {
  */
 function openCurrentChat() {
     if (!Array.isArray(chat) || chat.length === 0) {
-        if (charGridEl) charGridEl.innerHTML = '<div class="reader-loading">当前聊天为空</div>';
+        if (bodyEl) bodyEl.innerHTML = '<div class="reader-loading">当前聊天为空</div>';
         return;
     }
     activeChatMessages = chat;
-    activeChar = null; // 当前聊天用 ST 上下文取当前角色
+    // 保留 activeChar：同一角色下可随时切回历史聊天
     const details = getCurrentChatDetails();
     activeChatKey = `current:${details?.sessionName || ''}`;
-    enterReadingView(chat, details?.sessionName || '当前聊天');
+    enterReadingView(chat);
 }
 
 /* =====================================================
@@ -664,25 +824,16 @@ function openCurrentChat() {
 /**
  * 进入阅读视图。
  * @param {Array} messages 聊天消息数组
- * @param {string} title 标题（聊天名）
  */
-function enterReadingView(messages, title) {
+function enterReadingView(messages) {
     if (!doc) return;
-    // 切换视图状态：首页隐藏，阅读工作区显示
-    homeEl.style.display = 'none';
-    if (workbenchEl) workbenchEl.style.display = '';
-    bodyEl.style.display = '';
-    const footer = doc.getElementById('reader-footer');
-    if (footer) footer.style.display = '';
-    if (backHomeBtn) backHomeBtn.style.display = '';
-    if (pageInfoEl) pageInfoEl.style.display = '';
+    if (footerEl) footerEl.style.display = '';
     if (pageInput) pageInput.style.display = '';
     const pageGoBtn = doc.getElementById('reader-page-go');
     if (pageGoBtn) pageGoBtn.style.display = '';
-    if (chatNameEl) chatNameEl.textContent = title ? `· ${title}` : '';
 
     // 时间线：进入阅读视图显示入口；切换聊天/重新进入时索引失效
-    if (timelineToggleBtn) timelineToggleBtn.style.display = '';
+    if (timelineToggleBtn) timelineToggleBtn.hidden = false;
     timelineCache = null;
     toggleTimeline(true);
 
@@ -738,7 +889,6 @@ function updatePageControls() {
     const total = messages?.length || 0;
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-    if (pageInfoEl) pageInfoEl.textContent = `第 ${currentPage + 1} / ${totalPages} 页`;
     if (pageIndicatorEl) pageIndicatorEl.textContent = `第 ${currentPage + 1} / ${totalPages} 页`;
     if (pageInput) pageInput.value = String(currentPage + 1);
 
@@ -786,7 +936,7 @@ function onPageJump() {
 function toggleTimeline(force) {
     const open = force === undefined ? !timelineOpen : !!force;
     timelineOpen = open;
-    if (timelineDrawerEl) timelineDrawerEl.classList.toggle('open', open);
+    if (timelineDrawerEl) timelineDrawerEl.hidden = !open;
     if (timelineToggleBtn) timelineToggleBtn.classList.toggle('active', open);
     if (open) renderTimeline();
 }
