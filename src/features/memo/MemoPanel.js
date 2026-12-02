@@ -455,8 +455,9 @@ function buildPanel() {
     btnClose.title = translate('ccore_memo_close');
     btnClose.innerHTML = '<i class="fa-solid fa-chevron-down"></i>';
     btnClose.addEventListener('click', closePanel);
-    tools.appendChild(btnCopy);
+    // 顺序：清空 | 复制 | 收回 —— 收回按钮旁放「复制」，避免收面板时误触清空
     tools.appendChild(btnClear);
+    tools.appendChild(btnCopy);
     tools.appendChild(btnClose);
 
     head.appendChild(tabs);
