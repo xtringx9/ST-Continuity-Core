@@ -291,6 +291,7 @@ export function expandPrompts(text, mesId, options = {}) {
                 const value = msgGenResolver(mesId, target, {
                     currentGenName: options.genName || '',
                     sourceInnerSwipeId: options.sourceInnerSwipeId,
+                    isContinueMode: options.isContinueMode === true,
                 }) || '';
                 debugLog(`变量替换器: {{ccore_msg_gen}}(${target}) → ${value.length} 字符（楼层 ${mesId}）`);
                 return value;

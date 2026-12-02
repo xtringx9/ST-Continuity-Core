@@ -14,7 +14,7 @@ import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
-import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext } from '../core/generationContext.js';
+import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, addGenerationContextExtraRef, getGenerationContextExtraRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 import { generateChatModuleDataForFloor, generateModuleDataPromptAt, generateModuleDataPromptAtCurrent, generateModuleDataPromptAtDefault } from '../modules/promptGenerator.js';
@@ -37,6 +37,15 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
         ? opts.sourceInnerSwipeId
         : getActiveGeneratorSwipe(mesId, genName, outerSwipeId);
     const raw = readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) || '';
+    // 套娃番外：记录本次引用的番外坐标（生成内容 + 楼层 + 实际版本），供版本 meta 展示「指向」。
+    // 只跳过「续写覆盖自身」（结果写回同一版本，记了会自指）；番外阅读器里生成新版本属于有效引用，照记。
+    const isSelfOverwrite = sameGen && opts.isContinueMode === true && typeof opts.sourceInnerSwipeId === 'number';
+    if (!isSelfOverwrite && raw) {
+        addGenerationContextExtraRef({ generatorName: genName, mesId, versionId: innerSwipeId });
+        debugLog(LOG_TAG, `记录番外引用：${genName} 楼层 ${mesId} 版本 ${innerSwipeId}`);
+    } else if (!raw) {
+        debugLog(LOG_TAG, `{{ccore_msg_gen}}(${genName}) 楼层 ${mesId} 无内容，不记录引用`);
+    }
     const filters = configManager.getGeneratorByName?.(genName)?.filters || [];
     const filtered = applyFilters(raw, filters, 'filter');
     if (filtered !== raw) {
@@ -127,10 +136,11 @@ function _extractTopLevelModules(text) {
  * @param {number} mesId 目标楼层
  * @param {string} [genName=''] 当前生成的 generator 名（{{ccore_msg_gen}} 不带参数时用它；模块传空）
  * @param {number} [sourceInnerSwipeId] 宏取值的来源内层版本（续写/番外指定版本时使用）
+ * @param {boolean} [isContinueMode] 是否续写覆盖（续写时自身引用不记入番外指向）
  * @returns {string}
  */
-function _expandPromptMacros(text, mesId, genName = '', sourceInnerSwipeId) {
-    return expandPrompts(text, mesId, { genName, sourceInnerSwipeId });
+function _expandPromptMacros(text, mesId, genName = '', sourceInnerSwipeId, isContinueMode = false) {
+    return expandPrompts(text, mesId, { genName, sourceInnerSwipeId, isContinueMode });
 }
 
 // === 待处理结果状态管理 ===
@@ -156,8 +166,8 @@ function _emitRunningTaskChanged() {
     window.dispatchEvent(new CustomEvent(taskRegistry.TASK_UPDATE_EVENT));
 }
 
-function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now(), promptIds = null, floorAnchor = null, floorAnchorFloor = null) {
-    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, promptIds, floorAnchor, floorAnchorFloor, debugData: {} });
+function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeId, startedAt = Date.now(), promptIds = null, floorAnchor = null, floorAnchorFloor = null, refs = null) {
+    runningTasks.set(runId, { chatKey, mesId, generatorName, taskKey, swipeId, startedAt, promptIds, floorAnchor, floorAnchorFloor, refs, debugData: {} });
     _emitRunningTaskChanged();
 }
 
@@ -342,22 +352,25 @@ function _resolveAnchorFloor(anchor, truncateToMesId) {
 }
 
 /**
- * 版本 meta：来源提示词 id + 本次 module_data 楼层锚点。
+ * 版本 meta：来源提示词 id + 本次 module_data 楼层锚点 + 引用的番外坐标。
  * floorAnchor：'current' | 'latest' | 楼层号（指定楼层）；null/undefined = 原逻辑（目标层前一楼），不记录。
  * floorAnchorFloor：锚点解析出的具体楼层；「默认」也会记录（= 目标层前一楼），便于回溯。
+ * refs：本次生成通过 {{ccore_msg_gen}} 引用的番外 [{ generatorName, mesId, versionId }]（套娃番外指向）。
  * 全空返回 null（append 时用于清掉旧 meta）。
  * @param {string[]|null} promptIds
  * @param {string|number|null} floorAnchor
  * @param {number|null} [floorAnchorFloor]
+ * @param {Array<{generatorName:string, mesId:number, versionId:number|string}>|null} [refs]
  * @returns {Object|null}
  */
-function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor) {
+function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null) {
     const meta = {};
     if (Array.isArray(promptIds)) meta.promptIds = promptIds;
     if (floorAnchor !== null && floorAnchor !== undefined) meta.floorAnchor = floorAnchor;
     if (typeof floorAnchorFloor === 'number' && Number.isFinite(floorAnchorFloor)) {
         meta.floorAnchorFloor = floorAnchorFloor;
     }
+    if (Array.isArray(refs) && refs.length > 0) meta.refs = refs;
     return Object.keys(meta).length ? meta : null;
 }
 
@@ -368,7 +381,7 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor) {
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs } = ctx;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -385,8 +398,8 @@ function _createSaveCallback(ctx) {
         try {
             let targetInnerSwipe;
             // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
-            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor);
-            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor);
+            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs);
+            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs);
             if (mode === 'overwrite') {
                 targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                 overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
@@ -541,6 +554,7 @@ export function getAllPendingRecords() {
                 ...(t.promptIds?.length ? { promptIds: t.promptIds } : {}),
                 ...(t.floorAnchor !== null && t.floorAnchor !== undefined ? { floorAnchor: t.floorAnchor } : {}),
                 ...(typeof t.floorAnchorFloor === 'number' ? { floorAnchorFloor: t.floorAnchorFloor } : {}),
+                ...(t.refs?.length ? { refs: t.refs } : {}),
             },
             debugData: t.debugData || {},
             isRunning: true,
@@ -757,6 +771,8 @@ export const moduleAiGenerator = {
         } = options;
 
         const isModule = generatorName === 'modules';
+        // 本次生成引用的番外坐标收集器：开始前清空（宏展开发生在 _beginGenContext 之前，不能在那里清）
+        resetGenerationContextExtraRefs();
         // 续写模式标志：pipeline 且带了被续写文本 + 目标版本 → 不注入生成指令，只续写
         const isContinueMode = mode === 'pipeline' && typeof continueOverwriteSwipe === 'number' && typeof continuePrefix === 'string' && continuePrefix;
         // {{ccore_msg_gen}} 宏的来源版本：续写取被续写的版本；番外等入口可显式指定（缺省=激活版本）
@@ -936,7 +952,7 @@ export const moduleAiGenerator = {
 
             // 生成指令作为最后一条 user 消息（先展开简单宏，如 {{ccore_msg_module}} → 该楼层正文现算的模块数据；
             // {{ccore_msg_gen}} 需要知道当前 generator 名，模块场景传空 = 不带参数的 gen 宏解析为空）
-            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName, isModule ? undefined : macroSourceInnerSwipeId);
+            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName, isModule ? undefined : macroSourceInnerSwipeId, isContinueMode);
 
             // 开关：true=push 进 chat 作为最后 user 消息（{{lastUserMessage}} 可取）；false=经 quietPrompt（system 角色末尾）
             const pushAsLastUser = !!resolvedAsync.pushUserMessageAsLast;
@@ -966,6 +982,8 @@ export const moduleAiGenerator = {
         const isPipeline = mode === 'pipeline';
         // 锚点解析成具体楼层（记录用；latest/current 也留下实际楼层号）
         const effectiveFloorAnchor = _resolveAnchorFloor(effectiveModuleDataAnchor, truncateToMesId);
+        // 本次生成引用的番外（快照：宏展开已在上方完成，生成结束会清空上下文）
+        const extraRefs = getGenerationContextExtraRefs();
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
@@ -983,7 +1001,7 @@ export const moduleAiGenerator = {
             const k = taskRegistry.start({ chatKey: taskChatKey, mesId: m.mesId, generatorName });
             taskKeys.push(k);
             // 独立跟踪运行中任务（taskRegistry 同 key 并发会覆盖；此 Map 按唯一 runId 记录）
-            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId, Date.now(), promptIds, effectiveModuleDataAnchor, effectiveFloorAnchor);
+            _trackRunningTask(runId, taskChatKey, m.mesId, generatorName, k, m.activeSwipeId, Date.now(), promptIds, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs);
         }
 
         // ⚠️ 每次生成独立的运行中 debugData（下方创建）。回调只能改这一个对象：
@@ -1100,7 +1118,7 @@ export const moduleAiGenerator = {
                                 showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor));
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs));
                             if (newId >= 0) {
                                 storedCount = 1;
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -1113,7 +1131,7 @@ export const moduleAiGenerator = {
                     } else {
                         let savedCount = 0;
                         for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor));
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs));
                             if (newId >= 0) {
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                 savedCount++;
@@ -1213,6 +1231,7 @@ export const moduleAiGenerator = {
                     promptIds,           // 本版来源提示词 id（写入 meta）
                     floorAnchor: effectiveModuleDataAnchor, // 本次 module_data 楼层锚点（null=原逻辑；数字=指定楼层）
                     floorAnchorFloor: effectiveFloorAnchor, // 锚点解析出的具体楼层（latest/current 也有实际楼层号）
+                    refs: extraRefs,     // 本次引用的番外坐标（套娃番外「指向」）
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];
