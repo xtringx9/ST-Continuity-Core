@@ -49,6 +49,7 @@ import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen } from './
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
+import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { translate } from '../../../../../../i18n.js';
 import { buildTimelineIndex } from './timelineIndex.js';
 
@@ -58,6 +59,11 @@ const LOG_TAG = '[ChatReader]';
 const PAGE_SIZE = 2;
 // 阅读位置记忆 key（localStorage）：{ [chatKey]: page(0-based) }
 const POS_STORAGE_KEY = 'ccore_reader_pos';
+// 正文是否套用 ST 消息背景色（与番外独立记忆）
+const ST_BG_KEY = 'ccore_reader_st_bg';
+// 背景色所需的 ST 变量作用域（iframe 无法自动继承父文档变量，需从 ST 主文档读取后注入）
+const ST_BG_STYLE_ID = 'ccore-reader-st-theme';
+const ST_BG_VARS = ['--SmartThemeBotMesBlurTintColor'];
 
 let doc = null;
 let bodyEl = null;
@@ -74,6 +80,9 @@ let charLabelEl = null;
 let chatSelectEl = null;
 let asideToggleBtn = null;
 let charSearchEl = null;
+let stBgBtn = null;
+let stBgOn = false;
+let stBgThemeDispose = null;
 let activeCharIdx = -1;
 
 // 聊天选择弹窗（保留给旧导出，阅读页已改用下拉）
@@ -107,9 +116,9 @@ let activeChatKey = '';
  */
 export function initChatReader(iframeDoc) {
     if (!iframeDoc || iframeDoc === doc) {
-        // 同 doc 重复调用：重置阅读视图（keepAlive 重开抽屉时刷新）
+        // 同 doc 重复调用：保留上次阅读的聊天与位置（keepAlive 重开）
         if (iframeDoc && iframeDoc === doc) {
-            resetReadView();
+            refreshReadViewOnOpen();
             // 抽屉常驻，重开时「是否在聊天页」可能已变（例如从聊天退回角色页）。
             // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
             if (!isInChatPage()) {
@@ -141,6 +150,7 @@ export function initChatReader(iframeDoc) {
     chatModalTitleEl = doc.getElementById('reader-chat-modal-title');
     chatModalBodyEl = doc.getElementById('reader-chat-modal-body');
     chatModalCloseBtn = doc.getElementById('reader-chat-modal-close');
+    stBgBtn = doc.getElementById('reader-st-bg-btn');
     timelineToggleBtn = doc.getElementById('reader-timeline-toggle');
     timelineDrawerEl = doc.getElementById('reader-timeline');
     timelineListEl = doc.getElementById('reader-timeline-list');
@@ -201,6 +211,12 @@ export function initChatReader(iframeDoc) {
         timelineToggleBtn.textContent = translate('ccore_timeline_title');
         timelineToggleBtn.title = translate('ccore_timeline_title');
         timelineToggleBtn.addEventListener('click', () => toggleTimeline());
+    }
+
+    // 背景：正文套用 ST 消息背景色（默认关，偏好本地记忆）
+    if (stBgBtn) {
+        stBgBtn.addEventListener('click', () => applyReaderStBg(!stBgOn));
+        applyReaderStBg(readReaderStBg());
     }
     if (timelineSearchEl) {
         timelineSearchEl.placeholder = translate('ccore_timeline_search_placeholder');
@@ -288,12 +304,9 @@ export function syncChatReaderTheme(iframeDoc) {
  * ===================================================== */
 
 /**
- * 重置阅读视图（keepAlive 重开 / 切聊天时调用）。
- * 清空正文与时间线，重新渲染角色树；在聊天页内默认打开当前聊天。
+ * 清空阅读视图状态（正文、页码、时间线、聊天栏）。
  */
-function resetReadView() {
-    if (!doc) return;
-
+function clearReadView() {
     activeChatMessages = null;
     activeChar = null;
     activeChatKey = '';
@@ -310,16 +323,46 @@ function resetReadView() {
         chatSelectEl.innerHTML = '<option value="">请先在左侧选择角色…</option>';
         chatSelectEl.disabled = true;
     }
+}
 
+/**
+ * 初始化阅读视图（首次打开）：清空后渲染角色树，聊天页内默认打开当前聊天。
+ */
+function resetReadView() {
+    if (!doc) return;
+    clearReadView();
     renderReaderCharList(charSearchEl?.value || '');
 
-    // 聊天页内：默认选中当前角色并打开当前聊天；否则提示先在左侧选择
     const curName = isInChatPage() ? (getCurrentChatDetails()?.characterName || '') : '';
     const idx = curName ? (characters || []).findIndex((c) => c && c.name === curName) : -1;
     if (idx >= 0) {
         selectReaderCharacter(idx);
     } else if (bodyEl) {
         bodyEl.innerHTML = '<div class="reader-empty"><div class="reader-empty-icon">📖</div><div>在左侧选择角色，再选择聊天</div></div>';
+    }
+}
+
+/**
+ * keepAlive 重开：保留上次阅读的聊天与位置（与番外一致），不自动切到当前聊天。
+ * 仅当正在看的「当前聊天」已被 ST 切走时回到空态，避免展示错误数据。
+ */
+function refreshReadViewOnOpen() {
+    if (!doc) return;
+    if (activeChatKey.startsWith('current:')) {
+        const curKey = `current:${getCurrentChatDetails()?.sessionName || ''}`;
+        if (curKey !== activeChatKey) {
+            clearReadView();
+            renderReaderCharList(charSearchEl?.value || '');
+            if (bodyEl) bodyEl.innerHTML = '<div class="reader-empty"><div class="reader-empty-icon">📖</div><div>在左侧选择角色，再选择聊天</div></div>';
+            return;
+        }
+    }
+    renderReaderCharList(charSearchEl?.value || '');
+    // 当前聊天是内存引用，重开时刷新一次以包含新消息；历史聊天保持快照
+    if (activeChatMessages) {
+        const maxPage = Math.max(0, Math.ceil(activeChatMessages.length / PAGE_SIZE) - 1);
+        if (currentPage > maxPage) currentPage = maxPage;
+        renderPage();
     }
 }
 
@@ -939,6 +982,58 @@ function toggleTimeline(force) {
     if (timelineDrawerEl) timelineDrawerEl.hidden = !open;
     if (timelineToggleBtn) timelineToggleBtn.classList.toggle('active', open);
     if (open) renderTimeline();
+}
+
+/**
+ * 应用「正文 ST 消息背景色」开关（只切 class，颜色由 CSS 变量提供）。
+ * @param {boolean} on
+ */
+function applyReaderStBg(on) {
+    stBgOn = !!on;
+    bodyEl?.classList.toggle('st-bg', stBgOn);
+    stBgBtn?.classList.toggle('active', stBgOn);
+    applyReaderStBgVars();
+    try {
+        localStorage.setItem(ST_BG_KEY, stBgOn ? '1' : '0');
+    } catch (e) {
+        // 隐私模式等写入失败：忽略，仅本次会话生效
+    }
+}
+
+/**
+ * 把 ST 的 --SmartThemeBotMesBlurTintColor 注入 iframe 的正文容器。
+ * iframe 是独立 document，不注入时 var() 取不到值，只能落到灰色兜底（颜色不对）。
+ * 只在背景开关打开时注入；关闭时移除并停止监听。
+ */
+function applyReaderStBgVars() {
+    const iframe = doc?.defaultView?.frameElement;
+    if (!iframe) return;
+
+    if (!stBgOn) {
+        stBgThemeDispose?.();
+        stBgThemeDispose = null;
+        doc.getElementById(ST_BG_STYLE_ID)?.remove();
+        return;
+    }
+
+    const opts = {
+        // 项目 token 映射用一个不存在的选择器，避免把 ST 变量映射外扩到阅读区其他元素
+        scopeSelector: '.ccore-reader-st-scope',
+        styleId: ST_BG_STYLE_ID,
+        extraScope: '#reader-body',
+        extraVars: ST_BG_VARS,
+    };
+    syncStPanelTheme(iframe, opts);
+    if (!stBgThemeDispose) stBgThemeDispose = watchStPanelTheme(iframe, opts);
+}
+
+/** 读取阅读页背景开关偏好。 */
+function readReaderStBg() {
+    try {
+        return localStorage.getItem(ST_BG_KEY) === '1';
+    } catch (e) {
+        return false;
+    }
 }
 
 /**

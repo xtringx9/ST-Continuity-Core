@@ -2013,9 +2013,34 @@
     filter: brightness(0.9);
 }
 
-/* 非阅读 tab 时隐藏时间线入口（读视图未激活） */
+/* 非阅读 tab 时隐藏阅读页顶栏按钮 */
+body:has(#reader-view-read:not(.active)) #reader-st-bg-btn,
 body:has(#reader-view-read:not(.active)) #reader-timeline-toggle {
     display: none !important;
+}
+
+#reader-st-bg-btn.active {
+    filter: brightness(0.9);
+}
+
+/* 正文套用 ST 消息背景（顶栏「背景」切换，默认关）。
+   与番外一致：背景铺在文字下方，消息卡片在开启时去掉底色/描边/阴影，
+   否则卡片会盖住背景，看起来「背景跑到气泡底下」。 */
+#reader-body.st-bg {
+    background-color: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.06));
+    background-clip: padding-box;
+}
+
+#reader-body.st-bg .reader-message {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+/* 背景模式仍保留时间线跳转的楼层高亮 */
+#reader-body.st-bg .reader-message.reader-current {
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 1px var(--accent-color, #2563eb);
 }
 
 /* 时间线目录：复用 .extras-toc 外观与宽度（190px），仅补充 hidden 支持 */
