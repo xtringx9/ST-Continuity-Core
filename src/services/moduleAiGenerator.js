@@ -13,7 +13,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, readGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds } from '../core/floorModuleStore.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, addGenerationContextExtraRef, getGenerationContextExtraRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -199,7 +199,28 @@ function _resolveGenRefTexts(targetMesId, currentGenName, selections = null, sou
             debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 无当前生成内容可引用`);
             return [];
         }
-        picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
+        // 续写/番外：优先按「来源版本当初记录的引用」（meta.refs）解析，
+        // 否则会把引用解析成正在被续写的版本自己。
+        if (typeof sourceInnerSwipeId === 'number') {
+            const srcMeta = readGeneratorMeta(targetMesId, currentGenName, outerSwipeId, sourceInnerSwipeId);
+            const metaRefs = Array.isArray(srcMeta?.refs) ? srcMeta.refs : [];
+            for (const r of metaRefs) {
+                if (!r || typeof r !== 'object' || !r.generatorName) continue;
+                picks.push({
+                    generatorName: r.generatorName,
+                    mesId: Number.isFinite(Number(r.mesId)) ? Math.trunc(Number(r.mesId)) : targetMesId,
+                    outerSwipeId: Number.isFinite(Number(r.outerSwipeId)) ? Math.trunc(Number(r.outerSwipeId)) : outerSwipeId,
+                    versionId: hasVersionId(r.versionId) ? Math.trunc(Number(r.versionId)) : null,
+                });
+            }
+            if (picks.length > 0) {
+                debugLog(LOG_TAG, `续写引用：按来源版本 ${sourceInnerSwipeId} 记录的 ${picks.length} 条引用解析`);
+            }
+        }
+        // 来源版本没有记录引用（旧数据/该提示词未开引用）→ 保持原逻辑
+        if (picks.length === 0) {
+            picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
+        }
     }
     const texts = [];
     for (const pick of picks) {
