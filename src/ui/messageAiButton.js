@@ -1042,8 +1042,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .val('user');
 
     // 角色宏选择：配置了选项时出现，选择本次生成使用的 {{char}} 替代文本（含原生角色名）
+    // 模块按 modules、每个生成内容按 generator 名各自独立记忆所选条目
     let $charMacroGroup = null;
     const macroCfg = getCharMacroConfig();
+    const charMacroScope = meta?.genName && meta.genName !== 'modules' ? meta.genName : 'modules';
     if (macroCfg.options.some(t => String(t || '').trim())) {
         const $charMacroSelect = $('<select>')
             .css({
@@ -1062,7 +1064,13 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             if (!text.trim()) return;
             $charMacroSelect.append($('<option>').val(String(idx)).attr('title', text).text(shortLabel(text)));
         });
-        const active = macroCfg.activeIndex;
+        // 该场景当前生效项：模块看 modulesActiveIndex；生成内容优先自己的，未设置则回退旧版共用项
+        const ownIdx = charMacroScope === 'modules'
+            ? macroCfg.modulesActiveIndex
+            : macroCfg.activeByGenerator?.[charMacroScope];
+        const active = Number.isInteger(ownIdx)
+            ? ownIdx
+            : (charMacroScope === 'modules' ? macroCfg.modulesActiveIndex : macroCfg.activeIndex);
         const activeValid = Number.isInteger(active) && active >= 0 && active < macroCfg.options.length
             && String(macroCfg.options[active] || '').trim();
         $charMacroSelect.val(activeValid ? String(active) : '-1');
@@ -1507,10 +1515,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             cancelButton: '取消',
         }).show();
         if (result !== POPUP_RESULT.AFFIRMATIVE) return null;
-        // 角色宏选择持久化到当前聊天（影响后续生成）
+        // 角色宏选择持久化到当前聊天（只改当前场景：模块或该 generator）
         if ($charMacroGroup) {
             const $sel = $charMacroGroup.find('select');
-            setActiveCharMacro(Number($sel.val()));
+            setActiveCharMacro(Number($sel.val()), charMacroScope);
         }
         const text = String($textarea.val() ?? '');
         const role = String($roleSelect.val() || 'user');
