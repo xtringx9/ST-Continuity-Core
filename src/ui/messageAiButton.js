@@ -1727,6 +1727,12 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         options.genRefSelections = Array.isArray(edited.genRefSelections) ? edited.genRefSelections : null;
     }
 
+    // 外部入口（番外等）确认弹窗后给一条「正在生成」提示（静默模式下没有按钮状态反馈）
+    if (opts.notify) {
+        const label = isModule ? '模块' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName);
+        showToast.info(`正在生成 ${label}…`);
+    }
+
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);
 
     // ⚠️ 弹窗（askPromptBeforeGenerate）确认"生成"后先让步一帧：让弹窗关闭先绘制，
@@ -1764,6 +1770,8 @@ export async function generateWithPromptDialog(mesId, generatorName = 'modules',
     return onRegenerate(null, mesId, generatorName, {
         forcePrompt: true,
         silent: true,
+        // 番外等外部入口打开弹窗时传 notify：确认后弹「正在生成」提示（完成/失败由生成流程自己提示）
+        notify: opts.notify === true,
         sourceInnerSwipeId: opts.sourceInnerSwipeId,
     });
 }
