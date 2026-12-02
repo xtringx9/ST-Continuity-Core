@@ -32,7 +32,7 @@ import {
 } from '../../core/chatModuleEntryStore.js';
 import { createEmptyBoundVariable } from '../../config/characterBindingTemplate.js';
 import { applyCurrentVariables } from '../variable-binding/variableBindingState.js';
-import { getCharMacroConfig, saveCharMacroConfig } from '../../core/charMacroStore.js';
+import { getCharMacroConfig, saveCharMacroConfig, setActiveCharMacro } from '../../core/charMacroStore.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 
@@ -690,7 +690,7 @@ function renderVarBindingSection() {
 
 /**
  * 渲染「角色宏」区块（{{char}} / <char> / <BOT> 的替代文本）。
- * 数据存当前聊天的 chat_metadata.ccore.charMacroText，per-chat 无继承：
+ * 数据存当前聊天的 chat_metadata.ccore.charMacros，per-chat 无继承：
  * 只有选中「当前打开的聊天」时才可编辑，其余节点显示提示，避免误写。
  */
 function renderCharMacroSection() {
@@ -702,18 +702,38 @@ function renderCharMacroSection() {
     const hint = selected.scope !== 'chat'
         ? translate('ccore_char_macro_hint_role')
         : (isCurrentChat ? '' : translate('ccore_char_macro_hint_other'));
-    const cfg = isCurrentChat ? getCharMacroConfig() : { activeIndex: -1, options: [] };
+    const cfg = isCurrentChat
+        ? getCharMacroConfig()
+        : { activeIndex: -1, modulesActiveIndex: -1, activeByGenerator: {}, options: [] };
     const defaultName = selected.charName || current.charName || '';
     const textPh = translate('ccore_char_macro_ph').replace('{name}', defaultName);
+
+    // 每行行首按钮：模块 + 每个已启用的生成内容，点哪个就设给谁（可同屏分别设置）
+    let generators = [];
+    try { generators = configManager.getGenerators() || []; } catch { generators = []; }
+    const shortLabel = (s, max = 10) => {
+        const str = String(s || '');
+        return str.length > max ? `${str.slice(0, max)}…` : str;
+    };
+    /** 某个 generator 当前生效的索引（未单独设置 → 回退旧版共用项） */
+    const genActiveOf = (name) => (Number.isInteger(cfg.activeByGenerator?.[name])
+        ? cfg.activeByGenerator[name]
+        : cfg.activeIndex);
+
+    // 行首激活按钮：当前生效项高亮
+    const useBtnStyle = (active) => 'flex:0 0 auto;padding:2px 8px;font-size:11px;'
+        + (active ? 'background:var(--accent-color);color:#fff;border-color:var(--accent-color);' : '');
     const rows = cfg.options.map((text, idx) => {
-        const isActive = idx === cfg.activeIndex && !!String(text).trim();
+        const usable = !!String(text).trim();
+        const scopeButtons = [
+            `<button class="btn-secondary char-macro-use" data-idx="${idx}" data-scope="modules" ${isCurrentChat ? '' : 'disabled'} style="${useBtnStyle(usable && idx === cfg.modulesActiveIndex)}">${escapeHtml(translate('ccore_char_macro_btn_module'))}</button>`,
+            ...generators.map(g => `<button class="btn-secondary char-macro-use" data-idx="${idx}" data-scope="${escapeAttr(g.name)}" title="${escapeAttr(g.displayName || g.name)}" ${isCurrentChat ? '' : 'disabled'} style="${useBtnStyle(usable && idx === genActiveOf(g.name))}">${escapeHtml(shortLabel(g.displayName || g.name))}</button>`),
+        ].join('');
         return `
-            <div class="char-macro-row" data-idx="${idx}" style="display:flex;align-items:flex-start;gap:6px;margin-bottom:8px;">
-                <textarea class="char-macro-text" rows="3" placeholder="${escapeAttr(escapeHtml(textPh))}" ${isCurrentChat ? '' : 'disabled'} style="flex:1;min-width:0;padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);font-size:12px;resize:vertical;box-sizing:border-box;${isCurrentChat ? '' : 'opacity:0.6;cursor:not-allowed;'}">${escapeHtml(text)}</textarea>
-                <div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex-shrink:0;">
-                    ${isActive ? `<span style="color:var(--accent-color);font-size:11px;white-space:nowrap;">${translate('ccore_char_macro_active_tag')}</span>` : ''}
-                    <button class="btn-secondary char-macro-del" ${isCurrentChat ? '' : 'disabled'} title="${translate('ccore_binding_delete')}" style="padding:2px 8px;font-size:12px;">✕</button>
-                </div>
+            <div class="char-macro-row" data-idx="${idx}" style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+                <div style="display:flex;flex-wrap:wrap;gap:4px;flex:0 0 auto;">${scopeButtons}</div>
+                <input type="text" class="char-macro-text" value="${escapeAttr(escapeHtml(text))}" placeholder="${escapeAttr(escapeHtml(textPh))}" ${isCurrentChat ? '' : 'disabled'} style="flex:1 1 160px;min-width:120px;height:28px;padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);font-size:12px;box-sizing:border-box;${isCurrentChat ? '' : 'opacity:0.6;cursor:not-allowed;'}">
+                <button class="btn-secondary char-macro-del" ${isCurrentChat ? '' : 'disabled'} title="${translate('ccore_binding_delete')}" style="flex:0 0 auto;padding:2px 8px;font-size:12px;">✕</button>
             </div>`;
     }).join('');
 
@@ -828,7 +848,7 @@ function bindVarBinding() {
     bindField('.var-binding-comment', (v, val) => { v.comment = val; });
 }
 
-/** 绑定「角色宏」区块：增删选项 + 失焦保存（文本为空 = 该选项不覆盖，回退 ST 原生 {{char}}） */
+/** 绑定「角色宏」区块：增删选项 + 生效项选择 + 失焦保存（文本为空 = 该选项不覆盖，回退 ST 原生 {{char}}） */
 function bindCharMacro() {
     const addBtn = detailEl.querySelector('.char-macro-add');
     if (addBtn && !addBtn.disabled) {
@@ -839,6 +859,15 @@ function bindCharMacro() {
             renderDetail();
         });
     }
+
+    detailEl.querySelectorAll('.char-macro-use').forEach((btn) => {
+        if (btn.disabled) return;
+        btn.addEventListener('click', () => {
+            // data-scope：'modules' 或 generator 名
+            setActiveCharMacro(Number(btn.getAttribute('data-idx')), btn.getAttribute('data-scope') || 'modules');
+            renderDetail();
+        });
+    });
 
     detailEl.querySelectorAll('.char-macro-row').forEach((row) => {
         const idx = Number(row.getAttribute('data-idx'));
@@ -861,15 +890,23 @@ function updateCharMacroText(idx, text) {
     saveCharMacroConfig(cfg);
 }
 
-/** 删除一个角色宏选项，并修正当前生效索引 */
+/** 删除一个角色宏选项，并修正模块/各生成内容两侧的生效索引 */
 function removeCharMacroOption(idx) {
     const cfg = getCharMacroConfig();
     if (idx < 0 || idx >= cfg.options.length) return;
     const options = cfg.options.filter((_, i) => i !== idx);
-    let activeIndex = cfg.activeIndex;
-    if (activeIndex === idx) activeIndex = -1;
-    else if (activeIndex > idx) activeIndex -= 1;
-    saveCharMacroConfig({ options, activeIndex });
+    // 被删项 → -1；位于其后 → 前移一位
+    const shift = (i) => (i === idx ? -1 : (i > idx ? i - 1 : i));
+    const activeByGenerator = {};
+    for (const [name, i] of Object.entries(cfg.activeByGenerator || {})) {
+        activeByGenerator[name] = shift(i);
+    }
+    saveCharMacroConfig({
+        options,
+        activeIndex: shift(cfg.activeIndex),
+        modulesActiveIndex: shift(cfg.modulesActiveIndex),
+        activeByGenerator,
+    });
     renderDetail();
 }
 

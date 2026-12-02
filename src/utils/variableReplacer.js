@@ -244,7 +244,7 @@ export function replaceVariables(prompt) {
  *   {{ccore_msg_module}}       → 指定楼层 mesId 的模块数据（经注入的解析器现算）
  *   {{ccore_msg_gen}}          → 当前正在生成的 generator 在该楼层已存的正文
  *   {{ccore_msg_gen::名称}}    → 指定 generator 在该楼层已存的正文
- * 自定义角色文本（per-chat，存 chat_metadata.ccore.charMacros，可多选项，当前生效项由 Cc 菜单选择）：
+ * 自定义角色文本（per-chat，存 chat_metadata.ccore.charMacros，可多选项，模块与生成内容各自记住当前生效项）：
  *   选了某个选项后 {{char}} / <char> / <BOT> 先在这里被替换，ST 不再展开成角色名；未选择则原样交给 ST。
  * 未注入解析器时回退为空（保持兼容）。
  * 用于提示词组/弹窗等生成的 quietPrompt——使其既支持模块宏又支持 ST 标准宏
@@ -340,9 +340,10 @@ export function expandPrompts(text, mesId, options = {}) {
     }
     // 2. 自定义角色文本：当前聊天选了角色宏选项就先把 {{char}} / <char> / <BOT> 替换掉，
     //    让 ST 的宏展开阶段看不到它们（否则 ST 会把 <CHAR>/<BOT> 继续展开成角色名）。
+    //    模块生成与每个 generator 各自独立记住所选角色宏（options.genName 为空 = 模块生成）。
     //    用回调返回文本，避免自定义文本里的 $& / $1 被当成替换模式。
     try {
-        const customChar = getActiveCharMacroText();
+        const customChar = getActiveCharMacroText(options.genName || 'modules');
         if (customChar) {
             out = out.replace(/\{\{char\}\}|<char>|<bot>/gi, () => customChar);
             debugLog(`变量替换器: {{char}} → 自定义文本 ${customChar.length} 字符`);
