@@ -108,6 +108,8 @@
     "ccore_label_global_timeline_modules": "Timeline Modules",
     "ccore_placeholder_global_timeline_modules": "Module names, comma separated (default: sum)",
     "ccore_timeline_title": "Timeline",
+    "ccore_timeline_search_placeholder": "Search timeline…",
+    "ccore_timeline_no_match": "No matching timeline entries",
     "ccore_timeline_empty": "No timeline entries (only level 0 modules are shown)",
     "ccore_timeline_loc": "Location",
     "ccore_timeline_char": "Present",

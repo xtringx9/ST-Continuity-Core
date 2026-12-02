@@ -84,11 +84,12 @@ let chatModalCloseBtn = null;
 let currentPage = 0; // 当前页（0-based）
 let lightboxEl = null;
 
-// 时间线抽屉（阅读视图）
+// 时间线目录（阅读视图左侧栏）
 let timelineToggleBtn = null;
 let timelineDrawerEl = null;
 let timelineListEl = null;
-let timelineCloseBtn = null;
+let timelineSearchEl = null;
+let workbenchEl = null;
 let timelineOpen = false;
 // 时间线索引缓存：{ chatKey, entries }，切换聊天/重新进入阅读时失效
 let timelineCache = null;
@@ -143,7 +144,8 @@ export function initChatReader(iframeDoc) {
     timelineToggleBtn = doc.getElementById('reader-timeline-toggle');
     timelineDrawerEl = doc.getElementById('reader-timeline');
     timelineListEl = doc.getElementById('reader-timeline-list');
-    timelineCloseBtn = doc.getElementById('reader-timeline-close');
+    timelineSearchEl = doc.getElementById('reader-timeline-search');
+    workbenchEl = doc.getElementById('reader-workbench');
 
     if (!bodyEl || !prevPageBtn || !nextPageBtn || !homeEl) {
         errorLog(LOG_TAG, '阅读器 DOM 不完整，初始化失败');
@@ -178,16 +180,15 @@ export function initChatReader(iframeDoc) {
     // 聊天选择弹窗（阅读/管理共用壳，绑定关闭交互）
     bindChatModal();
 
-    // 时间线抽屉
+    // 时间线目录
     if (timelineToggleBtn) {
         timelineToggleBtn.textContent = translate('ccore_timeline_title');
         timelineToggleBtn.title = translate('ccore_timeline_title');
         timelineToggleBtn.addEventListener('click', () => toggleTimeline());
     }
-    const timelineTitleEl = doc.getElementById('reader-timeline-title');
-    if (timelineTitleEl) timelineTitleEl.textContent = translate('ccore_timeline_title');
-    if (timelineCloseBtn) {
-        timelineCloseBtn.addEventListener('click', () => toggleTimeline(false));
+    if (timelineSearchEl) {
+        timelineSearchEl.placeholder = translate('ccore_timeline_search_placeholder');
+        timelineSearchEl.addEventListener('input', renderTimeline);
     }
     if (timelineListEl) {
         timelineListEl.addEventListener('click', (e) => {
@@ -272,8 +273,9 @@ export function syncChatReaderTheme(iframeDoc) {
 function showHome() {
     if (!doc) return;
 
-    // 切换视图状态：首页显示，阅读视图隐藏
+    // 切换视图状态：首页显示，阅读工作区隐藏
     homeEl.style.display = '';
+    if (workbenchEl) workbenchEl.style.display = 'none';
     bodyEl.style.display = 'none';
     const footer = doc.getElementById('reader-footer');
     if (footer) footer.style.display = 'none';
@@ -284,7 +286,7 @@ function showHome() {
     if (pageGoBtn) pageGoBtn.style.display = 'none';
     if (chatNameEl) chatNameEl.textContent = '';
 
-    // 时间线：首页隐藏入口并关闭抽屉
+    // 时间线：首页隐藏入口并收起目录
     if (timelineToggleBtn) timelineToggleBtn.style.display = 'none';
     toggleTimeline(false);
 
@@ -656,8 +658,9 @@ function openCurrentChat() {
  */
 function enterReadingView(messages, title) {
     if (!doc) return;
-    // 切换视图状态：首页隐藏，阅读视图显示
+    // 切换视图状态：首页隐藏，阅读工作区显示
     homeEl.style.display = 'none';
+    if (workbenchEl) workbenchEl.style.display = '';
     bodyEl.style.display = '';
     const footer = doc.getElementById('reader-footer');
     if (footer) footer.style.display = '';
@@ -671,7 +674,7 @@ function enterReadingView(messages, title) {
     // 时间线：进入阅读视图显示入口；切换聊天/重新进入时索引失效
     if (timelineToggleBtn) timelineToggleBtn.style.display = '';
     timelineCache = null;
-    toggleTimeline(false);
+    toggleTimeline(true);
 
     // 恢复阅读位置（记忆页；无记录则第一页）
     currentPage = getSavedPage(activeChatKey, messages.length);
@@ -774,83 +777,119 @@ function toggleTimeline(force) {
     const open = force === undefined ? !timelineOpen : !!force;
     timelineOpen = open;
     if (timelineDrawerEl) timelineDrawerEl.classList.toggle('open', open);
-    const view = doc?.getElementById('reader-view-read');
-    if (view) view.classList.toggle('timeline-open', open);
     if (timelineToggleBtn) timelineToggleBtn.classList.toggle('active', open);
     if (open) renderTimeline();
 }
 
 /**
- * 渲染时间线列表（按日期分组）。索引按聊天缓存，只在打开抽屉时构建。
+ * 取时间线条目（按聊天缓存，只在需要时构建）。
+ * @returns {Array}
+ */
+function getTimelineEntries() {
+    if (timelineCache && timelineCache.chatKey === activeChatKey) return timelineCache.entries;
+    let entries;
+    try {
+        entries = buildTimelineIndex(getMessages());
+    } catch (e) {
+        errorLog(LOG_TAG, '时间线索引构建失败:', e);
+        entries = [];
+    }
+    timelineCache = { chatKey: activeChatKey, entries };
+    return entries;
+}
+
+/**
+ * 渲染时间线目录（按日期折叠 + 搜索过滤）。索引按聊天缓存，只在需要时构建。
  */
 function renderTimeline() {
     if (!doc || !timelineListEl) return;
 
-    let entries = timelineCache && timelineCache.chatKey === activeChatKey ? timelineCache.entries : null;
-    if (!entries) {
-        try {
-            entries = buildTimelineIndex(getMessages());
-        } catch (e) {
-            errorLog(LOG_TAG, '时间线索引构建失败:', e);
-            entries = [];
-        }
-        timelineCache = { chatKey: activeChatKey, entries };
-    }
+    const entries = getTimelineEntries();
+    const query = (timelineSearchEl?.value || '').trim().toLowerCase();
+    const filtered = query
+        ? entries.filter(entry => [
+            entry.timeText, entry.loc, entry.char, entry.key, entry.event, `#${entry.mesId}`,
+        ].join(' ').toLowerCase().includes(query))
+        : entries;
 
     timelineListEl.innerHTML = '';
-    if (entries.length === 0) {
+    if (filtered.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'reader-timeline-empty';
-        empty.textContent = translate('ccore_timeline_empty');
+        empty.textContent = translate(query ? 'ccore_timeline_no_match' : 'ccore_timeline_empty');
         timelineListEl.appendChild(empty);
         return;
     }
 
-    let lastDay = null;
-    for (const entry of entries) {
-        if (entry.dayKey !== lastDay) {
-            const day = doc.createElement('div');
-            day.className = 'reader-timeline-day';
-            day.textContent = entry.dayKey || '—';
-            timelineListEl.appendChild(day);
-            lastDay = entry.dayKey;
-        }
-
-        const item = doc.createElement('div');
-        item.className = 'reader-timeline-item';
-        item.setAttribute('data-mes-id', String(entry.mesId));
-
-        const head = doc.createElement('div');
-        head.className = 'reader-timeline-item-head';
-        const floor = doc.createElement('span');
-        floor.className = 'reader-timeline-floor';
-        floor.textContent = `#${entry.mesId}`;
-        const time = doc.createElement('span');
-        time.className = 'reader-timeline-time';
-        time.textContent = entry.timeText || '—';
-        head.append(floor, time);
-        item.appendChild(head);
-
-        const addRow = (labelKey, text, className) => {
-            if (!text) return;
-            const row = doc.createElement('div');
-            row.className = `reader-timeline-row ${className || ''}`.trim();
-            const label = doc.createElement('span');
-            label.className = 'reader-timeline-label';
-            label.textContent = translate(labelKey);
-            const value = doc.createElement('span');
-            value.className = 'reader-timeline-value';
-            value.textContent = text;
-            row.append(label, value);
-            item.appendChild(row);
-        };
-        addRow('ccore_timeline_loc', entry.loc, 'reader-timeline-loc');
-        addRow('ccore_timeline_char', entry.char, 'reader-timeline-char');
-        addRow('ccore_timeline_key', entry.key, 'reader-timeline-key');
-        addRow('ccore_timeline_event', entry.event, 'reader-timeline-event');
-
-        timelineListEl.appendChild(item);
+    // 按日期分组（条目已按楼层顺序，同日期自然相邻）
+    const groups = new Map();
+    for (const entry of filtered) {
+        const key = entry.dayKey || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(entry);
     }
+
+    for (const [dayKey, items] of groups) {
+        const details = doc.createElement('details');
+        details.className = 'reader-timeline-day';
+        if (query) details.open = true; // 搜索时直接展开命中组
+
+        const summary = doc.createElement('summary');
+        summary.className = 'reader-timeline-day-head';
+        const label = doc.createElement('span');
+        label.className = 'reader-timeline-day-label';
+        label.textContent = dayKey || '—';
+        const count = doc.createElement('span');
+        count.className = 'reader-timeline-day-count';
+        count.textContent = String(items.length);
+        summary.append(label, count);
+        details.appendChild(summary);
+
+        for (const entry of items) details.appendChild(buildTimelineItem(entry));
+        timelineListEl.appendChild(details);
+    }
+}
+
+/**
+ * 单个时间线条目（点击跳转到对应楼层）。
+ * @param {object} entry
+ * @returns {HTMLElement}
+ */
+function buildTimelineItem(entry) {
+    const item = doc.createElement('div');
+    item.className = 'reader-timeline-item';
+    item.setAttribute('data-mes-id', String(entry.mesId));
+
+    const head = doc.createElement('div');
+    head.className = 'reader-timeline-item-head';
+    const floor = doc.createElement('span');
+    floor.className = 'reader-timeline-floor';
+    floor.textContent = `#${entry.mesId}`;
+    const time = doc.createElement('span');
+    time.className = 'reader-timeline-time';
+    time.textContent = entry.timeText || '—';
+    head.append(floor, time);
+    item.appendChild(head);
+
+    const addRow = (labelKey, text, className) => {
+        if (!text) return;
+        const row = doc.createElement('div');
+        row.className = `reader-timeline-row ${className || ''}`.trim();
+        const label = doc.createElement('span');
+        label.className = 'reader-timeline-label';
+        label.textContent = translate(labelKey);
+        const value = doc.createElement('span');
+        value.className = 'reader-timeline-value';
+        value.textContent = text;
+        row.append(label, value);
+        item.appendChild(row);
+    };
+    addRow('ccore_timeline_key', entry.key, 'reader-timeline-key');
+    addRow('ccore_timeline_char', entry.char, 'reader-timeline-char');
+    addRow('ccore_timeline_loc', entry.loc, 'reader-timeline-loc');
+    addRow('ccore_timeline_event', entry.event, 'reader-timeline-event');
+
+    return item;
 }
 
 /**
