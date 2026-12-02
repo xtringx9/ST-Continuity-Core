@@ -1268,7 +1268,8 @@
     margin-bottom: 6px;
 }
 
-.extras-ref-row select {
+.extras-ref-row select,
+.extras-ref-row input {
     flex: 1 1 auto;
     min-width: 0;
     height: 28px;
@@ -1282,8 +1283,15 @@
 
 /* 生成内容不用占满整行，把宽度留给版本下拉 */
 .extras-ref-row .extras-ref-gen {
-    flex: 0 1 42%;
-    max-width: 42%;
+    flex: 0 1 28%;
+    max-width: 28%;
+}
+
+/* 楼层号 / 外层 swipe 固定窄宽 */
+.extras-ref-row .extras-ref-mesid,
+.extras-ref-row .extras-ref-outer {
+    flex: 0 0 60px;
+    text-align: center;
 }
 
 /* 头部「↳ 来自 …」里的可点击跳转 */

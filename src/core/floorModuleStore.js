@@ -204,6 +204,22 @@ export function readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId)
 }
 
 /**
+ * 列出某楼层某 generator 的版本 id（升序），用于计算「第几版」（写入引用记录时留作快照）。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @returns {number[]}
+ */
+export function getGeneratorVersionIds(mesId, genName, outerSwipeId) {
+    const versions = versionsOf(mesId, genName, outerSwipeId);
+    if (!versions) return [];
+    return Object.keys(versions)
+        .map(Number)
+        .filter(n => Number.isFinite(n))
+        .sort((a, b) => a - b);
+}
+
+/**
  * 读取某版本的元信息（来源提示词等）；没有则返回 null。
  * @param {number} mesId
  * @param {string} genName
@@ -354,7 +370,7 @@ export function renameGeneratorKey(oldName, newName) {
  * @param {string} genName
  * @param {number|string} outerSwipeId
  * @param {string} text
- * @param {{promptIds?: string[], floorAnchor?: string|number, floorAnchorFloor?: number, refs?: Array<{generatorName:string, mesId:number, versionId:number|string}>}|null} [meta] 版本元信息（来源提示词 / module_data 楼层锚点及其解析楼层 / 引用的番外坐标）；未传则清掉该 id 上可能残留的旧 meta
+ * @param {{promptIds?: string[], floorAnchor?: string|number, floorAnchorFloor?: number, refs?: Array<{generatorName:string, mesId:number, outerSwipeId?:number, versionId:number|string, versionIndex?:number}>}|null} [meta] 版本元信息（来源提示词 / module_data 楼层锚点及其解析楼层 / 引用的番外坐标）；未传则清掉该 id 上可能残留的旧 meta
  * @returns {number} 新版本 innerSwipeId；失败返回 -1
  */
 export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta = null) {

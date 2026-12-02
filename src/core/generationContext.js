@@ -78,24 +78,32 @@ export function resetGenerationContextExtraRefs() {
 
 /**
  * 记录一条番外引用坐标（{{ccore_msg_gen}} 解析成功时上报）。
- * 按 generatorName + mesId + versionId 去重（dryRun/重试会多次展开同一宏）。
- * @param {{generatorName: string, mesId: number, versionId: number|string}} ref
+ * 按 generatorName + mesId + outerSwipeId + versionId 去重（dryRun/重试会多次展开同一宏）。
+ * @param {{generatorName: string, mesId: number, outerSwipeId?: number, versionId: number|string, versionIndex?: number}} ref
  */
 export function addGenerationContextExtraRef(ref) {
     if (!ref || !ref.generatorName) return;
     if (!Number.isFinite(Number(ref.mesId))) return;
-    const sig = `${ref.generatorName}::${ref.mesId}::${ref.versionId}`;
-    if (generationContextExtraRefs.some(r => `${r.generatorName}::${r.mesId}::${r.versionId}` === sig)) return;
-    generationContextExtraRefs.push({
+    const outer = Number.isFinite(Number(ref.outerSwipeId)) ? Number(ref.outerSwipeId) : null;
+    const sig = `${ref.generatorName}::${ref.mesId}::${outer ?? ''}::${ref.versionId}`;
+    if (generationContextExtraRefs.some(r => `${r.generatorName}::${r.mesId}::${r.outerSwipeId ?? ''}::${r.versionId}` === sig)) return;
+    const entry = {
         generatorName: ref.generatorName,
         mesId: Number(ref.mesId),
         versionId: ref.versionId,
-    });
+    };
+    // 外层 swipe：版本列表按正文 swipe 分开，指向只在同一 swipe 分支内可解析
+    if (outer !== null) entry.outerSwipeId = outer;
+    // 记录时的「第几版」快照：仅用于目标版本被删后的孤儿展示，不参与定位
+    if (Number.isFinite(Number(ref.versionIndex)) && Number(ref.versionIndex) > 0) {
+        entry.versionIndex = Math.trunc(Number(ref.versionIndex));
+    }
+    generationContextExtraRefs.push(entry);
 }
 
 /**
  * 读取本次生成收集到的番外引用坐标（快照）。
- * @returns {Array<{generatorName: string, mesId: number, versionId: number|string}>}
+ * @returns {Array<{generatorName: string, mesId: number, outerSwipeId?: number, versionId: number|string, versionIndex?: number}>}
  */
 export function getGenerationContextExtraRefs() {
     return generationContextExtraRefs.map(r => ({ ...r }));

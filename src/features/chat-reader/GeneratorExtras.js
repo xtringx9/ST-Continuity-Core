@@ -806,13 +806,26 @@ function getVersionRefs(version) {
         const name = ref?.generatorName || '';
         if (!name) continue;
         const displayName = configManager.getGeneratorByName?.(name)?.displayName || name;
-        const target = entries.find(e => e.genName === name && e.mesId === ref.mesId);
+        const candidate = entries.find(e => e.genName === name && e.mesId === ref.mesId);
+        // 版本列表按正文 swipe 分开：外层 swipe 不一致时不解析，避免指到另一分支的同 id 版本
+        const refOuter = Number(ref?.outerSwipeId);
+        const otherBranch = !!candidate && Number.isFinite(refOuter) && Number(candidate.outer) !== refOuter;
+        const target = otherBranch ? null : candidate;
         const idx = target?.versions?.findIndex(v => String(v.id) === String(ref.versionId)) ?? -1;
-        const verText = idx >= 0 ? `${idx + 1}/${target.versions.length}` : `v${ref.versionId}`;
+        const hint = Number(ref?.versionIndex);
+        let verText;
+        if (otherBranch) {
+            // 正文 swipe 显示按消息那边习惯从 1 开始
+            verText = `另一 swipe 分支（Swipe ${refOuter + 1}）`;
+        } else if (idx >= 0) {
+            verText = `${idx + 1}/${target.versions.length}`;
+        } else {
+            verText = Number.isFinite(hint) && hint > 0 ? `已删除（原第 ${hint} 版）` : `已删除（v${ref.versionId}）`;
+        }
         out.push({
             entryKey: target?.key || '',
             versionIndex: idx >= 0 ? idx : null,
-            text: `${displayName} ${verText}`,
+            text: `${displayName} #${ref.mesId} ${verText}`,
             title: `${displayName} · 楼层 #${ref.mesId} · 版本 ${verText}`,
         });
     }
@@ -1571,26 +1584,51 @@ function openVersionRefsEdit() {
         .map(g => `<option value="${escapeHtml(g.name)}" ${g.name === selected ? 'selected' : ''}>${escapeHtml(g.displayName || g.name)}</option>`)
         .join('');
 
-    /** 版本下拉：目标生成内容在本楼层的所有版本（空值=激活版本） */
-    const verOptions = (genName, selectedId) => {
-        const target = entries.find(e => e.genName === genName && e.mesId === entry.mesId);
-        if (!target || !target.versions?.length) return '<option value="">（此楼层无版本）</option>';
-        const activeId = target.versions[target.index]?.id;
-        const opts = target.versions.map((v, i) => {
-            const sel = selectedId !== undefined && selectedId !== null && String(selectedId) === String(v.id) ? ' selected' : '';
-            const cur = String(v.id) === String(activeId) ? '（当前）' : '';
-            return `<option value="${escapeHtml(String(v.id))}"${sel}>第 ${i + 1} 版${cur}</option>`;
+    /** 取某楼层当前正文分支（外层 swipe） */
+    const currentOuterOf = (mesId) => {
+        const msg = isCurrentChat ? chat?.[mesId] : historyMessages?.[mesId];
+        return Number(msg?.swipe_id ?? 0);
+    };
+
+    /** 读取指定分支的版本 id（升序）与激活 id；该分支不存在返回 null */
+    const branchInfo = (mesId, genName, outer) => {
+        const msg = isCurrentChat ? chat?.[mesId] : historyMessages?.[mesId];
+        const node = msg?.ccore?.generators?.[genName]?.[String(outer)];
+        const versions = node?.swipes;
+        if (!versions || typeof versions !== 'object') return null;
+        const ids = Object.keys(versions)
+            .map(Number)
+            .filter(Number.isFinite)
+            .sort((a, b) => a - b)
+            .filter(id => versions[String(id)]);
+        if (ids.length === 0) return null;
+        const activeId = ids.includes(Number(node.swipe_id)) ? Number(node.swipe_id) : ids[ids.length - 1];
+        return { ids, activeId };
+    };
+
+    /** 版本下拉：指定楼层 + 指定外层 swipe 分支的所有版本（空值=激活版本） */
+    const verOptions = (genName, mesId, outer, selectedId) => {
+        const info = branchInfo(mesId, genName, outer);
+        if (!info) return '<option value="">（此分支无版本）</option>';
+        const opts = info.ids.map((id, i) => {
+            const sel = selectedId !== undefined && selectedId !== null && String(selectedId) === String(id) ? ' selected' : '';
+            const cur = id === info.activeId ? '（当前）' : '';
+            return `<option value="${escapeHtml(String(id))}"${sel}>第 ${i + 1} 版${cur}</option>`;
         }).join('');
         return `<option value=""${selectedId === undefined || selectedId === null ? ' selected' : ''}>激活版本</option>${opts}`;
     };
 
-    /** 行 HTML：生成内容 + 版本下拉 + 移除（版本按所选生成内容联动） */
+    /** 行 HTML：生成内容 + 楼层 + 正文 swipe（按消息那边的习惯，从 1 开始显示） + 版本下拉 + 移除 */
     const rowHtml = (ref) => {
         const genName = ref?.generatorName || gens[0]?.name || '';
+        const mesId = Number.isFinite(Number(ref?.mesId)) ? Number(ref.mesId) : entry.mesId;
+        const outer = Number.isFinite(Number(ref?.outerSwipeId)) ? Number(ref.outerSwipeId) : currentOuterOf(mesId);
         return `
             <div class="extras-ref-row">
                 <select class="extras-ref-gen">${genOptions(genName)}</select>
-                <select class="extras-ref-ver">${verOptions(genName, ref?.versionId ?? null)}</select>
+                <input type="number" class="extras-ref-mesid" min="0" step="1" title="楼层" value="${mesId}">
+                <input type="number" class="extras-ref-outer" min="1" step="1" title="正文 swipe（从 1 开始，与消息右上角显示一致）" value="${outer + 1}">
+                <select class="extras-ref-ver">${verOptions(genName, mesId, outer, ref?.versionId ?? null)}</select>
                 <button type="button" class="btn-secondary extras-ref-del" title="移除这条指向">✕</button>
             </div>`;
     };
@@ -1604,7 +1642,7 @@ function openVersionRefsEdit() {
                 <div>
                     <button type="button" class="btn-secondary" id="dlg-refs-add">+ 添加指向</button>
                 </div>
-                <div class="extras-src-hint">版本下拉的「激活版本」= 该生成内容在此楼层的当前激活版本。指向只做记录，不影响取数（取数仍由 {{ccore_msg_gen}} 决定）。</div>
+                <div class="extras-src-hint">楼层默认当前版所在层；正文 swipe 从 1 开始（与消息那边一致），默认当前分支；版本下拉的「激活版本」= 该分支当前激活版本。指向只做记录，不影响取数（取数仍由 {{ccore_msg_gen}} 决定）。</div>
             </div>`,
         buttons: [
             { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
@@ -1617,24 +1655,46 @@ function openVersionRefsEdit() {
                     for (const row of rows) {
                         const genName = row.querySelector('.extras-ref-gen')?.value || '';
                         if (!genName) continue;
-                        const target = entries.find(e => e.genName === genName && e.mesId === entry.mesId);
+                        const mesIdRaw = row.querySelector('.extras-ref-mesid')?.value ?? '';
+                        const mesIdNum = Number(mesIdRaw);
+                        if (mesIdRaw === '' || !Number.isFinite(mesIdNum) || mesIdNum < 0) {
+                            showToast('请填写有效的楼层', 'warning');
+                            return;
+                        }
+                        const mesId = Math.trunc(mesIdNum);
+                        const outerRaw = row.querySelector('.extras-ref-outer')?.value ?? '';
+                        const outerNum = Number(outerRaw);
+                        if (outerRaw === '' || !Number.isFinite(outerNum) || outerNum < 1) {
+                            showToast('正文 swipe 需从 1 开始填写', 'warning');
+                            return;
+                        }
+                        const outer = Math.trunc(outerNum) - 1;
+                        const info = branchInfo(mesId, genName, outer);
                         const verVal = row.querySelector('.extras-ref-ver')?.value || '';
                         let versionId;
                         if (verVal === '') {
-                            versionId = target?.versions?.[target.index]?.id;
+                            versionId = info?.activeId;
                             if (versionId === undefined) {
-                                showToast(`「${genName}」在此楼层没有版本`, 'warning');
+                                showToast(`「${genName}」在楼层 #${mesId} 分支 ${outer} 没有版本`, 'warning');
                                 return;
                             }
                         } else {
-                            versionId = target?.versions?.find(v => String(v.id) === String(verVal))?.id;
+                            versionId = info?.ids.find(id => String(id) === String(verVal));
                             if (versionId === undefined) {
-                                showToast(`「${genName}」所选版本已不存在`, 'warning');
+                                showToast(`「${genName}」在楼层 #${mesId} 分支 ${outer} 的所选版本已不存在`, 'warning');
                                 return;
                             }
                         }
-                        if (!refs.some(r => r.generatorName === genName && String(r.versionId) === String(versionId))) {
-                            refs.push({ generatorName: genName, mesId: entry.mesId, versionId });
+                        if (!refs.some(r => r.generatorName === genName && r.mesId === mesId
+                            && Number(r.outerSwipeId) === outer && String(r.versionId) === String(versionId))) {
+                            const idx = info?.ids.findIndex(id => String(id) === String(versionId)) ?? -1;
+                            refs.push({
+                                generatorName: genName,
+                                mesId,
+                                outerSwipeId: outer,
+                                versionId,
+                                ...(idx >= 0 ? { versionIndex: idx + 1 } : {}),
+                            });
                         }
                     }
 
@@ -1676,11 +1736,21 @@ function openVersionRefsEdit() {
     const listEl = dlg.dialogElement?.querySelector('#dlg-refs-list');
     const bindRow = (row) => {
         row.querySelector('.extras-ref-del')?.addEventListener('click', () => row.remove());
-        // 切换生成内容 → 版本下拉跟着换成该生成内容在本楼层的版本
-        row.querySelector('.extras-ref-gen')?.addEventListener('change', (e) => {
+        // 切换生成内容 / 楼层 / 外层 swipe → 版本下拉换成对应分支的版本
+        const syncVer = () => {
             const verEl = row.querySelector('.extras-ref-ver');
-            if (verEl) verEl.innerHTML = verOptions(e.target.value, null);
-        });
+            const genName = row.querySelector('.extras-ref-gen')?.value || '';
+            const n = Number(row.querySelector('.extras-ref-mesid')?.value);
+            const o = Number(row.querySelector('.extras-ref-outer')?.value);
+            if (!verEl) return;
+            const mesId = Number.isFinite(n) ? Math.trunc(n) : entry.mesId;
+            // 输入框从 1 开始显示，转回存储用的 0 基
+            const outer = Number.isFinite(o) && o >= 1 ? Math.trunc(o) - 1 : currentOuterOf(mesId);
+            verEl.innerHTML = verOptions(genName, mesId, outer, null);
+        };
+        row.querySelector('.extras-ref-gen')?.addEventListener('change', syncVer);
+        row.querySelector('.extras-ref-mesid')?.addEventListener('change', syncVer);
+        row.querySelector('.extras-ref-outer')?.addEventListener('change', syncVer);
     };
     if (listEl) {
         listEl.innerHTML = existing.map(rowHtml).join('');
