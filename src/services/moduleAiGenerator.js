@@ -13,7 +13,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds } from '../core/floorModuleStore.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, addGenerationContextExtraRef, getGenerationContextExtraRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -161,17 +161,27 @@ function _replaceGenRefsMacro(text, replacement) {
 
 /**
  * 解析本次要注入的引用正文列表：
- * - 弹窗手动勾选了条目（selections 数组）→ 逐条按坐标取；
- * - 否则在当前目标楼层该正文分支下随机挑一版（含同类生成内容的历史版本，排除模块）；
+ * - 弹窗手动选了条目（selections 数组）→ 逐条按坐标取；
+ * - versionId 为 null → 生成时取该坐标的激活版本；若同时是当前生成内容且传了来源版本（番外/续写），用来源版本（同 {{ccore_msg_gen}}）；
+ * - 没有 selection → 取当前生成内容在目标楼层的版本（有来源版本则用来源，否则激活版本）；
  * - 没有可用内容时返回空数组（占位宏被清空，不注入）。
  * 实际使用的坐标会记录到生成期 extraRefs（版本 meta 的「指向」，支持多条）。
  * @param {number} targetMesId
- * @param {Array<{generatorName:string, mesId?:number, outerSwipeId?:number, versionId?:number}>|null} selections
+ * @param {string} currentGenName 当前正在生成的 generator（默认取它的版本）
+ * @param {Array<{generatorName:string, mesId?:number, outerSwipeId?:number, versionId?:number|null}>|null} selections
+ * @param {number} [sourceInnerSwipeId] 来源版本（番外阅读器/续写指定）
  * @returns {string[]}
  */
-function _resolveGenRefTexts(targetMesId, selections = null) {
+function _resolveGenRefTexts(targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
     const outerSwipeId = chat?.[targetMesId]?.swipe_id ?? 0;
     const picks = [];
+    const hasVersionId = v => v !== null && v !== undefined && Number.isFinite(Number(v));
+    const resolveDefaultVersion = (pick) => {
+        const useSource = pick.generatorName === currentGenName
+            && pick.mesId === targetMesId
+            && typeof sourceInnerSwipeId === 'number';
+        return useSource ? sourceInnerSwipeId : getActiveGeneratorSwipe(pick.mesId, pick.generatorName, pick.outerSwipeId);
+    };
     if (Array.isArray(selections) && selections.length > 0) {
         for (const s of selections) {
             if (!s || typeof s !== 'object' || !s.generatorName) continue;
@@ -179,27 +189,22 @@ function _resolveGenRefTexts(targetMesId, selections = null) {
                 generatorName: s.generatorName,
                 mesId: Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetMesId,
                 outerSwipeId: Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : outerSwipeId,
-                versionId: Number.isFinite(Number(s.versionId)) ? Math.trunc(Number(s.versionId)) : null,
+                versionId: hasVersionId(s.versionId) ? Math.trunc(Number(s.versionId)) : null,
             });
         }
     }
     if (picks.length === 0) {
-        const candidates = [];
-        for (const g of listGeneratorsAtFloor(targetMesId, outerSwipeId)) {
-            for (const id of g.versionIds) {
-                candidates.push({ generatorName: g.generatorName, mesId: targetMesId, outerSwipeId, versionId: id });
-            }
-        }
-        if (candidates.length === 0) {
-            debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 没有可引用的番外版本`);
+        // 默认 = 当前生成内容自己的当前版本（与 {{ccore_msg_gen}} 一致）
+        if (!currentGenName) {
+            debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 无当前生成内容可引用`);
             return [];
         }
-        picks.push(candidates[Math.floor(Math.random() * candidates.length)]);
+        picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
     }
     const texts = [];
     for (const pick of picks) {
         if (pick.versionId === null) {
-            pick.versionId = getActiveGeneratorSwipe(pick.mesId, pick.generatorName, pick.outerSwipeId);
+            pick.versionId = resolveDefaultVersion(pick);
         }
         const raw = readGeneratorContent(pick.mesId, pick.generatorName, pick.outerSwipeId, pick.versionId) || '';
         if (!raw) {
@@ -226,14 +231,16 @@ function _resolveGenRefTexts(targetMesId, selections = null) {
  * @param {string} text
  * @param {Object|null} prompt 提示词条目（refsMode/refsPrefix/refsSuffix）
  * @param {number} targetMesId
- * @param {Array|null} selections 弹窗手动勾选的引用坐标（空=随机）
+ * @param {string} currentGenName
+ * @param {Array|null} selections 弹窗手动选的引用坐标（空=当前版本）
+ * @param {number} [sourceInnerSwipeId] 来源版本（番外/续写）
  * @returns {string}
  */
-function _applyGenRefsToText(text, prompt, targetMesId, selections = null) {
+function _applyGenRefsToText(text, prompt, targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
     if (!_hasGenRefsMacro(text)) return text;
     const manual = Array.isArray(selections) && selections.length > 0;
     if (prompt?.refsMode !== 'custom' && !manual) return _replaceGenRefsMacro(text, '');
-    const texts = _resolveGenRefTexts(targetMesId, selections);
+    const texts = _resolveGenRefTexts(targetMesId, currentGenName, selections, sourceInnerSwipeId);
     if (texts.length === 0) return _replaceGenRefsMacro(text, '');
     const prefix = prompt?.refsPrefix || '';
     const suffix = prompt?.refsSuffix || '';
@@ -990,9 +997,9 @@ export const moduleAiGenerator = {
             }
 
             // 合并提示词 content
-            // {{ccore_gen_refs}}：各提示词按自己的引用开关展开（弹窗手动选了条目就用它，否则同层随机一版）
+            // {{ccore_gen_refs}}：各提示词按自己的引用开关展开（弹窗手动选了条目就用它，否则取该生成内容的当前版本）
             const combinedPrompt = selectedItems
-                .map(p => _applyGenRefsToText(p.content, p, truncateToMesId, options.genRefSelections))
+                .map(p => _applyGenRefsToText(p.content, p, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId))
                 .join('\n\n');
 
             // 前置/后置提示词包住「生成内容自己的提示词」，以空行分隔（同模块提示词风格）。
@@ -1006,13 +1013,13 @@ export const moduleAiGenerator = {
                 ? (generator.prompts.find(p => selectedPromptIds.includes(p.id) && p?.refsMode === 'custom') || null)
                 : (selectedItems.find(p => p?.refsMode === 'custom') || null);
             if (mode === 'raw') {
-                effectiveRawSystemPrompt = _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, options.genRefSelections);
+                effectiveRawSystemPrompt = _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
             } else {
                 // 弹窗编辑的提示词（pipelineModifier 已传）优先于 generator_config 预设；
                 // 它可能含占位宏，按本次选中提示词的引用开关展开
                 effectivePipelineModifier = pipelineModifier
-                    ? _applyGenRefsToText(pipelineModifier, refPrompt, truncateToMesId, options.genRefSelections)
-                    : _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, options.genRefSelections);
+                    ? _applyGenRefsToText(pipelineModifier, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId)
+                    : _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
             }
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
