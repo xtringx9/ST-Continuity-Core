@@ -523,12 +523,21 @@
 .gen-filter-row .gen-filter-replacement {
     width: 100%;
     box-sizing: border-box;
+    /* 只允许纵向拖拽，避免横向拉宽破坏布局 */
+    resize: vertical;
 }
 
 .gen-filter-row .gen-filter-del {
     padding: 2px 8px;
     font-size: 12px;
     flex: 0 0 auto;
+}
+
+/* 提示词编辑弹窗：条目名 + 来源同一行（来源较窄，宽度约条目标的 2/3） */
+.cc-prompt-name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 /* 半灰(继承默认) / 实心(已覆盖) */
