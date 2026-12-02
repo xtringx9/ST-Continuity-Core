@@ -552,6 +552,16 @@ function bindChatModal() {
  */
 async function openChatFromFiles(chatName, char) {
     if (!chatName) return;
+    // 边界：选中的历史聊天恰好就是 ST 正在打开的聊天 → 直接用内存 chat，
+    // 不读文件副本（否则会看到旧快照，且与 live 数据不一致）。
+    const cur = getCurrentChatDetails();
+    const curName = String(cur?.sessionName || '').replace(/\.jsonl$/i, '');
+    if (cur?.characterName && curName
+        && char?.name === cur.characterName
+        && String(chatName).replace(/\.jsonl$/i, '') === curName) {
+        openCurrentChat();
+        return;
+    }
     try {
         const messages = await fetchChatByCharacter(chatName, char);
         if (!Array.isArray(messages)) {

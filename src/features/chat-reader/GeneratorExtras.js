@@ -101,6 +101,8 @@ let floorRefreshTimer = null;
 let floorListenerBound = false;
 // 当前正在阅读的「当前聊天」标识（角色::会话），用于检测聊天 A→B 切换
 let currentChatSignature = '';
+// 实时模式下当前聊天的会话名（退出聊天后转为只读历史模式时用它定位文件）
+let currentSessionName = '';
 
 /** 过滤测试结果预览上限：超大整页文档避免纯文本预览卡顿 */
 const FILTER_TEST_PREVIEW_LIMIT = 20000;
@@ -316,8 +318,15 @@ function getCurrentSignature() {
 function syncCurrentChatIdentity() {
     if (!isCurrentChat) return false;
     const sig = getCurrentSignature();
-    if (!sig || sig === currentChatSignature) return false;
+    if (!sig) {
+        // 已退出当前聊天（回到角色列表/关闭聊天）：转为该聊天的历史只读模式，
+        // 避免继续把内存 chat 当实时数据（生成/编辑写错地方）。
+        leaveCurrentChatMode();
+        return true;
+    }
+    if (sig === currentChatSignature) return false;
     currentChatSignature = sig;
+    currentSessionName = getCurrentChatDetails()?.sessionName || '';
 
     activeCharIdx = -1;
     activeChar = null;
@@ -337,15 +346,92 @@ function syncCurrentChatIdentity() {
 }
 
 /**
+ * 退出当前聊天 → 番外转为该聊天的历史只读模式（按会话名重新加载聊天文件）。
+ * 拿不到会话名/角色时退回空态，等用户重新选择。
+ */
+function leaveCurrentChatMode() {
+    const sessionName = currentSessionName;
+    isCurrentChat = false;
+    currentChatSignature = '';
+    currentSessionName = '';
+
+    if (!activeChar || !chatSelectEl || !sessionName) {
+        // 无法定位原会话：清掉失效的「当前聊天」项，避免再被选中后误用旧内存 chat
+        const staleOpt = Array.from(chatSelectEl?.options || []).find(o => o.value === '__current__');
+        if (staleOpt) staleOpt.remove();
+        entries = [];
+        selectedKey = null;
+        if (headEl) headEl.hidden = true;
+        if (remapBarEl) remapBarEl.hidden = true;
+        renderToc();
+        showEmpty('已退出当前聊天，请在左侧重新选择聊天');
+        return;
+    }
+
+    // 移除已失效的「当前聊天」项
+    const staleOpt = Array.from(chatSelectEl.options).find(o => o.value === '__current__');
+    if (staleOpt) staleOpt.remove();
+
+    // 实时模式下聊天列表会排除当前聊天，这里补回它的历史项
+    let opt = Array.from(chatSelectEl.options).find(o => o.value === sessionName);
+    if (!opt) {
+        opt = doc.createElement('option');
+        opt.value = sessionName;
+        opt.textContent = sessionName;
+        chatSelectEl.prepend(opt);
+    }
+    chatSelectEl.disabled = false;
+    chatSelectEl.value = sessionName;
+    onChatChange();
+    showToast.info?.(`已退出当前聊天，「${sessionName}」转为只读模式`);
+}
+
+/**
  * 抽屉重开时刷新番外视图（tab 已是激活态，不会触发 click）。
  * 会话变了由 refreshCurrentChatEntries 内部检测并整块重置。
  */
 export function refreshExtrasOnOpen() {
     if (!doc) return;
     if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    // 边界：正在看的历史聊天已变成 ST 的当前聊天 → 自动切到「当前聊天」（live），
+    // 避免继续停留在旧快照（旧快照只读，且生成/编辑不可用）。
+    if (adoptCurrentChatIfSelected()) return;
     renderCharList(charSearchEl?.value || '');
     // rerenderBody:false —— 内容未变则保留现有 DOM，避免重开时重跑 markdown/过滤/消毒
     if (isCurrentChat) refreshCurrentChatEntries({ rerenderBody: false });
+}
+
+/**
+ * 若当前选中的历史聊天恰好就是 ST 正在打开的聊天，自动把下拉切到「当前聊天」。
+ * 抽屉重开时调用（此时 ST 可能已在别处把该聊天打开成当前聊天）。
+ * @returns {boolean} 是否发生了切换
+ */
+function adoptCurrentChatIfSelected() {
+    if (isCurrentChat || !activeChar || !chatSelectEl) return false;
+    const selected = String(chatSelectEl.value || '').replace(/\.jsonl$/i, '');
+    if (!selected) return false;
+    const cur = getCurrentChatDetails();
+    const curName = String(cur?.sessionName || '').replace(/\.jsonl$/i, '');
+    if (!cur?.characterName || !curName) return false;
+    if (cur.characterName !== activeChar.name || selected !== curName) return false;
+
+    // 选择该角色时它还不是当前角色 → 下拉里没有 __current__ 选项，补一个
+    let curOpt = Array.from(chatSelectEl.options).find(o => o.value === '__current__');
+    if (!curOpt) {
+        curOpt = doc.createElement('option');
+        curOpt.value = '__current__';
+        chatSelectEl.prepend(curOpt);
+    }
+    curOpt.textContent = `● 当前聊天：${cur.sessionName}`;
+    // 去掉同名的历史项，避免出现两个一样的聊天
+    Array.from(chatSelectEl.options).forEach(o => {
+        if (o !== curOpt && o.value === selected) o.remove();
+    });
+
+    chatSelectEl.value = '__current__';
+    onChatChange();
+    showToast.info?.(`该聊天已是当前聊天，已切换到实时模式：${cur.sessionName}`);
+    return true;
 }
 
 /** 重读当前聊天（内存 chat）的生成内容，保留当前选中项与版本位置 */
@@ -629,8 +715,10 @@ async function onChatChange() {
         isCurrentChat = true;
         historyMessages = null;
         currentChatSignature = getCurrentSignature();
+        currentSessionName = getCurrentChatDetails()?.sessionName || '';
     } else {
         isCurrentChat = false;
+        currentSessionName = '';
         try {
             messages = await ctx.loadMessages?.(value, activeChar);
         } catch (e) {
