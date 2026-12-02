@@ -1018,16 +1018,23 @@ export const moduleAiGenerator = {
             }
 
             // 合并提示词 content
+            // ⚠️ 只有「本次实际使用配置里的提示词」时才需要合并：弹窗生成传了 pipelineModifier 时，
+            //   若无条件合并，会把配置里带 {{ccore_gen_refs}} 的提示词也展开并记下引用（实际并未使用）→ 误记指向。
             // {{ccore_gen_refs}}：各提示词按自己的引用开关展开（弹窗手动选了条目就用它，否则取该生成内容的当前版本）
-            const combinedPrompt = selectedItems
-                .map(p => _applyGenRefsToText(p.content, p, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId))
-                .join('\n\n');
+            const needComposedPrompt = mode === 'raw' || !pipelineModifier;
+            const combinedPrompt = needComposedPrompt
+                ? selectedItems
+                    .map(p => _applyGenRefsToText(p.content, p, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId))
+                    .join('\n\n')
+                : '';
 
             // 前置/后置提示词包住「生成内容自己的提示词」，以空行分隔（同模块提示词风格）。
             // ⚠️ 只包 combinedPrompt：弹窗编辑过的 pipelineModifier 原样使用，不套前后缀。
-            const composedPrompt = [generator.prefixPrompt, combinedPrompt, generator.suffixPrompt]
-                .filter(s => typeof s === 'string' && s.trim())
-                .join('\n\n');
+            const composedPrompt = needComposedPrompt
+                ? [generator.prefixPrompt, combinedPrompt, generator.suffixPrompt]
+                    .filter(s => typeof s === 'string' && s.trim())
+                    .join('\n\n')
+                : '';
 
             // 弹窗里选中的提示词（若有引用开关，用它决定是否注入）
             const refPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
