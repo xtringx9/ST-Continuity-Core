@@ -914,6 +914,31 @@ function onRelocateAfterBodyToFloor(mesId) {
     showToast(`已转移 #${mesId} 的 after_body 模块到 floor（${targets.length} 个）`, 'success');
 }
 
+// 生成弹窗「上次选择」记忆（按场景 = 模块/各 generator 分开，localStorage 跨聊天保留）
+const PROMPT_DIALOG_MEMO_KEY = 'ccore_prompt_dialog_memo';
+
+/** 读取某场景上次的弹窗选择 { tags: string[], group: string } */
+function _readPromptDialogMemo(scope) {
+    try {
+        const all = JSON.parse(localStorage.getItem(PROMPT_DIALOG_MEMO_KEY) || '{}');
+        const memo = all && all[scope];
+        return memo && typeof memo === 'object' ? memo : null;
+    } catch {
+        return null;
+    }
+}
+
+/** 保存某场景本次的弹窗选择 */
+function _writePromptDialogMemo(scope, memo) {
+    try {
+        const all = JSON.parse(localStorage.getItem(PROMPT_DIALOG_MEMO_KEY) || '{}');
+        all[scope] = memo;
+        localStorage.setItem(PROMPT_DIALOG_MEMO_KEY, JSON.stringify(all));
+    } catch {
+        // localStorage 不可用/配额满：忽略，不影响生成
+    }
+}
+
 /**
  * 生成前弹窗让用户临时修改「追加指令」提示词（ST Popup + textarea，样式保持一致）。
  * 确认后返回修改后的提示词；取消/关闭/失败返回 null（调用方应中止本次生成）。
@@ -959,7 +984,12 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
 
     // 标签筛选：仅内容提示词带 tags；勾选后只显示命中项，并隐藏「提示词组」（它们没有标签）
     const allTags = [...new Set(promptItems.flatMap(g => (Array.isArray(g.tags) ? g.tags : [])))].filter(Boolean);
-    const selectedTags = new Set();
+    // 恢复该场景上次勾选的标签（已不存在的标签忽略）
+    const memoScope = meta?.genName || 'modules';
+    const memo = _readPromptDialogMemo(memoScope);
+    const selectedTags = new Set(
+        Array.isArray(memo?.tags) ? memo.tags.filter(t => allTags.includes(t)) : []
+    );
 
     const rebuildGroupSelect = () => {
         const prev = String($groupSelect.val() ?? '');
@@ -1502,6 +1532,17 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         if (defaultGroup.role) $roleSelect.val(defaultGroup.role);
     }
 
+    // 恢复该场景上次选中的提示词（条目已删除/被标签筛掉则忽略，保留默认）
+    if (memo?.group) {
+        const wanted = String(memo.group);
+        const stillVisible = $groupSelect.find('option')
+            .filter((_, el) => String(el.value) === wanted && !el.disabled).length > 0;
+        if (stillVisible) {
+            $groupSelect.val(wanted);
+            $groupSelect.trigger('change');
+        }
+    }
+
     const $body = $('<div>');
     if (meta && meta.mesId !== undefined && meta.mesId !== null) {
         const metaText = `#${meta.mesId}${meta.title ? ` · ${meta.title}` : ''}`;
@@ -1515,6 +1556,11 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             cancelButton: '取消',
         }).show();
         if (result !== POPUP_RESULT.AFFIRMATIVE) return null;
+        // 记住本次标签筛选与所选提示词（下次打开同场景弹窗自动恢复）
+        _writePromptDialogMemo(memoScope, {
+            tags: [...selectedTags],
+            group: String($groupSelect.val() || ''),
+        });
         // 角色宏选择持久化到当前聊天（只改当前场景：模块或该 generator）
         if ($charMacroGroup) {
             const $sel = $charMacroGroup.find('select');
