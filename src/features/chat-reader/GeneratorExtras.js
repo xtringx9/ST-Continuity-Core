@@ -63,6 +63,7 @@ let headEl = null;
 let genEl = null;
 let metaEl = null;
 let readerSrcEl = null;
+let readerRefsEl = null;
 let verLabelEl = null;
 let prevVerBtn = null;
 let nextVerBtn = null;
@@ -73,6 +74,7 @@ let genBtn = null;
 let continueBtn = null;
 let srcBtn = null;
 let metaBtn = null;
+let refsBtn = null;
 let delBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
@@ -195,6 +197,7 @@ function bindDom() {
     genEl = doc.getElementById('extras-reader-gen');
     metaEl = doc.getElementById('extras-reader-meta');
     readerSrcEl = doc.getElementById('extras-reader-src');
+    readerRefsEl = doc.getElementById('extras-reader-refs');
     verLabelEl = doc.getElementById('extras-ver-label');
     prevVerBtn = doc.getElementById('extras-ver-prev');
     nextVerBtn = doc.getElementById('extras-ver-next');
@@ -203,6 +206,7 @@ function bindDom() {
     continueBtn = doc.getElementById('extras-continue-btn');
     srcBtn = doc.getElementById('extras-src-btn');
     metaBtn = doc.getElementById('extras-meta-btn');
+    refsBtn = doc.getElementById('extras-refs-btn');
     delBtn = doc.getElementById('extras-del-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
@@ -232,6 +236,7 @@ function bindDom() {
     continueBtn?.addEventListener('click', onContinueClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
     metaBtn?.addEventListener('click', openVersionMetaEdit);
+    refsBtn?.addEventListener('click', openVersionRefsEdit);
     delBtn?.addEventListener('click', deleteCurrentVersion);
 
     // 「⋯」更多操作菜单：点菜单内按钮后收起；点外部也收起
@@ -788,6 +793,63 @@ function renderReaderSourceLabel(entry) {
     readerSrcEl.title = src ? `本版来源：${src.text}` : '';
 }
 
+/**
+ * 版本引用：meta.refs → 被引用番外的展示项（生成内容显示名 + 第几版 + 跳转目标）。
+ * 版本序号按目标 generator 的版本列表现算（定位不到时退回原始版本 id）。
+ * @returns {Array<{entryKey:string, versionIndex:number|null, text:string, title:string}>}
+ */
+function getVersionRefs(version) {
+    const refs = version?.meta?.refs;
+    if (!Array.isArray(refs) || refs.length === 0) return [];
+    const out = [];
+    for (const ref of refs) {
+        const name = ref?.generatorName || '';
+        if (!name) continue;
+        const displayName = configManager.getGeneratorByName?.(name)?.displayName || name;
+        const target = entries.find(e => e.genName === name && e.mesId === ref.mesId);
+        const idx = target?.versions?.findIndex(v => String(v.id) === String(ref.versionId)) ?? -1;
+        const verText = idx >= 0 ? `${idx + 1}/${target.versions.length}` : `v${ref.versionId}`;
+        out.push({
+            entryKey: target?.key || '',
+            versionIndex: idx >= 0 ? idx : null,
+            text: `${displayName} ${verText}`,
+            title: `${displayName} · 楼层 #${ref.mesId} · 版本 ${verText}`,
+        });
+    }
+    return out;
+}
+
+/** 只刷新头部「本版引用的番外」标签（不重渲正文）；可点击跳转到对应番外版本。 */
+function renderReaderRefsLabel(entry) {
+    if (!readerRefsEl) return;
+    const version = entry?.versions?.[entry.index];
+    const refs = version ? getVersionRefs(version) : [];
+    readerRefsEl.textContent = '';
+    if (refs.length === 0) {
+        readerRefsEl.hidden = true;
+        readerRefsEl.title = '';
+        return;
+    }
+    readerRefsEl.hidden = false;
+    readerRefsEl.title = `本版引用：\n${refs.map(r => r.title).join('\n')}`;
+    readerRefsEl.append(doc.createTextNode('↳ 来自 '));
+    refs.forEach((r, i) => {
+        if (i > 0) readerRefsEl.append(doc.createTextNode('；'));
+        if (!r.entryKey || r.versionIndex === null) {
+            // 目标已不存在（版本被删/生成内容被改名）→ 只显示文本，不做跳转
+            readerRefsEl.append(doc.createTextNode(r.text));
+            return;
+        }
+        const link = doc.createElement('button');
+        link.type = 'button';
+        link.className = 'extras-ref-link';
+        link.textContent = r.text;
+        link.title = `跳转：${r.title}`;
+        link.addEventListener('click', () => selectEntry(r.entryKey, r.versionIndex));
+        readerRefsEl.append(link);
+    });
+}
+
 function renderToc() {
     if (!tocEl) return;
     tocEl.innerHTML = '';
@@ -1036,6 +1098,7 @@ function renderReader(entry) {
     if (genEl) genEl.textContent = entry.displayName;
     if (metaEl) metaEl.textContent = `#${entry.mesId}`;
     renderReaderSourceLabel(entry);
+    renderReaderRefsLabel(entry);
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
@@ -1314,6 +1377,7 @@ function openSourceRemap(entry, version) {
                         refreshCurrentChatEntries({ rerenderBody: false });
                         // 正文没变时上面会提前返回，头部来源标签需单独刷一次
                         renderReaderSourceLabel(getCurrentEntry());
+                        renderReaderRefsLabel(getCurrentEntry());
                         return;
                     }
                     // 历史聊天：写回聊天文件
@@ -1460,6 +1524,7 @@ function openVersionMetaEdit() {
                         showToast('已更新楼层记录', 'success');
                         refreshCurrentChatEntries({ rerenderBody: false });
                         renderReaderSourceLabel(getCurrentEntry());
+                        renderReaderRefsLabel(getCurrentEntry());
                         return;
                     }
                     const node = historyNode(entry.mesId, entry.genName, entry.outer);
@@ -1483,6 +1548,151 @@ function openVersionMetaEdit() {
     const customInput = dlg.dialogElement?.querySelector('#dlg-meta-custom');
     anchorEl?.addEventListener('change', () => {
         if (customInput) customInput.disabled = anchorEl.value !== 'custom';
+    });
+}
+
+/**
+ * 头部「⋯ → 指向」：手动补录/修改当前版本引用的番外（meta.refs）。
+ * 只做记录，不改变 {{ccore_msg_gen}} 的取数行为；保留 promptIds / 楼层记录等既有字段。
+ * 当前聊天写内存存储，历史聊天写回聊天文件；旧版本没记录时也能补。
+ */
+function openVersionRefsEdit() {
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const meta = (version.meta && typeof version.meta === 'object') ? version.meta : {};
+    const existing = Array.isArray(meta.refs) ? meta.refs : [];
+    const versionNo = entry.versions.findIndex(v => v.id === version.id) + 1;
+    const gens = configManager.getGenerators(true).filter(g => g?.name);
+
+    const dlg = new IframeDialog(doc);
+
+    const genOptions = (selected) => gens
+        .map(g => `<option value="${escapeHtml(g.name)}" ${g.name === selected ? 'selected' : ''}>${escapeHtml(g.displayName || g.name)}</option>`)
+        .join('');
+
+    /** 版本下拉：目标生成内容在本楼层的所有版本（空值=激活版本） */
+    const verOptions = (genName, selectedId) => {
+        const target = entries.find(e => e.genName === genName && e.mesId === entry.mesId);
+        if (!target || !target.versions?.length) return '<option value="">（此楼层无版本）</option>';
+        const activeId = target.versions[target.index]?.id;
+        const opts = target.versions.map((v, i) => {
+            const sel = selectedId !== undefined && selectedId !== null && String(selectedId) === String(v.id) ? ' selected' : '';
+            const cur = String(v.id) === String(activeId) ? '（当前）' : '';
+            return `<option value="${escapeHtml(String(v.id))}"${sel}>第 ${i + 1} 版${cur}</option>`;
+        }).join('');
+        return `<option value=""${selectedId === undefined || selectedId === null ? ' selected' : ''}>激活版本</option>${opts}`;
+    };
+
+    /** 行 HTML：生成内容 + 版本下拉 + 移除（版本按所选生成内容联动） */
+    const rowHtml = (ref) => {
+        const genName = ref?.generatorName || gens[0]?.name || '';
+        return `
+            <div class="extras-ref-row">
+                <select class="extras-ref-gen">${genOptions(genName)}</select>
+                <select class="extras-ref-ver">${verOptions(genName, ref?.versionId ?? null)}</select>
+                <button type="button" class="btn-secondary extras-ref-del" title="移除这条指向">✕</button>
+            </div>`;
+    };
+
+    dlg.open({
+        title: '补录版本指向',
+        content: `
+            <div class="extras-meta-dialog">
+                <div class="extras-src-hint">楼层 #${entry.mesId} · ${escapeHtml(entry.displayName)} · 第 ${versionNo} 版</div>
+                <div id="dlg-refs-list"></div>
+                <div>
+                    <button type="button" class="btn-secondary" id="dlg-refs-add">+ 添加指向</button>
+                </div>
+                <div class="extras-src-hint">版本下拉的「激活版本」= 该生成内容在此楼层的当前激活版本。指向只做记录，不影响取数（取数仍由 {{ccore_msg_gen}} 决定）。</div>
+            </div>`,
+        buttons: [
+            { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
+            {
+                text: '应用',
+                className: 'btn-primary',
+                onClick: async () => {
+                    const rows = [...(dlg.dialogElement?.querySelectorAll('#dlg-refs-list .extras-ref-row') || [])];
+                    const refs = [];
+                    for (const row of rows) {
+                        const genName = row.querySelector('.extras-ref-gen')?.value || '';
+                        if (!genName) continue;
+                        const target = entries.find(e => e.genName === genName && e.mesId === entry.mesId);
+                        const verVal = row.querySelector('.extras-ref-ver')?.value || '';
+                        let versionId;
+                        if (verVal === '') {
+                            versionId = target?.versions?.[target.index]?.id;
+                            if (versionId === undefined) {
+                                showToast(`「${genName}」在此楼层没有版本`, 'warning');
+                                return;
+                            }
+                        } else {
+                            versionId = target?.versions?.find(v => String(v.id) === String(verVal))?.id;
+                            if (versionId === undefined) {
+                                showToast(`「${genName}」所选版本已不存在`, 'warning');
+                                return;
+                            }
+                        }
+                        if (!refs.some(r => r.generatorName === genName && String(r.versionId) === String(versionId))) {
+                            refs.push({ generatorName: genName, mesId: entry.mesId, versionId });
+                        }
+                    }
+
+                    // 保留 promptIds / 楼层记录等既有字段，只替换 refs
+                    const nextMeta = { ...meta };
+                    delete nextMeta.refs;
+                    if (refs.length > 0) nextMeta.refs = refs;
+
+                    if (isCurrentChat) {
+                        const ok = writeGeneratorMeta(entry.mesId, entry.genName, entry.outer, version.id, nextMeta);
+                        if (!ok) {
+                            showToast('写入失败：版本不存在', 'error');
+                            return;
+                        }
+                        dlg.close();
+                        showToast(refs.length > 0 ? '已更新版本指向' : '已清除版本指向', 'success');
+                        refreshCurrentChatEntries({ rerenderBody: false });
+                        renderReaderSourceLabel(getCurrentEntry());
+                        renderReaderRefsLabel(getCurrentEntry());
+                        return;
+                    }
+                    const node = historyNode(entry.mesId, entry.genName, entry.outer);
+                    const key = String(version.id);
+                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+                        showToast('写入失败：版本不存在', 'error');
+                        return;
+                    }
+                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
+                    node.meta[key] = nextMeta;
+                    if (!await persistHistory()) return;
+                    dlg.close();
+                    showToast(refs.length > 0 ? '已更新版本指向' : '已清除版本指向', 'success');
+                    refreshHistoryEntries();
+                },
+            },
+        ],
+    });
+
+    const listEl = dlg.dialogElement?.querySelector('#dlg-refs-list');
+    const bindRow = (row) => {
+        row.querySelector('.extras-ref-del')?.addEventListener('click', () => row.remove());
+        // 切换生成内容 → 版本下拉跟着换成该生成内容在本楼层的版本
+        row.querySelector('.extras-ref-gen')?.addEventListener('change', (e) => {
+            const verEl = row.querySelector('.extras-ref-ver');
+            if (verEl) verEl.innerHTML = verOptions(e.target.value, null);
+        });
+    };
+    if (listEl) {
+        listEl.innerHTML = existing.map(rowHtml).join('');
+        listEl.querySelectorAll('.extras-ref-row').forEach(bindRow);
+    }
+    dlg.dialogElement?.querySelector('#dlg-refs-add')?.addEventListener('click', () => {
+        if (!listEl) return;
+        const wrap = doc.createElement('div');
+        wrap.innerHTML = rowHtml(null);
+        const row = wrap.firstElementChild;
+        bindRow(row);
+        listEl.appendChild(row);
     });
 }
 

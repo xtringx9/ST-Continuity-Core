@@ -18,6 +18,7 @@
 let generationContextEndFloor = null; // number | null
 let generationContextMode = null;     // 'async-alone' | 'async-body' | null
 let generationContextModuleDataAnchor = null; // number | 'latest' | 'current' | null（module_data 显式锚点，覆盖生成期截断）
+let generationContextExtraRefs = [];  // [{ generatorName, mesId, versionId }]（本次生成引用的番外坐标）
 
 /**
  * 设置生成期上下文截止楼层（含该层）。
@@ -70,9 +71,41 @@ export function getGenerationContextModuleDataAnchor() {
     return generationContextModuleDataAnchor;
 }
 
+/** 清空本次生成收集到的番外引用坐标（每次生成开始时调用）。 */
+export function resetGenerationContextExtraRefs() {
+    generationContextExtraRefs = [];
+}
+
+/**
+ * 记录一条番外引用坐标（{{ccore_msg_gen}} 解析成功时上报）。
+ * 按 generatorName + mesId + versionId 去重（dryRun/重试会多次展开同一宏）。
+ * @param {{generatorName: string, mesId: number, versionId: number|string}} ref
+ */
+export function addGenerationContextExtraRef(ref) {
+    if (!ref || !ref.generatorName) return;
+    if (!Number.isFinite(Number(ref.mesId))) return;
+    const sig = `${ref.generatorName}::${ref.mesId}::${ref.versionId}`;
+    if (generationContextExtraRefs.some(r => `${r.generatorName}::${r.mesId}::${r.versionId}` === sig)) return;
+    generationContextExtraRefs.push({
+        generatorName: ref.generatorName,
+        mesId: Number(ref.mesId),
+        versionId: ref.versionId,
+    });
+}
+
+/**
+ * 读取本次生成收集到的番外引用坐标（快照）。
+ * @returns {Array<{generatorName: string, mesId: number, versionId: number|string}>}
+ */
+export function getGenerationContextExtraRefs() {
+    return generationContextExtraRefs.map(r => ({ ...r }));
+}
+
 /** 清除生成期上下文（生成完成/失败后调用） */
 export function clearGenerationContext() {
     generationContextEndFloor = null;
     generationContextMode = null;
     generationContextModuleDataAnchor = null;
+    // ⚠️ 不清 extraRefs：并发生成时别人的 clear 会提前抹掉本批引用；
+    // 每次 generate() 开始时已 reset，快照也已在发送前取走。
 }
