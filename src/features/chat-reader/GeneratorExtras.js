@@ -2017,6 +2017,8 @@ async function onContinueClick() {
         return;
     }
     try {
+        // 立即反馈（续写走 setTimeout 异步发起，番外页本身没有明显的生成中状态）
+        showToast.info(`正在续写 ${entry.genName} · 版本 ${entry.index + 1}…`);
         await continueGeneratorContent(entry.mesId, entry.genName, prefix, version.id);
     } catch (err) {
         errorLog(LOG_TAG, '番外续写失败:', err);
@@ -2036,6 +2038,7 @@ async function onGenerateClick() {
         // 带上当前阅读的版本：{{ccore_msg_gen}} 宏按该版本取值，而非激活版本
         await generateWithPromptDialog(entry.mesId, entry.genName, {
             sourceInnerSwipeId: entry.versions[entry.index]?.id,
+            notify: true,
         });
     } catch (err) {
         errorLog(LOG_TAG, '番外弹窗生成失败:', err);
