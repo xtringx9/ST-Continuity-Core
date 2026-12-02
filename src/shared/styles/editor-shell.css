@@ -658,6 +658,13 @@ button:disabled,
     margin-right: 0;
 }
 
+/* 纵向表单里的多行文本：父级是 column flex，继承来的 flex:1 会让 flex-basis 覆盖手动高度，
+ * 表现为拖右下角没反应。改为按内容高度，并只允许纵向拖拽。 */
+.form-group.form-stacked textarea {
+    flex: 0 0 auto;
+    resize: vertical;
+}
+
 .form-group label {
     width: auto;
     min-width: 0;
@@ -1799,6 +1806,17 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     gap: 8px;
 }
 
+/* 「操作」分组内容：纵向排列（复制正文 / 转移），触屏也能直接点 */
+.cc-prompt-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cc-prompt-actions > .btn-secondary {
+    width: 100%;
+}
+
 .cc-prompt-transfer-label {
     flex: 0 0 auto;
     font-size: 12px;
@@ -1983,6 +2001,16 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     flex: 0 0 auto;
     font-size: 11px;
     color: var(--text-muted);
+    white-space: nowrap;
+}
+
+/* 来源记录：卡片第二行，单行省略 */
+.prompt-item .prompt-source-line {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 

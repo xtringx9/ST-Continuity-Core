@@ -573,6 +573,9 @@ function describePromptDiff(o, n) {
     if ((o?.label || '') !== (n?.label || '')) {
         parts.push(`${translate('ccore_gen_prompt_field_label')} "${o?.label || ''}"→"${n?.label || ''}"`);
     }
+    if ((o?.source || '') !== (n?.source || '')) {
+        parts.push(`${translate('ccore_gen_prompt_field_source')} "${o?.source || ''}"→"${n?.source || ''}"`);
+    }
     const oc = String(o?.content || '');
     const nc = String(n?.content || '');
     if (oc !== nc) {

@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { id, label, content, tags, floorMode, floorRange }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比）'
+                description: '提示词数组(支持多情况),每项 { id, label, source, content, tags, floorMode, floorRange }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比）'
             },
             prefixPrompt: {
                 type: 'string',
@@ -286,6 +286,8 @@ export function normalizeGeneratorConfig(config) {
                 ? gen.prompts.map(p => ({
                     id: typeof p?.id === 'string' && p.id ? p.id : createPromptId(),
                     label: p?.label || '',
+                    // 来源记录（自由文本：来自哪张卡/哪个预设等），仅作备注，不参与生成
+                    source: typeof p?.source === 'string' ? p.source : '',
                     content: p?.content || '',
                     // 楼层记忆模式：'current'=含当前楼层（默认）；'latest'=最新楼层；'range'=指定楼层（百分比范围随机）
                     // 兼容旧字段 useLatestFloor（true → 'latest'）

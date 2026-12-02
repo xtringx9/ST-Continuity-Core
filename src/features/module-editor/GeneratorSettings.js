@@ -573,6 +573,7 @@ function renderPrompts(gen) {
         .filter(({ prompt }) => matchesPromptTagFilter(prompt))
         .filter(({ prompt }) => !kw
             || String(prompt.label || '').toLowerCase().includes(kw)
+            || String(prompt.source || '').toLowerCase().includes(kw)
             || String(prompt.content || '').toLowerCase().includes(kw)
             || (prompt.tags || []).some(t => String(t).toLowerCase().includes(kw)));
     rows = sortPromptRows(rows);
@@ -626,6 +627,9 @@ function renderPrompts(gen) {
                 .map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`)
                 .join('');
             const labelText = prompt.label || `#${index + 1}`;
+            const sourceLine = prompt.source
+                ? `<div class="prompt-source-line" title="${escapeHtml(prompt.source)}">${escapeHtml(translate('ccore_gen_prompt_field_source'))}：${escapeHtml(prompt.source)}</div>`
+                : '';
             item.innerHTML = `
                 <div class="prompt-header">
                     <input type="radio" class="prompt-active-radio" name="gen-active-prompt" data-prompt-index="${index}" ${prompt.id === activeId ? 'checked' : ''} title="${escapeHtml(translate('ccore_gen_active_entry'))}">
@@ -633,6 +637,7 @@ function renderPrompts(gen) {
                     ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                     <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
                 </div>
+                ${sourceLine}
             `;
             container.appendChild(item);
         }
@@ -963,7 +968,7 @@ function addPrompt() {
  * 标签编辑内嵌在弹窗里（参考 NAI 预设编辑）：搜索 / 全选 / 清空 / 标签云 / 新建并选中。
  * @param {object} gen 当前生成内容
  * @param {number} index 编辑时的数组下标；新增传 -1
- * @param {{label:string, content:string, tags:string[]}} prompt 初始值
+ * @param {{label:string, source?:string, content:string, tags:string[]}} prompt 初始值
  */
 function openPromptDialog(gen, index, prompt) {
     const isEdit = index >= 0;
@@ -985,8 +990,13 @@ function openPromptDialog(gen, index, prompt) {
         title: translate(isEdit ? 'ccore_gen_prompt_edit' : 'ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
         content: `
             <div style="display:flex;flex-direction:column;gap:10px;">
-                <input type="text" id="dlg-prompt-label" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
-                    style="width:100%;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                <div class="cc-prompt-name-row">
+                    <input type="text" id="dlg-prompt-label" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
+                        style="flex:3 1 0;min-width:0;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                    <input type="text" id="dlg-prompt-source" value="${escapeHtml(prompt.source || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_source_placeholder'))}"
+                        title="${escapeHtml(translate('ccore_gen_prompt_source_title'))}"
+                        style="flex:2 1 0;min-width:0;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                </div>
                 <div class="cc-prompt-split">
                     <div class="cc-prompt-split-main">
                         <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_label_tags'))}</div>
@@ -1011,17 +1021,20 @@ function openPromptDialog(gen, index, prompt) {
                                 </span>
                             </div>
                         </div>
-                        ${isEdit && otherGenerators.length > 0 ? `
                         <div class="cc-prompt-side-group cc-prompt-side-bottom">
                             <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_actions'))}</div>
-                            <div class="cc-prompt-transfer">
-                                <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
-                                <select id="dlg-prompt-transfer-target">
-                                    ${otherGenerators.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.displayName || g.name || '')}</option>`).join('')}
-                                </select>
-                                <button type="button" class="btn-secondary" id="dlg-prompt-transfer-btn">${escapeHtml(translate('ccore_gen_prompt_transfer'))}</button>
+                            <div class="cc-prompt-actions">
+                                ${isEdit && otherGenerators.length > 0 ? `
+                                <div class="cc-prompt-transfer">
+                                    <span class="cc-prompt-transfer-label">${escapeHtml(translate('ccore_gen_prompt_transfer_to'))}</span>
+                                    <select id="dlg-prompt-transfer-target">
+                                        ${otherGenerators.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.displayName || g.name || '')}</option>`).join('')}
+                                    </select>
+                                    <button type="button" class="btn-secondary" id="dlg-prompt-transfer-btn">${escapeHtml(translate('ccore_gen_prompt_transfer'))}</button>
+                                </div>` : ''}
+                                <button type="button" class="btn-secondary" id="dlg-prompt-copy">${escapeHtml(translate('ccore_gen_prompt_copy'))}</button>
                             </div>
-                        </div>` : ''}
+                        </div>
                     </div>
                 </div>
                 <textarea id="dlg-prompt-content" rows="8" placeholder="${escapeHtml(translate('ccore_gen_prompt_content_placeholder'))}"
@@ -1057,9 +1070,11 @@ function openPromptDialog(gen, index, prompt) {
                 className: 'btn-primary',
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
+                    const sourceEl = dlg.dialogElement?.querySelector('#dlg-prompt-source');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
                     const floorModeEl = dlg.dialogElement?.querySelector('#dlg-prompt-floor-mode');
                     const label = (labelEl?.value || '').trim();
+                    const source = (sourceEl?.value || '').trim();
                     const content = (contentEl?.value || '').trim();
                     const modeVal = floorModeEl?.value;
                     const floorMode = modeVal === 'latest' ? 'latest' : (modeVal === 'range' ? 'range' : 'current');
@@ -1083,6 +1098,7 @@ function openPromptDialog(gen, index, prompt) {
                             return;
                         }
                         gen.prompts[index].label = label;
+                        gen.prompts[index].source = source;
                         gen.prompts[index].content = content;
                         gen.prompts[index].tags = tags;
                         gen.prompts[index].floorMode = floorMode;
@@ -1094,7 +1110,7 @@ function openPromptDialog(gen, index, prompt) {
                     }
                     gen.prompts = gen.prompts || [];
                     const newId = createPromptId();
-                    gen.prompts.push({ id: newId, label, content, tags, floorMode, floorRange });
+                    gen.prompts.push({ id: newId, label, source, content, tags, floorMode, floorRange });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
                     // 排序模式可变，新条目位置不固定 → 只清掉标签筛选，不跳页/不滚动
@@ -1134,6 +1150,7 @@ function openPromptDialog(gen, index, prompt) {
             const current = gen.prompts?.[index];
             if (!target || !current) return;
             current.label = (dlg.dialogElement?.querySelector('#dlg-prompt-label')?.value || '').trim();
+            current.source = (dlg.dialogElement?.querySelector('#dlg-prompt-source')?.value || '').trim();
             current.content = (dlg.dialogElement?.querySelector('#dlg-prompt-content')?.value || '').trim();
             current.tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
             const [moved] = gen.prompts.splice(index, 1);
@@ -1147,6 +1164,33 @@ function openPromptDialog(gen, index, prompt) {
             renderGeneratorList();
             checkForChanges();
             showToast(translate('ccore_gen_prompt_transfer_done'), 'info');
+        });
+    }
+
+    // 提示词正文：悬浮复制按钮（HTTP 局域网下 clipboard 不可用，回退 execCommand）
+    const copyBtn = dlg.dialogElement?.querySelector('#dlg-prompt-copy');
+    const copySourceEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
+    if (copyBtn && copySourceEl) {
+        copyBtn.addEventListener('click', async () => {
+            const text = copySourceEl.value || '';
+            if (!text) return;
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    throw new Error('clipboard unavailable');
+                }
+            } catch (e) {
+                const ta = doc.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                doc.body.appendChild(ta);
+                ta.select();
+                try { doc.execCommand('copy'); } catch (_) { /* 忽略 */ }
+                ta.remove();
+            }
+            showToast(translate('ccore_gen_prompt_copied'), 'info');
         });
     }
 }
