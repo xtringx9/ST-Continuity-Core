@@ -1157,9 +1157,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $refsControl = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0', overflow: 'hidden' })
         .append($('<span>').text('引用').css(fieldLabelCss), $refsBtn, $refsSummary);
+    // 生成弹窗里的引用状态：默认「当前」；选了版本显示总数「x版」（保持两个字）
     const updateRefsSummary = () => {
-        if (genRefSelections.length) $refsSummary.text(`已选 ${genRefSelections.length} 条`);
-        else if (refsModeOn) $refsSummary.text('随机');
+        if (genRefSelections.length) $refsSummary.text(`${genRefSelections.length}版`);
+        else if (refsModeOn) $refsSummary.text('当前');
         else $refsSummary.text('');
     };
     const openRefsPicker = async () => {
@@ -1177,7 +1178,9 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             if (!groupMap.has(key)) {
                 groupMap.set(key, { floor, outer, generatorName: s.generatorName, versionIds: new Set() });
             }
-            if (Number.isFinite(Number(s.versionId))) groupMap.get(key).versionIds.add(String(s.versionId));
+            if (Number.isFinite(Number(s.versionId)) && s.versionId !== null && s.versionId !== undefined) {
+                groupMap.get(key).versionIds.add(String(s.versionId));
+            }
         }
 
         const $rows = $('<div>')
@@ -1237,7 +1240,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             };
             const updateVerBtn = () => {
                 const n = state.versionIds.size;
-                $verBtn.text(n ? `已选 ${n} 版` : '选择版本');
+                $verBtn.text(n ? `已选 ${n} 版` : '当前版本');
             };
             const fillVersions = () => {
                 const ids = versionIdsAt(state.floor, state.outer, state.generatorName);
@@ -1347,7 +1350,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
 
         const $body = $('<div>').append(
             $('<div>')
-                .text('点选版本即可多选；不同楼层/Swipe 用「添加引用来源」')
+                .text('点选版本即可多选；某个来源不选版本时使用「当前版本」')
                 .css({ fontSize: '11px', opacity: 0.7, marginBottom: '6px' }),
             $rows,
             $add,
@@ -1373,6 +1376,19 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             const seen = new Set();
             for (const st of rowStates) {
                 if (!st.generatorName) continue;
+                if (st.versionIds.size === 0) {
+                    // 未选版本 = 取该来源的当前（激活）版本
+                    const key = `${st.generatorName}::${st.floor}::${st.outer}::current`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    picked.push({
+                        generatorName: st.generatorName,
+                        mesId: st.floor,
+                        outerSwipeId: st.outer,
+                        versionId: null,
+                    });
+                    continue;
+                }
                 for (const vid of st.versionIds) {
                     const key = `${st.generatorName}::${st.floor}::${st.outer}::${vid}`;
                     if (seen.has(key)) continue;

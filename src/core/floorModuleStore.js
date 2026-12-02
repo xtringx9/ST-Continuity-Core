@@ -221,7 +221,7 @@ export function getGeneratorVersionIds(mesId, genName, outerSwipeId) {
 
 /**
  * 列出某楼层某外层 swipe 下所有非模块生成内容及其版本 id（升序）。
- * 用于「引用」候选池：自动生成时随机挑一条番外、弹窗里手动选。
+ * 用于「引用」候选池：弹窗里手动选来源与版本。
  * @param {number} mesId
  * @param {number|string} outerSwipeId
  * @returns {Array<{generatorName:string, outerSwipeId:number, versionIds:number[]}>}
