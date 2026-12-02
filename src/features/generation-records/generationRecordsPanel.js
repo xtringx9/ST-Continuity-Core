@@ -14,6 +14,7 @@
 import { IframeModal } from '../../shared/IframeModal.js';
 import { showToast } from '../../shared/Toast.js';
 import { translate } from '../../../../../../i18n.js';
+import { getTokenCountAsync } from '../../../../../../tokenizers.js';
 import { getAllPendingRecords, getPendingCount, buildRecordCallbacks, clearHandledRecords } from '../../services/moduleAiGenerator.js';
 import { taskRegistry } from '../../core/taskRegistry.js';
 import configManager from '../../singleton/configManager.js';
@@ -65,6 +66,63 @@ function recordSourceLabel(r) {
     }
     if (labels.length === 0) return '来源未映射';
     return labels.join('、') + (missing ? ' …' : '');
+}
+
+/**
+ * 还原「发送内容」为可读文本（与详情展示一致；未捕获时返回占位符）。
+ * @param {object} d debugData
+ */
+function sentTextOf(d) {
+    const cap = d?.capturedPrompt;
+    if (Array.isArray(cap) && cap.length > 0) {
+        return cap.map(m => `[${m.role}${m.name ? ` (${m.name})` : ''}]\n${m.content}`).join('\n\n---\n\n');
+    }
+    if (typeof cap === 'string' && cap) return cap;
+    return '(未捕获到)';
+}
+
+/**
+ * 发送内容字符数（轻量版：不拼接大字符串，供列表卡片使用）。
+ * @param {object} d debugData
+ */
+function sentLengthOf(d) {
+    const cap = d?.capturedPrompt;
+    if (Array.isArray(cap)) {
+        return cap.reduce((n, m) => n + String(m?.content ?? '').length, 0);
+    }
+    return typeof cap === 'string' ? cap.length : 0;
+}
+
+/** 详情 token 计算的序号令牌（切换记录后放弃过期的异步结果） */
+let detailTokenSeq = 0;
+
+/**
+ * 详情页异步补填发送/响应的 token 数（字符数同步渲染，token 算完追加）。
+ * 使用 ST 的 getTokenCountAsync（按当前 tokenizer，带缓存），失败静默忽略。
+ * @param {HTMLElement} container 详情 body 容器
+ * @param {object} record 记录
+ */
+async function fillSectionTokens(container, record) {
+    if (!container) return;
+    const seq = ++detailTokenSeq;
+    const d = record?.debugData || {};
+    const pairs = [
+        ['sent', d.capturedPrompt ? sentTextOf(d) : ''],
+        ['response', typeof d.response === 'string' ? d.response : ''],
+    ];
+    for (const [key, text] of pairs) {
+        if (!text) continue;
+        let count = 0;
+        try {
+            count = await getTokenCountAsync(text);
+        } catch (e) {
+            continue;
+        }
+        if (seq !== detailTokenSeq) return; // 已切到别的记录/视图
+        const el = container.querySelector(`[data-token-key="${key}"]`);
+        if (!el || !el.isConnected || !(count > 0)) continue;
+        el.textContent += ` · ${count} tokens`;
+    }
 }
 
 /**
@@ -268,8 +326,12 @@ function bindPanel(doc) {
             const chatName = parts[1] || '?';
             const statusLabel = statusLabelFor(r);
             const time = r.createdAt ? new Date(r.createdAt).toLocaleString() : '';
+            const sentLen = sentLengthOf(r.debugData);
             const respLen = r.debugData?.response ? String(r.debugData.response).length : 0;
-            const metaSub = respLen > 0 ? ` · ${respLen} 字符` : '';
+            const lenParts = [];
+            if (sentLen > 0) lenParts.push(`发送 ${sentLen}`);
+            if (respLen > 0) lenParts.push(`响应 ${respLen}`);
+            const metaSub = lenParts.length ? ` · ${lenParts.join(' / ')} 字符` : '';
             const srcLabel = recordSourceLabel(r);
 
             // 列表卡片：仅运行中记录带「中止」快捷按钮；保存/抛弃等操作统一在详情页底部操作栏
@@ -707,7 +769,7 @@ showRunningDetail = (running) => {
 
     const bodyEl = panelDoc.getElementById('ccore-records-detail-body');
     const bottomEl = panelDoc.getElementById('ccore-records-detail-bottom');
-    renderDetailSections(bodyEl, bottomEl, { debugData: runningMap.get(taskKey) || debugData });
+    renderDetailSections(bodyEl, bottomEl, { debugData: runningMap.get(taskKey) || debugData }, { tokens: false });
 
     panelDoc.getElementById('ccore-records-list').style.display = 'none';
     panelDoc.getElementById('ccore-records-detail').style.display = 'flex';
@@ -847,17 +909,14 @@ function buildDetailBody(record) {
     const hasError = !!d.error;
 
     // 发送内容（默认折叠；有错误时强制展开；未捕获到提示词时占位）
-    let sentReadable = '(未捕获到)';
-    const cap = d.capturedPrompt;
-    if (Array.isArray(cap) && cap.length > 0) {
-        sentReadable = cap.map(m => `[${m.role}${m.name ? ` (${m.name})` : ''}]\n${m.content}`).join('\n\n---\n\n');
-    } else if (typeof cap === 'string' && cap) {
-        sentReadable = cap;
-    }
-    sections.push(section('发送内容', sentReadable, { collapsed: !hasError }));
+    const sentText = sentTextOf(d);
+    const sentMeta = sentText === '(未捕获到)' ? '' : `${sentText.length} 字符`;
+    sections.push(section('发送内容', sentText, { collapsed: !hasError, meta: sentMeta, tokenKey: 'sent' }));
 
     // 完整响应（默认展开）
-    sections.push(section('完整响应', d.response || '(空)', { collapsed: false }));
+    const respText = d.response || '';
+    const respMeta = d.response ? `${String(d.response).length} 字符` : '';
+    sections.push(section('完整响应', respText || '(空)', { collapsed: false, meta: respMeta, tokenKey: 'response' }));
 
     return sections.join('');
 }
@@ -912,10 +971,14 @@ function buildDetailBottom(record) {
 function section(title, content, opts = {}) {
     const collapsed = opts.collapsed !== false;
     const errCls = opts.error ? ' ccore-records-error' : '';
+    const metaHtml = opts.meta
+        ? `<span class="ccore-records-sec-meta"${opts.tokenKey ? ` data-token-key="${escapeHtml(opts.tokenKey)}"` : ''}>${escapeHtml(opts.meta)}</span>`
+        : '';
     return `<div class="ccore-records-section${errCls}" data-collapsed="${collapsed ? '1' : '0'}">
         <div class="ccore-records-sec-title ccore-records-sec-toggle" title="点击折叠/展开">
             <span class="ccore-records-sec-caret">${collapsed ? '▶' : '▼'}</span>
             <span class="ccore-records-sec-title-text">${escapeHtml(title)}</span>
+            ${metaHtml}
             <button type="button" class="ccore-records-sec-copy" title="复制本节内容">复制</button>
         </div>
         <pre style="display:${collapsed ? 'none' : 'block'}">${escapeHtml(content)}</pre>
@@ -923,12 +986,14 @@ function section(title, content, opts = {}) {
 }
 
 /** 渲染详情上下两区并绑定折叠（showDetail/showRunningDetail 共用；流式增量走 updateRunningRecord，不重渲） */
-function renderDetailSections(bodyEl, bottomEl, record) {
+function renderDetailSections(bodyEl, bottomEl, record, opts = {}) {
     // 重新渲染=新视图，重置为「粘底」；刷新过程中不强制滚动（首个流式 chunk 到达自然会滚）
     stickyBottom = true;
     if (bodyEl) {
         bodyEl.innerHTML = buildDetailBody(record);
         bindSectionToggles(bodyEl);
+        // token 异步补填（运行中流式期间跳过，避免内容持续增长时反复计数）
+        if (opts.tokens !== false) fillSectionTokens(bodyEl, record);
     }
     if (bottomEl) {
         bottomEl.innerHTML = buildDetailBottom(record);

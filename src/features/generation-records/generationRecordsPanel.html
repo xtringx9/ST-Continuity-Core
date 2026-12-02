@@ -393,6 +393,15 @@
             white-space: nowrap;
             min-width: 0;
         }
+        /* 标题行右侧的字符数 / token 数（弱化显示，位于复制按钮左侧） */
+        .ccore-records-sec-meta {
+            flex: 0 0 auto;
+            padding-left: 4px;
+            font-size: 11px;
+            font-weight: normal;
+            color: var(--text-secondary, #999);
+            opacity: 0.9;
+        }
         /* 各 section 专属复制按钮（吸在标题行右侧，不触发展开/折叠） */
         .ccore-records-sec-copy {
             margin-left: auto;
