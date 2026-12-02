@@ -490,7 +490,7 @@ function ensureDefaultSelection() {
 /** 应用角色栏收缩状态（只切 class，不重渲列表） */
 function applyAsideCollapsed(collapsed) {
     asideCollapsed = !!collapsed;
-    doc.querySelector('#reader-view-extras .md-split')?.classList.toggle('extras-aside-collapsed', asideCollapsed);
+    doc.querySelector('#reader-view-extras .md-split')?.classList.toggle('aside-collapsed', asideCollapsed);
     if (asideToggleBtn) {
         asideToggleBtn.textContent = asideCollapsed ? '❯' : '❮';
         asideToggleBtn.title = asideCollapsed ? '展开角色栏' : '收起角色栏';
