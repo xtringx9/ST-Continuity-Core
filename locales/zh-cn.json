@@ -108,6 +108,8 @@
     "ccore_label_global_timeline_modules": "时间线模块",
     "ccore_placeholder_global_timeline_modules": "模块名，逗号分隔（默认 sum）",
     "ccore_timeline_title": "时间线",
+    "ccore_timeline_search_placeholder": "搜索时间线…",
+    "ccore_timeline_no_match": "没有匹配的时间线条目",
     "ccore_timeline_empty": "当前聊天没有可显示的时间线条目（仅显示 level 0 的模块）",
     "ccore_timeline_loc": "地点",
     "ccore_timeline_char": "在场",

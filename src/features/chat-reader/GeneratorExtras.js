@@ -1146,10 +1146,19 @@ function renderReader(entry) {
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
-    // 编辑/删除/来源：历史聊天也可操作（写回聊天文件）；生成/续写仅当前聊天可用（依赖 ST 当前聊天管线）
-    if (editBtn) editBtn.hidden = false;
-    if (srcBtn) srcBtn.hidden = false;
-    if (delBtn) delBtn.hidden = false;
+    // 历史聊天只读：所有修改类按钮统一置灰（避免旧快照写回覆盖聊天文件）；生成/续写仅当前聊天可用
+    const readonlyTitle = '历史聊天不可修改，请先切换到该聊天';
+    const setModifyBtn = (btn, title) => {
+        if (!btn) return;
+        btn.hidden = false;
+        btn.disabled = !isCurrentChat;
+        btn.title = isCurrentChat ? title : readonlyTitle;
+    };
+    setModifyBtn(editBtn, '编辑当前版本');
+    setModifyBtn(srcBtn, '设置/重映射提示词来源');
+    setModifyBtn(metaBtn, '补录/修改该版本的楼层记忆记录（floorAnchor / 解析楼层）');
+    setModifyBtn(refsBtn, '补录/修改该版本引用的番外（套娃番外指向）');
+    setModifyBtn(delBtn, '删除当前版本');
     if (genBtn) {
         genBtn.hidden = false;
         genBtn.disabled = !isCurrentChat;
@@ -1238,7 +1247,7 @@ function refreshHistoryEntries() {
     }
 }
 
-/** 可写目标：当前条目 + 当前版本（历史聊天同样可写，写回聊天文件） */
+/** 可写目标：当前条目 + 当前版本（仅当前聊天可写） */
 function writableTarget() {
     const entry = getCurrentEntry();
     if (!entry) return null;
@@ -1246,8 +1255,16 @@ function writableTarget() {
     return version ? { entry, version } : null;
 }
 
+/** 历史聊天只读：修改类操作入口统一拦截（避免旧快照写回覆盖聊天文件） */
+function requireCurrentChat() {
+    if (isCurrentChat) return true;
+    showToast.info('历史聊天不可修改，请先切换到该聊天');
+    return false;
+}
+
 /** 就地编辑当前版本文本（保存即覆盖该版本，不重新生成） */
 function startVersionEdit() {
+    if (!requireCurrentChat()) return;
     const t = writableTarget();
     if (!t || !bodyEl) return;
     saveScrollPos();
@@ -1294,6 +1311,7 @@ function startVersionEdit() {
 
 /** 删除当前版本（若删的是激活版本，存储层会把指针顺移到剩余最大版本） */
 async function deleteCurrentVersion() {
+    if (!requireCurrentChat()) return;
     const t = writableTarget();
     if (!t) return;
     const label = `${t.entry.displayName} #${t.entry.mesId} 第 ${t.entry.index + 1} 版`;
@@ -1334,6 +1352,7 @@ async function deleteCurrentVersion() {
 
 /** 头部「来源」按钮：给当前阅读的版本设置/重映射提示词来源 */
 function openSourceRemapForCurrent() {
+    if (!requireCurrentChat()) return;
     const entry = getCurrentEntry();
     const version = entry?.versions?.[entry.index];
     if (!entry || !version) return;
@@ -1487,6 +1506,7 @@ function openSourceRemap(entry, version) {
  * 当前聊天写内存存储，历史聊天写回聊天文件。旧版本没记录时也能补。
  */
 function openVersionMetaEdit() {
+    if (!requireCurrentChat()) return;
     const t = writableTarget();
     if (!t) return;
     const { entry, version } = t;
@@ -1601,6 +1621,7 @@ function openVersionMetaEdit() {
  * 当前聊天写内存存储，历史聊天写回聊天文件；旧版本没记录时也能补。
  */
 function openVersionRefsEdit() {
+    if (!requireCurrentChat()) return;
     const t = writableTarget();
     if (!t) return;
     const { entry, version } = t;
@@ -1964,6 +1985,7 @@ function renderRemapBar(entry) {
 }
 
 async function doRemap() {
+    if (!requireCurrentChat()) return;
     const from = remapSelectEl?.dataset.from;
     const to = remapSelectEl?.value;
     const mesId = Number(remapSelectEl?.dataset.mesId);

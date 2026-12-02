@@ -63,27 +63,28 @@
                     </div>
                 </div>
 
-                <!-- 阅读视图：消息分页 + 底部翻页栏 -->
-                <div class="reader-body" id="reader-body" style="display:none;">
-                    <!-- 当前页消息：由 JS 渲染 -->
+                <!-- 阅读工作区：左侧时间线目录 + 右侧消息分页 -->
+                <div class="reader-workbench" id="reader-workbench" style="display:none;">
+                    <!-- 时间线目录（与番外目录同款：搜索 + 列表；按日期折叠） -->
+                    <aside class="extras-toc reader-timeline" id="reader-timeline">
+                        <input type="search" class="extras-toc-search" id="reader-timeline-search" placeholder="搜索时间线…" />
+                        <div class="extras-toc-list" id="reader-timeline-list"></div>
+                    </aside>
+
+                    <div class="reader-main">
+                        <div class="reader-body" id="reader-body">
+                            <!-- 当前页消息：由 JS 渲染 -->
+                        </div>
+
+                        <footer class="reader-footer" id="reader-footer">
+                            <button id="reader-prev-page" class="btn-secondary" title="上一页 (←)">◀ 上一页</button>
+                            <div class="reader-footer-center">
+                                <span id="reader-page-current" class="reader-page-indicator"></span>
+                            </div>
+                            <button id="reader-next-page" class="btn-secondary" title="下一页 (→)">下一页 ▶</button>
+                        </footer>
+                    </div>
                 </div>
-
-                <footer class="reader-footer" id="reader-footer" style="display:none;">
-                    <button id="reader-prev-page" class="btn-secondary" title="上一页 (←)">◀ 上一页</button>
-                    <div class="reader-footer-center">
-                        <span id="reader-page-current" class="reader-page-indicator"></span>
-                    </div>
-                    <button id="reader-next-page" class="btn-secondary" title="下一页 (→)">下一页 ▶</button>
-                </footer>
-
-                <!-- 时间线抽屉（阅读视图内，右侧滑出；条目点击跳到对应楼层） -->
-                <aside class="reader-timeline" id="reader-timeline">
-                    <div class="reader-timeline-head">
-                        <span class="reader-timeline-title" id="reader-timeline-title">时间线</span>
-                        <button class="header-close-btn" id="reader-timeline-close" title="关闭">✕</button>
-                    </div>
-                    <div class="reader-timeline-list" id="reader-timeline-list"></div>
-                </aside>
             </section>
 
             <!-- ===== 管理视图（主从：左角色树 + 右详情[聊天下拉 + 体检/提取子tab]） ===== -->
