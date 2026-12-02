@@ -2035,16 +2035,6 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     white-space: nowrap;
 }
 
-/* 来源记录：卡片第二行，单行省略 */
-.prompt-item .prompt-source-line {
-    margin-top: 4px;
-    font-size: 11px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 /* 提示词网格：按可用宽度自动列数（宽屏多列，窄屏一列），避免固定两列被挤爆 */
 .prompt-grid {
     display: grid;

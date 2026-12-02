@@ -627,9 +627,6 @@ function renderPrompts(gen) {
                 .map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`)
                 .join('');
             const labelText = prompt.label || `#${index + 1}`;
-            const sourceLine = prompt.source
-                ? `<div class="prompt-source-line" title="${escapeHtml(prompt.source)}">${escapeHtml(translate('ccore_gen_prompt_field_source'))}：${escapeHtml(prompt.source)}</div>`
-                : '';
             item.innerHTML = `
                 <div class="prompt-header">
                     <input type="radio" class="prompt-active-radio" name="gen-active-prompt" data-prompt-index="${index}" ${prompt.id === activeId ? 'checked' : ''} title="${escapeHtml(translate('ccore_gen_active_entry'))}">
@@ -637,7 +634,6 @@ function renderPrompts(gen) {
                     ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                     <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
                 </div>
-                ${sourceLine}
             `;
             container.appendChild(item);
         }
