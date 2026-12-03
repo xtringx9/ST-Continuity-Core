@@ -1391,8 +1391,9 @@ input[type="number"]::-webkit-inner-spin-button:hover {
         padding: 15px;
     }
 
-    /* 手机端：左栏/右栏单栏切换（与角色绑定页 body.mobile-view-detail-binding 同构，
-       复用 .mobile-view-detail-manage，由 ChatManager 在选中角色/当前聊天时添加、返回时移除） */
+    /* 手机端：左栏/右栏单栏切换。三类主从视图各用独立 body class：
+       manage（聊天管理，ChatManager）、read（阅读，ChatReader）、extras（番外，GeneratorExtras）。
+       选中角色/聊天时加类 → 显示右栏；返回按钮移除类 → 回到角色列表。 */
     .md-aside {
         width: 100%;
         border-right: none;
@@ -1403,22 +1404,30 @@ input[type="number"]::-webkit-inner-spin-button:hover {
         width: 100%;
     }
 
-    /* 默认显示左栏、隐藏右栏 */
-    body:not(.mobile-view-detail-manage) .md-main {
+    /* 默认显示左栏、隐藏右栏（按视图分别判断，避免一个视图的详情态影响另一个视图） */
+    body:not(.mobile-view-detail-manage) #reader-view-manage .md-main,
+    body:not(.mobile-view-detail-read) #reader-view-read .md-main,
+    body:not(.mobile-view-detail-extras) #reader-view-extras .md-main {
         display: none;
     }
 
-    body.mobile-view-detail-manage .md-aside {
+    body.mobile-view-detail-manage #reader-view-manage .md-aside,
+    body.mobile-view-detail-read #reader-view-read .md-aside,
+    body.mobile-view-detail-extras #reader-view-extras .md-aside {
         display: none;
     }
 
-    body.mobile-view-detail-manage .md-main {
+    body.mobile-view-detail-manage #reader-view-manage .md-main,
+    body.mobile-view-detail-read #reader-view-read .md-main,
+    body.mobile-view-detail-extras #reader-view-extras .md-main {
         display: flex;
         flex-direction: column;
     }
 
-    /* 移动端：管理页详情头部「返回角色列表」图标（与绑定页同款 .btn-back-icon + .mobile-only） */
-    body.mobile-view-detail-manage .mobile-only {
+    /* 移动端：详情头部「返回角色列表」图标（与绑定页同款 .btn-back-icon + .mobile-only） */
+    body.mobile-view-detail-manage #reader-view-manage .mobile-only,
+    body.mobile-view-detail-read #reader-view-read .mobile-only,
+    body.mobile-view-detail-extras #reader-view-extras .mobile-only {
         display: flex !important;
     }
 }

@@ -24,6 +24,7 @@
         <div class="header-actions">
             <button id="reader-st-bg-btn" class="btn-secondary" title="正文使用 ST 消息背景色">背景</button>
             <button id="reader-timeline-toggle" class="btn-secondary" title="时间线" hidden>时间线</button>
+            <button id="extras-toc-toggle" class="btn-secondary" title="番外目录">目录</button>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
     </header>
@@ -58,6 +59,7 @@
                     <!-- 右：聊天栏 + [时间线目录 / 正文分页] -->
                     <section class="md-main">
                         <div class="extras-head">
+                            <button class="btn-back-icon mobile-only" id="reader-back" title="返回角色列表">❮</button>
                             <button class="btn-back-icon extras-aside-toggle" id="reader-aside-toggle" title="收起角色栏">❮</button>
                             <span class="extras-char-label" id="reader-char-label"></span>
                             <select class="manage-chat-select" id="reader-chat-select" disabled>

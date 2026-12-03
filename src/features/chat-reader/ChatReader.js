@@ -16,7 +16,7 @@
 // 且用户明确「不要替换 chat 数组」（有覆盖原聊天风险）。
 // 方案：当前聊天与历史聊天**共用同一条管线**（自己算 placement/depth → 应用正则
 // → renderContent：整页 HTML 走沙盒 iframe，片段走 markdown + 消毒），
-// 零 ST 全局状态修改；正文容器同时挂 mes_text / ccore-article，兼容两套内置样式作用域。
+// 零 ST 全局状态修改；正文容器带 ccore-article，与 renderContent 的样式前缀一致。
 //
 // 主题：与其它编辑器一致，监听 storage 'st_continuity_theme' 同步 iframe data-theme。
 
@@ -193,6 +193,11 @@ export function initChatReader(iframeDoc) {
         chatSelectEl.addEventListener('change', onReaderChatChange);
     }
 
+    // 移动端：返回角色列表（移除单栏详情态）
+    doc.getElementById('reader-back')?.addEventListener('click', () => {
+        doc.body.classList.remove('mobile-view-detail-read');
+    });
+
     // 桌面：收起/展开左角色栏
     if (asideToggleBtn) {
         const applyAsideState = (collapsed) => {
@@ -349,6 +354,8 @@ function clearReadView() {
         chatSelectEl.innerHTML = '<option value="">请先在左侧选择角色…</option>';
         chatSelectEl.disabled = true;
     }
+    // 移动端：清空后回到角色列表单栏
+    doc?.body.classList.remove('mobile-view-detail-read');
 }
 
 /**
@@ -584,7 +591,8 @@ function selectReaderCharacter(idx) {
     activeCharIdx = idx;
     activeChar = characters[idx];
     if (charLabelEl) charLabelEl.textContent = activeChar.name || '';
-    doc?.body.classList.add('mobile-view-detail-manage');
+    // 移动端：选中角色后切到右侧单栏
+    doc?.body.classList.add('mobile-view-detail-read');
     populateReaderChatSelect();
 }
 
@@ -908,7 +916,8 @@ function enterReadingView(messages) {
     timelineSelectedMesId = null;
     timelineExpandedMesId = null;
     timelineScrollTargetMesId = null;
-    toggleTimeline(true);
+    // 手机：目录默认收起（浮层覆盖正文），桌面保持展开
+    toggleTimeline(!isNarrowScreen());
 
     // 恢复阅读位置（记忆页；无记录则第一页）
     currentPage = getSavedPage(activeChatKey, messages.length);
@@ -933,6 +942,9 @@ function renderPage() {
         updatePageControls();
         return;
     }
+
+    // 移动端：有内容即切到右侧单栏
+    doc.body.classList.add('mobile-view-detail-read');
 
     const total = messages.length;
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -1310,6 +1322,11 @@ function buildTimelineItem(entry, groupDayKey) {
     return item;
 }
 
+/** 窄屏（手机）判定：目录改为覆盖式浮层 */
+function isNarrowScreen() {
+    return (doc?.defaultView?.innerWidth || 0) <= 768;
+}
+
 /**
  * 跳到指定楼层：先把包含该楼层的页渲染出来，再滚动到该消息。
  * @param {number} mesId
@@ -1322,6 +1339,8 @@ function jumpToFloor(mesId) {
     if (!target) return;
     // 只让目标「露出来」，不再强制居中（居中会把页码滚到中间，页面一开就是半截）
     target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // 手机：跳完把覆盖在正文上的目录收起
+    if (isNarrowScreen()) toggleTimeline(false);
 }
 
 /**
@@ -1363,10 +1382,9 @@ function renderMessage(index) {
     // 统一管线（当前/历史聊天共用）：正则 → 引号包裹 → markdown/整页 iframe → 消毒。
     // 不再依赖 messageFormatting：它以 ST 当前 chat 算 depth，浏览其它聊天时会错位。
     const text = doc.createElement('div');
-    // ccore-article：番外共享管线（renderContent）的 <style> 作用域前缀
-    // mes_text：ST messageFormatting 的 <style> 作用域前缀
-    // 同时挂两个 class，两条渲染路径的样式都能匹配到容器
-    text.className = 'reader-msg-text ccore-article mes_text';
+    // ccore-article：正文统一走 renderContent，<style> 前缀固定为 .ccore-article，
+    // 容器必须带同名 class 才能让消息自带的美化样式命中（与番外一致）
+    text.className = 'reader-msg-text ccore-article';
     let rawText = mes.extra?.display_text || mes.mes || '';    try {
         text.innerHTML = renderMessageText(rawText, mes, index);
     } catch (e) {

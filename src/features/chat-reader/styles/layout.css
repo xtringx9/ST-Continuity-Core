@@ -1171,6 +1171,11 @@
     border-right: 1px solid var(--border-light, #f3f4f6);
 }
 
+/* 顶栏「目录」开关：桌面折叠 / 手机浮层收起 */
+.extras-toc[hidden] {
+    display: none;
+}
+
 .extras-toc-search {
     flex: 0 0 auto;
     box-sizing: border-box;
@@ -2012,9 +2017,6 @@
 }
 
 @media (max-width: 768px) {
-    .extras-toc {
-        display: none;
-    }
     .extras-body-scroll {
         padding: 16px 16px 32px;
     }
@@ -2048,8 +2050,13 @@
 
 /* 非阅读 tab 时隐藏阅读页顶栏按钮 */
 body:has(#reader-view-read:not(.active)) #reader-st-bg-btn,
-body:has(#reader-view-read:not(.active)) #reader-timeline-toggle {
+body:has(#reader-view-read:not(.active)) #reader-timeline-toggle,
+body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
     display: none !important;
+}
+
+#extras-toc-toggle.active {
+    filter: brightness(0.9);
 }
 
 #reader-st-bg-btn.active {
@@ -2074,9 +2081,35 @@ body:has(#reader-view-read:not(.active)) #reader-timeline-toggle {
 }
 
 @media (max-width: 768px) {
-    /* 窄屏目录与番外一致默认隐藏，隐藏入口避免空操作 */
-    #reader-timeline-toggle {
-        display: none !important;
+    /* 时间线 / 番外目录在手机上是覆盖式浮层：默认收起，点顶栏按钮展开，选中后自动收起 */
+    .extras-body {
+        position: relative;
+    }
+
+    .extras-toc,
+    .reader-timeline {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 78%;
+        max-width: 300px;
+        z-index: 30;
+        display: flex;
+        background: var(--bg-panel, #f9fafb);
+        border-right: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+        box-shadow: 2px 0 14px rgba(0, 0, 0, 0.25);
+    }
+
+    .extras-toc[hidden],
+    .reader-timeline[hidden] {
+        display: none;
+    }
+
+    /* 手机上没有桌面「收起角色栏」入口，忽略遗留的收起状态，避免左栏永久空白 */
+    body:not(.mobile-view-detail-read) #reader-view-read .md-split.aside-collapsed .md-aside,
+    body:not(.mobile-view-detail-extras) #reader-view-extras .md-split.aside-collapsed .md-aside {
+        display: flex;
     }
 }
 
