@@ -129,6 +129,102 @@ const TOAST_CSS = `
     word-break: break-word;
     white-space: pre-line;
 }
+/* ---- 常驻进度 toast（模块处理用）----
+   入口处只画一次，之后靠合成层动画自走：主线程被同步管线占住时仍继续动。
+   150ms 后才淡入：任务很快结束时不闪一下。 */
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    width: 156px;
+    cursor: default;
+    pointer-events: none;
+    transition: none;
+    opacity: 0;
+    transform: translateX(-24px);
+    animation: cc-toast-progress-in 0.18s ease 0.15s both;
+}
+@keyframes cc-toast-progress-in {
+    from { opacity: 0; transform: translateX(-24px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress .cc-toast-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress .cc-toast-icon {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    border: 2px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    border-top-color: var(--accent-color, #2563eb);
+    border-radius: 50%;
+    color: transparent;
+    font-size: 0;
+    box-sizing: border-box;
+    will-change: transform;
+    animation: cc-toast-spin 0.7s linear infinite;
+}
+@keyframes cc-toast-spin {
+    to { transform: rotate(360deg); }
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress .cc-toast-msg {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-height: 18px;
+    white-space: nowrap;
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: nowrap;
+    opacity: 0;
+}
+/* 粗阶段按时间轴切换，只用 forwards，避免 delay 期间 keyframe 回填覆盖初始透明度 */
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-stage.is-1 {
+    opacity: 1;
+    animation: cc-toast-stage-hide 0.2s ease 1.15s forwards;
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-stage.is-2 {
+    animation: cc-toast-stage-show 0.2s ease 1.2s forwards, cc-toast-stage-hide 0.2s ease 2.75s forwards;
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-stage.is-3 {
+    animation: cc-toast-stage-show 0.2s ease 2.8s forwards;
+}
+@keyframes cc-toast-stage-show {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes cc-toast-stage-hide {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-track {
+    position: relative;
+    height: 3px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: rgba(127, 127, 127, 0.2);
+}
+.${TOAST_CONTAINER_CLASS} .cc-toast-progress-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 42%;
+    height: 100%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent-color, #2563eb), transparent);
+    will-change: transform;
+    animation: cc-toast-progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes cc-toast-progress-slide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(340%); }
+}
 `;
 
 /**
@@ -252,6 +348,65 @@ showToast.error = (msg, duration) => showToast(msg, 'error', duration);
 showToast.warning = (msg, duration) => showToast(msg, 'warning', duration);
 showToast.success = (msg, duration) => showToast(msg, 'success', duration);
 showToast.info = (msg, duration) => showToast(msg, 'info', duration);
+
+/**
+ * 常驻进度 toast：不自动消失、不响应点击，由调用方显式关闭。
+ * 阶段文案按 CSS 时间轴自动切换（不动 DOM，主线程冻结也照常推进）；
+ * reset() 会重建阶段节点，让动画从「提取中」重新开始（用于同一 burst 内连续任务）。
+ * @param {string[]} [stages] 阶段文案（1~3 条）；缺省为单条空文案
+ * @returns {{ close: () => void, reset: () => void }}
+ */
+export function showProgressToast(stages) {
+    const list = Array.isArray(stages) && stages.length > 0 ? stages.slice(0, 3) : [''];
+    const mountDoc = _resolveMountDoc(null);
+    if (!mountDoc) return { close: () => {}, reset: () => {} };
+    ensureStyle(mountDoc);
+    const container = getOrCreateContainer(mountDoc);
+    const toast = mountDoc.createElement('div');
+    toast.className = 'cc-toast cc-toast-info cc-toast-progress';
+
+    const head = mountDoc.createElement('div');
+    head.className = 'cc-toast-head';
+    const icon = mountDoc.createElement('span');
+    icon.className = 'cc-toast-icon';
+    const msg = mountDoc.createElement('span');
+    msg.className = 'cc-toast-msg';
+    const renderStages = () => {
+        msg.textContent = '';
+        list.forEach((text, i) => {
+            const stage = mountDoc.createElement('span');
+            stage.className = `cc-toast-progress-stage is-${i + 1}`;
+            stage.textContent = text;
+            msg.appendChild(stage);
+        });
+    };
+    renderStages();
+    head.appendChild(icon);
+    head.appendChild(msg);
+
+    const track = mountDoc.createElement('div');
+    track.className = 'cc-toast-progress-track';
+    const bar = mountDoc.createElement('span');
+    bar.className = 'cc-toast-progress-bar';
+    track.appendChild(bar);
+
+    toast.appendChild(head);
+    toast.appendChild(track);
+    container.appendChild(toast);
+
+    let closed = false;
+    return {
+        close: () => {
+            if (closed) return;
+            closed = true;
+            if (toast.parentNode) toast.parentNode.removeChild(toast);
+        },
+        reset: () => {
+            if (closed) return;
+            renderStages();
+        },
+    };
+}
 
 function getOrCreateContainer(doc) {
     let container = doc.querySelector('.' + TOAST_CONTAINER_CLASS);

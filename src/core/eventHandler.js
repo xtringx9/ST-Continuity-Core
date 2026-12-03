@@ -9,6 +9,7 @@ import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageCon
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
+import { withProgress } from "../shared/progressOverlay.js";
 import { FLOOR_MODULES_UPDATED_EVENT, readAllGeneratorContents } from "./floorModuleStore.js";
 import { migrateAllLegacyFloorData } from "../shared/floorBridge.js";
 import { CHAT_MODULE_ENTRIES_UPDATED_EVENT } from "./chatModuleEntryStore.js";
@@ -566,7 +567,7 @@ export class EventHandler {
             // charBook 源依赖角色世界书 cache：切聊天/换角色时刷新（不同角色/聊天的世界书不同）。
             // await 确保 cache 就绪再 warm，避免 charBook 源读到旧角色的世界书缓存。
             await updateCurrentCharWorldBookCache();
-            moduleCacheManager.updateModuleCacheImmediate(false);
+            await withProgress(() => moduleCacheManager.updateModuleCacheImmediate(false));
         }, true, "Module Cache", true);
         this.registerEvent(event_types.CHAT_CHANGED, () => generatedContentCache.clear(), true, "Generated Content Cache", true);
         this.registerEvent(event_types.MESSAGE_SENT, () => moduleCacheManager.updateModuleCacheImmediate(true), true, "Module Cache", true);
