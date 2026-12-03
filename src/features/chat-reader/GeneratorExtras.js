@@ -30,7 +30,7 @@ import {
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
-import { getCharacterChatsCached, suppressImmersive } from './ChatReader.js';
+import { getCharacterChatsCached, invalidateStaleCurrentChatCache } from './ChatReader.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -231,7 +231,6 @@ function bindDom() {
     });
     asideToggleBtn?.addEventListener('click', () => {
         if (isNarrowScreen()) return;
-        suppressImmersive();
         const next = !asideCollapsed;
         applyAsideCollapsed(next);
         writeAsideCollapsed(next);
@@ -311,6 +310,8 @@ export function activateExtrasView() {
         doc.getElementById(`reader-view-${view}`)?.classList.toggle('active', view === 'extras');
     }
     doc.body.classList.remove('mobile-view-detail-extras');
+    // 切回番外 tab：若正在看的历史聊天已成为 ST 当前聊天 → 自动转实时
+    adoptCurrentChatIfSelected();
     renderCharList(charSearchEl?.value || '');
     ensureDefaultSelection();
     // 移动端：已有选中的聊天时直接回到详情单栏，而不是角色列表
@@ -509,7 +510,6 @@ function isNarrowScreen() {
 
 /** 目录显隐：桌面折叠/展开，手机浮层开合；默认手机收起 */
 function toggleExtrasToc(force) {
-    suppressImmersive();
     const open = force === undefined ? !tocOpen : !!force;
     tocOpen = open;
     if (tocPanelEl) tocPanelEl.hidden = !open;
@@ -656,6 +656,8 @@ function selectCharacter(idx) {
 
 async function populateChatSelect() {
     if (!chatSelectEl) return;
+    // 当前聊天可能与上次不同：实时聊天对应的文件缓存不再可信
+    invalidateStaleCurrentChatCache();
     const char = activeChar;
     const cur = getCurrentChatDetails();
     const isCurChar = !!char && !!cur?.characterName && char.name === cur.characterName;
@@ -1544,6 +1546,8 @@ function openSourceRemapForCurrent() {
  * 当前聊天写内存存储，历史聊天写回聊天文件；写入后所有渲染按 id 重新解析标题。
  */
 function openSourceRemap(entry, version) {
+    // 历史聊天只读：重映射会把 meta 写回聊天文件，和编辑/删除一样统一拦截
+    if (!requireCurrentChat()) return;
     const prompts = Array.isArray(entry.prompts) ? entry.prompts : [];
     if (prompts.length === 0) {
         showToast('该生成内容没有可选的提示词', 'warning');

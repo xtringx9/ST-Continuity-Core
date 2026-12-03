@@ -25,6 +25,7 @@
             <button id="reader-st-bg-btn" class="btn-secondary" title="正文使用 ST 消息背景色">背景</button>
             <button id="reader-timeline-toggle" class="btn-secondary" title="时间线" hidden>时间线</button>
             <button id="extras-toc-toggle" class="btn-secondary" title="番外目录">目录</button>
+            <button id="reader-immersive-btn" class="btn-secondary" title="沉浸阅读（收起顶栏与侧栏）">沉浸</button>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
         <!-- 顶栏底部极简进度条：加载聊天列表/聊天文件时显示 -->
@@ -32,6 +33,9 @@
             <div class="app-progress-bar" id="app-progress-bar"></div>
         </div>
     </header>
+
+    <!-- 沉浸阅读：右上角半透明退出按钮（仅沉浸态显示） -->
+    <button id="reader-immersive-exit" class="reader-immersive-exit" title="退出沉浸阅读">✕</button>
 
     <div class="app-container">
         <!-- 左侧竖排 tab（对标 editor-shell .main-nav） -->
