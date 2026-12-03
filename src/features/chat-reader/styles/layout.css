@@ -2093,7 +2093,8 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
 
 /* =====================================================
  * 沉浸阅读：内容区向下滚动时自动收起顶栏 / 底栏 / 桌面侧栏
- * 向上滚动、回到顶部、鼠标移到顶部边缘、切换 tab 时恢复
+ * 向上滚动、回到顶部、鼠标移到顶部/左侧边缘、切换 tab 时恢复
+ * 原则：收起/展开一律走过渡，不用 display:none，避免布局瞬间跳变。
  * ===================================================== */
 
 .app-header {
@@ -2110,14 +2111,36 @@ body.reader-immersive .app-header {
     pointer-events: none;
 }
 
-body.reader-immersive .reader-footer {
-    display: none;
+/* 上下操作条：用 max-height 过渡收起（display:none 会整块瞬跳） */
+.extras-head,
+.extras-reader-head,
+.reader-footer {
+    overflow: hidden;
+    transition: max-height 0.2s ease, padding 0.2s ease, opacity 0.2s ease, border-width 0.2s ease;
 }
 
-/* 正文上方的操作条：聊天选择栏 + 番外的版本/生成按钮条 */
+.extras-head {
+    max-height: 60px;
+}
+
+.extras-reader-head {
+    max-height: 80px;
+}
+
+.reader-footer {
+    max-height: 64px;
+}
+
 body.reader-immersive .extras-head,
-body.reader-immersive .extras-reader-head {
-    display: none;
+body.reader-immersive .extras-reader-head,
+body.reader-immersive .reader-footer {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top-width: 0;
+    border-bottom-width: 0;
+    opacity: 0;
+    pointer-events: none;
 }
 
 /* 手机底部 tab 栏：滚动阅读时也收起 */
@@ -2127,13 +2150,37 @@ body.reader-immersive .extras-reader-head {
     }
 }
 
-/* 桌面：正文滚动时收起角色栏与目录，让阅读区铺满（手机侧栏本就是单栏/浮层，不处理） */
+/* 桌面：正文滚动时收起 tab 栏 / 角色栏 / 目录。
+   用宽度过渡而非 display:none：正文列固定 720 居中，只做平滑位移、不重排文字。 */
 @media (min-width: 769px) {
+    #reader-nav,
+    #reader-view-read .md-aside,
+    #reader-view-extras .md-aside {
+        overflow: hidden;
+        transition: width 0.18s ease, padding 0.18s ease, opacity 0.18s ease, border-right-color 0.18s ease;
+    }
+
+    .extras-toc,
+    .reader-timeline {
+        transition: flex-basis 0.18s ease, opacity 0.18s ease;
+    }
+
+    body.reader-immersive #reader-nav,
     body.reader-immersive #reader-view-read .md-aside,
-    body.reader-immersive #reader-view-extras .md-aside,
+    body.reader-immersive #reader-view-extras .md-aside {
+        width: 0;
+        padding-left: 0;
+        padding-right: 0;
+        border-right-width: 0;
+        opacity: 0;
+        pointer-events: none;
+    }
+
     body.reader-immersive .extras-toc,
     body.reader-immersive .reader-timeline {
-        display: none;
+        flex-basis: 0;
+        opacity: 0;
+        pointer-events: none;
     }
 }
 
