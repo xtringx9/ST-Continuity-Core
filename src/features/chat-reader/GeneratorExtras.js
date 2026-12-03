@@ -30,6 +30,7 @@ import {
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
+import { progressStart, progressDone } from './progress.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -679,10 +680,13 @@ async function populateChatSelect() {
     }
 
     let chats = [];
+    progressStart({ auto: true });
     try {
         chats = (await getPastCharacterChats(activeCharIdx)) || [];
     } catch (e) {
         chats = [];
+    } finally {
+        progressDone();
     }
     // 等待期间用户可能又点了别的角色，丢弃过期结果
     if (char !== activeChar) return;

@@ -15,7 +15,7 @@ import { characters, getPastCharacterChats, getRequestHeaders } from '../../../.
 import { getCurrentChatDetails } from '../../../../../../../script.js';
 import { saveChatConditional, reloadCurrentChat } from '../../../../../../../script.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
-import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue } from './ChatReader.js';
+import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue, invalidateChatFileCache } from './ChatReader.js';
 import { compileRegex, matchAll, fillTemplate, applyGroupReplace } from './regexBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
@@ -961,6 +961,8 @@ async function saveMessagesForEdit(loaded) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json().catch(() => ({}));
     if (result?.error) throw new Error(result.error);
+    // 写回后让阅读/番外的文件缓存失效，避免看到旧内容
+    invalidateChatFileCache(loaded.fileName, mActiveChar);
 }
 
 /** 扫描：列出选中聊天里出现过的日期（年 / 年月 / 年月日）与次数 */

@@ -48,6 +48,7 @@ import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
+import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
 import { renderContent, installDocHeightBridge } from '../../shared/generatorContentRender.js';
 import { translate } from '../../../../../../i18n.js';
 import { buildTimelineIndex } from './timelineIndex.js';
@@ -141,6 +142,7 @@ export function initChatReader(iframeDoc) {
         return;
     }
     doc = iframeDoc;
+    initProgressBar(doc);
 
     bodyEl = doc.getElementById('reader-body');
     footerEl = doc.getElementById('reader-footer');
@@ -628,10 +630,13 @@ async function populateReaderChatSelect() {
     }
 
     let chats = [];
+    progressStart({ auto: true });
     try {
         chats = (await getPastCharacterChats(charIdx)) || [];
     } catch (e) {
         chats = [];
+    } finally {
+        progressDone();
     }
     // 等待期间切换了角色：丢弃过期结果
     if (activeCharIdx !== charIdx) return;
@@ -819,6 +824,75 @@ async function openChatFromFiles(chatName, char) {
 }
 
 /**
+ * 聊天文件缓存 + 并发去重：阅读与番外共用（番外经 ctx.loadMessages 调到这里），
+ * 同一聊天不会重复请求；保存后更新缓存。
+ */
+const CHAT_FILE_TTL = 5 * 60 * 1000;
+const CHAT_FILE_CACHE_MAX = 8;
+const chatFileCache = new Map(); // key -> { messages, ts }
+const chatFileInflight = new Map(); // key -> Promise
+
+function getCachedChatFile(key) {
+    const item = chatFileCache.get(key);
+    if (!item) return null;
+    if (Date.now() - item.ts > CHAT_FILE_TTL) {
+        chatFileCache.delete(key);
+        return null;
+    }
+    // 命中后挪到末尾（Map 插入序做简易 LRU）
+    chatFileCache.delete(key);
+    chatFileCache.set(key, item);
+    return item.messages;
+}
+
+function setCachedChatFile(key, messages) {
+    chatFileCache.delete(key);
+    chatFileCache.set(key, { messages, ts: Date.now() });
+    while (chatFileCache.size > CHAT_FILE_CACHE_MAX) {
+        chatFileCache.delete(chatFileCache.keys().next().value);
+    }
+}
+
+/** 让某聊天的文件缓存失效（其它路径写回聊天文件后调用）。 */
+export function invalidateChatFileCache(chatName, char) {
+    if (!char) return;
+    chatFileCache.delete(`${char.name}::${chatName}`);
+}
+
+/**
+ * 按 Content-Length 流式读取响应，边读边推进进度条；无长度信息时退回 json()。
+ * @param {Response} response
+ */
+async function readJsonWithProgress(response) {
+    const total = Number(response.headers.get('content-length') || 0);
+    // 必须先判断再取 reader：getReader 会锁定响应体，之后 response.json() 会抛错
+    if (!total || !response.body) {
+        // 无真实总量（酒馆默认 gzip 压缩响应，不返回 Content-Length）：按时间推进
+        progressAuto();
+        return response.json();
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            progressSet(loaded / total);
+        }
+    }
+    const merged = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(merged));
+}
+
+/**
  * 按目标角色加载指定聊天消息（等价 ST 的 getChatsFromFiles，但指定角色而非当前打开角色）。
  * @param {string} chatName 聊天文件名（不含扩展名）
  * @param {object} char 角色对象
@@ -826,21 +900,42 @@ async function openChatFromFiles(chatName, char) {
  */
 async function fetchChatByCharacter(chatName, char) {
     if (!char) return null;
-    const response = await fetch('/api/chats/get', {
-        method: 'POST',
-        headers: getRequestHeaders(),
-        body: JSON.stringify({
-            ch_name: char.name,
-            file_name: chatName,
-            avatar_url: char.avatar,
-        }),
-        cache: 'no-cache',
-    });
-    if (!response.ok) return null;
-    const data = await response.json();
-    if (!Array.isArray(data)) return null;
-    // 移除首条元数据（与 ST getChatsFromFiles 一致）
-    return data.slice(1);
+    const key = `${char.name}::${chatName}`;
+    const cached = getCachedChatFile(key);
+    if (cached) return cached;
+    const inflight = chatFileInflight.get(key);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+        progressStart({ delay: 0 });
+        try {
+            const response = await fetch('/api/chats/get', {
+                method: 'POST',
+                headers: getRequestHeaders(),
+                body: JSON.stringify({
+                    ch_name: char.name,
+                    file_name: chatName,
+                    avatar_url: char.avatar,
+                }),
+                cache: 'no-cache',
+            });
+            if (!response.ok) return null;
+            const data = await readJsonWithProgress(response);
+            if (!Array.isArray(data)) return null;
+            // 移除首条元数据（与 ST getChatsFromFiles 一致）
+            const messages = data.slice(1);
+            setCachedChatFile(key, messages);
+            return messages;
+        } finally {
+            progressDone();
+        }
+    })();
+    chatFileInflight.set(key, task);
+    try {
+        return await task;
+    } finally {
+        chatFileInflight.delete(key);
+    }
 }
 
 /**
@@ -880,6 +975,8 @@ async function saveChatByCharacter(chatName, char, messages) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json().catch(() => ({}));
     if (result?.error) throw new Error(result.error);
+    // 保存成功：同步缓存，另一视图再打开同一聊天时直接命中
+    setCachedChatFile(`${char.name}::${chatName}`, messages);
 }
 
 /**
