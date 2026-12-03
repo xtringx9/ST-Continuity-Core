@@ -10,7 +10,7 @@
 //
 // 主题：只有正文容器（.extras-article）注入 ST 主题变量；左栏/工具栏/目录仍用阅读器自己的 data-theme。
 
-import { characters, chat, getPastCharacterChats, getCurrentChatDetails } from '../../../../../../../script.js';
+import { characters, chat, getCurrentChatDetails } from '../../../../../../../script.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 import { errorLog, infoLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
@@ -30,7 +30,7 @@ import {
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
-import { progressStart, progressDone } from './progress.js';
+import { getCharacterChatsCached } from './ChatReader.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -680,13 +680,10 @@ async function populateChatSelect() {
     }
 
     let chats = [];
-    progressStart({ auto: true });
     try {
-        chats = (await getPastCharacterChats(activeCharIdx)) || [];
+        chats = (await getCharacterChatsCached(activeCharIdx, activeChar)) || [];
     } catch (e) {
         chats = [];
-    } finally {
-        progressDone();
     }
     // 等待期间用户可能又点了别的角色，丢弃过期结果
     if (char !== activeChar) return;

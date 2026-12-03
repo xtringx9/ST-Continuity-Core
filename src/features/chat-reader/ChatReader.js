@@ -630,13 +630,10 @@ async function populateReaderChatSelect() {
     }
 
     let chats = [];
-    progressStart({ auto: true });
     try {
-        chats = (await getPastCharacterChats(charIdx)) || [];
+        chats = (await getCharacterChatsCached(charIdx, char)) || [];
     } catch (e) {
         chats = [];
-    } finally {
-        progressDone();
     }
     // 等待期间切换了角色：丢弃过期结果
     if (activeCharIdx !== charIdx) return;
@@ -893,6 +890,50 @@ async function readJsonWithProgress(response) {
 }
 
 /**
+ * 聊天列表缓存 + 并发去重：阅读 / 番外 / 管理三个视图共用，
+ * 一个视图拉过之后，其它视图切过去不再重复请求。
+ */
+const CHAT_LIST_TTL = 30 * 1000;
+const chatListCache = new Map(); // charKey -> { chats, ts }
+const chatListInflight = new Map(); // charKey -> Promise
+
+function chatListKey(char, charIdx) {
+    return char?.avatar || char?.name || `idx:${charIdx}`;
+}
+
+/**
+ * 取某角色的聊天文件列表（带缓存与并发去重，进度条也在这里统一处理）。
+ * @param {number} charIdx 角色索引
+ * @param {object} [char] 角色对象（用于缓存 key，缺省时退回索引）
+ * @returns {Promise<Array>}
+ */
+export async function getCharacterChatsCached(charIdx, char) {
+    if (!Number.isInteger(charIdx) || charIdx < 0) return [];
+    const key = chatListKey(char, charIdx);
+    const cached = chatListCache.get(key);
+    if (cached && Date.now() - cached.ts < CHAT_LIST_TTL) return cached.chats;
+    const inflight = chatListInflight.get(key);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+        progressStart({ auto: true });
+        try {
+            const chats = (await getPastCharacterChats(charIdx)) || [];
+            chatListCache.set(key, { chats, ts: Date.now() });
+            return chats;
+        } finally {
+            progressDone();
+        }
+    })();
+    chatListInflight.set(key, task);
+    try {
+        return await task;
+    } finally {
+        chatListInflight.delete(key);
+    }
+}
+
+/**
  * 按目标角色加载指定聊天消息（等价 ST 的 getChatsFromFiles，但指定角色而非当前打开角色）。
  * @param {string} chatName 聊天文件名（不含扩展名）
  * @param {object} char 角色对象
@@ -977,6 +1018,8 @@ async function saveChatByCharacter(chatName, char, messages) {
     if (result?.error) throw new Error(result.error);
     // 保存成功：同步缓存，另一视图再打开同一聊天时直接命中
     setCachedChatFile(`${char.name}::${chatName}`, messages);
+    // 列表里的层数/最后消息时间已变，失效该角色的列表缓存
+    chatListCache.delete(chatListKey(char, -1));
 }
 
 /**

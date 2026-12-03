@@ -11,11 +11,11 @@
 //
 // 主题：与其它编辑器一致，由 syncChatReaderTheme 统一处理（本模块不重复绑定）。
 
-import { characters, getPastCharacterChats, getRequestHeaders } from '../../../../../../../script.js';
+import { characters, getRequestHeaders } from '../../../../../../../script.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
 import { saveChatConditional, reloadCurrentChat } from '../../../../../../../script.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
-import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue, invalidateChatFileCache } from './ChatReader.js';
+import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue, invalidateChatFileCache, getCharacterChatsCached } from './ChatReader.js';
 import { compileRegex, matchAll, fillTemplate, applyGroupReplace } from './regexBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
@@ -597,7 +597,7 @@ async function populateChatSelect(char, isCurrent) {
     }
     const idx = mActiveCharIdx;
     let chats = [];
-    try { chats = (await getPastCharacterChats(idx)) || []; } catch (e) { chats = []; }
+    try { chats = (await getCharacterChatsCached(idx, mActiveChar)) || []; } catch (e) { chats = []; }
     // 按最后消息时间从新到旧排序（复用阅读弹窗同款 chatTimeValue，兼容 last_mes 各种历史格式）
     chats.sort((a, b) => chatTimeValue(b.last_mes) - chatTimeValue(a.last_mes));
     if (!chats.length) {
