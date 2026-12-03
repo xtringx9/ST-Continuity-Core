@@ -59,6 +59,10 @@ let charLabelEl = null;
 let chatSelectEl = null;
 // 目录 / 阅读
 let tocEl = null;
+// 目录面板（aside 容器）与顶栏目录开关状态
+let tocPanelEl = null;
+let tocToggleBtn = null;
+let tocOpen = true;
 let headEl = null;
 let genEl = null;
 let metaEl = null;
@@ -139,7 +143,8 @@ export function initGeneratorExtras(iframeDoc, context) {
         bindDom();
         installDocHeightBridge(doc.defaultView);
         applyStScopeTheme();
-        applyAsideCollapsed(readAsideCollapsed());
+        applyAsideCollapsed(isNarrowScreen() ? false : readAsideCollapsed());
+        toggleExtrasToc(!isNarrowScreen());
         applyStBg(readStBg());
         bindFloorUpdates();
         infoLog(LOG_TAG, '番外视图初始化完成');
@@ -194,6 +199,8 @@ function bindDom() {
     charLabelEl = doc.getElementById('extras-char-label');
     chatSelectEl = doc.getElementById('extras-chat-select');
     tocEl = doc.getElementById('extras-toc');
+    tocPanelEl = doc.querySelector('#reader-view-extras .extras-toc');
+    tocToggleBtn = doc.getElementById('extras-toc-toggle');
     tocSearchEl = doc.getElementById('extras-toc-search');
     headEl = doc.getElementById('extras-reader-head');
     genEl = doc.getElementById('extras-reader-gen');
@@ -217,13 +224,15 @@ function bindDom() {
 
     doc.getElementById('reader-nav-extras')?.addEventListener('click', activateExtrasView);
     doc.getElementById('extras-back')?.addEventListener('click', () => {
-        doc.body.classList.remove('mobile-view-detail-manage');
+        doc.body.classList.remove('mobile-view-detail-extras');
     });
     asideToggleBtn?.addEventListener('click', () => {
+        if (isNarrowScreen()) return;
         const next = !asideCollapsed;
         applyAsideCollapsed(next);
         writeAsideCollapsed(next);
     });
+    tocToggleBtn?.addEventListener('click', () => toggleExtrasToc());
     charSearchEl?.addEventListener('input', () => renderCharList(charSearchEl.value));
     tocSearchEl?.addEventListener('input', () => {
         tocSearchTerm = tocSearchEl.value || '';
@@ -297,9 +306,11 @@ export function activateExtrasView() {
     for (const view of ['read', 'manage', 'extras']) {
         doc.getElementById(`reader-view-${view}`)?.classList.toggle('active', view === 'extras');
     }
-    doc.body.classList.remove('mobile-view-detail-manage');
+    doc.body.classList.remove('mobile-view-detail-extras');
     renderCharList(charSearchEl?.value || '');
     ensureDefaultSelection();
+    // 移动端：已有选中的聊天时直接回到详情单栏，而不是角色列表
+    if (chatSelectEl?.value) doc.body.classList.add('mobile-view-detail-extras');
     // 当前聊天读的是内存 chat：重新进入番外时重收集一次，拿到新楼层/新版本（选中项与版本号尽量保留）
     if (isCurrentChat) refreshCurrentChatEntries();
 }
@@ -487,6 +498,19 @@ function ensureDefaultSelection() {
     selectCharacter(idx);
 }
 
+/** 窄屏（手机）判定：目录改为覆盖式浮层 */
+function isNarrowScreen() {
+    return (doc?.defaultView?.innerWidth || 0) <= 768;
+}
+
+/** 目录显隐：桌面折叠/展开，手机浮层开合；默认手机收起 */
+function toggleExtrasToc(force) {
+    const open = force === undefined ? !tocOpen : !!force;
+    tocOpen = open;
+    if (tocPanelEl) tocPanelEl.hidden = !open;
+    tocToggleBtn?.classList.toggle('active', open);
+}
+
 /** 应用角色栏收缩状态（只切 class，不重渲列表） */
 function applyAsideCollapsed(collapsed) {
     asideCollapsed = !!collapsed;
@@ -616,8 +640,8 @@ function selectCharacter(idx) {
     activeCharIdx = idx;
     activeChar = characters[idx];
     if (charLabelEl) charLabelEl.textContent = activeChar.name || '';
-    // 移动端：与聊天管理一致，选中角色后切到右侧单栏
-    doc.body.classList.add('mobile-view-detail-manage');
+    // 移动端：选中角色后切到右侧单栏
+    doc.body.classList.add('mobile-view-detail-extras');
     populateChatSelect();
 }
 
@@ -1162,6 +1186,8 @@ function selectEntry(key, versionIndex = null) {
     rememberLastEntry(entry);
     renderToc();
     renderReader(entry);
+    // 手机：目录是覆盖在正文上的浮层，选中条目后自动收起
+    if (isNarrowScreen()) toggleExtrasToc(false);
     // 目录滚动到当前条目（尽量居中；刷新后恢复上次阅读时也能直接看到它）
     doc?.defaultView?.requestAnimationFrame(() => {
         if (!tocEl) return;
