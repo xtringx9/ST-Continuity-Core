@@ -1446,6 +1446,8 @@
 }
 
 .extras-reader-head {
+    position: relative;
+    z-index: 10;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -2190,11 +2192,11 @@ body.reader-immersive .reader-immersive-exit {
     background: rgba(0, 0, 0, 0.5);
 }
 
-/* 上下操作条：用 max-height 过渡收起（display:none 会整块瞬跳） */
+/* 上下操作条：用 max-height 过渡收起（display:none 会整块瞬跳）。
+   ⚠️ overflow:hidden 只在沉浸态加：常驻会把「⋯」下拉菜单裁掉。 */
 .extras-head,
 .extras-reader-head,
 .reader-footer {
-    overflow: hidden;
     transition: max-height 0.2s ease, padding 0.2s ease, opacity 0.2s ease, border-width 0.2s ease;
 }
 
@@ -2218,6 +2220,7 @@ body.reader-immersive .reader-footer {
     padding-bottom: 0;
     border-top-width: 0;
     border-bottom-width: 0;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
 }
