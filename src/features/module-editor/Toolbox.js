@@ -1,6 +1,7 @@
 import { translate } from '../../../../../../i18n.js';
 import { debugLog, infoLog, warnLog, errorLog } from '../../utils/logger.js';
 import { showToast } from '../../shared/Toast.js';
+import { withProgress } from '../../shared/progressOverlay.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
 import configManager from '../../singleton/configManager.js';
 import { getContext } from '../../../../../../extensions.js';
@@ -994,7 +995,7 @@ async function handleExtract(doc, type) {
     resultArea.value = translate('ccore_msg_extracting');
 
     try {
-        const result = runModulePipeline({
+        const result = await withProgress(() => runModulePipeline({
             range: { start: startIndex, end: endIndex },
             modules: moduleFilters,
             processType: type,
@@ -1003,7 +1004,7 @@ async function handleExtract(doc, type) {
             cache: 'none',
             showModuleNames: true,
             showProcessInfo: true,
-        });
+        }));
 
         if (result.success) {
             resultArea.value = result.hasContent ? result.contentString : translate('ccore_msg_no_content');

@@ -37,6 +37,7 @@ import { buildStyledProcessResult } from './context-ui/processResultBuilder.js';
 import { buildNestedAnchorIndex, replaceNestedByAnchors } from './context-ui/nestedModuleAnchors.js';
 import { renderCurrentMessageContext } from './context-ui/inlineMessageRenderer.js';
 import { IframeModal } from '../shared/IframeModal.js';
+import { withProgress } from '../shared/progressOverlay.js';
 import { renderMarkdownToSafeHtml } from '../shared/messageRenderer.js';
 import { splitHtmlDocument, buildDocumentFrame } from '../shared/htmlDocument.js';
 // context-bottom-ui.css 路径（与原底部汇总一致，复用同一套样式）
@@ -95,7 +96,7 @@ function collectTargetMesIds() {
 
 async function flushMsgBottom() {
     const targetMesIds = collectTargetMesIds();
-    await updateUItoMsgBottom(targetMesIds);
+    await withProgress(() => updateUItoMsgBottom(targetMesIds));
     // trailing：flush 期间又有事件累计则再排一轮，否则释放单飞标记
     if (fullRefreshRequested || refreshFromIndex !== null || dirtyMesIds.size > 0) {
         setTimeout(flushMsgBottom, REFRESH_DEBOUNCE_MS);
@@ -886,7 +887,7 @@ export function checkRenderCurrentMessageContext(mesid, force = false) {
             }
             isUpdatingRenderUI = true;
             try {
-                await renderCurrentMessageContext(mesIds, force);
+                await withProgress(() => renderCurrentMessageContext(mesIds, force));
             } finally {
                 isUpdatingRenderUI = false;
             }
@@ -920,7 +921,12 @@ export function checkRenderCurrentMessageContext(mesid, force = false) {
 export function openContextBottomAsModal() {
     if (!configManager.isLoaded) return;
     if (!configManager.isExtensionEnabled()) return;
+    // 同步管线会阻塞主线程：先让出一帧把进度浮层画出来，再渲染弹窗
+    withProgress(() => openContextBottomAsModalSync())
+        .catch((err) => errorLog('汇总弹窗渲染失败:', err));
+}
 
+function openContextBottomAsModalSync() {
     // 实时渲染：提取全部聊天记录模块数据
     const extractParams = {
         startIndex: 0,
