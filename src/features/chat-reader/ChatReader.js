@@ -1487,9 +1487,12 @@ function initImmersiveScroll() {
         doc.querySelector('#reader-view-extras .extras-body-scroll'),
     ].filter(Boolean);
 
+    // 切换冷却：收起/展开会改变布局高度，频繁来回切换会观感抖动
+    const TOGGLE_COOLDOWN = 220;
     for (const el of containers) {
         let lastTop = el.scrollTop;
         let ticking = false;
+        let lastToggleAt = 0;
         el.addEventListener('scroll', () => {
             if (ticking) return;
             ticking = true;
@@ -1498,20 +1501,27 @@ function initImmersiveScroll() {
                 const top = el.scrollTop;
                 const delta = top - lastTop;
                 lastTop = top;
+                const now = Date.now();
+                const setImmersive = (on) => {
+                    if (doc.body.classList.contains('reader-immersive') === on) return;
+                    if (now - lastToggleAt < TOGGLE_COOLDOWN) return;
+                    lastToggleAt = now;
+                    doc.body.classList.toggle('reader-immersive', on);
+                };
                 if (top <= 4) {
-                    doc.body.classList.remove('reader-immersive');
+                    setImmersive(false);
                 } else if (delta > 6) {
-                    doc.body.classList.add('reader-immersive');
+                    setImmersive(true);
                 } else if (delta < -6) {
-                    doc.body.classList.remove('reader-immersive');
+                    setImmersive(false);
                 }
             });
         }, { passive: true });
     }
 
-    // 鼠标移到顶部边缘：唤回顶栏（桌面顶栏收起后仍可操作）
+    // 鼠标移到顶部/左侧边缘：唤回顶栏与 tab 栏（收起后仍可操作）
     doc.addEventListener('mousemove', (e) => {
-        if (e.clientY <= 12) doc.body.classList.remove('reader-immersive');
+        if (e.clientY <= 12 || e.clientX <= 12) doc.body.classList.remove('reader-immersive');
     }, { passive: true });
 
     // 切换 tab 时恢复，避免在别的页面继续处于收起状态
