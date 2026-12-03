@@ -2063,6 +2063,52 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
     filter: brightness(0.9);
 }
 
+/* =====================================================
+ * 沉浸阅读：内容区向下滚动时自动收起顶栏 / 底栏 / 桌面侧栏
+ * 向上滚动、回到顶部、鼠标移到顶部边缘、切换 tab 时恢复
+ * ===================================================== */
+
+.app-header {
+    transition: height 0.18s ease, padding 0.18s ease, opacity 0.18s ease;
+}
+
+body.reader-immersive .app-header {
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-bottom-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.reader-immersive .reader-footer {
+    display: none;
+}
+
+/* 正文上方的操作条：聊天选择栏 + 番外的版本/生成按钮条 */
+body.reader-immersive .extras-head,
+body.reader-immersive .extras-reader-head {
+    display: none;
+}
+
+/* 手机底部 tab 栏：滚动阅读时也收起 */
+@media (max-width: 768px) {
+    body.reader-immersive .main-nav {
+        display: none;
+    }
+}
+
+/* 桌面：正文滚动时收起角色栏与目录，让阅读区铺满（手机侧栏本就是单栏/浮层，不处理） */
+@media (min-width: 769px) {
+    body.reader-immersive #reader-view-read .md-aside,
+    body.reader-immersive #reader-view-extras .md-aside,
+    body.reader-immersive .extras-toc,
+    body.reader-immersive .reader-timeline {
+        display: none;
+    }
+}
+
 /* 正文套用 ST 消息背景（顶栏「背景」切换，默认关）。
    与番外一致：背景铺在文字下方，消息本身没有卡片底色，背景自然透出。 */
 #reader-body.st-bg {
