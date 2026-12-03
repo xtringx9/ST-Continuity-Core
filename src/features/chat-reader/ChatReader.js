@@ -268,6 +268,9 @@ export function initChatReader(iframeDoc) {
     // 整页 HTML 消息（沙盒 iframe）的高度回传桥，与番外/生成内容总览共用
     installDocHeightBridge(doc.defaultView);
 
+    // 沉浸阅读：滚动正文时自动收起顶栏/底栏/桌面侧栏
+    initImmersiveScroll();
+
     // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
     initGeneratorExtras(doc, {
         loadMessages: (chatName, char) => fetchChatByCharacter(chatName, char),
@@ -962,6 +965,10 @@ function renderPage() {
     bodyEl.innerHTML = '';
     bodyEl.appendChild(frag);
 
+    // 翻页后回到页首，并恢复被沉浸阅读收起的顶栏/底栏
+    bodyEl.scrollTop = 0;
+    doc.body.classList.remove('reader-immersive');
+
     updatePageControls();
     syncTimelineToPage();
     debugLog(LOG_TAG, `渲染第 ${currentPage + 1} 页（楼层 ${start}-${end - 1}）`);
@@ -1325,6 +1332,52 @@ function buildTimelineItem(entry, groupDayKey) {
 /** 窄屏（手机）判定：目录改为覆盖式浮层 */
 function isNarrowScreen() {
     return (doc?.defaultView?.innerWidth || 0) <= 768;
+}
+
+/**
+ * 沉浸阅读：正文向下滚动时收起顶栏 / 底栏 / 桌面侧栏。
+ * 恢复条件：回到顶部、向上滚动、鼠标移到顶部边缘、切换 tab。
+ * 只切 body class，具体收起哪些元素由 CSS 决定（手机不收起侧栏）。
+ */
+function initImmersiveScroll() {
+    if (!doc) return;
+    const win = doc.defaultView;
+    const containers = [
+        doc.getElementById('reader-body'),
+        doc.querySelector('#reader-view-extras .extras-body-scroll'),
+    ].filter(Boolean);
+
+    for (const el of containers) {
+        let lastTop = el.scrollTop;
+        let ticking = false;
+        el.addEventListener('scroll', () => {
+            if (ticking) return;
+            ticking = true;
+            win?.requestAnimationFrame(() => {
+                ticking = false;
+                const top = el.scrollTop;
+                const delta = top - lastTop;
+                lastTop = top;
+                if (top <= 4) {
+                    doc.body.classList.remove('reader-immersive');
+                } else if (delta > 6) {
+                    doc.body.classList.add('reader-immersive');
+                } else if (delta < -6) {
+                    doc.body.classList.remove('reader-immersive');
+                }
+            });
+        }, { passive: true });
+    }
+
+    // 鼠标移到顶部边缘：唤回顶栏（桌面顶栏收起后仍可操作）
+    doc.addEventListener('mousemove', (e) => {
+        if (e.clientY <= 12) doc.body.classList.remove('reader-immersive');
+    }, { passive: true });
+
+    // 切换 tab 时恢复，避免在别的页面继续处于收起状态
+    doc.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
+        el.addEventListener('click', () => doc.body.classList.remove('reader-immersive'));
+    });
 }
 
 /**
