@@ -1858,9 +1858,56 @@
 }
 
 .extras-toc-ver-sum {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* 版本行右侧展开指示：固定不缩放，摘要再长也不会被挤掉 */
+.extras-toc-ver-caret {
+    flex: 0 0 auto;
+    font-size: 10px;
+    opacity: 0.45;
+    cursor: pointer;
+    transition: transform 0.12s ease;
+}
+
+.extras-toc-ver.expanded .extras-toc-ver-caret {
+    transform: rotate(90deg);
+}
+
+/* 版本详情：摘要 / 来源 / 字数 */
+.extras-toc-ver-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 2px 6px 6px 22px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--text-secondary, #6b7280);
+}
+
+.extras-toc-ver-detail[hidden] {
+    display: none;
+}
+
+.extras-toc-ver-row {
+    display: flex;
+    gap: 6px;
+}
+
+.extras-toc-ver-label {
+    flex: 0 0 auto;
+    opacity: 0.6;
+}
+
+.extras-toc-ver-value {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
 
 /* 版本就地编辑 */
@@ -2093,7 +2140,7 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
 
 /* =====================================================
  * 沉浸阅读：内容区向下滚动时自动收起顶栏 / 底栏 / 桌面侧栏
- * 向上滚动、回到顶部、鼠标移到顶部/左侧边缘、切换 tab 时恢复
+ * 向上滚动、回到顶部、切换 tab 时恢复
  * 原则：收起/展开一律走过渡，不用 display:none，避免布局瞬间跳变。
  * ===================================================== */
 
@@ -2320,6 +2367,7 @@ body.reader-immersive .reader-footer {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
 }
 
 .reader-timeline-floor {
@@ -2330,11 +2378,15 @@ body.reader-immersive .reader-footer {
     color: var(--text-muted, #9ca3af);
 }
 
+/* 时间可能很长（跨日显示完整日期）：允许收缩省略，保证右侧 ▸ 始终可见 */
 .reader-timeline-time {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 11px;
     color: var(--text-secondary, #6b7280);
-    white-space: nowrap;
 }
 
 /* 折叠态摘要（key 优先），单行省略 */

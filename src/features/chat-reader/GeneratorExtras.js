@@ -30,7 +30,7 @@ import {
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
-import { getCharacterChatsCached } from './ChatReader.js';
+import { getCharacterChatsCached, suppressImmersive } from './ChatReader.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -92,6 +92,8 @@ let filterTestOpen = false;
 // 目录里已展开版本的楼层（key = mesId::genName）
 // 默认展开所有多版本条目；这里只记录用户主动收起的 key
 const collapsedKeys = new Set();
+// 目录里已展开「版本详情」的版本（key = mesId::genName::v版本id），重渲染后保持展开
+const expandedVersionKeys = new Set();
 // 正文滚动位置记忆（内存，仅本次会话）：key = `角色:聊天:条目::v版本`
 const scrollMap = new Map();
 // 滚动保存防抖 / 恢复令牌（避免旧内容的延迟回调覆盖新版本位置）
@@ -229,6 +231,7 @@ function bindDom() {
     });
     asideToggleBtn?.addEventListener('click', () => {
         if (isNarrowScreen()) return;
+        suppressImmersive();
         const next = !asideCollapsed;
         applyAsideCollapsed(next);
         writeAsideCollapsed(next);
@@ -506,6 +509,7 @@ function isNarrowScreen() {
 
 /** 目录显隐：桌面折叠/展开，手机浮层开合；默认手机收起 */
 function toggleExtrasToc(force) {
+    suppressImmersive();
     const open = force === undefined ? !tocOpen : !!force;
     tocOpen = open;
     if (tocPanelEl) tocPanelEl.hidden = !open;
@@ -760,6 +764,7 @@ async function onChatChange() {
     entries = collectEntries(messages);
     selectedKey = null;
     collapsedKeys.clear();
+    expandedVersionKeys.clear();
     renderToc();
     if (!entries.length) {
         if (headEl) headEl.hidden = true;
@@ -895,6 +900,38 @@ function getVersionSource(entry, version) {
     }
     if (labels.length === 0) return { text: '来源未映射', missing: true };
     return { text: labels.join('、') + (missing ? ' …' : ''), missing };
+}
+
+/**
+ * 版本详情（目录里点版本 ▸ 展开）：摘要 / 来源 / 字数。
+ * 只取前 4000 字符跑过滤，控制长文正则开销；展开时才调用。
+ */
+function buildVersionDetailHtml(entry, index) {
+    const v = entry?.versions?.[index];
+    if (!v) return '';
+    const filtered = applyFilters(
+        String(v.text ?? '').slice(0, 4000),
+        getFiltersFor(entry.genName, entry.filters),
+        'filter',
+    );
+    const plain = filtered
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[#*`>_~]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const excerpt = plain
+        ? (plain.length > 240 ? `${plain.slice(0, 240)}…` : plain)
+        : '(空版本)';
+    const src = getVersionSource(entry, v);
+    const rows = [
+        ['摘要', excerpt],
+        ['来源', src ? src.text : '未记录'],
+        ['字数', `${plain.length} 字`],
+    ];
+    return rows.map(([label, value]) =>
+        `<div class="extras-toc-ver-row"><span class="extras-toc-ver-label">${label}</span>`
+        + `<span class="extras-toc-ver-value">${escapeHtml(value)}</span></div>`
+    ).join('');
 }
 
 /**
@@ -1054,8 +1091,8 @@ function renderToc() {
         });
         group.appendChild(btn);
 
-        // 多版本：在该楼层下方展开各版本按钮，附首句摘要便于分辨内容
-        if (!collapsedKeys.has(e.key) && e.versions.length > 1) {
+        // 版本列表：单版本也渲染，保持「楼层按钮 + 版本按钮」的统一层级
+        if (!collapsedKeys.has(e.key)) {
             const wrap = doc.createElement('div');
             wrap.className = 'extras-toc-versions';
             e.versions.forEach((v, i) => {
@@ -1071,7 +1108,8 @@ function renderToc() {
                     : getVersionSummary(e, i);
                 vb.innerHTML = `<span class="extras-toc-ver-idx">${i + 1}</span>`
                     + (src?.missing ? `<span class="extras-toc-ver-src unmapped" title="点击重映射提示词来源">${escapeHtml(src.text)}</span>` : '')
-                    + `<span class="extras-toc-ver-sum">${escapeHtml(vSumText)}</span>`;
+                    + `<span class="extras-toc-ver-sum">${escapeHtml(vSumText)}</span>`
+                    + `<span class="extras-toc-ver-caret" title="展开/收起版本详情">▸</span>`;
                 vb.querySelector('.extras-toc-ver-src.unmapped')?.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     openSourceRemap(e, v);
@@ -1082,7 +1120,34 @@ function renderToc() {
                     //   先改 index 会把旧版本的滚动位置记到新版本 key 上（‹ › 按钮走 switchVersion 先存后改，无此问题）
                     selectEntry(e.key, i);
                 });
+
+                // 版本详情（摘要/来源/字数）：首次展开时才计算，避免长文正则重复跑；
+                // 展开状态存 Set，目录因选中楼层重渲染后仍保持
+                const vKey = `${e.key}::v${v.id}`;
+                const isOpen = expandedVersionKeys.has(vKey);
+                vb.classList.toggle('expanded', isOpen);
+                const detail = doc.createElement('div');
+                detail.className = 'extras-toc-ver-detail';
+                detail.hidden = !isOpen;
+                if (isOpen) {
+                    detail.innerHTML = buildVersionDetailHtml(e, i);
+                    detail.dataset.built = '1';
+                }
+                vb.querySelector('.extras-toc-ver-caret')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    if (!detail.dataset.built) {
+                        detail.innerHTML = buildVersionDetailHtml(e, i);
+                        detail.dataset.built = '1';
+                    }
+                    const open = detail.hidden;
+                    detail.hidden = !open;
+                    vb.classList.toggle('expanded', open);
+                    if (open) expandedVersionKeys.add(vKey);
+                    else expandedVersionKeys.delete(vKey);
+                });
+
                 wrap.appendChild(vb);
+                wrap.appendChild(detail);
             });
             group.appendChild(wrap);
         }

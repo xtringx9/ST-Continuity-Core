@@ -112,6 +112,13 @@ let timelineExpandedMesId = null;
 // 点击时间线跳转时优先滚到被点击的条目（翻页时清空，退回滚到页内第一条）
 let timelineScrollTargetMesId = null;
 
+// 布局变化（开合侧栏/目录、跳转楼层）会让浏览器做滚动锚定调整 scrollTop，
+// 这类「非用户滚动」不参与沉浸模式判定，否则展开角色栏会被误判成向下滚动。
+let immersiveSuppressUntil = 0;
+export function suppressImmersive(ms = 400) {
+    immersiveSuppressUntil = Date.now() + ms;
+}
+
 // 当前阅读的聊天（非当前打开会话时，缓存已加载的消息）
 let activeChatMessages = null;
 // 当前阅读的角色对象（历史聊天用其头像；当前聊天时从 ST 上下文取）
@@ -213,6 +220,7 @@ export function initChatReader(iframeDoc) {
             asideToggleBtn.title = collapsed ? '展开角色栏' : '收起角色栏';
         };
         asideToggleBtn.addEventListener('click', () => {
+            suppressImmersive();
             const split = splitEl || doc.querySelector('#reader-view-read .md-split');
             applyAsideState(!split?.classList.contains('aside-collapsed'));
         });
@@ -1167,6 +1175,7 @@ function onPageJump() {
  * @param {boolean} [force] 不传则切换
  */
 function toggleTimeline(force) {
+    suppressImmersive();
     const open = force === undefined ? !timelineOpen : !!force;
     timelineOpen = open;
     if (timelineDrawerEl) timelineDrawerEl.hidden = !open;
@@ -1476,7 +1485,7 @@ function isNarrowScreen() {
 
 /**
  * 沉浸阅读：正文向下滚动时收起顶栏 / 底栏 / 桌面侧栏。
- * 恢复条件：回到顶部、向上滚动、鼠标移到顶部边缘、切换 tab。
+ * 恢复条件：回到顶部、向上滚动、切换 tab。
  * 只切 body class，具体收起哪些元素由 CSS 决定（手机不收起侧栏）。
  */
 function initImmersiveScroll() {
@@ -1501,6 +1510,8 @@ function initImmersiveScroll() {
                 const top = el.scrollTop;
                 const delta = top - lastTop;
                 lastTop = top;
+                // 布局变化引起的滚动锚定不算用户滚动
+                if (Date.now() < immersiveSuppressUntil) return;
                 const now = Date.now();
                 const setImmersive = (on) => {
                     if (doc.body.classList.contains('reader-immersive') === on) return;
@@ -1519,11 +1530,6 @@ function initImmersiveScroll() {
         }, { passive: true });
     }
 
-    // 鼠标移到顶部/左侧边缘：唤回顶栏与 tab 栏（收起后仍可操作）
-    doc.addEventListener('mousemove', (e) => {
-        if (e.clientY <= 12 || e.clientX <= 12) doc.body.classList.remove('reader-immersive');
-    }, { passive: true });
-
     // 切换 tab 时恢复，避免在别的页面继续处于收起状态
     doc.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
         el.addEventListener('click', () => doc.body.classList.remove('reader-immersive'));
@@ -1535,6 +1541,7 @@ function initImmersiveScroll() {
  * @param {number} mesId
  */
 function jumpToFloor(mesId) {
+    suppressImmersive(600);
     const messages = getMessages();
     if (!messages || messages.length === 0) return;
     gotoPage(Math.floor(mesId / PAGE_SIZE));
