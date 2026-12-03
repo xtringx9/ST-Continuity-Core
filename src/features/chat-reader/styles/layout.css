@@ -2063,6 +2063,34 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
     filter: brightness(0.9);
 }
 
+/* 顶栏底部极简进度条（加载聊天列表 / 聊天文件） */
+.app-header {
+    position: relative;
+}
+
+.app-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.app-progress.active {
+    opacity: 1;
+}
+
+.app-progress-bar {
+    height: 100%;
+    width: 0;
+    background: var(--accent-color, #2563eb);
+    transition: width 0.12s linear;
+}
+
 /* =====================================================
  * 沉浸阅读：内容区向下滚动时自动收起顶栏 / 底栏 / 桌面侧栏
  * 向上滚动、回到顶部、鼠标移到顶部边缘、切换 tab 时恢复
