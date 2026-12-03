@@ -49,6 +49,7 @@ import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridg
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
+import { showToast } from '../../shared/Toast.js';
 import { renderContent, installDocHeightBridge } from '../../shared/generatorContentRender.js';
 import { translate } from '../../../../../../i18n.js';
 import { buildTimelineIndex } from './timelineIndex.js';
@@ -112,12 +113,9 @@ let timelineExpandedMesId = null;
 // 点击时间线跳转时优先滚到被点击的条目（翻页时清空，退回滚到页内第一条）
 let timelineScrollTargetMesId = null;
 
-// 布局变化（开合侧栏/目录、跳转楼层）会让浏览器做滚动锚定调整 scrollTop，
-// 这类「非用户滚动」不参与沉浸模式判定，否则展开角色栏会被误判成向下滚动。
-let immersiveSuppressUntil = 0;
-export function suppressImmersive(ms = 400) {
-    immersiveSuppressUntil = Date.now() + ms;
-}
+// 沉浸模式改为顶栏按钮手动开合，不再依赖滚动判定
+
+
 
 // 当前阅读的聊天（非当前打开会话时，缓存已加载的消息）
 let activeChatMessages = null;
@@ -134,6 +132,8 @@ export function initChatReader(iframeDoc) {
     if (!iframeDoc || iframeDoc === doc) {
         // 同 doc 重复调用：保留上次阅读的聊天与位置（keepAlive 重开）
         if (iframeDoc && iframeDoc === doc) {
+            // 抽屉重开：当前聊天可能已变化，实时聊天对应的文件缓存不再可信
+            invalidateStaleCurrentChatCache();
             refreshReadViewOnOpen();
             // 抽屉常驻，重开时「是否在聊天页」可能已变（例如从聊天退回角色页）。
             // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
@@ -150,6 +150,7 @@ export function initChatReader(iframeDoc) {
     }
     doc = iframeDoc;
     initProgressBar(doc);
+    invalidateStaleCurrentChatCache();
 
     bodyEl = doc.getElementById('reader-body');
     footerEl = doc.getElementById('reader-footer');
@@ -207,6 +208,11 @@ export function initChatReader(iframeDoc) {
         doc.body.classList.remove('mobile-view-detail-read');
     });
 
+    // 切回阅读 tab：若正在看的历史聊天已成为 ST 当前聊天，自动转实时
+    doc.getElementById('reader-nav-read')?.addEventListener('click', () => {
+        adoptCurrentChatForReader();
+    });
+
     // 桌面：收起/展开左角色栏
     if (asideToggleBtn) {
         const applyAsideState = (collapsed) => {
@@ -220,7 +226,6 @@ export function initChatReader(iframeDoc) {
             asideToggleBtn.title = collapsed ? '展开角色栏' : '收起角色栏';
         };
         asideToggleBtn.addEventListener('click', () => {
-            suppressImmersive();
             const split = splitEl || doc.querySelector('#reader-view-read .md-split');
             applyAsideState(!split?.classList.contains('aside-collapsed'));
         });
@@ -278,8 +283,8 @@ export function initChatReader(iframeDoc) {
     // 整页 HTML 消息（沙盒 iframe）的高度回传桥，与番外/生成内容总览共用
     installDocHeightBridge(doc.defaultView);
 
-    // 沉浸阅读：滚动正文时自动收起顶栏/底栏/桌面侧栏
-    initImmersiveScroll();
+    // 沉浸阅读：顶栏按钮手动开合（右上角悬浮按钮退出）
+    initImmersiveToggle();
 
     // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
     initGeneratorExtras(doc, {
@@ -389,11 +394,45 @@ function resetReadView() {
 }
 
 /**
+ * 边界：正在看的历史聊天已被 ST 打开成当前聊天 → 自动切到实时模式。
+ * 抽屉重开 / 切回阅读 tab 时调用，避免继续停留在旧文件快照上。
+ * @returns {boolean} 是否发生了切换
+ */
+function adoptCurrentChatForReader() {
+    if (!doc || !activeChar || !activeChatKey.startsWith('file:')) return false;
+    const fileName = activeChatKey.slice('file:'.length);
+    const cur = getCurrentChatDetails();
+    const curName = String(cur?.sessionName || '').replace(/\.jsonl$/i, '');
+    if (!cur?.characterName || !curName) return false;
+    if (cur.characterName !== activeChar.name) return false;
+    if (String(fileName).replace(/\.jsonl$/i, '') !== curName) return false;
+
+    if (chatSelectEl) {
+        let opt = Array.from(chatSelectEl.options).find(o => o.value === '__current__');
+        if (!opt) {
+            opt = doc.createElement('option');
+            opt.value = '__current__';
+            chatSelectEl.prepend(opt);
+        }
+        opt.textContent = `● 当前聊天：${cur.sessionName}`;
+        // 去掉同名的历史项，避免出现两个一样的聊天
+        Array.from(chatSelectEl.options).forEach(o => {
+            if (o !== opt && o.value === fileName) o.remove();
+        });
+        chatSelectEl.value = '__current__';
+    }
+    openCurrentChat();
+    showToast.info?.(`该聊天已是当前聊天，已切换到实时模式：${cur.sessionName}`);
+    return true;
+}
+
+/**
  * keepAlive 重开：保留上次阅读的聊天与位置（与番外一致），不自动切到当前聊天。
  * 仅当正在看的「当前聊天」已被 ST 切走时回到空态，避免展示错误数据。
  */
 function refreshReadViewOnOpen() {
     if (!doc) return;
+    adoptCurrentChatForReader();
     if (activeChatKey.startsWith('current:')) {
         const curKey = `current:${getCurrentChatDetails()?.sessionName || ''}`;
         if (curKey !== activeChatKey) {
@@ -615,6 +654,7 @@ function selectReaderCharacter(idx) {
  */
 async function populateReaderChatSelect() {
     if (!chatSelectEl) return;
+    invalidateStaleCurrentChatCache();
     const char = activeChar;
     const charIdx = activeCharIdx;
     const cur = getCurrentChatDetails();
@@ -864,6 +904,28 @@ export function invalidateChatFileCache(chatName, char) {
     chatFileCache.delete(`${char.name}::${chatName}`);
 }
 
+// 上次见到的当前聊天（角色名::会话名）：用于检测「历史聊天变成当前聊天 / 当前聊天变回历史」，
+// 切换瞬间失效该聊天的文件缓存，避免把旧快照当成实时内容。
+let lastCurrentChatKey = '';
+
+/** 当前聊天标识（拿不到返回空串） */
+function currentChatKey() {
+    const cur = getCurrentChatDetails();
+    return cur?.characterName && cur?.sessionName ? `${cur.characterName}::${cur.sessionName}` : '';
+}
+
+/**
+ * 当前聊天的文件副本已失效（实时内容与磁盘/缓存可能不一致）：
+ * 只要检测到当前聊天和上次不同，就丢掉新旧两个聊天的文件缓存。
+ */
+export function invalidateStaleCurrentChatCache() {
+    const key = currentChatKey();
+    if (key === lastCurrentChatKey) return;
+    if (lastCurrentChatKey) chatFileCache.delete(lastCurrentChatKey);
+    if (key) chatFileCache.delete(key);
+    lastCurrentChatKey = key;
+}
+
 /**
  * 按 Content-Length 流式读取响应，边读边推进进度条；无长度信息时退回 json()。
  * @param {Response} response
@@ -1034,6 +1096,8 @@ async function saveChatByCharacter(chatName, char, messages) {
  * 打开当前打开的聊天（直接用 ST 的 chat live binding）。
  */
 function openCurrentChat() {
+    // 切到实时聊天：丢掉该聊天的文件快照缓存
+    invalidateStaleCurrentChatCache();
     if (!Array.isArray(chat) || chat.length === 0) {
         if (bodyEl) bodyEl.innerHTML = '<div class="reader-loading">当前聊天为空</div>';
         return;
@@ -1175,7 +1239,6 @@ function onPageJump() {
  * @param {boolean} [force] 不传则切换
  */
 function toggleTimeline(force) {
-    suppressImmersive();
     const open = force === undefined ? !timelineOpen : !!force;
     timelineOpen = open;
     if (timelineDrawerEl) timelineDrawerEl.hidden = !open;
@@ -1484,56 +1547,22 @@ function isNarrowScreen() {
 }
 
 /**
- * 沉浸阅读：正文向下滚动时收起顶栏 / 底栏 / 桌面侧栏。
- * 恢复条件：回到顶部、向上滚动、切换 tab。
+ * 沉浸阅读：顶栏按钮手动开合（不再按滚动方向自动切换）。
+ * 收起顶栏 / 底栏 / 桌面侧栏；退出入口是右上角悬浮的半透明按钮。
  * 只切 body class，具体收起哪些元素由 CSS 决定（手机不收起侧栏）。
  */
-function initImmersiveScroll() {
+function initImmersiveToggle() {
     if (!doc) return;
-    const win = doc.defaultView;
-    const containers = [
-        doc.getElementById('reader-body'),
-        doc.querySelector('#reader-view-extras .extras-body-scroll'),
-    ].filter(Boolean);
-
-    // 切换冷却：收起/展开会改变布局高度，频繁来回切换会观感抖动
-    const TOGGLE_COOLDOWN = 220;
-    for (const el of containers) {
-        let lastTop = el.scrollTop;
-        let ticking = false;
-        let lastToggleAt = 0;
-        el.addEventListener('scroll', () => {
-            if (ticking) return;
-            ticking = true;
-            win?.requestAnimationFrame(() => {
-                ticking = false;
-                const top = el.scrollTop;
-                const delta = top - lastTop;
-                lastTop = top;
-                // 布局变化引起的滚动锚定不算用户滚动
-                if (Date.now() < immersiveSuppressUntil) return;
-                const now = Date.now();
-                const setImmersive = (on) => {
-                    if (doc.body.classList.contains('reader-immersive') === on) return;
-                    if (now - lastToggleAt < TOGGLE_COOLDOWN) return;
-                    lastToggleAt = now;
-                    doc.body.classList.toggle('reader-immersive', on);
-                };
-                if (top <= 4) {
-                    setImmersive(false);
-                } else if (delta > 6) {
-                    setImmersive(true);
-                } else if (delta < -6) {
-                    setImmersive(false);
-                }
-            });
-        }, { passive: true });
-    }
-
-    // 切换 tab 时恢复，避免在别的页面继续处于收起状态
-    doc.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
-        el.addEventListener('click', () => doc.body.classList.remove('reader-immersive'));
+    doc.getElementById('reader-immersive-btn')?.addEventListener('click', () => {
+        setImmersive(!doc.body.classList.contains('reader-immersive'));
     });
+    doc.getElementById('reader-immersive-exit')?.addEventListener('click', () => setImmersive(false));
+}
+
+/** 开关沉浸阅读（只切 body class，收起哪些元素由 CSS 决定） */
+function setImmersive(on) {
+    if (!doc) return;
+    doc.body.classList.toggle('reader-immersive', !!on);
 }
 
 /**
@@ -1541,7 +1570,6 @@ function initImmersiveScroll() {
  * @param {number} mesId
  */
 function jumpToFloor(mesId) {
-    suppressImmersive(600);
     const messages = getMessages();
     if (!messages || messages.length === 0) return;
     gotoPage(Math.floor(mesId / PAGE_SIZE));

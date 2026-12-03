@@ -2139,8 +2139,8 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
 }
 
 /* =====================================================
- * 沉浸阅读：内容区向下滚动时自动收起顶栏 / 底栏 / 桌面侧栏
- * 向上滚动、回到顶部、切换 tab 时恢复
+ * 沉浸阅读：顶栏「沉浸」按钮手动收起顶栏 / 底栏 / 桌面侧栏
+ * 退出入口：右上角悬浮的半透明小按钮
  * 原则：收起/展开一律走过渡，不用 display:none，避免布局瞬间跳变。
  * ===================================================== */
 
@@ -2156,6 +2156,38 @@ body.reader-immersive .app-header {
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
+}
+
+/* 沉浸态右上角悬浮退出按钮：半透明，避开滚动条，尽量不遮挡正文 */
+.reader-immersive-exit {
+    position: fixed;
+    top: 8px;
+    right: 16px;
+    z-index: 70;
+    width: 20px;
+    height: 20px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.28);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.12;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+body.reader-immersive .reader-immersive-exit {
+    display: flex;
+}
+
+.reader-immersive-exit:hover {
+    opacity: 0.75;
+    background: rgba(0, 0, 0, 0.5);
 }
 
 /* 上下操作条：用 max-height 过渡收起（display:none 会整块瞬跳） */
@@ -2190,14 +2222,20 @@ body.reader-immersive .reader-footer {
     pointer-events: none;
 }
 
-/* 手机底部 tab 栏：滚动阅读时也收起 */
+/* 手机底部 tab 栏：沉浸态一起收起 */
 @media (max-width: 768px) {
     body.reader-immersive .main-nav {
         display: none;
     }
+
+    /* 手机上的目录/时间线是浮层，沉浸态一并隐藏（否则仍浮在正文上） */
+    body.reader-immersive .extras-toc,
+    body.reader-immersive .reader-timeline {
+        display: none;
+    }
 }
 
-/* 桌面：正文滚动时收起 tab 栏 / 角色栏 / 目录。
+/* 桌面：沉浸态收起 tab 栏 / 角色栏 / 目录。
    用宽度过渡而非 display:none：正文列固定 720 居中，只做平滑位移、不重排文字。 */
 @media (min-width: 769px) {
     #reader-nav,
