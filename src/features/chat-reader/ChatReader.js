@@ -3,20 +3,20 @@
 //
 // 架构：与 module-editor / nai-preset-switcher 同构——iframe 只承载静态 HTML+CSS，
 // 所有 JS 在本模块（父窗口）运行，EntryButton 打开抽屉后调用 initChatReader(doc)。
-// 因此可直接 import ST 的 chat / characters / messageFormatting / getThumbnailUrl /
-// getPastCharacterChats / getRequestHeaders，渲染产物与酒馆聊天页逐字节一致。
+// 因此可直接 import ST 的 chat / characters / getThumbnailUrl /
+// getPastCharacterChats / getRequestHeaders，渲染产物与酒馆聊天页一致。
 //
 // 双视图：
 //   1) 首页：角色 → 聊天 两级选择（不依赖当前打开的聊天，可浏览任意历史聊天）；
 //     角色排序支持「默认 / 按最近聊天时间」；顶部「当前聊天」快捷入口。
 //   2) 阅读视图：分页阅读（每页 PAGE_SIZE 条），记忆每个聊天的阅读页（localStorage）。
 //
-// 正则说明（2026-08-16 用户拍板方案）：messageFormatting 内部用 ST 当前 chat 数组计算
-// placement / depth。阅读历史聊天时若依赖它，会与阅读数组错位，带 minDepth/maxDepth 的
-// 正则被误跳过。且用户明确「不要替换 chat 数组」（有覆盖原聊天风险）。
-// 方案：历史聊天**不复用 messageFormatting**，而是自己复刻核心渲染管线
-// （自己算 placement/depth → getRegexedString → converter.makeHtml → DOMPurify），
-// 零 ST 全局状态修改。当前聊天（chat 即目标）仍用 messageFormatting，与酒馆一致。
+// 正则说明：messageFormatting 内部用 ST 当前 chat 数组计算 placement / depth。
+// 阅读历史聊天时若依赖它，会与阅读数组错位，带 minDepth/maxDepth 的正则被误跳过；
+// 且用户明确「不要替换 chat 数组」（有覆盖原聊天风险）。
+// 方案：当前聊天与历史聊天**共用同一条管线**（自己算 placement/depth → 应用正则
+// → renderContent：整页 HTML 走沙盒 iframe，片段走 markdown + 消毒），
+// 零 ST 全局状态修改；正文容器同时挂 mes_text / ccore-article，兼容两套内置样式作用域。
 //
 // 主题：与其它编辑器一致，监听 storage 'st_continuity_theme' 同步 iframe data-theme。
 
@@ -24,7 +24,6 @@ import {
     chat,
     characters,
     user_avatar,
-    messageFormatting,
     getThumbnailUrl,
     getPastCharacterChats,
     getRequestHeaders,
@@ -43,13 +42,13 @@ import {
 import { extension_settings } from '../../../../../../extensions.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
-import { renderMarkdownToSafeHtml } from '../../shared/messageRenderer.js';
 import { initChatManager, setChatManagerDoc, refreshChatManager } from './ChatManager.js';
 import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen } from './GeneratorExtras.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
+import { renderContent, installDocHeightBridge } from '../../shared/generatorContentRender.js';
 import { translate } from '../../../../../../i18n.js';
 import { buildTimelineIndex } from './timelineIndex.js';
 
@@ -64,6 +63,8 @@ const ST_BG_KEY = 'ccore_reader_st_bg';
 // 背景色所需的 ST 变量作用域（iframe 无法自动继承父文档变量，需从 ST 主文档读取后注入）
 const ST_BG_STYLE_ID = 'ccore-reader-st-theme';
 const ST_BG_VARS = ['--SmartThemeBotMesBlurTintColor'];
+// 正文文本常驻继承 ST 主题（字体/字号/文字色等）
+const READER_TEXT_STYLE_ID = 'ccore-reader-text-theme';
 
 let doc = null;
 let bodyEl = null;
@@ -83,6 +84,7 @@ let charSearchEl = null;
 let stBgBtn = null;
 let stBgOn = false;
 let stBgThemeDispose = null;
+let readerTextThemeDispose = null;
 let activeCharIdx = -1;
 
 // 聊天选择弹窗（保留给旧导出，阅读页已改用下拉）
@@ -102,6 +104,12 @@ let timelineSearchEl = null;
 let timelineOpen = false;
 // 时间线索引缓存：{ chatKey, entries }，切换聊天/重新进入阅读时失效
 let timelineCache = null;
+// 时间线交互状态：当前页覆盖的楼层（页内浅高亮）/ 最近点击的楼层 / 展开详情的楼层
+let timelinePageMesIds = new Set();
+let timelineSelectedMesId = null;
+let timelineExpandedMesId = null;
+// 点击时间线跳转时优先滚到被点击的条目（翻页时清空，退回滚到页内第一条）
+let timelineScrollTargetMesId = null;
 
 // 当前阅读的聊天（非当前打开会话时，缓存已加载的消息）
 let activeChatMessages = null;
@@ -227,7 +235,16 @@ export function initChatReader(iframeDoc) {
             const item = /** @type {HTMLElement} */ (e.target)?.closest?.('.reader-timeline-item');
             if (!item) return;
             const mesId = Number(item.getAttribute('data-mes-id'));
-            if (Number.isFinite(mesId)) jumpToFloor(mesId);
+            if (!Number.isFinite(mesId)) return;
+
+            // 再次点击当前页内的最近条目：展开/收起详情（与番外目录一致）
+            if (mesId === timelineSelectedMesId && timelinePageMesIds.has(mesId)) {
+                toggleTimelineDetail(item, mesId);
+                return;
+            }
+            timelineSelectedMesId = mesId;
+            timelineScrollTargetMesId = mesId;
+            jumpToFloor(mesId);
         });
     }
 
@@ -236,10 +253,15 @@ export function initChatReader(iframeDoc) {
 
     // 主题同步（与其它编辑器一致）
     syncChatReaderTheme(doc);
+    // 正文文本继承 ST 主题变量（字体/字号/文字色），与番外正文一致
+    applyReaderTextTheme();
 
     // 聊天管理 tab（同为父窗口驱动，复用同一 doc）
     setChatManagerDoc(doc);
     initChatManager(doc);
+
+    // 整页 HTML 消息（沙盒 iframe）的高度回传桥，与番外/生成内容总览共用
+    installDocHeightBridge(doc.defaultView);
 
     // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
     initGeneratorExtras(doc, {
@@ -312,6 +334,10 @@ function clearReadView() {
     activeChatKey = '';
     activeCharIdx = -1;
     timelineCache = null;
+    timelinePageMesIds = new Set();
+    timelineSelectedMesId = null;
+    timelineExpandedMesId = null;
+    timelineScrollTargetMesId = null;
     currentPage = 0;
 
     if (bodyEl) bodyEl.innerHTML = '';
@@ -878,6 +904,10 @@ function enterReadingView(messages) {
     // 时间线：进入阅读视图显示入口；切换聊天/重新进入时索引失效
     if (timelineToggleBtn) timelineToggleBtn.hidden = false;
     timelineCache = null;
+    timelinePageMesIds = new Set();
+    timelineSelectedMesId = null;
+    timelineExpandedMesId = null;
+    timelineScrollTargetMesId = null;
     toggleTimeline(true);
 
     // 恢复阅读位置（记忆页；无记录则第一页）
@@ -921,6 +951,7 @@ function renderPage() {
     bodyEl.appendChild(frag);
 
     updatePageControls();
+    syncTimelineToPage();
     debugLog(LOG_TAG, `渲染第 ${currentPage + 1} 页（楼层 ${start}-${end - 1}）`);
 }
 
@@ -981,7 +1012,7 @@ function toggleTimeline(force) {
     timelineOpen = open;
     if (timelineDrawerEl) timelineDrawerEl.hidden = !open;
     if (timelineToggleBtn) timelineToggleBtn.classList.toggle('active', open);
-    if (open) renderTimeline();
+    if (open) renderTimeline(true);
 }
 
 /**
@@ -1027,6 +1058,22 @@ function applyReaderStBgVars() {
     if (!stBgThemeDispose) stBgThemeDispose = watchStPanelTheme(iframe, opts);
 }
 
+/**
+ * 把 ST 主题变量注入到阅读正文（.reader-msg-text）。
+ * 与番外正文同理：iframe 拿不到父文档变量，需读取后写入作用域。
+ * 注意只作用于文本内容，消息头/目录等仍用项目 token。
+ */
+function applyReaderTextTheme() {
+    const iframe = doc?.defaultView?.frameElement;
+    if (!iframe) return;
+    const opts = {
+        scopeSelector: '#reader-body .reader-msg-text',
+        styleId: READER_TEXT_STYLE_ID,
+    };
+    syncStPanelTheme(iframe, opts);
+    if (!readerTextThemeDispose) readerTextThemeDispose = watchStPanelTheme(iframe, opts);
+}
+
 /** 读取阅读页背景开关偏好。 */
 function readReaderStBg() {
     try {
@@ -1056,10 +1103,11 @@ function getTimelineEntries() {
 /**
  * 渲染时间线目录（按日期折叠 + 搜索过滤）。索引按聊天缓存，只在需要时构建。
  */
-function renderTimeline() {
+function renderTimeline(autoScroll = false) {
     if (!doc || !timelineListEl) return;
 
     const entries = getTimelineEntries();
+    timelinePageMesIds = computeTimelinePageMesIds(entries);
     const query = (timelineSearchEl?.value || '').trim().toLowerCase();
     const filtered = query
         ? entries.filter(entry => [
@@ -1100,32 +1148,146 @@ function renderTimeline() {
         summary.append(label, count);
         details.appendChild(summary);
 
-        for (const entry of items) details.appendChild(buildTimelineItem(entry));
+        for (const entry of items) details.appendChild(buildTimelineItem(entry, dayKey));
         timelineListEl.appendChild(details);
     }
+
+    applyTimelinePageHighlight(autoScroll);
+}
+
+/** 当前页覆盖的时间线楼层集合（页码区间内） */
+function computeTimelinePageMesIds(entries) {
+    const start = currentPage * PAGE_SIZE;
+    const end = start + PAGE_SIZE;
+    return new Set(
+        (entries || [])
+            .filter((entry) => entry.mesId >= start && entry.mesId < end)
+            .map((entry) => entry.mesId),
+    );
 }
 
 /**
- * 单个时间线条目（点击跳转到对应楼层）。
+ * 把「页内高亮」应用到时间线 DOM：标 active、展开所在日期组、滚动到第一条。
+ * 目录收起时只保留状态，等打开渲染时再应用。
+ */
+function applyTimelinePageHighlight(autoScroll = false) {
+    if (!timelineListEl) return;
+    const items = [];
+    timelineListEl.querySelectorAll('.reader-timeline-item').forEach((el) => {
+        const on = timelinePageMesIds.has(Number(el.getAttribute('data-mes-id')));
+        el.classList.toggle('active', on);
+        if (on) items.push(el);
+    });
+    if (items.length === 0 || !timelineOpen) return;
+
+    // 优先滚到用户刚点击的条目，其次页内第一条
+    const target = (timelineScrollTargetMesId != null
+        ? items.find((el) => Number(el.getAttribute('data-mes-id')) === timelineScrollTargetMesId)
+        : null) || items[0];
+    const group = target.closest('.reader-timeline-day');
+    if (group && !group.open) group.open = true;
+    if (autoScroll) {
+        scrollTimelineItemIntoView(target);
+        timelineScrollTargetMesId = null;
+    }
+}
+
+/** 只滚动时间线目录自身，避免连带滚动正文 */
+function scrollTimelineItemIntoView(item) {
+    const list = timelineListEl;
+    if (!list || !item) return;
+    const listRect = list.getBoundingClientRect();
+    const rect = item.getBoundingClientRect();
+    const pad = 8;
+    if (rect.top < listRect.top + pad) {
+        list.scrollTop -= (listRect.top + pad - rect.top);
+    } else if (rect.bottom > listRect.bottom - pad) {
+        list.scrollTop += rect.bottom - (listRect.bottom - pad);
+    }
+}
+
+/** 翻页后同步时间线高亮（页内条目全部浅高亮） */
+function syncTimelineToPage() {
+    timelinePageMesIds = computeTimelinePageMesIds(getTimelineEntries());
+    applyTimelinePageHighlight(true);
+}
+
+/**
+ * 时间线时间显示：与日期分组同一天时省略重复日期；跨日（时间文本日期与分组不同）保留完整日期。
+ * @param {string} timeText 原始时间文本（可能含日期 + 星期 + 时段）
+ * @param {string} groupDayKey 日期分组 key（'YYYY-MM-DD 周X'）
+ * @returns {string}
+ */
+function formatTimelineTime(timeText, groupDayKey) {
+    const text = String(timeText || '').trim();
+    if (!text) return '';
+    const match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\s*(周[一二三四五六日天])?\s*/);
+    if (!match) return text; // 无日期（如「深夜」）原样显示
+    const rest = text.slice(match[0].length).trim();
+    if (!rest) return text;
+    const date = `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+    const groupDate = String(groupDayKey || '').split(' ')[0];
+    return !groupDate || groupDate === date ? rest : text;
+}
+
+/** 折叠态摘要：有 key 优先 key，否则退到事件/地点/在场 */
+function timelineSummary(entry) {
+    return entry.key || entry.event || entry.loc || entry.char || '';
+}
+
+/**
+ * 展开/收起条目详情（同时只展开一条，与番外目录一致）。
+ * @param {HTMLElement} item
+ * @param {number} mesId
+ */
+function toggleTimelineDetail(item, mesId) {
+    const expand = timelineExpandedMesId !== mesId;
+    timelineExpandedMesId = expand ? mesId : null;
+    timelineListEl?.querySelectorAll('.reader-timeline-item.expanded')
+        .forEach((el) => {
+            if (el !== item) el.classList.remove('expanded');
+        });
+    item.classList.toggle('expanded', expand);
+}
+
+/**
+ * 单个时间线条目（折叠态只显示楼层/时间/摘要，选中后再点展开详情）。
  * @param {object} entry
+ * @param {string} groupDayKey
  * @returns {HTMLElement}
  */
-function buildTimelineItem(entry) {
+function buildTimelineItem(entry, groupDayKey) {
     const item = doc.createElement('div');
     item.className = 'reader-timeline-item';
+    if (timelinePageMesIds.has(entry.mesId)) item.classList.add('active');
+    if (entry.mesId === timelineExpandedMesId) item.classList.add('expanded');
     item.setAttribute('data-mes-id', String(entry.mesId));
 
     const head = doc.createElement('div');
     head.className = 'reader-timeline-item-head';
+
     const floor = doc.createElement('span');
     floor.className = 'reader-timeline-floor';
     floor.textContent = `#${entry.mesId}`;
+
     const time = doc.createElement('span');
     time.className = 'reader-timeline-time';
-    time.textContent = entry.timeText || '—';
-    head.append(floor, time);
+    time.textContent = formatTimelineTime(entry.timeText, groupDayKey) || '—';
+
+    const summary = doc.createElement('span');
+    summary.className = 'reader-timeline-sum';
+    summary.textContent = timelineSummary(entry);
+    summary.title = entry.event || summary.textContent;
+
+    const caret = doc.createElement('span');
+    caret.className = 'reader-timeline-caret';
+    caret.textContent = '▸';
+
+    head.append(floor, time, summary, caret);
     item.appendChild(head);
 
+    const detail = doc.createElement('div');
+    detail.className = 'reader-timeline-detail';
     const addRow = (labelKey, text, className) => {
         if (!text) return;
         const row = doc.createElement('div');
@@ -1137,18 +1299,19 @@ function buildTimelineItem(entry) {
         value.className = 'reader-timeline-value';
         value.textContent = text;
         row.append(label, value);
-        item.appendChild(row);
+        detail.appendChild(row);
     };
     addRow('ccore_timeline_key', entry.key, 'reader-timeline-key');
     addRow('ccore_timeline_char', entry.char, 'reader-timeline-char');
     addRow('ccore_timeline_loc', entry.loc, 'reader-timeline-loc');
     addRow('ccore_timeline_event', entry.event, 'reader-timeline-event');
+    item.appendChild(detail);
 
     return item;
 }
 
 /**
- * 跳到指定楼层：先把包含该楼层的页渲染出来，再滚动并短暂高亮该消息卡片。
+ * 跳到指定楼层：先把包含该楼层的页渲染出来，再滚动到该消息。
  * @param {number} mesId
  */
 function jumpToFloor(mesId) {
@@ -1157,9 +1320,8 @@ function jumpToFloor(mesId) {
     gotoPage(Math.floor(mesId / PAGE_SIZE));
     const target = bodyEl?.querySelector?.(`[data-mes-id="${mesId}"]`);
     if (!target) return;
-    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    target.classList.add('reader-current');
-    setTimeout(() => target.classList.remove('reader-current'), 1600);
+    // 只让目标「露出来」，不再强制居中（居中会把页码滚到中间，页面一开就是半截）
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 /**
@@ -1171,9 +1333,6 @@ function renderMessage(index) {
     const messages = getMessages();
     const mes = messages[index];
     if (!mes) return doc.createElement('div');
-
-    // 历史聊天：activeChatMessages 存在且不是 ST 当前 chat（当前聊天直接渲染，不 splice）
-    const isHistorical = activeChatMessages !== null && activeChatMessages !== chat;
 
     const card = doc.createElement('div');
     card.className = 'reader-message';
@@ -1201,26 +1360,15 @@ function renderMessage(index) {
     card.appendChild(header);
 
     // ---- 正文 ----
-    // 当前聊天：复用 messageFormatting（chat 即目标，与酒馆逐字节一致）。
-    // 历史聊天：自己复刻核心渲染（正确 depth 正则 + markdown + 消毒），不碰 ST 全局 chat。
+    // 统一管线（当前/历史聊天共用）：正则 → 引号包裹 → markdown/整页 iframe → 消毒。
+    // 不再依赖 messageFormatting：它以 ST 当前 chat 算 depth，浏览其它聊天时会错位。
     const text = doc.createElement('div');
-    text.className = 'reader-msg-text';
-    const isSystem = !!mes.is_system;
-    let rawText = mes.extra?.display_text || mes.mes || '';
-    try {
-        if (isHistorical) {
-            text.innerHTML = renderHistoricalText(rawText, mes, index);
-        } else {
-            text.innerHTML = messageFormatting(
-                rawText,
-                mes.name,
-                isSystem,
-                !!mes.is_user,
-                index,
-                {},
-                false,
-            );
-        }
+    // ccore-article：番外共享管线（renderContent）的 <style> 作用域前缀
+    // mes_text：ST messageFormatting 的 <style> 作用域前缀
+    // 同时挂两个 class，两条渲染路径的样式都能匹配到容器
+    text.className = 'reader-msg-text ccore-article mes_text';
+    let rawText = mes.extra?.display_text || mes.mes || '';    try {
+        text.innerHTML = renderMessageText(rawText, mes, index);
     } catch (e) {
         errorLog(LOG_TAG, `楼层 ${index} 渲染失败:`, e);
         text.textContent = rawText;
@@ -1248,9 +1396,9 @@ function renderMessage(index) {
 }
 
 /**
- * 复刻 messageFormatting 的核心渲染管线（历史聊天专用，避免依赖 ST 全局 chat 的 depth）。
+ * 统一的正文渲染管线（当前聊天 / 历史聊天共用，与番外正文同源）。
  * 步骤：自己算 placement/depth → 自己组装并应用正则（全局 + 阅读角色 SCOPED + 当前预设）
- * → converter.makeHtml（markdown）→ encodeStyleTags/DOMPurify/decodeStyleTags（消毒）。
+ * → 若为整页 HTML 则走沙盒 iframe；否则引号包裹 + markdown + 消毒（renderContent）。
  * ⚠️ 零 ST 全局状态修改（不替换 chat）；正则集含「正在阅读的角色」的角色正则，
  *    而非当前打开角色（getRegexedString 的 getRegexScripts 用 this_chid 会拿错角色）。
  * @param {string} rawText 原始正文
@@ -1258,7 +1406,7 @@ function renderMessage(index) {
  * @param {number} index 楼层索引
  * @returns {string} 渲染后的 HTML
  */
-function renderHistoricalText(rawText, mes, index) {
+function renderMessageText(rawText, mes, index) {
     // 1. placement：is_user → USER_INPUT；narrator → SLASH_COMMAND；否则 AI_OUTPUT
     let placement = regex_placement.AI_OUTPUT;
     if (mes.is_user) {
@@ -1268,7 +1416,7 @@ function renderHistoricalText(rawText, mes, index) {
     }
 
     // 2. depth：基于正在阅读的数组计算（当前页视为最新一层，向上翻页 depth 递增）
-    const messages = activeChatMessages;
+    const messages = getMessages();
     const usable = Array.isArray(messages)
         ? messages.map((x, i) => ({ message: x, index: i })).filter(x => !x.message?.is_system)
         : [];
@@ -1276,17 +1424,10 @@ function renderHistoricalText(rawText, mes, index) {
     const depth = indexOf !== -1 ? (usable.length - indexOf - 1) : undefined;
 
     // 3. 正则（自己组装 + 自己应用，复刻 getRegexedString 的过滤逻辑）
-    let out = applyRegexToText(rawText, mes, placement, depth);
+    const out = applyRegexToText(rawText, mes, placement, depth);
 
-    // 4+5. markdown + 消毒（共用 shared/messageRenderer，与 messageFormatting 同源管线）
-    try {
-        out = renderMarkdownToSafeHtml(out, { stylePrefix: '.mes_text ' });
-    } catch (e) {
-        debugLog(LOG_TAG, `楼层 ${index} 渲染失败，退回原文:`, e);
-        return rawText;
-    }
-
-    return out;
+    // 4. 共用番外正文管线：整页 HTML → 沙盒 iframe；片段 → 引号包裹 + markdown + 消毒
+    return renderContent(out, []);
 }
 
 /**
