@@ -10,7 +10,7 @@ import { translate } from '../../../../../../i18n.js';
 import configManager from '../../singleton/configManager.js';
 import * as chatFileBridge from '../../shared/chatFileBridge.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
-import { makeDraggable, applyFloatingPosition } from '../../shared/floatingDrag.js';
+import { makeDraggable, applyFloatingPosition, keepFloatingOnTop } from '../../shared/floatingDrag.js';
 import { getTheme } from '../../shared/themeScheme.js';
 import { debugLog, warnLog } from '../../utils/logger.js';
 
@@ -27,6 +27,7 @@ const PANEL_W = 320;
 const PANEL_H = 360;
 
 let els = null;              // { ball, panel, textarea, status, count, tabChat, tabGlobal }
+let ballPinned = false;      // 用户拖过 / 有保存位置：不再自动定位
 let activeTab = 'chat';
 let saveTimer = null;
 let pendingText = null;      // 尚未落盘的文本；null = 无待保存改动
@@ -174,22 +175,28 @@ function positionPanelNearBall() {
  * 手机/窄屏下 `#send_form` 会变高并铺满底部，写死 bottom 会被输入区挡住，故按实际矩形抬升。
  */
 function positionBall() {
-    if (!els) return;
-    // 用户拖过（或恢复了保存位置）就不再自动定位，尊重用户摆放
-    if (els.ball.style.left) return;
+    if (!els || ballPinned) return;
+    const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
+    const w = els.ball.offsetWidth || 30;
+    const h = els.ball.offsetHeight || 30;
     const form = document.getElementById('send_form') || document.getElementById('form_sheld');
     let bottom = 14;
     if (form) {
         const rect = form.getBoundingClientRect();
-        // 只认「在视口内、且位于下半屏」的发送栏；布局未就绪时 rect 可能跑到视口外，
-        // 直接相减会得到巨大负值把球推到屏幕下方（手机端"看不见"的根因）
+        // 只认「在视口内、且位于下半屏」的发送栏；布局未就绪时 rect 可能跑到视口外
         const usable = rect.height > 0 && rect.top > viewportH / 2 && rect.top < viewportH;
         if (usable) bottom = viewportH - rect.top + 8;
     }
     bottom = Math.min(Math.max(14, bottom), Math.max(14, viewportH - 60));
-    els.ball.style.right = '14px';
-    els.ball.style.bottom = `${bottom}px`;
+    // ⚠️ 只用 left/top：移动端 body 是 fixed，html 高度会塌成 0，
+    // 此时 fixed 元素的 bottom 是相对「0 高的 html 盒子」算的，会把按钮顶到视口上方。
+    const left = Math.max(8, viewportW - 14 - w);
+    const top = Math.min(Math.max(8, viewportH - bottom - h), Math.max(8, viewportH - h - 8));
+    els.ball.style.left = `${left}px`;
+    els.ball.style.top = `${top}px`;
+    els.ball.style.right = 'auto';
+    els.ball.style.bottom = 'auto';
 }
 
 /** 兜底：若因布局异常跑到视口外，重新钉回右下角 */
@@ -200,6 +207,7 @@ function ensureBallInViewport() {
         || r.left < 0 || r.top < 0
         || r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1;
     if (!outside) return;
+    ballPinned = false;
     els.ball.style.left = 'auto';
     els.ball.style.top = 'auto';
     positionBall();
@@ -208,7 +216,7 @@ function ensureBallInViewport() {
 /** 窗口尺寸变化：未拖动过就重新避让发送栏；拖动过则把位置夹回视口内 */
 function relayoutBall() {
     if (!els) return;
-    if (!els.ball.style.left) {
+    if (!ballPinned) {
         positionBall();
     } else {
         // 拖拽过：按保存的「页边锚点」重算，缩放窗口时保持贴边距离
@@ -406,10 +414,12 @@ function buildBall() {
         }
     });
     document.body.appendChild(ball);
-    applyFloatingPosition(ball, BALL_POS_KEY);
+    keepFloatingOnTop(ball);
+    ballPinned = applyFloatingPosition(ball, BALL_POS_KEY);
     // 拖动球时，若面板已展开则跟着球重算位置
     makeDraggable(ball, BALL_POS_KEY, {
         onDrag: () => {
+            ballPinned = true;
             if (els?.panel.classList.contains('ccore-memo-open')) positionPanelNearBall();
         },
     });

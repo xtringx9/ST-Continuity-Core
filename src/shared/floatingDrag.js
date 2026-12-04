@@ -120,6 +120,29 @@ export function rememberFloatingPosition(el, key) {
 }
 
 /**
+ * 保持在 body 最后一个子节点：同 z-index 时按 DOM 顺序决定层级，
+ * 别的脚本/面板往 body 末尾追加元素后会盖住悬浮按钮，这里在下一帧挪回末尾。
+ * @param {HTMLElement} el
+ */
+export function keepFloatingOnTop(el) {
+    if (!el || el.dataset.ccoreKeepTop === '1') return;
+    el.dataset.ccoreKeepTop = '1';
+    let raf = 0;
+    const schedule = () => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+            raf = 0;
+            if (!el.isConnected || el.__ccoreDragging) return;
+            if (el.parentNode !== document.body || document.body.lastElementChild !== el) {
+                document.body.appendChild(el);
+            }
+        });
+    };
+    new MutationObserver(schedule).observe(document.body, { childList: true });
+    schedule();
+}
+
+/**
  * 让元素可拖拽，松手后按「离最近页边距离」记住位置。
  * @param {HTMLElement} el
  * @param {string} key 位置存储键（同一键在不同聊天/页面共享）
@@ -144,6 +167,7 @@ export function makeDraggable(el, key, { onDrag } = {}) {
             const dy = e.clientY - startY;
             if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
             moved = true;
+            el.__ccoreDragging = true; // 拖动中不被 keepFloatingOnTop 挪动
             e.preventDefault(); // 阻止浏览器在同一次拖动中起选
             const pos = clampFloatingPosition(el, rect.left + dx, rect.top + dy);
             el.style.left = `${pos.left}px`;
@@ -161,6 +185,7 @@ export function makeDraggable(el, key, { onDrag } = {}) {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
             window.removeEventListener('pointercancel', onUp);
+            el.__ccoreDragging = false;
             if (!moved) return;
             writePosition(key, anchorFromRect(el.getBoundingClientRect()));
             // 吞掉拖拽结束后紧随其后的 click（捕获阶段先于元素自身的 click 监听器）

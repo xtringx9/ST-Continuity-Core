@@ -11,7 +11,7 @@ import { getPendingCount, getRunningCount } from '../../services/moduleAiGenerat
 import { openPhoneModeModal } from '../../features/phone/phoneMode.js';
 import { eventSource, event_types } from '../../../../../../../script.js';
 import { getTheme } from '../../shared/themeScheme.js';
-import { makeDraggable, applyFloatingPosition, rememberFloatingPosition } from '../../shared/floatingDrag.js';
+import { makeDraggable, applyFloatingPosition, rememberFloatingPosition, keepFloatingOnTop } from '../../shared/floatingDrag.js';
 
 // 编辑器主题配色（与浮动 Cc 按钮的 [data-theme] 规则保持一致）
 const ENTRY_THEME_PALETTE = {
@@ -236,6 +236,7 @@ export class EntryButton {
         btn.addEventListener('click', () => this._toggleMenu(btn));
 
         document.body.appendChild(btn);
+        keepFloatingOnTop(btn);
         // 拖拽位置优先；没拖过则用默认定位，并把默认位置也记成页边锚点
         const restored = applyFloatingPosition(btn, 'cc-fab');
         // 拖动时让已展开的浮动菜单一起跟随
@@ -269,10 +270,9 @@ export class EntryButton {
                 || r.top >= window.innerHeight || r.left >= window.innerWidth;
             if (outside) {
                 warnLog('[EntryButton] 浮动按钮位置异常，已回退到左下角', r);
-                btn.style.left = '10px';
-                btn.style.top = 'auto';
-                btn.style.right = 'auto';
-                btn.style.bottom = '138px';
+                btn.style.left = '';
+                btn.style.top = '';
+                this._positionFloatingButton(btn);
                 rememberFloatingPosition(btn, 'cc-fab');
             }
         });
@@ -296,8 +296,8 @@ export class EntryButton {
      * @param {HTMLElement} btn
      */
     _positionFloatingButton(btn) {
-        if (btn.style.left) return; // 用户拖过，保留其位置
         const viewportH = window.innerHeight;
+        const h = btn.offsetHeight || 30;
         const form = document.getElementById('send_form') || document.getElementById('form_sheld');
         let bottom = 138;
         if (form) {
@@ -307,7 +307,14 @@ export class EntryButton {
             if (usable) bottom = Math.max(bottom, viewportH - rect.top + 10);
         }
         bottom = Math.min(bottom, Math.max(10, viewportH - 50));
-        btn.style.bottom = `${bottom}px`;
+        // ⚠️ 只用 left/top：移动端 body 是 fixed 会让 html 高度塌成 0，
+        // 此时 bottom 是相对「0 高的 html 盒子」算的，按钮会被顶到视口上方。
+        const left = Math.max(8, 10);
+        const top = Math.min(Math.max(8, viewportH - bottom - h), Math.max(8, viewportH - h - 8));
+        btn.style.left = `${left}px`;
+        btn.style.top = `${top}px`;
+        btn.style.right = 'auto';
+        btn.style.bottom = 'auto';
     }
 
     /**
