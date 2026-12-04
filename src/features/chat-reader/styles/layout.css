@@ -2143,21 +2143,11 @@ body:has(#reader-view-extras:not(.active)) #extras-toc-toggle {
 /* =====================================================
  * 沉浸阅读：顶栏「沉浸」按钮手动收起顶栏 / 底栏 / 桌面侧栏
  * 退出入口：右上角悬浮的半透明小按钮
- * 原则：收起/展开一律走过渡，不用 display:none，避免布局瞬间跳变。
+ * 原则：直接 display:none 生效，不做进出场过渡动画。
  * ===================================================== */
 
-.app-header {
-    transition: height 0.18s ease, padding 0.18s ease, opacity 0.18s ease;
-}
-
 body.reader-immersive .app-header {
-    height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-bottom-width: 0;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
 }
 
 /* 沉浸态右上角悬浮退出按钮：半透明，避开滚动条，尽量不遮挡正文 */
@@ -2192,37 +2182,11 @@ body.reader-immersive .reader-immersive-exit {
     background: rgba(0, 0, 0, 0.5);
 }
 
-/* 上下操作条：用 max-height 过渡收起（display:none 会整块瞬跳）。
-   ⚠️ overflow:hidden 只在沉浸态加：常驻会把「⋯」下拉菜单裁掉。 */
-.extras-head,
-.extras-reader-head,
-.reader-footer {
-    transition: max-height 0.2s ease, padding 0.2s ease, opacity 0.2s ease, border-width 0.2s ease;
-}
-
-.extras-head {
-    max-height: 60px;
-}
-
-.extras-reader-head {
-    max-height: 80px;
-}
-
-.reader-footer {
-    max-height: 64px;
-}
-
+/* 上下操作条：沉浸态直接隐藏（无过渡动画） */
 body.reader-immersive .extras-head,
 body.reader-immersive .extras-reader-head,
 body.reader-immersive .reader-footer {
-    max-height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-top-width: 0;
-    border-bottom-width: 0;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
 }
 
 /* 手机底部 tab 栏：沉浸态一起收起 */
@@ -2238,37 +2202,14 @@ body.reader-immersive .reader-footer {
     }
 }
 
-/* 桌面：沉浸态收起 tab 栏 / 角色栏 / 目录。
-   用宽度过渡而非 display:none：正文列固定 720 居中，只做平滑位移、不重排文字。 */
+/* 桌面：沉浸态直接隐藏 tab 栏 / 角色栏 / 目录（无过渡动画） */
 @media (min-width: 769px) {
-    #reader-nav,
-    #reader-view-read .md-aside,
-    #reader-view-extras .md-aside {
-        overflow: hidden;
-        transition: width 0.18s ease, padding 0.18s ease, opacity 0.18s ease, border-right-color 0.18s ease;
-    }
-
-    .extras-toc,
-    .reader-timeline {
-        transition: flex-basis 0.18s ease, opacity 0.18s ease;
-    }
-
     body.reader-immersive #reader-nav,
     body.reader-immersive #reader-view-read .md-aside,
-    body.reader-immersive #reader-view-extras .md-aside {
-        width: 0;
-        padding-left: 0;
-        padding-right: 0;
-        border-right-width: 0;
-        opacity: 0;
-        pointer-events: none;
-    }
-
+    body.reader-immersive #reader-view-extras .md-aside,
     body.reader-immersive .extras-toc,
     body.reader-immersive .reader-timeline {
-        flex-basis: 0;
-        opacity: 0;
-        pointer-events: none;
+        display: none;
     }
 }
 
