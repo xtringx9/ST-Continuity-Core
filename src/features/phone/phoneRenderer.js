@@ -277,8 +277,9 @@ const SETTINGS_SCRIPT = `
  * @param {Array} opts.cssUrls 样式 URL 列表（外壳 + 各皮肤 css）
  * @param {Array} opts.apps 桌面 App 列表 [{ key, label, icon, html }]；html 为皮肤产出的 App 内视图（会话列表+聊天窗口）
  * @param {Object|null} opts.settings 设置面板数据；为空则不渲染「设置」App 与面板
+ * @param {boolean} [opts.fullscreen=false] 是否已铺满页面（顶栏中间按钮切换的外框状态）
  */
-export function buildPhoneHtml({ cssUrls = [], apps = [], settings = null, initView = 'home' }) {
+export function buildPhoneHtml({ cssUrls = [], apps = [], settings = null, initView = 'home', fullscreen = false }) {
     const now = currentClock();
     const links = cssUrls.map((u) => `<link rel="stylesheet" href="${escapeHtml(u)}">`).join('\n');
 
@@ -318,12 +319,13 @@ export function buildPhoneHtml({ cssUrls = [], apps = [], settings = null, initV
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 ${links}
 </head>
-<body>
+<body${fullscreen ? ' class="phone-expanded"' : ''}>
 <div class="phone-frame">
   <div class="phone">
     <!-- 真实手机状态栏：时间左 + 信号/WiFi/电池右（纯 CSS + 微型内联 SVG，零网络依赖） -->
     <div class="phone-statusbar">
       <span class="ps-time">${now}</span>
+      <button class="ps-fullscreen" id="psFullscreen" type="button" title="点击铺满 / 退回手机壳" aria-label="切换全屏"></button>
       <span class="ps-notch" aria-hidden="true"></span>
       <div class="ps-icons">
         ${STATUS_ICONS.signal}
@@ -336,9 +338,9 @@ ${links}
       ${appViews}
     </div>
     ${overlay}
-    <!-- 悬浮 home 指示条（拟真 iPhone：单击回桌面）；不占布局流，覆盖在内容底部 -->
-    <span class="pd-homebar" title="回桌面"></span>
-    <script>window.__PHONE_INIT_VIEW = ${JSON.stringify(initView || 'home')};</script>
+    <!-- 悬浮 home 指示条（拟真 iPhone：单击回桌面，长按退出手机模式） -->
+    <span class="pd-homebar" title="单击回桌面 · 长按退出手机"></span>
+    <script>window.__PHONE_INIT_VIEW = ${JSON.stringify(initView || 'home')}; window.__PHONE_FULLSCREEN = ${fullscreen ? 'true' : 'false'};</script>
     ${navScript}
   </div>
 </div>
@@ -457,11 +459,217 @@ const NAV_SCRIPT = `
     });
   });
 
-  // 底部 homebar（拟真 iPhone 手势条）：单击回桌面（零延迟，不做双击关闭）
+  // 底部 homebar（拟真 iPhone 手势条）：单击回桌面；长按 600ms 退出手机模式。
+  // 长按期间用 user-select/touch-callout + selectstart 拦截，避免变成选中页面内容。
   var pdHomebar = document.querySelector('.pd-homebar');
   if (pdHomebar) {
+    pdHomebar.setAttribute('title', '单击回桌面 · 长按退出手机');
+    var homePressTimer = null;
+    var homePressStart = null;
+    var homeLongPressed = false;
+    var cancelHomePress = function () {
+      clearTimeout(homePressTimer);
+      homePressTimer = null;
+      homePressStart = null;
+      document.body.classList.remove('pm-pressing');
+    };
+    pdHomebar.addEventListener('pointerdown', function (e) {
+      homeLongPressed = false;
+      cancelHomePress();
+      // 按压期间全局禁选：长按偏移一点也不会开始选中页面内容
+      document.body.classList.add('pm-pressing');
+      homePressStart = { x: e.clientX, y: e.clientY };
+      homePressTimer = setTimeout(function () {
+        homeLongPressed = true;
+        document.body.classList.remove('pm-pressing');
+        closePhone();
+      }, 600);
+    });
+    // 轻微滑动视为误触（拖动/滑动），取消长按
+    pdHomebar.addEventListener('pointermove', function (e) {
+      if (!homePressStart) return;
+      if (Math.abs(e.clientX - homePressStart.x) > 8 || Math.abs(e.clientY - homePressStart.y) > 8) {
+        cancelHomePress();
+      }
+    });
+    pdHomebar.addEventListener('pointerup', cancelHomePress);
+    pdHomebar.addEventListener('pointerleave', cancelHomePress);
+    pdHomebar.addEventListener('pointercancel', cancelHomePress);
     pdHomebar.addEventListener('click', function () {
+      if (homeLongPressed) { homeLongPressed = false; return; }
       goHome();
+    });
+    // 长按不弹出系统菜单、不触发文本选择
+    pdHomebar.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    pdHomebar.addEventListener('selectstart', function (e) { e.preventDefault(); });
+  }
+
+  // 译文展开/收起：气泡外侧「译」按钮（事件委托，覆盖全部 App 视图；译文默认收起）
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.pm-trans-btn') : null;
+    if (!btn) return;
+    e.stopPropagation();
+    var msgEl = btn.closest('.pm-msg');
+    var transEl = msgEl && msgEl.querySelector('.pm-trans');
+    if (!transEl) return;
+    var willShow = transEl.hasAttribute('hidden');
+    if (willShow) transEl.removeAttribute('hidden');
+    else transEl.setAttribute('hidden', '');
+    btn.classList.toggle('active', willShow);
+    btn.setAttribute('title', willShow ? '隐藏译文' : '显示译文');
+  });
+
+  // ===== 悬浮滚动条：自绘滑块（原生滚动条显隐无法过渡，这里用真实 DOM + opacity 淡入淡出）=====
+  var phoneEl = document.querySelector('.phone');
+  var scrollBar = document.createElement('div');
+  scrollBar.className = 'pm-scrollbar';
+  if (phoneEl) phoneEl.appendChild(scrollBar);
+  var scrollEl = null;
+  var hoverEl = null;
+  var scrollHideTimer = null;
+  var scrollDrag = null;
+
+  function isScrollable(el) {
+    if (!el || el === phoneEl || !el.getBoundingClientRect) return false;
+    var oy = getComputedStyle(el).overflowY;
+    return (oy === 'auto' || oy === 'scroll' || oy === 'overlay')
+      && el.scrollHeight > el.clientHeight + 1 && el.clientHeight > 0;
+  }
+  function findScrollable(node) {
+    while (node && node !== phoneEl) {
+      if (isScrollable(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+  function barMetrics(el) {
+    var track = el.clientHeight;
+    var h = Math.max(22, Math.round(track * (track / el.scrollHeight)));
+    var maxTop = Math.max(1, track - h);
+    return {
+      h: h,
+      top: (el.scrollTop / Math.max(1, el.scrollHeight - track)) * maxTop,
+      scale: (el.scrollHeight - track) / maxTop,
+    };
+  }
+  function layoutBar(el) {
+    if (!el || !phoneEl) return false;
+    var pr = phoneEl.getBoundingClientRect();
+    var er = el.getBoundingClientRect();
+    if (er.width < 1 || er.height < 1) return false;
+    var m = barMetrics(el);
+    scrollBar.style.top = (er.top - pr.top + m.top) + 'px';
+    scrollBar.style.height = m.h + 'px';
+    scrollBar.style.right = (pr.right - er.right + 2) + 'px';
+    return true;
+  }
+  function showBar(el) {
+    if (!el || !layoutBar(el)) return;
+    scrollEl = el;
+    scrollBar.classList.add('visible');
+  }
+  function hideBar() {
+    scrollBar.classList.remove('visible');
+    scrollEl = null;
+  }
+
+  // PC：指针进入可滚动区域显示，离开该区域淡出
+  document.addEventListener('pointerover', function (e) {
+    if (e.target === scrollBar) return;
+    var sc = findScrollable(e.target);
+    hoverEl = sc;
+    if (sc) showBar(sc);
+    else if (!scrollDrag) hideBar();
+  }, true);
+  document.addEventListener('pointerout', function (e) {
+    if (scrollDrag || !scrollEl) return;
+    var to = e.relatedTarget;
+    if (to === scrollBar || (to && scrollEl.contains(to))) return;
+    hoverEl = null;
+    hideBar();
+  }, true);
+  // 滚轮/触屏：滚动期间跟随位置，停止 0.7s 后淡出（指针仍悬停在该区域则不淡出）
+  document.addEventListener('scroll', function (e) {
+    if (!isScrollable(e.target)) return;
+    showBar(e.target);
+    clearTimeout(scrollHideTimer);
+    scrollHideTimer = setTimeout(function () {
+      if (!scrollDrag && hoverEl !== e.target) hideBar();
+    }, 700);
+  }, true);
+  // 视图切换后原容器可能已隐藏：点击后校正一次，避免滑块停在旧位置
+  document.addEventListener('click', function () {
+    setTimeout(function () {
+      if (scrollEl && !layoutBar(scrollEl)) { hoverEl = null; hideBar(); }
+    }, 0);
+  }, true);
+
+  // 拖动滑块
+  scrollBar.addEventListener('pointerdown', function (e) {
+    if (!scrollEl) return;
+    e.preventDefault();
+    try { scrollBar.setPointerCapture(e.pointerId); } catch (err) {}
+    scrollDrag = {
+      el: scrollEl,
+      startY: e.clientY,
+      startTop: scrollEl.scrollTop,
+      scale: barMetrics(scrollEl).scale,
+    };
+    scrollBar.classList.add('dragging');
+    clearTimeout(scrollHideTimer);
+  });
+  scrollBar.addEventListener('pointermove', function (e) {
+    if (!scrollDrag) return;
+    scrollDrag.el.scrollTop = scrollDrag.startTop + (e.clientY - scrollDrag.startY) * scrollDrag.scale;
+    layoutBar(scrollDrag.el);
+  });
+  function endScrollDrag() {
+    if (!scrollDrag) return;
+    layoutBar(scrollDrag.el);
+    scrollDrag = null;
+    scrollBar.classList.remove('dragging');
+    clearTimeout(scrollHideTimer);
+    scrollHideTimer = setTimeout(hideBar, 700);
+  }
+  scrollBar.addEventListener('pointerup', endScrollDrag);
+  scrollBar.addEventListener('pointercancel', endScrollDrag);
+
+  // 退出手机模式：Esc 随时可退；铺满时另有「双击底部横条」手势（见 homebar）
+  function closePhone() {
+    try { window.parent.postMessage({ type: 'PHONE_CLOSE' }, '*'); } catch (e) {}
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closePhone();
+  });
+
+  // 进入铺满模式时短暂提示退出方式（淡入淡出，不常驻按钮）
+  function showFullscreenTip() {
+    var tip = document.getElementById('pmFsTip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'pmFsTip';
+      tip.className = 'pm-fs-tip';
+      tip.textContent = '已铺满 · 按 Esc 或长按底部横条退出手机';
+      if (phoneEl) phoneEl.appendChild(tip);
+    }
+    tip.classList.add('show');
+    clearTimeout(tip._t);
+    tip._t = setTimeout(function () { tip.classList.remove('show'); }, 2800);
+  }
+
+  // 顶栏中间（听筒/摄像头位置）：切换「铺满页面 / 圆角手机壳」；
+  // 父窗口负责改 iframe 尺寸与外框，本页只切 body 类（去黑边/圆角）。
+  var fullscreenState = !!window.__PHONE_FULLSCREEN;
+  var fullscreenBtn = document.getElementById('psFullscreen');
+  if (fullscreenBtn) {
+    fullscreenBtn.addEventListener('click', function () {
+      fullscreenState = !fullscreenState;
+      document.body.classList.toggle('phone-expanded', fullscreenState);
+      hideBar();
+      if (fullscreenState) showFullscreenTip();
+      try {
+        window.parent.postMessage({ type: 'PHONE_TOGGLE_FULLSCREEN', fullscreen: fullscreenState }, '*');
+      } catch (e) {}
     });
   }
 

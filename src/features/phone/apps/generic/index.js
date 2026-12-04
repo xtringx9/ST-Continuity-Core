@@ -6,7 +6,7 @@
 // 气泡类型（text/voice/img/money/loc/call/file）由 messageTypes.js 卡片化渲染。
 import { skinIcon, uiIcon } from '../icons.js';
 import { renderMessageContent } from '../messageTypes.js';
-import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgClock, mergeChatParts } from '../chatChrome.js';
+import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgMeta, mergeChatParts } from '../chatChrome.js';
 
 /**
  * HTML 转义（防 XSS / 破坏结构）
@@ -30,9 +30,9 @@ function escapeHtml(str) {
  */
 function bubble(m, meta) {
     const content = renderMessageContent(m);
-    const time = meta && meta.last === false ? '' : (m.time ? `<div class="g-msg-time pm-time-inline">${escapeHtml(msgClock(m.time))}</div>` : '');
+    const time = msgMeta('g-msg-time', m, !(meta && meta.last === false));
     const cls = meta && meta.merged ? ' merged' : '';
-    return `<div class="g-msg ${m.isMine ? 'mine' : 'theirs'}${cls}">
+    return `<div class="g-msg pm-msg ${m.isMine ? 'mine' : 'theirs'}${cls}">
         <div class="g-bubble">${content}</div>
         ${time}
     </div>`;

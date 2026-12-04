@@ -260,6 +260,52 @@ export class IframeModal {
     }
 
     /**
+     * 手机模式：切换「铺满页面 / 圆角手机壳」两种外框。
+     * 只改 iframe 与容器的尺寸/圆角/投影，手机内部布局由 iframe 内的 body.phone-expanded 接管。
+     * @param {boolean} fullscreen 是否铺满页面
+     */
+    setPhoneFullscreen(fullscreen) {
+        if (!this.backdrop) return;
+        const iframe = this.backdrop.querySelector('iframe');
+        const container = iframe && iframe.parentElement;
+        if (!iframe || !container) return;
+        if (fullscreen) {
+            Object.assign(iframe.style, {
+                width: '100dvw',
+                height: '100dvh',
+                maxWidth: '100dvw',
+                maxHeight: '100dvh',
+            });
+            Object.assign(container.style, {
+                // .center 变体自带 width/height 90% + max 1400/900，必须显式放开，否则铺不满视口
+                width: '100dvw',
+                height: '100dvh',
+                maxWidth: '100dvw',
+                maxHeight: '100dvh',
+                borderRadius: '0',
+                boxShadow: 'none',
+                background: 'transparent',
+            });
+        } else {
+            Object.assign(iframe.style, {
+                width: 'min(96vw, 440px)',
+                height: 'min(94dvh, 900px)',
+                maxWidth: '96vw',
+                maxHeight: '94dvh',
+            });
+            Object.assign(container.style, {
+                width: 'fit-content',
+                height: 'fit-content',
+                maxWidth: '',    // 交还 .center 变体的 1400/900 上限
+                maxHeight: '',
+                borderRadius: '61px',
+                boxShadow: '0 30px 70px rgba(0, 0, 0, 0.5)',
+                background: 'transparent',
+            });
+        }
+    }
+
+    /**
      * 直接替换 iframe 内容（用于同实例内重渲染，如保存设置后刷新手机视图）
      * @param {string} html srcdoc HTML 字符串
      */

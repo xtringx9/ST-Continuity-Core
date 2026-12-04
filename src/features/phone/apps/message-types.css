@@ -201,6 +201,52 @@
     max-width: 160px;
 }
 
+/* ---------- 译文（按钮在气泡外侧；译文默认收起，展开后接在原文下方） ---------- */
+.pm-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 4px;
+}
+.pm-meta-row .pm-time-inline { margin-top: 0; }
+.mine .pm-meta-row { flex-direction: row-reverse; }   /* 本人消息镜像：时间在左、按钮在右 */
+.pm-trans-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    font-size: 9px;
+    line-height: 1;
+    font-family: inherit;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.45;
+    cursor: pointer;
+    user-select: none;
+}
+.pm-trans-btn:hover { opacity: 0.9; }
+.pm-trans-btn.active {
+    opacity: 0.9;
+    background: rgba(128, 128, 128, 0.18);
+    font-weight: bold;
+}
+/* 译文正文：无分隔线，用更小字号 + 淡一档的正文色自然衔接在原文下方 */
+.pm-trans {
+    display: block;
+    margin-top: 6px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    opacity: 0.72;
+    white-space: pre-wrap;
+    word-break: break-word;
+    text-align: left;
+}
+.pm-trans[hidden] { display: none; }
+
 /* ---------- 日期水印（所有皮肤共用结构，颜色由皮肤覆盖） ---------- */
 .pm-date-divider {
     display: flex;

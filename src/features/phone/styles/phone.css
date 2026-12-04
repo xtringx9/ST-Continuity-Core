@@ -70,6 +70,33 @@ body {
     font-variant-numeric: tabular-nums; /* 等宽数字：时间跳秒不抖动 */
     color: #1c1c1e;
 }
+/* 顶栏中间热区（听筒/摄像头位置）：点击切换「铺满页面 / 圆角手机壳」 */
+.ps-fullscreen {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: 120px;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    z-index: 3;
+}
+.ps-fullscreen:focus-visible {
+    outline: 1px dashed rgba(0, 0, 0, 0.25);
+    outline-offset: -4px;
+}
+
+/* 铺满页面：去掉黑边与圆角，屏幕直接填满 iframe */
+body.phone-expanded .phone-frame {
+    padding: 0;
+    border-radius: 0;
+    background: #f2f2f7;
+}
+body.phone-expanded .phone { border-radius: 0; }
+
 /* 居中听筒（细黑条）+ 右侧前摄小圆点 */
 .ps-notch {
     position: absolute;
@@ -124,14 +151,45 @@ body {
     cursor: pointer;
     z-index: 50;
     transition: background 0.1s;
+    /* 长按退出：禁止选中文本 / 系统长按菜单，避免手势变成选择内容 */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
 }
 .pd-homebar:hover { background: rgba(0, 0, 0, 0.3); }
+/* 长按 homebar 期间临时全局禁选（pointerdown 加类，抬起/取消即移除） */
+body.pm-pressing,
+body.pm-pressing * {
+    user-select: none;
+    -webkit-user-select: none;
+}
 /* 按压即时反馈：只缩放不改变居中（transform 需保留 translateX(-50%)，否则会横向跳位） */
 .pd-homebar:active {
     transform: translateX(-50%) scale(0.92);
     background: rgba(0, 0, 0, 0.38);
     transition: none;
 }
+
+/* 铺满模式提示：进入时短暂出现，淡入淡出（不常驻退出按钮） */
+.pm-fs-tip {
+    position: absolute;
+    left: 50%;
+    bottom: 26px;
+    transform: translate(-50%, 6px);
+    padding: 7px 14px;
+    border-radius: 100px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    z-index: 70;
+}
+.pm-fs-tip.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* 屏幕容器：承载桌面 + 各 App 视图 */
 .phone-screen-host {
@@ -250,9 +308,25 @@ body {
     background: #f2f2f7;
 }
 
-/* 隐藏滚动条（真机手感，滚动功能保留） */
+/* 滚动条：原生滚动条隐藏，改用 NAV_SCRIPT 自绘的悬浮条（真实 DOM，显隐可 opacity 过渡，不占布局） */
 .phone *::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .phone * { scrollbar-width: none; -ms-overflow-style: none; }
+
+/* 悬浮滚动条：位置/高度由 NAV_SCRIPT 计算，显隐靠 opacity 过渡（原生滚动条无法过渡） */
+.pm-scrollbar {
+    position: absolute;
+    right: 2px;
+    width: 4px;
+    border-radius: 2px;
+    background: rgba(128, 128, 128, 0.55);
+    opacity: 0;
+    transition: opacity 0.25s ease, background 0.15s ease;
+    pointer-events: none;
+    z-index: 40;
+}
+.pm-scrollbar.visible { opacity: 1; pointer-events: auto; }
+.pm-scrollbar.visible:hover { background: rgba(128, 128, 128, 0.72); }
+.pm-scrollbar.dragging { background: rgba(128, 128, 128, 0.8); }
 
 /* 触摸滚动：触屏上手指划拉有效（不允许水平/缩放手势劫持垂直滚动） */
 .phone * {

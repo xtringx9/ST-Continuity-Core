@@ -56,6 +56,23 @@ export function msgClock(t) {
 }
 
 /**
+ * 气泡外侧元信息行：译文切换按钮 + 时间（时间可缺省）。
+ * 有译文时按钮与时间并排成一行（顺序：译 / 时间），无译文时退化为原来的单独时间块。
+ * @param {string} timeClass 时间样式类名（各皮肤不同，如 g-msg-time / wx-time）
+ * @param {Object} m 消息
+ * @param {boolean} [showTime=true] 是否显示时间（组内中间消息为 false）
+ * @returns {string}
+ */
+export function msgMeta(timeClass, m, showTime = true) {
+    const btn = m.trans ? `<button class="pm-trans-btn" type="button" title="显示译文">译</button>` : '';
+    const time = (showTime && m.time)
+        ? `<div class="${timeClass} pm-time-inline">${msgClock(m.time)}</div>`
+        : '';
+    if (!btn) return time;
+    return `<div class="pm-meta-row">${btn}${time}</div>`;
+}
+
+/**
  * 把消息列表按日期插入分组水印。
  * 返回新数组：元素为 { kind:'date', date } 或 { kind:'msg', msg }。
  * @param {Array} messages

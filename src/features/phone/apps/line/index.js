@@ -4,7 +4,7 @@
 // 皮肤只管内容，外壳层负责导航；会话卡展示群成员（mems），聊天窗口气泡左右两侧。
 import { skinIcon, uiIcon } from '../icons.js';
 import { renderMessageContent } from '../messageTypes.js';
-import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgClock, mergeChatParts } from '../chatChrome.js';
+import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgMeta, mergeChatParts } from '../chatChrome.js';
 
 function esc(str) {
     if (str == null) return '';
@@ -29,10 +29,10 @@ function isGroupConversation(conv) {
 function bubble(m, groupConv, meta) {
     const mine = m.isMine ? 'mine' : 'theirs';
     const content = renderMessageContent(m);
-    const time = meta && meta.last === false ? '' : (m.time ? `<div class="ln-time pm-time-inline">${esc(msgClock(m.time))}</div>` : '');
+    const time = msgMeta('ln-time', m, !(meta && meta.last === false));
     const name = !m.isMine && groupConv && m.from ? `<div class="ln-name">${esc(m.from)}</div>` : '';
     const cls = meta && meta.merged ? ' merged' : '';
-    return `<div class="ln-msg ${mine}${cls}">
+    return `<div class="ln-msg pm-msg ${mine}${cls}">
         <span class="ln-avatar">${initial(m.isMine ? '我' : m.from)}</span>
         <div class="ln-body">
             ${name}
