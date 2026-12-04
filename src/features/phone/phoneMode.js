@@ -20,6 +20,12 @@ import { errorLog } from '../../utils/logger.js';
 let phoneModal = null;
 let currentExtensionPath = '';
 let lastView = 'home';   // 退出时所在界面（'home' 或 skinId），重开时恢复到此 App 的会话列表
+// 外框状态：true=铺满页面，false=圆角手机壳；存 localStorage，刷新页面后仍保持
+const FULLSCREEN_STORAGE_KEY = 'ccore_phone_fullscreen';
+let isFullscreen = false;
+try {
+    isFullscreen = localStorage.getItem(FULLSCREEN_STORAGE_KEY) === '1';
+} catch (e) { /* 隐私模式等取不到时按默认值（圆角手机壳） */ }
 
 /**
  * 打开手机模式模态
@@ -41,6 +47,8 @@ export function openPhoneModeModal(extensionPath) {
     const html = renderPhoneHtml();
     if (!html) return;
     phoneModal.open(null, '手机模式', { srcdoc: html, variant: 'center', phone: true });
+    // 恢复上次的外框状态（重开后 iframe 是新元素，尺寸需重新套用）
+    if (isFullscreen) phoneModal.setPhoneFullscreen(true);
 }
 
 /**
@@ -51,6 +59,20 @@ function handlePhoneMessage(event) {
     // 界面切换上报：记录当前所在界面，重开手机模式时恢复
     if (event.data.type === 'PHONE_VIEW_CHANGED') {
         lastView = event.data.view || 'home';
+        return;
+    }
+    // 点顶栏中间：铺满页面 / 退回圆角手机壳
+    if (event.data.type === 'PHONE_TOGGLE_FULLSCREEN') {
+        isFullscreen = Boolean(event.data.fullscreen);
+        try {
+            localStorage.setItem(FULLSCREEN_STORAGE_KEY, isFullscreen ? '1' : '0');
+        } catch (e) { /* 写入失败不影响本次切换 */ }
+        if (phoneModal) phoneModal.setPhoneFullscreen(isFullscreen);
+        return;
+    }
+    // iframe 内点 ✕ 或按 Esc：退出手机模式
+    if (event.data.type === 'PHONE_CLOSE') {
+        if (phoneModal) phoneModal.close();
         return;
     }
     if (event.data.type !== 'SAVE_PHONE_CONFIG') return;
@@ -113,6 +135,55 @@ function resolveField(fm, vars, field) {
     }
     return '';
 }
+
+/** 清理首尾及括号紧邻的星号（参考社交消息 MSG 模块的 cleanAsterisks） */
+function cleanAsterisks(str) {
+    if (!str) return '';
+    let s = String(str).trim();
+    s = s.replace(/^\*+|\*+$/g, '').trim();
+    s = s.replace(/[（(]\*+/g, '（').replace(/\*+[）)]/g, '）');
+    s = s.replace(/\*[（(]/g, '（').replace(/[）)]\*/g, '）');
+    return s.trim();
+}
+
+/**
+ * 拆分「原文（译文）」：末尾括号平衡逆向扫描，括号内为中文且长度 > 1 才认定为译文。
+ * 规则沿用社交消息（MSG）模块的 splitMsgTrans；未识别出译文时原样返回原文。
+ * @param {string} raw 消息内容
+ * @returns {{ text: string, trans: string }} text=显示原文，trans=译文（空=无译文）
+ */
+function splitMsgTrans(raw) {
+    const rawStr = raw == null ? '' : String(raw);
+    if (!rawStr) return { text: '', trans: '' };
+    const cleaned = cleanAsterisks(rawStr);
+    if (!cleaned) return { text: '', trans: '' };
+    const last = cleaned.charAt(cleaned.length - 1);
+    if (last !== '）' && last !== ')') return { text: rawStr, trans: '' };
+
+    // 从后向前找到与末尾闭括号配对的最外层开括号
+    let depth = 0;
+    let openIdx = -1;
+    for (let i = cleaned.length - 1; i >= 0; i--) {
+        const c = cleaned.charAt(i);
+        if (c === '）' || c === ')') depth++;
+        else if (c === '（' || c === '(') {
+            depth--;
+            if (depth === 0) { openIdx = i; break; }
+        }
+    }
+    if (openIdx > 0) {
+        const orig = cleanAsterisks(cleaned.slice(0, openIdx).trim());
+        const trans = cleanAsterisks(cleaned.slice(openIdx + 1, -1).trim());
+        if (/[\u4e00-\u9fa5]/.test(trans) && trans.length > 1) return { text: orig, trans };
+    }
+    return { text: rawStr, trans: '' };
+}
+
+/** 结构化类型：内容承载数据（时长/金额/文件名等），不参与「原文（译文）」拆分 */
+const STRUCTURED_TYPES = new Set([
+    'voice', 'img', 'money', 'loc', 'call', 'file',
+    '语音', '图片', '红包', '转账', '位置', '通话', '文件',
+]);
 
 /**
  * 名字解析工具：处理「线上id(真实姓名)」格式。
@@ -204,12 +275,19 @@ function buildMessages(scene, moduleData, userName) {
         const ts = (timeData && timeData.isValid && timeData.startTime && typeof timeData.startTime.timestamp === 'number')
             ? timeData.startTime.timestamp
             : 0;
+        const type = resolveField(fm, vars, 'type') || 'text';
+        const rawContent = resolveField(fm, vars, 'content');
+        // 「原文（译文）」拆分：结构化类型的内容是数据（时长/金额/文件名），原样保留
+        const parsed = STRUCTURED_TYPES.has(String(type).trim().toLowerCase())
+            ? { text: rawContent, trans: '' }
+            : splitMsgTrans(rawContent);
         const msg = {
             plat: resolveField(fm, vars, 'plat'),
             from,
-            content: resolveField(fm, vars, 'content'),
+            content: parsed.text,
+            trans: parsed.trans,
             time: resolveField(fm, vars, 'time'),
-            type: resolveField(fm, vars, 'type') || 'text',
+            type,
             dm: resolveField(fm, vars, 'dm'),
             grp: resolveField(fm, vars, 'grp'),
             mems: resolveField(fm, vars, 'mems'),
@@ -548,5 +626,5 @@ function renderPhoneHtml() {
         modules,
     };
 
-    return buildPhoneHtml({ cssUrls, apps, settings, initView: lastView });
+    return buildPhoneHtml({ cssUrls, apps, settings, initView: lastView, fullscreen: isFullscreen });
 }

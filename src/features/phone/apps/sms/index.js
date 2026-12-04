@@ -4,7 +4,7 @@
 // 桌面图标走 iconKey 注册；会话列表 + 聊天窗口结构与通用皮肤一致，配色品牌化。
 import { skinIcon, uiIcon } from '../icons.js';
 import { renderMessageContent } from '../messageTypes.js';
-import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgClock, mergeChatParts } from '../chatChrome.js';
+import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgMeta, mergeChatParts } from '../chatChrome.js';
 
 function esc(str) {
     if (str == null) return '';
@@ -29,11 +29,11 @@ function isGroupConversation(conv) {
 function bubble(m, groupConv, meta) {
     const mine = m.isMine ? 'mine' : 'theirs';
     const content = renderMessageContent(m);
-    const time = meta && meta.last === false ? '' : (m.time ? `<div class="sms-time pm-time-inline">${esc(msgClock(m.time))}</div>` : '');
+    const time = msgMeta('sms-time', m, !(meta && meta.last === false));
     const name = !m.isMine && groupConv && m.from ? `<div class="sms-name">${esc(m.from)}</div>` : '';
     const avatar = `<span class="sms-avatar">${initial(m.isMine ? '我' : m.from)}</span>`;
     const cls = meta && meta.merged ? ' merged' : '';
-    return `<div class="sms-msg ${mine}${cls}">
+    return `<div class="sms-msg pm-msg ${mine}${cls}">
         ${avatar}
         <div class="sms-body">
             ${name}

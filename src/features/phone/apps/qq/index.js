@@ -4,7 +4,7 @@
 // 外壳层（phoneRenderer NAV_SCRIPT）负责 home ↔ App ↔ 会话 导航，皮肤只管内容。
 import { skinIcon, uiIcon } from '../icons.js';
 import { renderMessageContent } from '../messageTypes.js';
-import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgClock, mergeChatParts } from '../chatChrome.js';
+import { groupByDate, dateDivider, chatComposer, chatHeader, fmtTime, msgMeta, mergeChatParts } from '../chatChrome.js';
 
 function esc(str) {
     if (str == null) return '';
@@ -40,11 +40,11 @@ function groupAvatar(members) {
 function bubble(m, groupConv, meta) {
     const mine = m.isMine ? 'mine' : 'theirs';
     const content = renderMessageContent(m);
-    const time = meta && meta.last === false ? '' : (m.time ? `<div class="qq-time pm-time-inline">${esc(msgClock(m.time))}</div>` : '');
+    const time = msgMeta('qq-time', m, !(meta && meta.last === false));
     const name = !m.isMine && groupConv && m.from ? `<div class="qq-name">${esc(m.from)}</div>` : '';
     const avatar = `<span class="qq-avatar">${initial(m.isMine ? '我' : m.from)}</span>`;
     const cls = meta && meta.merged ? ' merged' : '';
-    return `<div class="qq-msg ${mine}${cls}">
+    return `<div class="qq-msg pm-msg ${mine}${cls}">
         ${avatar}
         <div class="qq-body">
             ${name}

@@ -44,21 +44,24 @@ function waveBars(hs = ['35%', '75%', '50%', '95%', '60%']) {
 
 /**
  * 按 type 渲染消息内容：返回 HTML 片段（气泡内部）。
- * @param {Object} m 消息 { type, content, isMine }
+ * 有译文（m.trans）时在原文下方追加默认收起的译文块（切换按钮在气泡外侧，见 msgMeta）。
+ * @param {Object} m 消息 { type, content, trans, isMine }
  * @returns {string} 气泡内容 HTML
  */
 export function renderMessageContent(m) {
     const type = String(m.type || 'text').trim().toLowerCase();
     const content = m.content || '';
+    let inner = '';
 
     switch (type) {
         case 'text':
-            return `<span class="pm-bubble-text">${escapeHtml(content)}</span>`;
+            inner = `<span class="pm-bubble-text">${escapeHtml(content)}</span>`;
+            break;
 
         case 'voice': {
             // content: 语音内容(时长)
             const seg = splitDuration(content);
-            return `<span class="pm-voice">
+            inner = `<span class="pm-voice">
                     <span class="pm-voice-btn">${uiIcon('speaker', 16)}</span>
                     ${waveBars()}
                     <span class="pm-voice-meta">
@@ -66,25 +69,28 @@ export function renderMessageContent(m) {
                         <span class="pm-voice-dur">${escapeHtml(durFmt(seg.dur))}</span>
                     </span>
                 </span>`;
+            break;
         }
 
         case 'img':
             // content: 描述/文件名 → 图片缩略卡
-            return `<span class="pm-img">
+            inner = `<span class="pm-img">
                     <span class="pm-img-thumb">${uiIcon('image', 24)}</span>
                     <span class="pm-img-name">${escapeHtml(content)}</span>
                 </span>`;
+            break;
 
         case 'money': {
             // content: 货币金额 → 红包卡（¥ 前缀自动）
             const amount = /[¥￥]/.test(content) ? content : `¥${content}`;
-            return `<span class="pm-money">
+            inner = `<span class="pm-money">
                     <span class="pm-money-ico">${uiIcon('redpack', 26)}</span>
                     <span class="pm-money-main">
                         <span class="pm-money-lbl">红包</span>
                         <span class="pm-money-amt">${escapeHtml(amount)}</span>
                     </span>
                 </span>`;
+            break;
         }
 
         case 'loc': {
@@ -92,13 +98,14 @@ export function renderMessageContent(m) {
             const parts = String(content).split('/').map((p) => p.trim()).filter(Boolean);
             const main = escapeHtml(parts[0] || content || '未知位置');
             const sub = escapeHtml(parts.slice(1).join(' · '));
-            return `<span class="pm-loc">
+            inner = `<span class="pm-loc">
                     <span class="pm-loc-pin">${uiIcon('pin', 18)}</span>
                     <span class="pm-loc-text">
                         <span class="pm-loc-main">${main}</span>
                         ${sub ? `<span class="pm-loc-sub">${sub}</span>` : ''}
                     </span>
                 </span>`;
+            break;
         }
 
         case 'call': {
@@ -106,23 +113,37 @@ export function renderMessageContent(m) {
             const seg = splitDuration(content);
             const dir = m.isMine ? 'out' : 'in';
             const dur = seg.dur ? `<span class="pm-call-dur">${escapeHtml(durFmt(seg.dur))}</span>` : '';
-            return `<span class="pm-call ${dir}">
+            inner = `<span class="pm-call ${dir}">
                     <span class="pm-call-ico">${uiIcon('phone', 16)}</span>
                     <span class="pm-call-main">${escapeHtml(seg.text || '语音通话')}</span>
                     ${dur}
                 </span>`;
+            break;
         }
 
         case 'file':
             // content: 文件名 → 文件卡
-            return `<span class="pm-file">
+            inner = `<span class="pm-file">
                     <span class="pm-file-ico">${uiIcon('file', 18)}</span>
                     <span class="pm-file-name">${escapeHtml(content || '文件')}</span>
                 </span>`;
+            break;
 
         default:
-            return `<span class="pm-bubble-text">${escapeHtml(content)}</span>`;
+            inner = `<span class="pm-bubble-text">${escapeHtml(content)}</span>`;
     }
+
+    return inner + renderTrans(m.trans);
+}
+
+/**
+ * 译文块（仅在有译文时渲染）：默认收起，展开后接在原文下方。
+ * 切换按钮由皮肤放在气泡外侧（见 chatChrome.msgMeta）。
+ * @param {string} trans 译文
+ * @returns {string}
+ */
+function renderTrans(trans) {
+    return trans ? `<span class="pm-trans" hidden>${escapeHtml(trans)}</span>` : '';
 }
 
 /**
