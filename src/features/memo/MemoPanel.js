@@ -1,6 +1,6 @@
 // MemoPanel.js
 // 便利便签：右下角悬浮球 + 可拖动小面板，两份纯文本草稿互不干扰：
-//   1) 本次聊天 —— chat_metadata.ccore.memo（经 chatFileBridge，随聊天文件导出/导入/分支各一份）
+//   1) 当前聊天 —— user/files 下的 ccore-memo-store.json（不写 chat_metadata，避免整份聊天回写）
 //   2) 全局     —— extension_settings[...].chat_tools.globalMemo（经 configManager，跨聊天共享）
 // 设计取舍：输入 800ms 防抖自动保存，无保存按钮；失焦 / 切 tab / 收起 / 页面隐藏时立即刷盘。
 // 不注入提示词、不做楼层锚定（有意保持"随手记"的轻量）。
@@ -9,13 +9,15 @@ import { eventSource, event_types, getCurrentChatDetails } from '../../../../../
 import { translate } from '../../../../../../i18n.js';
 import configManager from '../../singleton/configManager.js';
 import * as chatFileBridge from '../../shared/chatFileBridge.js';
+import * as userFileBridge from '../../shared/userFileBridge.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { makeDraggable, applyFloatingPosition, keepFloatingOnTop } from '../../shared/floatingDrag.js';
 import { getTheme } from '../../shared/themeScheme.js';
 import { debugLog, warnLog } from '../../utils/logger.js';
 
 const LOG_TAG = '[Memo]';
-const MEMO_KEY = 'memo'; // chat_metadata.ccore.memo
+const MEMO_KEY = 'memo';              // 旧的 chat_metadata.ccore.memo（仅用于迁移）
+const MEMO_STORE_SCOPE = 'memo';      // user/files 内的作用域名 → ccore-memo-store.json
 const STYLE_ID = 'ccore_memo_styles';
 const BALL_ID = 'ccore-memo-ball';
 const PANEL_ID = 'ccore-memo-panel';
@@ -79,36 +81,85 @@ function writeChatBackup(key, memo) {
     }
 }
 
-function readMemo(tab) {
-    if (tab === 'global') return configManager.getGlobalMemo();
-    if (!isInChatPage()) return { text: '', updatedAt: 0 };
-    const stored = normalizeMemo(chatFileBridge.get(MEMO_KEY));
-    const key = chatBackupKey();
-    if (stored.text) {
-        writeChatBackup(key, stored); // 反向同步一份备份
-        return stored;
-    }
-    // 聊天元数据缺失时尝试用本地备份恢复（防止元数据被覆盖/丢失导致"便签清空"）
-    const backup = readChatBackup(key);
-    if (backup?.text) {
-        warnLog(LOG_TAG, '聊天便签元数据为空，已从本地备份恢复', { key, chars: backup.text.length });
-        chatFileBridge.set(MEMO_KEY, backup);
-        return backup;
-    }
-    debugLog(LOG_TAG, '聊天便签为空', { key });
-    return stored;
+function memoEntryKey(chatKey) {
+    return `memo::${chatKey}`;
 }
 
-/** 写回当前 tab 的便签；聊天级在非聊天页直接跳过，避免写入错误的聊天元数据 */
-function writeMemo(tab, text) {
+function newerOf(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+}
+
+/**
+ * 读取当前聊天便签，并顺带完成旧数据迁移：
+ *   user/files 文件 → chat_metadata.ccore.memo → localStorage 备份，取 updatedAt 最新者。
+ * 迁移写入成功后清掉 chat_metadata 旧键，之后便签不再触发聊天文件整份回写。
+ * @returns {Promise<{text:string, updatedAt:number}>}
+ */
+async function loadChatMemo() {
+    const chatKey = chatBackupKey();
+    if (!chatKey) return { text: '', updatedAt: 0 };
+
+    let stored = null;
+    let storeOk = true;
+    try {
+        const raw = await userFileBridge.getEntry(MEMO_STORE_SCOPE, memoEntryKey(chatKey));
+        stored = raw ? normalizeMemo(raw) : null;
+    } catch (e) {
+        storeOk = false;
+        warnLog(LOG_TAG, '读取便签文件失败，改用本地缓存', e);
+    }
+
+    const legacy = chatFileBridge.has(MEMO_KEY) ? normalizeMemo(chatFileBridge.get(MEMO_KEY)) : null;
+    const backup = readChatBackup(chatKey);
+    const newest = [stored, legacy, backup].reduce((acc, item) => newerOf(acc, item), null);
+
+    if (newest) writeChatBackup(chatKey, newest);
+
+    // 文件不是最新（含首次迁移）时补写；失败则什么都不删，保留旧数据
+    if (storeOk && newest && (!stored || (newest.updatedAt || 0) > (stored.updatedAt || 0))) {
+        try {
+            await userFileBridge.upsertEntry(MEMO_STORE_SCOPE, memoEntryKey(chatKey), newest, {
+                updatedAt: newest.updatedAt || Date.now(),
+            });
+            stored = newest;
+        } catch (e) {
+            warnLog(LOG_TAG, '便签写入文件失败', e);
+        }
+    }
+
+    // 文件里已有不旧于旧键的内容，才清除 chat_metadata 的 memo（只删这一个键）
+    if (legacy && stored && (stored.updatedAt || 0) >= (legacy.updatedAt || 0)) {
+        try {
+            chatFileBridge.del(MEMO_KEY);
+            debugLog(LOG_TAG, '已迁移并清除 chat_metadata 旧便签', { chatKey });
+        } catch (e) {
+            warnLog(LOG_TAG, '清除旧便签失败', e);
+        }
+    }
+
+    return stored || { text: '', updatedAt: 0 };
+}
+
+async function readMemo(tab) {
+    if (tab === 'global') return configManager.getGlobalMemo();
+    if (!isInChatPage()) return { text: '', updatedAt: 0 };
+    return loadChatMemo();
+}
+
+/** 写回当前 tab 的便签；聊天级在非聊天页直接跳过，避免写入错误的聊天 */
+async function writeMemo(tab, text) {
     const memo = { text, updatedAt: Date.now() };
     if (tab === 'global') {
         configManager.setGlobalMemo(memo);
         return true;
     }
     if (!isInChatPage()) return false;
-    chatFileBridge.set(MEMO_KEY, memo);
-    writeChatBackup(chatBackupKey(), memo);
+    const chatKey = chatBackupKey();
+    if (!chatKey) return false;
+    writeChatBackup(chatKey, memo); // 本地镜像先落，网络失败也不丢
+    await userFileBridge.upsertEntry(MEMO_STORE_SCOPE, memoEntryKey(chatKey), memo);
     return true;
 }
 
@@ -236,17 +287,18 @@ function scheduleSave() {
 }
 
 /** 立即落盘待保存文本（失焦/切 tab/收起/页面隐藏时调用） */
-function flushSave() {
+async function flushSave() {
     if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
     }
     if (pendingText === null) return;
+    const tab = activeTab;
     const text = pendingText;
     pendingText = null;
     try {
         // 非聊天页的聊天级改动无归属，丢弃而不是写进别的聊天
-        if (!writeMemo(activeTab, text)) {
+        if (!(await writeMemo(tab, text))) {
             setStatus(translate('ccore_memo_need_chat'));
             return;
         }
@@ -259,10 +311,13 @@ function flushSave() {
 
 // ---------- 渲染 ----------
 
-function loadActive() {
-    const memo = readMemo(activeTab);
+async function loadActive() {
+    const tab = activeTab;
+    pendingText = null; // 先清待保存，避免读到旧 tab 的残留
+    const memo = await readMemo(tab);
+    // 读取期间切了 tab 或用户已开始输入，丢弃这次结果
+    if (!els || tab !== activeTab || pendingText !== null) return;
     els.textarea.value = memo.text || '';
-    pendingText = null;
     updateCount();
     setStatus(memo.updatedAt ? `${translate('ccore_memo_saved')} ${formatTime(memo.updatedAt)}` : '');
     refreshAvailability();
