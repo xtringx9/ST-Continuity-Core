@@ -70,55 +70,11 @@ let cachedMesBoxes = [];          // [{top, bottom}] 相对 #chat 滚动内容�
 let cachedMesIndex = new Map();   // mesid(string) -> index（在 cachedAllMes 中的位置）
 
 /**
- * 为当前所有消息添加「滚动 / 跳转」按钮（挂在 body 上，按 mesid + dir 关联）
+ * 顶/底按钮功能已废弃（设置入口已移除），仅保留右侧圆点导航。
+ * 保留此导出以兼容调用方，同时清掉可能残留的旧按钮。
  */
 export function addScrollTopButtonsToAllMessages() {
-    try {
-        if (!configManager.getStFeatureEnhanceConfig().scrollToTop?.showPerMessageButtons) return; // 顶/底按钮开关
-        if (!isInChatPage()) return;
-        const chatEl = document.getElementById('chat');
-        if (!chatEl) return;
-
-        const existingKeys = new Set();
-        document.querySelectorAll(`.${BUTTON_CLASS}`).forEach((b) => {
-            const id = b.getAttribute('data-mes-id');
-            const dir = b.getAttribute('data-dir');
-            if (id !== null && dir !== null) existingKeys.add(`${id}:${dir}`);
-        });
-
-        const liveKeys = new Set();
-        $('#chat .mes').each(function () {
-            const mesId = parseInt($(this).attr('mesid'), 10);
-            if (isNaN(mesId)) return;
-            for (const dir of DIRS) {
-                liveKeys.add(`${mesId}:${dir}`);
-                if (existingKeys.has(`${mesId}:${dir}`)) continue;
-
-                const meta = DIR_META[dir];
-                const button = $('<div>')
-                    .addClass(`${BUTTON_CLASS} interactable`)
-                    .attr('title', meta.title)
-                    .attr('data-mes-id', mesId)
-                    .attr('data-dir', dir)
-                    .attr('tabindex', '0')
-                    .attr('role', 'button')
-                    .html(`<i class="fa-solid ${meta.icon}"></i>`);
-                document.body.appendChild(button[0]);
-            }
-        });
-
-        // 清理已不存在消息的孤儿按钮
-        existingKeys.forEach((key) => {
-            if (!liveKeys.has(key)) {
-                const [id, dir] = key.split(':');
-                document.querySelector(`.${BUTTON_CLASS}[data-mes-id="${id}"][data-dir="${dir}"]`)?.remove();
-            }
-        });
-
-        scheduleReposition();
-    } catch (err) {
-        debugLog(LOG_TAG, '为所有消息添加按钮失败:', err);
-    }
+    removeAllScrollTopButtons();
 }
 
 export function removeAllScrollTopButtons() {
