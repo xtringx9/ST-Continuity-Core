@@ -590,7 +590,14 @@ function describePromptDiff(o, n) {
         : v === 'range' ? 'ccore_gen_prompt_floor_range' : 'ccore_gen_prompt_floor_current');
     const ofm = normMode(o);
     const nfm = normMode(n);
-    const fmtRange = p => `${p?.floorRange?.start ?? 0}%–${p?.floorRange?.end ?? 100}%`;
+    const fmtRange = p => {
+        const base = `${p?.floorRange?.startBase === 'target' ? 'target' : 'first'}-${p?.floorRange?.endBase === 'target' ? 'target' : 'latest'}`;
+        const baseText = base === 'first-latest' ? ''
+            : `（${translate(base === 'first-target' ? 'ccore_gen_prompt_floor_base_first_target'
+                : base === 'target-latest' ? 'ccore_gen_prompt_floor_base_target_latest'
+                    : 'ccore_gen_prompt_floor_base_target_target')}）`;
+        return `${p?.floorRange?.start ?? 0}%–${p?.floorRange?.end ?? 100}%${baseText}`;
+    };
     if (ofm !== nfm) {
         parts.push(`${translate('ccore_gen_prompt_floor_mode')} ${modeLabel(ofm)}→${modeLabel(nfm)}`);
     } else if (ofm === 'range' && fmtRange(o) !== fmtRange(n)) {

@@ -992,6 +992,9 @@ function openPromptDialog(gen, index, prompt) {
         };
     };
 
+    /** 楼层范围基准：下拉值 'startBase-endBase'（first/target + target/latest） */
+    const floorBaseVal = `${prompt.floorRange?.startBase === 'target' ? 'target' : 'first'}-${prompt.floorRange?.endBase === 'target' ? 'target' : 'latest'}`;
+
     dlg.open({
         title: translate(isEdit ? 'ccore_gen_prompt_edit' : 'ccore_gen_btn_add_prompt').replace(/^\+\s*/, ''),
         content: `
@@ -1024,6 +1027,13 @@ function openPromptDialog(gen, index, prompt) {
                                     <input type="number" id="dlg-prompt-floor-end" min="0" max="100" step="1" value="${escapeHtml(String(prompt.floorRange?.end ?? 100))}"
                                         style="width:58px;padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
                                     <span>%</span>
+                                    <select id="dlg-prompt-floor-base" title="${escapeHtml(translate('ccore_gen_prompt_floor_base_hint'))}"
+                                        style="padding:4px 6px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                                        <option value="first-latest" ${floorBaseVal === 'first-latest' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_base_first_latest'))}</option>
+                                        <option value="first-target" ${floorBaseVal === 'first-target' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_base_first_target'))}</option>
+                                        <option value="target-latest" ${floorBaseVal === 'target-latest' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_base_target_latest'))}</option>
+                                        <option value="target-target" ${floorBaseVal === 'target-target' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_prompt_floor_base_target_target'))}</option>
+                                    </select>
                                 </span>
                             </div>
                         </div>
@@ -1104,9 +1114,17 @@ function openPromptDialog(gen, index, prompt) {
                         const n = Number(dlg.dialogElement?.querySelector(sel)?.value);
                         return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
                     };
+                    // 百分比范围 + 基准（0%/100% 分别对应最旧楼层 / 生成楼层的上一层 / 最新楼层）
+                    const baseVal = String(dlg.dialogElement?.querySelector('#dlg-prompt-floor-base')?.value || 'first-latest');
+                    const [startBase, endBase] = baseVal === 'first-target' ? ['first', 'target']
+                        : baseVal === 'target-latest' ? ['target', 'latest']
+                            : baseVal === 'target-target' ? ['target', 'target']
+                                : ['first', 'latest'];
                     const floorRange = {
                         start: readPct('#dlg-prompt-floor-start', 0),
                         end: readPct('#dlg-prompt-floor-end', 100),
+                        startBase,
+                        endBase,
                     };
                     const tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
                     const { refsMode, refsPrefix, refsSuffix } = readRefsFields();
