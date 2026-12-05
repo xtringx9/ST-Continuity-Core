@@ -358,6 +358,7 @@
     "ccore_char_macro_hint_other": "只能编辑当前打开聊天的角色宏，请切换到该聊天",
     "ccore_binding_section_chatops": "聊天操作",
     "ccore_binding_section_chatops_hint": "（即将迁入：提取当前聊天 / 重建快照 等 per-chat 操作）",
+    "ccore_binding_chat_scope_only": "切换到具体聊天后可配置",
     "ccore_chat_entries_title": "模块条目",
     "ccore_chat_entries_scope_hint": "选择具体聊天后可配置该聊天的模块内容条目（随聊天文件保存，独立于消息生命周期）",
     "ccore_chat_entries_empty": "暂无条目，点击下方「新增条目」添加",

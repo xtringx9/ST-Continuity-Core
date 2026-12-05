@@ -427,13 +427,20 @@ async function renderDetail() {
     }
 
     const isChatScope = selected.scope === 'chat';
-    // 角色级只显示「模块覆盖 / 变量设置」；聊天级额外显示「模块条目 / 聊天操作」
-    const tabDefs = isChatScope
-        ? [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量与宏'], ['binding-tab-entries', '模块条目'], ['binding-tab-chatops', '聊天操作']]
-        : [['binding-tab-modules', '模块覆盖'], ['binding-tab-vars', '变量与宏']];
-    // 记忆上次选中的 Tab；若它在当前 scope 下不存在（如从聊天级切回角色级，无「模块条目/聊天操作」），回退到第一个
-    const activeTab = tabDefs.some(([t]) => t === activeBindingTab) ? activeBindingTab : tabDefs[0][0];
-    const tabItemsHtml = tabDefs.map(([t, label]) => `<div class="detail-tab-item ${t === activeTab ? 'active' : ''}" data-target="${t}">${label}</div>`).join('');
+    // 四项 Tab 始终显示：「模块条目 / 聊天操作」仅聊天级可用，角色级置灰禁用（保留入口可见，避免被遗忘）
+    const tabDefs = [
+        ['binding-tab-modules', '模块覆盖', false],
+        ['binding-tab-vars', '变量与宏', false],
+        ['binding-tab-entries', '模块条目', !isChatScope],
+        ['binding-tab-chatops', '聊天操作', !isChatScope],
+    ];
+    // 记忆上次选中的 Tab；若它当前被禁用（如从聊天级切回角色级），回退到第一个可用 Tab
+    const activeTabDef = tabDefs.find(([t, , disabled]) => t === activeBindingTab && !disabled);
+    const activeTab = (activeTabDef || tabDefs[0])[0];
+    const tabDisabledTitle = translate('ccore_binding_chat_scope_only');
+    const tabItemsHtml = tabDefs.map(([t, label, disabled]) =>
+        `<div class="detail-tab-item${t === activeTab ? ' active' : ''}${disabled ? ' disabled' : ''}" data-target="${t}"${disabled ? ` data-disabled="1" title="${escapeAttr(tabDisabledTitle)}"` : ''}>${label}</div>`
+    ).join('');
 
     const scopeOptions = [
         `<option value="" ${!selected.chatFile ? 'selected' : ''}>${translate('ccore_binding_all_chats')}</option>`,
@@ -566,6 +573,7 @@ function bindBindingTabs() {
     if (!tabsEl) return;
     tabsEl.querySelectorAll('.detail-tab-item').forEach((tab) => {
         tab.addEventListener('click', () => {
+            if (tab.dataset.disabled === '1') return; // 角色级禁用的 Tab 不响应点击
             const target = tab.dataset.target;
             activeBindingTab = target;   // 记忆选择，重渲染后保持（对齐模块配置详情页行为）
             tabsEl.querySelectorAll('.detail-tab-item').forEach((t) => t.classList.toggle('active', t === tab));
