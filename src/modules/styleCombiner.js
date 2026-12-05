@@ -174,6 +174,37 @@ export function generateStylesForModuleEntries(moduleData, options = {}) {
 }
 
 /**
+ * 生成「渲染用」模块副本：只克隆本次会写入样式的条目/时间线版本，
+ * 未命中的条目保持原引用（不会被写样式）。
+ *
+ * ⚠️ customStyles/containerStyles 是派生数据（模板 + 条目值），不应落进 B 层缓存。
+ *    渲染时写到副本上，副本用完即回收，缓存只保留纯数据。
+ * @param {Object} moduleData processResult.content[name]
+ * @param {Set<number>|null} onlyMesIds 目标楼层；null=全部（汇总路径）
+ * @returns {Object} 可直接写样式的副本
+ */
+export function createStyledModuleCopy(moduleData, onlyMesIds = null) {
+    const copy = { ...moduleData };
+    if (!Array.isArray(moduleData.data)) return copy;
+
+    copy.data = moduleData.data.map(entry => {
+        if (onlyMesIds && !isEntryInScope(entry, onlyMesIds)) return entry;
+
+        const entryCopy = { ...entry };
+        const rawData = entry.moduleData;
+        if (rawData) {
+            entryCopy.moduleData = { ...rawData };
+            if (Array.isArray(rawData.timeline)) {
+                entryCopy.moduleData.timeline = rawData.timeline.map(version =>
+                    (!onlyMesIds || isIndexInScope(version, onlyMesIds)) ? { ...version } : version);
+            }
+        }
+        return entryCopy;
+    });
+    return copy;
+}
+
+/**
  * 处理容器样式并注入模块条目样式
  * @param {Object} containerConfig 容器配置对象
  * @param {Array} moduleEntries 结构化模块条目数组

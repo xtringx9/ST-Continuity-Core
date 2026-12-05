@@ -1,5 +1,5 @@
 import { debugLog, errorLog } from '../../utils/logger.js';
-import { insertCombinedStylesToDetails } from '../../modules/styleCombiner.js';
+import { insertCombinedStylesToDetails, createStyledModuleCopy } from '../../modules/styleCombiner.js';
 import { runModulePipeline } from '../pipeline/runModulePipeline.js';
 
 /**
@@ -28,9 +28,14 @@ export function buildStyledProcessResult(container, extractParams) {
         const targetMesIds = Array.isArray(extractParams.targetMesIds)
             ? new Set(extractParams.targetMesIds.map(Number).filter(n => !Number.isNaN(n)))
             : null;
-        const styleOptions = targetMesIds && targetMesIds.size > 0
-            ? { onlyMesIds: targetMesIds, skipContainerStyles: true }
-            : {};
+        const styleOptions = {
+            onlyMesIds: targetMesIds && targetMesIds.size > 0 ? targetMesIds : null,
+            // 消息底部/正文内只读条目样式；显式传入 skipContainerStyles 时即使是全量刷新也跳过
+            skipContainerStyles: extractParams.skipContainerStyles === true || !!(targetMesIds && targetMesIds.size > 0),
+        };
+
+        // 渲染用浅拷贝：样式写到副本上，B 层缓存只保留纯数据（customStyles 是派生数据，不应缓存）
+        const styledResult = { ...processResult, content: { ...processResult.content } };
 
         Object.keys(processResult.content).forEach(moduleName => {
             const moduleData = processResult.content[moduleName];
@@ -39,11 +44,11 @@ export function buildStyledProcessResult(container, extractParams) {
                 debugLog(`[CUSTOM STYLES] 模块 ${moduleName} 没有配置`);
                 return;
             }
-            debugLog(`[CUSTOM STYLES] 处理模块 ${moduleName}`, moduleData);
 
-            insertCombinedStylesToDetails(moduleData, styleOptions);
+            styledResult.content[moduleName] = createStyledModuleCopy(moduleData, styleOptions.onlyMesIds);
+            insertCombinedStylesToDetails(styledResult.content[moduleName], styleOptions);
         });
-        return processResult;
+        return styledResult;
     } catch (error) {
         errorLog('插入/更新模块数据和样式到模块内容容器失败:', error);
         return null;
