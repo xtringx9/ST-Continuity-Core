@@ -64,41 +64,74 @@ function generateAutoStyles(moduleConfig) {
 }
 
 /**
+ * 取模块级已解析模板（customStyles 或自动生成样式 + 嵌套 ${x.customStyles} 解析）。
+ *
+ * 结果只依赖 moduleConfig，对同一模块的所有条目/时间线版本完全相同，
+ * 所以一次刷新内只算一次，由调用方把结果传给每个条目复用。
+ * 不做跨刷新缓存：配置可能被就地修改，避免出现陈旧模板。
+ *
+ * @param {Object} moduleConfig 模块配置对象
+ * @returns {string}
+ */
+function resolveModuleTemplate(moduleConfig) {
+    const raw = moduleConfig.customStyles || generateAutoStyles(moduleConfig);
+    return raw ? resolveNestedCustomStyles(raw, moduleConfig) : raw;
+}
+
+/**
+ * 判断节点（条目 / 时间线版本）是否落在目标楼层集合内。
+ * @param {Object} node 含 messageIndex / messageIndexHistory 的节点
+ * @param {Set<number>} onlyMesIds 目标楼层集合
+ * @returns {boolean}
+ */
+function isIndexInScope(node, onlyMesIds) {
+    if (!node) return false;
+    if (onlyMesIds.has(Number(node.messageIndex))) return true;
+    const history = node.messageIndexHistory;
+    return Array.isArray(history) && history.some(index => onlyMesIds.has(Number(index)));
+}
+
+/**
+ * 条目（含其时间线版本）是否需要在本次渲染中计算样式。
+ * @param {Object} entry processResult.content[name].data 的元素
+ * @param {Set<number>|null} onlyMesIds 目标楼层集合；null=不过滤
+ * @returns {boolean}
+ */
+function isEntryInScope(entry, onlyMesIds) {
+    if (!onlyMesIds) return true;
+    if (isIndexInScope(entry?.moduleData, onlyMesIds)) return true;
+    const timeline = entry?.moduleData?.timeline;
+    return Array.isArray(timeline) && timeline.some(version => isIndexInScope(version, onlyMesIds));
+}
+
+/**
  * 获取组合的自定义样式内容
  * @param {Object} moduleConfig 模块配置对象
  * @param {Object} moduleData 模块数据对象（可选），用于替换${id.value}等变量
+ * @param {string|null} [resolvedTemplate] 已解析的模块级模板（同一模块所有条目共用，缺省时自行计算）
+ * @param {Set<number>|null} [onlyMesIds] 只处理这些楼层的条目（null=全部）
  */
-export function getCombinedCustomStyles(moduleConfig, moduleData) {
+export function getCombinedCustomStyles(moduleConfig, moduleData, resolvedTemplate = null, onlyMesIds = null) {
     try {
-        debugLog('[CUSTOM STYLES] 开始单个条目的样式处理', moduleData);
-
-        // 如果moduleConfig.customStyles为空，则使用自动生成的样式
-        moduleData.customStyles = moduleConfig.customStyles || generateAutoStyles(moduleConfig);
-
         if (!moduleConfig) {
             errorLog('获取组合样式失败：模块配置为空');
             return '';
         }
 
-        // 如果有模块数据，进行变量替换
-        if (moduleData.customStyles && (moduleConfig || moduleData)) {
-            // 先处理嵌套的customStyles引用（优先替换${某变量.customStyles}）
-            moduleData.customStyles = resolveNestedCustomStyles(moduleData.customStyles, moduleConfig);
+        const template = resolvedTemplate !== null ? resolvedTemplate : resolveModuleTemplate(moduleConfig);
 
-            // 再处理其他变量替换
+        // 模块级模板已解析嵌套引用，这里只需按条目值替换变量
+        moduleData.customStyles = template;
+        if (moduleData.customStyles) {
             moduleData.customStyles = replaceVariablesInStyles(moduleData.customStyles, moduleConfig, moduleData.moduleData, false, moduleData.moduleData.isIncremental);
         }
 
         if (moduleData.moduleData.timeline) {
             moduleData.moduleData.timeline.forEach((entry) => {
-                // 如果moduleConfig.customStyles为空，则使用自动生成的样式
-                entry.customStyles = moduleConfig.customStyles || generateAutoStyles(moduleConfig);
-                // 如果有模块数据，进行变量替换
-                if (entry.customStyles && (moduleConfig || moduleData)) {
-                    // 先处理嵌套的customStyles引用（优先替换${某变量.customStyles}）
-                    entry.customStyles = resolveNestedCustomStyles(entry.customStyles, moduleConfig);
-
-                    // 再处理其他变量替换
+                // 只算目标楼层对应的版本，其余保持未渲染
+                if (onlyMesIds && !isIndexInScope(entry, onlyMesIds)) return;
+                entry.customStyles = template;
+                if (entry.customStyles) {
                     entry.customStyles = replaceVariablesInStyles(entry.customStyles, moduleConfig, entry, false, moduleData.moduleData.isIncremental);
                 }
             })
@@ -111,25 +144,29 @@ export function getCombinedCustomStyles(moduleConfig, moduleData) {
 /**
  * 为多个模块条目生成组合样式
  * @param {Array} moduleData 结构化模块条目数组
+ * @param {Object} [options]
+ * @param {Set<number>|null} [options.onlyMesIds] 只处理这些楼层的条目（消息底部/正文内按需渲染）
  */
-export function generateStylesForModuleEntries(moduleData) {
+export function generateStylesForModuleEntries(moduleData, options = {}) {
     try {
-        debugLog('[CUSTOM STYLES] 开始逐个模块样式处理', moduleData);
+        const onlyMesIds = options.onlyMesIds || null;
 
         moduleData.customStyles = ''; // 放合并后的所有处理后的条目样式
 
         const allStyles = [];
+        const template = resolveModuleTemplate(moduleData.moduleConfig);
 
         // 为每个模块条目生成样式
-        moduleData.data.forEach((entry, index) => {
+        moduleData.data.forEach((entry) => {
+            if (!isEntryInScope(entry, onlyMesIds)) return;
             // 生成当前模块条目的样式
-            getCombinedCustomStyles(moduleData.moduleConfig, entry);
+            getCombinedCustomStyles(moduleData.moduleConfig, entry, template, onlyMesIds);
             if (entry.customStyles && !entry.shouldHide) {
                 allStyles.push(entry.customStyles);
             }
         });
 
-        const combinedStyles = allStyles.join('\n');
+        const combinedStyles = options.skipCombinedStyles ? '' : allStyles.join('\n');
         moduleData.customStyles = combinedStyles;
     } catch (error) {
         errorLog('为模块条目生成样式失败:', error);
@@ -140,14 +177,15 @@ export function generateStylesForModuleEntries(moduleData) {
  * 处理容器样式并注入模块条目样式
  * @param {Object} containerConfig 容器配置对象
  * @param {Array} moduleEntries 结构化模块条目数组
+ * @param {Object} [options] 透传给 generateStylesForModuleEntries
  */
-export function processContainerStyles(moduleData) {
+export function processContainerStyles(moduleData, options = {}) {
     try {
         debugLog('[CUSTOM STYLES] 进入容器样式处理', moduleData);
 
         const monduleConfig = moduleData.moduleConfig;
 
-        generateStylesForModuleEntries(moduleData); // 生成模块样式，存放到了moduleData中
+        generateStylesForModuleEntries(moduleData, options); // 生成模块样式，存放到了moduleData中
 
         moduleData.containerStyles = monduleConfig.containerStyles || '';
 
@@ -226,71 +264,46 @@ export function buildModuleExternalStyles(moduleConfig, entries, entryHtmls = nu
 
 /**
  * 解析嵌套的customStyles引用
+ *
+ * 单遍替换：一次 `replace(回调)` 扫完整个字符串，不再「替换一处 → lastIndex 归零 → 从头重扫」。
+ * 后者在有 k 个引用、长度 L 的模板上是 O(k²·L) 的扫描 + k 次整串重建（GC 主因）。
+ * seen 集合串到递归里，兼容原来的「同一变量不重复展开」语义，并顺带防住 a→b→a 的循环引用。
+ *
  * @param {string} styles 样式字符串
  * @param {Object} moduleConfig 模块配置对象
+ * @param {Set<string>} [seen] 已展开过的变量名
+ * @param {number} [depth] 当前嵌套层数（上限 5，与旧实现一致）
  * @returns {string} 解析后的样式字符串
  */
-function resolveNestedCustomStyles(styles, moduleConfig) {
-    // 查找${variableName.customStyles}格式的引用
-    // [^.}]+ 确保变量名不跨过 } 或 .，避免误匹配 ${mesid}层...${level.customStyles} 这种跨标签的情况
+function resolveNestedCustomStyles(styles, moduleConfig, seen = new Set(), depth = 0) {
+    if (typeof styles !== 'string' || !styles) return styles || '';
+    // 快速短路：没有嵌套引用就不进正则
+    if (!styles.includes('.customStyles}')) return styles;
+    if (depth >= 5) return styles;
+
     const customStylesRegex = /\$\{([^.}]+)\.customStyles\}/g;
-    let processedStyles = styles;
-    let match;
-    const processedVariables = new Set();
+    const variables = moduleConfig?.variables || [];
 
-    // 最多处理5层嵌套，避免无限循环
-    let maxDepth = 5;
+    return styles.replace(customStylesRegex, (match, varName) => {
+        // 已展开过的变量保持原样，避免无限循环/重复展开
+        if (seen.has(varName)) return match;
 
-    while ((match = customStylesRegex.exec(processedStyles)) && maxDepth > 0) {
-        const varName = match[1];
-
-        // 避免重复处理同一变量导致无限循环
-        if (processedVariables.has(varName)) {
-            continue;
-        }
-        processedVariables.add(varName);
-
-        // 查找该变量的customStyles
-        const variables = moduleConfig.variables || [];
         const targetVariable = variables.find(v => v.name === varName);
 
-        if (targetVariable) {
-            // 禁用变量不渲染customStyles，输出HTML注释占位符
-            if (targetVariable.enabled === false) {
-                processedStyles = processedStyles.replace(match[0], `<!-- ${varName} (disabled) -->`);
-                customStylesRegex.lastIndex = 0;
-                maxDepth--;
-                continue;
-            }
-            if (targetVariable.customStyles) {
-                // 递归处理嵌套的customStyles
-                let nestedStyles = resolveNestedCustomStyles(targetVariable.customStyles, moduleConfig);
+        // 变量不存在 → HTML 注释占位符
+        if (!targetVariable) return `<!-- ${varName} (not found) -->`;
+        // 禁用变量不渲染 customStyles → HTML 注释占位符
+        if (targetVariable.enabled === false) return `<!-- ${varName} (disabled) -->`;
+        // 变量存在但没有 customStyles → 替换为空
+        if (!targetVariable.customStyles) return '';
 
-                // 处理${var.xxx}和${variable.xxx}变量替换，将var/variable替换为当前变量名
-                nestedStyles = replaceRelativeVariables(nestedStyles, varName);
+        const nextSeen = new Set(seen);
+        nextSeen.add(varName);
 
-                // 替换当前引用
-                processedStyles = processedStyles.replace(match[0], nestedStyles);
-
-                // 重置正则表达式的lastIndex，以便重新匹配
-                customStylesRegex.lastIndex = 0;
-            }
-            else {
-                // 变量存在但没有customStyles，替换为空
-                processedStyles = processedStyles.replace(match[0], '');
-                customStylesRegex.lastIndex = 0;
-            }
-        }
-        else {
-            // 变量不存在，输出HTML注释占位符
-            processedStyles = processedStyles.replace(match[0], `<!-- ${varName} (not found) -->`);
-            customStylesRegex.lastIndex = 0;
-        }
-
-        maxDepth--;
-    }
-
-    return processedStyles;
+        // 递归解析嵌套引用，再把 ${var.xxx} / ${variable.xxx} 相对引用改写成当前变量名
+        const nestedStyles = resolveNestedCustomStyles(targetVariable.customStyles, moduleConfig, nextSeen, depth + 1);
+        return replaceRelativeVariables(nestedStyles, varName);
+    });
 }
 
 /**
@@ -512,8 +525,11 @@ function initVariableChangeStyles() {
 /**
  * 将组合后的自定义样式插入到指定的模块内容容器中
  * @param {Object} moduleData 模块数据对象（可选），用于替换样式中的变量
+ * @param {Object} [options]
+ * @param {Set<number>|null} [options.onlyMesIds] 只算这些楼层的条目样式
+ * @param {boolean} [options.skipContainerStyles] 跳过整模块容器样式（消息底部/正文内只读条目样式）
  */
-export function insertCombinedStylesToDetails(moduleData) {
+export function insertCombinedStylesToDetails(moduleData, options = {}) {
     try {
         debugLog(`[CUSTOM STYLES] 开始获取插入${moduleData.moduleConfig.name}模块的总样式：`, moduleData);
 
@@ -529,8 +545,15 @@ export function insertCombinedStylesToDetails(moduleData) {
             return '';
         }
 
+        // 消息底部 / 正文内只需要条目级 customStyles，不读 containerStyles（那是汇总路径才用的），
+        // 跳过可省掉整模块容器模板解析与全量条目聚合；模块级 join 字符串同样不读，避免与条目样式重复占内存。
+        if (options.skipContainerStyles) {
+            generateStylesForModuleEntries(moduleData, { ...options, skipCombinedStyles: true });
+            return;
+        }
+
         // 统一处理：无论是否有模块条目，都调用processContainerStyles
-        processContainerStyles(moduleData);
+        processContainerStyles(moduleData, options);
 
         debugLog(`[CUSTOM STYLES] 处理后的包含最终样式的${moduleData.moduleConfig.name}模块数据:`, moduleData);
     } catch (error) {
