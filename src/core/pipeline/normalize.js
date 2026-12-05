@@ -89,6 +89,10 @@ export function normalizeModules(modules, selectedModuleNames = []) {
     const modulesData = configManager.getModules() || [];
     const normalizedModules = [];
 
+    // 模块名 → 配置 的解析结果只在本次调用内缓存：同一模块名在长聊天里会重复上千次，
+    // 避免每次都线性扫 modulesData。用调用级 Map（而非跨刷新缓存）保证配置改动后立即生效。
+    const moduleConfigResolveCache = new Map();
+
     // 第一步：标准化所有模块
     modules.forEach(module => {
         const [originalModuleName, ...parts] = module.raw.slice(1, -1).split('|');
@@ -109,14 +113,19 @@ export function normalizeModules(modules, selectedModuleNames = []) {
         });
 
         if (isValid) {
-            const moduleConfig = modulesData.find(configModule => {
-                if (configModule.name === moduleName) return true;
-                if (configModule.compatibleModuleNames) {
-                    return configModule.compatibleModuleNames.includes(originalModuleName) ||
-                        configModule.compatibleModuleNames.includes(moduleName);
-                }
-                return false;
-            });
+            const resolveKey = `${originalModuleName}\u0000${moduleName}`;
+            let moduleConfig = moduleConfigResolveCache.get(resolveKey);
+            if (moduleConfig === undefined) {
+                moduleConfig = modulesData.find(configModule => {
+                    if (configModule.name === moduleName) return true;
+                    if (configModule.compatibleModuleNames) {
+                        return configModule.compatibleModuleNames.includes(originalModuleName) ||
+                            configModule.compatibleModuleNames.includes(moduleName);
+                    }
+                    return false;
+                }) || null;
+                moduleConfigResolveCache.set(resolveKey, moduleConfig);
+            }
 
             if (moduleConfig) {
                 const variableNameMap = buildVariableNameMap(moduleConfig);

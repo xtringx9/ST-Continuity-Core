@@ -1205,11 +1205,14 @@ class ConfigManager {
         const variable = moduleConfig?.variables.find(v => v.name === variableName);
 
         if (!variable) {
-            debugLog(`getVariableByModuleConfig: 在模块配置中未找到变量"${variableName}"`);
+            // 热路径：该函数在 normalize 的内层循环里按「每条模块 × 每个变量」调用，
+            // 即使日志开关关闭，模板字符串也已经构造完成。为省掉这份开销，暂时注释；
+            // 排查变量映射问题时再取消注释。
+            // debugLog(`getVariableByModuleConfig: 在模块配置中未找到变量"${variableName}"`);
             return null;
         }
 
-        debugLog(`getVariableByModuleConfig: 成功找到变量"${variableName}"`);
+        // debugLog(`getVariableByModuleConfig: 成功找到变量"${variableName}"`);
         return variable;
     }
 
