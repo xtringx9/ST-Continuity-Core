@@ -166,6 +166,21 @@ function ensureBaseScripts(iframe) {
     win.__ccBaseReady = true;
 }
 
+/**
+ * 轻量内容签名（长度 + FNV-1a 32 位），用于跳过内容未变的重复写入。
+ * 只做 O(n) 字符扫描，远低于 innerHTML 重建（解析 + 节点创建 + 样式重算 + 扩展扫描）的成本。
+ * @param {string} str
+ * @returns {string}
+ */
+function computeHtmlSignature(str) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+        hash ^= str.charCodeAt(i);
+        hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0;
+    }
+    return `${str.length}:${hash.toString(36)}`;
+}
+
 export function injectHtmlToIframe(container, htmlString) {
     const domNode = container.jquery ? container[0] : container;
 
@@ -188,11 +203,16 @@ export function injectHtmlToIframe(container, htmlString) {
 
     const doc = iframe.contentDocument;
     const contentRoot = doc && doc.getElementById(CONTENT_ROOT_ID);
+    const signature = computeHtmlSignature(htmlString);
 
     // 已加载过（挂载点存在）：仅替换内部 HTML，保留 head CSS link + 已注册的 ResizeObserver/脚本。
     // 这样每次刷新不再重拉 CSS、不重建 window/observer，消除 O(刷新次数) 的文档重建开销。
     // 注意：innerHTML 不执行 <script>，故重跑内容脚本并补齐基础脚本。
     if (contentRoot) {
+        // 内容与上次完全一致：直接跳过，避免无谓的节点重建、样式重算与第三方扩展全树扫描
+        if (iframe.__ccoreHtmlSig === signature) return;
+        iframe.__ccoreHtmlSig = signature;
+
         contentRoot.innerHTML = htmlString;
         rerunContentScripts(contentRoot);
         ensureBaseScripts(iframe);
@@ -222,6 +242,7 @@ export function injectHtmlToIframe(container, htmlString) {
 
     // 继承 ST 主题（消息内 iframe 保持透明背景，不继承 ST body 背景）
     iframe.onload = () => syncStThemeToIframe(iframe, { inheritBackground: false });
+    iframe.__ccoreHtmlSig = signature;
     iframe.srcdoc = fullHtml;
 }
 

@@ -18,11 +18,12 @@ import { debugLog } from '../../utils/logger.js';
 /**
  * 读缓存（命中则返回结构化结果，否则返回 null）。
  * 复刻原 moduleProcessor.js:51-92 的缓存命中分支（含按 selectedModuleNames 过滤 + 重建 contentString）。
- * @param {{start:number, end:number|null, processType:string, isAllModule:boolean, force:boolean, selectedModuleNames:string[]|undefined, moduleFilters:Array|null, showModuleNames:boolean, showProcessInfo:boolean, showRule:boolean, skipEmpty?:boolean}} ctx
+ * @param {boolean} [ctx.skipEmpty]
+ * @param {boolean} [ctx.buildString=true] 是否构建 contentString（UI 路径不读它，可传 false 省掉全量拼接）
  * @returns {object|null}
  */
 export function readCache(ctx) {
-    const { start, end, processType, isAllModule, force, selectedModuleNames, moduleFilters, showModuleNames, showProcessInfo, showRule, skipEmpty = false } = ctx;
+    const { start, end, processType, isAllModule, force, selectedModuleNames, moduleFilters, showModuleNames, showProcessInfo, showRule, skipEmpty = false, buildString = true } = ctx;
 
     // 原读条件：仅 auto 且未 force 且有缓存
     if (processType !== 'auto' || force) return null;
@@ -63,7 +64,8 @@ export function readCache(ctx) {
     });
 
     let contentString = '';
-    if (typeof content !== 'string') {
+    // UI 路径（消息底部/正文内/样式合成）只用 content，不需要把全部条目拼成字符串
+    if (buildString && typeof content !== 'string') {
         contentString = buildModulesString(content, showModuleNames, showProcessInfo, showRule, skipEmpty);
     }
     let count = 0;

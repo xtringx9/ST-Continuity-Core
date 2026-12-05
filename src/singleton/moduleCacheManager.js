@@ -41,6 +41,7 @@ class ModuleCacheManager {
             processType: 'auto',
             force: isForce,
             cache: isForce ? 'write' : 'both',
+            buildString: false, // 只写缓存，不读 contentString
         });
 
         if (endIndex !== lastIdx) {
@@ -51,6 +52,7 @@ class ModuleCacheManager {
                 processType: 'auto',
                 force: isForce,
                 cache: isForce ? 'write' : 'both',
+                buildString: false,
             });
         } else {
             // 末条是用户消息：0-endIndex === 0-null，复用第一次结果写 0-null 键
