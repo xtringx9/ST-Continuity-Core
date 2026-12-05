@@ -1018,7 +1018,7 @@ async function handleExtract(doc, type) {
             cache: 'none',
             showModuleNames: true,
             showProcessInfo: true,
-        }));
+        }), translate('ccore_progress_step_warm_cache'));
 
         if (result.success) {
             resultArea.value = result.hasContent ? result.contentString : translate('ccore_msg_no_content');

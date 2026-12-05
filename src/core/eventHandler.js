@@ -5,11 +5,10 @@ import configManager from "../singleton/configManager.js";
 import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import generatedContentCache from "../singleton/generatedContentCache.js";
 import { eventSource, event_types, getCurrentChatDetails, chat } from "../../../../../../script.js";
-import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageContext, isInChatPage } from "./contextBottomUI.js"
+import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageContext, isInChatPage, updateUItoMsgBottom } from "./contextBottomUI.js"
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
-import { withProgress } from "../shared/progressOverlay.js";
 import { FLOOR_MODULES_UPDATED_EVENT, readAllGeneratorContents } from "./floorModuleStore.js";
 import { migrateAllLegacyFloorData } from "../shared/floorBridge.js";
 import { CHAT_MODULE_ENTRIES_UPDATED_EVENT } from "./chatModuleEntryStore.js";
@@ -21,6 +20,8 @@ import { resetModuleStylePool } from "./context-ui/stylePool.js";
 import { taskRegistry } from "./taskRegistry.js";
 import { isBodyProperlyClosed } from "../utils/tagTailCheck.js";
 import { resolveAsyncConfig, resolveDefaultPromptGroup } from "../services/asyncConfigResolver.js";
+import { translate } from "../../../../../i18n.js";
+import { beginChatEpoch, runChatLoadTasks } from "./heavyTaskQueue.js";
 
 /** 编辑前文本缓存：mesId → 编辑框打开时的 chat[mesId].mes（MESSAGE_UPDATED 前对比增量用） */
 const _editTextCache = new Map();
@@ -114,7 +115,8 @@ export class EventHandler {
             this.registerEvent(event_types.CHAT_CHANGED, () => {
                 // 切聊天时更新 taskRegistry 当前聊天 key（小 Cc 楼层计数/按钮态据此过滤）
                 taskRegistry.setCurrentChatKey(_taskChatKey());
-                scheduleMsgBottom('full');
+                // 重活（缓存预热 + 消息底部/正文渲染）统一由 heavyTaskQueue 串行调度（见 initializeModuleCache），
+                // 这里不直接触发，避免切聊天时连续几个长任务把主线程占满。
                 // ⚠️ 楼层数据落点迁移（extra.ccore → 顶层 chat[mesId].ccore）：
                 // 旧版本每 swipe 会把 ccore 深拷进 swipe_info，切 swipe 还会回滚顶层，故搬到顶层独立键。
                 // 切聊天加载时对整份 chat 迁移一次（幂等，bagOf 读时也兜底迁移）。
@@ -175,7 +177,7 @@ export class EventHandler {
             // this.registerEvent(event_types.CHAT_COMPLETION_PROMPT_READY, (mesid) => scheduleMsgBottom('full')); // 暂不注册
             this.registerEvent(event_types.MORE_MESSAGES_LOADED, () => scheduleMsgBottom('full'), false, "", true);
 
-            this.registerEvent(event_types.CHAT_CHANGED, checkRenderCurrentMessageContext, false, "", true);
+            // CHAT_CHANGED 的正文内全量渲染改由 heavyTaskQueue 串行调度（见 initializeModuleCache）
             // this.registerEvent(event_types.MESSAGE_EDITED, checkRenderCurrentMessageContext);
             this.registerEvent(event_types.MESSAGE_SWIPED, checkRenderCurrentMessageContext, false, "", true);
             this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, (mesid) => {
@@ -553,12 +555,27 @@ export class EventHandler {
 
     initializeModuleCache() {
         // Tier 2：缓存维护按「是否有同步读约束」分两类。
-        // - Immediate（同步）：CHAT_CHANGED（进聊天需新鲜缓存）、MESSAGE_SENT（PROMPT_READY 宏同步读前需含用户新消息）
+        // - Immediate（同步）：MESSAGE_SENT（PROMPT_READY 宏同步读前需含用户新消息）
+        //   CHAT_CHANGED 的预热/渲染统一交给 heavyTaskQueue 串行调度，避免连续长任务
         // - Debounced（80ms 合并 + force 取并集）：RECEIVED/EDITED/UPDATED/SWIPED 等 burst 事件，无同步读约束
         // - CHAT_COMPLETION_PROMPT_READY 移除：生成前触发、缓存已 warm、立即被后续事件覆盖，纯浪费
-        this.registerEvent(event_types.CHAT_CHANGED, async () => {
+        this.registerEvent(event_types.CHAT_CHANGED, () => {
+            beginChatEpoch();
             moduleCacheManager.clearAllCache();
-            await withProgress(() => moduleCacheManager.updateModuleCacheImmediate(false));
+            runChatLoadTasks([
+                {
+                    label: translate('ccore_progress_step_warm_cache'),
+                    run: () => moduleCacheManager.updateModuleCacheImmediate(false),
+                },
+                {
+                    label: translate('ccore_progress_step_msg_bottom'),
+                    run: () => (isInChatPage() ? updateUItoMsgBottom(null) : null),
+                },
+                {
+                    label: translate('ccore_progress_step_inline'),
+                    run: () => checkRenderCurrentMessageContext(null),
+                },
+            ]);
         }, true, "Module Cache", true);
         this.registerEvent(event_types.CHAT_CHANGED, () => generatedContentCache.clear(), true, "Generated Content Cache", true);
         this.registerEvent(event_types.MESSAGE_SENT, () => moduleCacheManager.updateModuleCacheImmediate(true), true, "Module Cache", true);
