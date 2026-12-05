@@ -1511,7 +1511,9 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 $anchorInput.hide();
             } else if (g.floorMode === 'range') {
                 // 指定楼层：按百分比范围当场随机一层，预填进「指定楼层…」输入框（用户仍可改）
-                const resolved = resolvePromptFloorRangeAnchor(g, maxFloor);
+                // target 基准 = 生成楼层的前一层（不含目标层自身）
+                const targetFloor = Number.isFinite(Number(meta?.mesId)) ? Number(meta.mesId) - 1 : undefined;
+                const resolved = resolvePromptFloorRangeAnchor(g, maxFloor, targetFloor);
                 $anchorSelect.val('custom');
                 if (resolved !== null) $anchorInput.val(String(resolved));
                 $anchorInput.show();

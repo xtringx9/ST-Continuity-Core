@@ -40,7 +40,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             prompts: {
                 type: 'array',
                 default: [],
-                description: '提示词数组(支持多情况),每项 { id, label, source, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比；refsMode: none|custom，custom 时正文用 {{ccore_gen_refs}} 占位，refsPrefix/refsSuffix 包裹每条引用）'
+                description: '提示词数组(支持多情况),每项 { id, label, source, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix }（floorMode: current|latest|range；range 用 floorRange.start/end 百分比 + startBase: first|target / endBase: target|latest 决定 0%/100% 的基准；refsMode: none|custom，custom 时正文用 {{ccore_gen_refs}} 占位，refsPrefix/refsSuffix 包裹每条引用）'
             },
             prefixPrompt: {
                 type: 'string',
@@ -219,18 +219,28 @@ function normalizeFloorPercent(value, fallback) {
 
 /**
  * 把提示词「指定楼层」的百分比范围解析成一个具体楼层锚点（范围内随机）。
- * 基准 = 聊天总层数（100% = 最新楼层）；非 range 模式返回 null。
+ * 基准由 floorRange.startBase / endBase 决定：
+ *   - first  → 第 0 层（最旧）
+ *   - target → 生成楼层的前一层（不含目标层）
+ *   - latest → 聊天末层（最新）
+ * 默认 first / latest（0%=最旧、100%=最新，与旧配置一致）。非 range 模式返回 null。
  * @param {Object} prompt 提示词条目（floorMode/floorRange）
  * @param {number} totalFloors 聊天末层下标（chat.length - 1）
+ * @param {number} [targetFloor] 生成目标楼层（target 基准取其前一楼）；缺省按最新楼层
  * @returns {number|null}
  */
-export function resolvePromptFloorRangeAnchor(prompt, totalFloors) {
+export function resolvePromptFloorRangeAnchor(prompt, totalFloors, targetFloor) {
     if (!prompt || prompt.floorMode !== 'range') return null;
     const max = Math.max(0, Math.trunc(Number(totalFloors) || 0));
+    const target = Number.isFinite(Number(targetFloor))
+        ? Math.max(0, Math.min(Math.trunc(Number(targetFloor)), max))
+        : max;
+    const from = prompt.floorRange?.startBase === 'target' ? target : 0;
+    const to = prompt.floorRange?.endBase === 'target' ? target : max;
     let start = normalizeFloorPercent(prompt.floorRange?.start, 0);
     let end = normalizeFloorPercent(prompt.floorRange?.end, 100);
     if (start > end) [start, end] = [end, start];
-    const toFloor = pct => Math.max(0, Math.min(max, Math.round(pct / 100 * max)));
+    const toFloor = pct => Math.max(0, Math.min(max, Math.round(from + (pct / 100) * (to - from))));
     const lo = toFloor(start);
     const hi = toFloor(end);
     return lo === hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
@@ -307,10 +317,14 @@ export function normalizeGeneratorConfig(config) {
                     floorMode: p?.floorMode === 'latest' ? 'latest'
                         : p?.floorMode === 'range' ? 'range'
                         : p?.useLatestFloor === true ? 'latest' : 'current',
-                    // 'range' 模式使用的百分比范围（基准=聊天总层数，100% 即最新楼层）
+                    // 'range' 模式使用的百分比范围
+                    // startBase/endBase 决定 0%/100% 的基准：first=最旧楼层，target=生成楼层（不含该层，即 mesId-1），latest=最新楼层
+                    // 默认 first/latest（与旧配置一致：0%=最旧，100%=最新）
                     floorRange: {
                         start: normalizeFloorPercent(p?.floorRange?.start, 0),
                         end: normalizeFloorPercent(p?.floorRange?.end, 100),
+                        startBase: p?.floorRange?.startBase === 'target' ? 'target' : 'first',
+                        endBase: p?.floorRange?.endBase === 'target' ? 'target' : 'latest',
                     },
                     // 引用：none=不引用；custom=生成时随机/弹窗手动选一条同层番外，正文用 {{ccore_gen_refs}} 占位
                     // 兼容早期配置的 refs 数组（有内容即视为 custom）

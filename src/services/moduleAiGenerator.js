@@ -1005,7 +1005,8 @@ export const moduleAiGenerator = {
                 } else {
                     const rangePrompt = selectedItems.find(p => p?.floorMode === 'range');
                     if (rangePrompt) {
-                        const resolved = resolvePromptFloorRangeAnchor(rangePrompt, (chat?.length || 1) - 1);
+                        // target 基准 = 生成楼层的前一层（不含目标层自身）
+                        const resolved = resolvePromptFloorRangeAnchor(rangePrompt, (chat?.length || 1) - 1, truncateToMesId - 1);
                         effectiveModuleDataAnchor = resolved ?? 'current';
                     } else if (selectedItems.some(p => p?.floorMode === 'current')) {
                         effectiveModuleDataAnchor = 'current';
