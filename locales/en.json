@@ -149,6 +149,7 @@
     "ccore_label_debug_general": "General",
     "ccore_label_debug_server": "Server",
     "ccore_btn_debug_cache": "Print Cache",
+    "ccore_btn_debug_cache_stats": "Print Cache Stats",
     "ccore_btn_debug_config": "Print Config",
     "ccore_btn_debug_context": "Print Context",
     "ccore_btn_debug_user_handle": "Print User Handle",

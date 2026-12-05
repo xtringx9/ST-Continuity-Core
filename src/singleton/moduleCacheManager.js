@@ -366,11 +366,16 @@ class ModuleCacheManager {
     }
 
     /**
-     * 打印当前缓存数据（只输出统计，不输出原始 Map）
-     * ⚠️ 不要把整个 this.cache 打到 console：控制台会持有对象引用，阻止 GC，
-     *    排查内存问题时反而会制造假象。需要看原始内容时手动开 ccore_cache_dump。
+     * 打印当前缓存的原始 Map（原有行为，控制台会持有对象引用，排查内存时请用 outputCacheStats）
      */
     outputCache() {
+        infoLog("[Module Cache]打印当前缓存数据:", this.cache);
+    }
+
+    /**
+     * 打印缓存统计（不输出原始 Map，不会阻止 GC）
+     */
+    outputCacheStats() {
         const stats = this.getCacheStats();
         const kb = (n) => +(n / 1024).toFixed(1);
         infoLog('[Module Cache] 缓存统计:', {
@@ -384,9 +389,6 @@ class ModuleCacheManager {
             timelineStyles_KB: kb(stats.timelineChars),
         });
         infoLog('[Module Cache] 每个聊天明细（字符量）:', stats.chatStats);
-        if (localStorage.getItem('ccore_cache_dump') === '1') {
-            console.log('[Module Cache] 原始 Map（ccore_cache_dump=1）:', this.cache);
-        }
     }
 }
 
