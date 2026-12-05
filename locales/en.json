@@ -358,6 +358,7 @@
     "ccore_char_macro_hint_other": "You can only edit the macro of the currently open chat. Switch to that chat first.",
     "ccore_binding_section_chatops": "Chat Operations",
     "ccore_binding_section_chatops_hint": "(per-chat ops like Extract Current Chat / Rebuild Snapshots will move here)",
+    "ccore_binding_chat_scope_only": "Available after selecting a specific chat",
     "ccore_chat_entries_title": "Module Entries",
     "ccore_chat_entries_scope_hint": "Select a specific chat to configure its module content entries (saved with the chat file, independent of message lifecycle)",
     "ccore_chat_entries_empty": "No entries yet. Click \"Add Entry\" to create one",

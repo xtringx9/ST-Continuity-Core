@@ -1151,6 +1151,14 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     border-bottom-color: var(--accent-color, #2563eb);
 }
 
+/* 未满足条件的 Tab（如角色级下的「模块条目 / 聊天操作」）：保留入口，置灰禁用 */
+.detail-tab-item.disabled,
+.detail-tab-item.disabled:hover {
+    color: var(--text-secondary, #4b5563);
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 .detail-tab-panel {
     display: none;
 }
