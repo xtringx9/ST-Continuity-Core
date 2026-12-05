@@ -685,6 +685,20 @@ function bindDebugButtons(doc) {
         });
     }
 
+    // 1.1 打印缓存统计（字符量明细，不输出原始 Map）
+    const btnDebugCacheStats = doc.getElementById('btn-debug-cache-stats');
+    if (btnDebugCacheStats) {
+        const newBtn = btnDebugCacheStats.cloneNode(true);
+        newBtn.textContent = translate('ccore_btn_debug_cache_stats');
+        btnDebugCacheStats.parentNode.replaceChild(newBtn, btnDebugCacheStats);
+
+        newBtn.addEventListener('click', () => {
+            infoLog("[Debug] 打印缓存统计");
+            if (moduleCacheManager) moduleCacheManager.outputCacheStats();
+            else warnLog('moduleCacheManager not found');
+        });
+    }
+
     // 1.5 生成记录面板：已废弃调试面板（测试），无独立测试入口（生成记录面板由生成流程直接打开）
 
     // 1.7 管线性能采样（直抽版，测纯 extract/process 成本）
