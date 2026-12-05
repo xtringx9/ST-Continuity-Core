@@ -584,6 +584,7 @@ function renderPhoneHtml() {
                 modules: [{ name: scene.moduleName }],
                 processType: 'auto',
                 selectedModuleNames: [scene.moduleName],
+                buildString: false, // 手机只用 content 合成样式
             });
         } catch (e) {
             errorLog(`[手机] 模块「${scene.moduleName}」取数失败:`, e);

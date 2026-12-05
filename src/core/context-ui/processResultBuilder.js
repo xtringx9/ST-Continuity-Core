@@ -18,6 +18,8 @@ export function buildStyledProcessResult(container, extractParams) {
             modules: extractParams.moduleFilters,
             processType: 'auto',
             selectedModuleNames,
+            // UI 只用 content 做样式合成，不需要全量拼接后的 contentString
+            buildString: false,
         });
         debugLog('[CUSTOM STYLES] 提取结果:', processResult);
 

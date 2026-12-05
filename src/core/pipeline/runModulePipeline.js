@@ -135,6 +135,8 @@ export function runModulePipeline(opts = {}) {
             showProcessInfo = false,
             showRule = false,
             skipEmpty = false,
+            // UI 路径不读 contentString，可传 false 跳过「全量条目 → 字符串」的拼接
+            buildString = true,
             // 3.1 等价接入：true 时 auto 分支走快照续算（rebuildFrom → buildStructuredResult），
             // 与 processAutoModules 全段重算等价；默认 false 走原路径。3.2 再由运行期快照接管省成本。
             useSnapshot = opts.useSnapshot !== undefined ? opts.useSnapshot : USE_SNAPSHOT_PIPELINE,
@@ -154,7 +156,7 @@ export function runModulePipeline(opts = {}) {
                 start, end, processType, isAllModule, force,
                 selectedModuleNames, moduleFilters,
                 showModuleNames, showProcessInfo, showRule,
-                skipEmpty,
+                skipEmpty, buildString,
             });
             if (hit) {
                 if (groupByMessage) hit.byMessage = groupProcessResultByMessageIndex({ content: hit.content });
@@ -329,9 +331,9 @@ export function runModulePipeline(opts = {}) {
         }
 
         // ---- buildString ----
-        let contentString = resultContent;
+        let contentString = typeof resultContent === 'string' ? resultContent : '';
         let buildStringMs = 0;
-        if (typeof resultContent !== 'string') {
+        if (buildString && typeof resultContent !== 'string') {
             const tBS0 = performance.now();
             contentString = buildModulesString(resultContent, showModuleNames, showProcessInfo, showRule, skipEmpty);
             buildStringMs = performance.now() - tBS0;
