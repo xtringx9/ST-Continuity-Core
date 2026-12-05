@@ -837,26 +837,19 @@ function collectEntries(messages) {
 }
 
 /**
- * 版本摘要：优先取 markdown 标题（第一个 # 标题），否则取首句；都压到 40 字内。
+ * 版本摘要：去掉 HTML 标签与 markdown 记号，压平空白后取开头 40 字。
  * 用途只是让目录能辨认内容，不参与渲染。
  * @param {string} text
  * @returns {string}
  */
 function summarizeVersion(text) {
-    const raw = String(text ?? '');
-    const heading = raw.match(/^\s{0,3}#{1,6}\s+(.+)$/m);
-    let s = heading ? heading[1] : '';
-    if (!s) {
-        const plain = raw
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/[#*`>_~]/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-        s = (plain.split(/[。！？!?.]/)[0] || plain).trim();
-    }
-    s = s.replace(/\s+/g, ' ').trim();
-    if (!s) return '(空版本)';
-    return s.length > 40 ? `${s.slice(0, 40)}…` : s;
+    const plain = String(text ?? '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[#*`>_~]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!plain) return '(空版本)';
+    return plain.length > 40 ? `${plain.slice(0, 40)}…` : plain;
 }
 
 /**
@@ -871,18 +864,27 @@ function matchesTocSearch(entry, kw) {
     return entry.versions.some((v) => String(v.text || '').toLowerCase().includes(kw));
 }
 
+// 版本摘要缓存：collectEntries 每次都重建 version 对象，挂在对象上的缓存会随之失效，
+// 这里用稳定 key 跨重建复用；正文长度/开头变化视为已改，重新计算。
+const versionSummaryCache = new Map();
+
 /**
- * 版本摘要（惰性 + 缓存）：先跑该 generator 的过滤正则，再取标题/首句。
- * 只喂前 4000 字符，控制大文本下的正则开销；摘要只用于辨认内容，不影响渲染。
+ * 版本摘要（缓存）：先跑该 generator 的过滤正则，再取开头一段文字。
+ * 摘要只用于辨认内容，不影响渲染。
  */
 function getVersionSummary(entry, index) {
     const v = entry?.versions?.[index];
     if (!v) return '';
-    if (v.summary == null) {
-        const src = String(v.text ?? '').slice(0, 4000);
-        v.summary = summarizeVersion(applyFilters(src, getFiltersFor(entry.genName, entry.filters), 'filter'));
-    }
-    return v.summary;
+    const text = String(v.text ?? '');
+    const key = `${entry.mesId}::${entry.genName}::${v.id}`;
+    const head = text.slice(0, 64);
+    const cached = versionSummaryCache.get(key);
+    if (cached && cached.len === text.length && cached.head === head) return cached.summary;
+
+    const filtered = applyFilters(text, getFiltersFor(entry.genName, entry.filters), 'filter');
+    const summary = summarizeVersion(filtered);
+    versionSummaryCache.set(key, { len: text.length, head, summary });
+    return summary;
 }
 
 /**

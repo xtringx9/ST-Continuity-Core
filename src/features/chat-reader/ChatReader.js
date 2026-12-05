@@ -106,8 +106,8 @@ let timelineSearchEl = null;
 let timelineOpen = false;
 // 时间线索引缓存：{ chatKey, entries }，切换聊天/重新进入阅读时失效
 let timelineCache = null;
-// 时间线交互状态：当前页覆盖的楼层（页内浅高亮）/ 最近点击的楼层 / 展开详情的楼层
-let timelinePageMesIds = new Set();
+// 时间线交互状态：当前页覆盖的楼层区间（页内浅高亮）/ 最近点击的楼层 / 展开详情的楼层
+let timelinePageRange = { start: 0, end: 0 };
 let timelineSelectedMesId = null;
 let timelineExpandedMesId = null;
 // 点击时间线跳转时优先滚到被点击的条目（翻页时清空，退回滚到页内第一条）
@@ -208,9 +208,12 @@ export function initChatReader(iframeDoc) {
         doc.body.classList.remove('mobile-view-detail-read');
     });
 
-    // 切回阅读 tab：若正在看的历史聊天已成为 ST 当前聊天，自动转实时
+    // 切回阅读 tab：历史聊天→实时；当前聊天已被关闭→该聊天的历史只读
     doc.getElementById('reader-nav-read')?.addEventListener('click', () => {
-        adoptCurrentChatForReader();
+        if (adoptCurrentChatForReader()) return;
+        if (activeChatKey.startsWith('current:') && activeChar && !getCurrentChatDetails()?.sessionName) {
+            void switchReaderToHistoryOfCurrentChat();
+        }
     });
 
     // 桌面：收起/展开左角色栏
@@ -258,7 +261,7 @@ export function initChatReader(iframeDoc) {
             if (!Number.isFinite(mesId)) return;
 
             // 再次点击当前页内的最近条目：展开/收起详情（与番外目录一致）
-            if (mesId === timelineSelectedMesId && timelinePageMesIds.has(mesId)) {
+            if (mesId === timelineSelectedMesId && isOnTimelinePage(mesId)) {
                 toggleTimelineDetail(item, mesId);
                 return;
             }
@@ -357,7 +360,7 @@ function clearReadView() {
     activeChatKey = '';
     activeCharIdx = -1;
     timelineCache = null;
-    timelinePageMesIds = new Set();
+    timelinePageRange = { start: 0, end: 0 };
     timelineSelectedMesId = null;
     timelineExpandedMesId = null;
     timelineScrollTargetMesId = null;
@@ -396,9 +399,10 @@ function resetReadView() {
 /**
  * 边界：正在看的历史聊天已被 ST 打开成当前聊天 → 自动切到实时模式。
  * 抽屉重开 / 切回阅读 tab 时调用，避免继续停留在旧文件快照上。
+ * @param {{silent?: boolean}} [options] silent=true 不弹通知（视图不可见时用，避免与番外重复提示）
  * @returns {boolean} 是否发生了切换
  */
-function adoptCurrentChatForReader() {
+function adoptCurrentChatForReader({ silent = false } = {}) {
     if (!doc || !activeChar || !activeChatKey.startsWith('file:')) return false;
     const fileName = activeChatKey.slice('file:'.length);
     const cur = getCurrentChatDetails();
@@ -422,20 +426,26 @@ function adoptCurrentChatForReader() {
         chatSelectEl.value = '__current__';
     }
     openCurrentChat();
-    showToast.info?.(`该聊天已是当前聊天，已切换到实时模式：${cur.sessionName}`);
+    if (!silent) showToast.info?.(`该聊天已是当前聊天，已切换到实时模式：${cur.sessionName}`);
     return true;
 }
 
 /**
  * keepAlive 重开：保留上次阅读的聊天与位置（与番外一致），不自动切到当前聊天。
- * 仅当正在看的「当前聊天」已被 ST 切走时回到空态，避免展示错误数据。
+ * 正在看的「当前聊天」被 ST 切走时按情况处理（见下），避免展示错误数据。
  */
-function refreshReadViewOnOpen() {
+async function refreshReadViewOnOpen() {
     if (!doc) return;
-    adoptCurrentChatForReader();
+    // 视图不可见时静默升级，避免与番外各自弹一条同样的通知
+    adoptCurrentChatForReader({ silent: !isReadViewActive() });
     if (activeChatKey.startsWith('current:')) {
         const curKey = `current:${getCurrentChatDetails()?.sessionName || ''}`;
         if (curKey !== activeChatKey) {
+            // 当前聊天被关闭（而非切到别的聊天）→ 像番外一样转成该聊天的历史只读副本
+            if (!getCurrentChatDetails()?.sessionName) {
+                const ok = await switchReaderToHistoryOfCurrentChat();
+                if (ok) return;
+            }
             clearReadView();
             renderReaderCharList(charSearchEl?.value || '');
             if (bodyEl) bodyEl.innerHTML = '<div class="reader-empty"><div class="reader-empty-icon">📖</div><div>在左侧选择角色，再选择聊天</div></div>';
@@ -449,6 +459,55 @@ function refreshReadViewOnOpen() {
         if (currentPage > maxPage) currentPage = maxPage;
         renderPage();
     }
+}
+
+/** 阅读 tab 是否可见（决定转换时是否提示/静默） */
+function isReadViewActive() {
+    return !!doc?.getElementById('reader-view-read')?.classList.contains('active');
+}
+
+// 转为历史只读的进行中任务：重开抽屉 + 切回阅读 tab 可能在同一次操作里各触发一次，
+// 用同一个 Promise 复用，避免重复拉文件、重复弹通知。
+let historySwitchPromise = null;
+
+/**
+ * 当前聊天已关闭：把阅读视图切到该聊天的历史只读副本
+ * （与番外「已退出当前聊天」行为一致，而不是直接清空）。
+ * @returns {Promise<boolean>} 是否转换成功
+ */
+function switchReaderToHistoryOfCurrentChat() {
+    if (historySwitchPromise) return historySwitchPromise;
+    const sessionName = activeChatKey.slice('current:'.length).replace(/\.jsonl$/i, '');
+    if (!sessionName || !activeChar) return Promise.resolve(false);
+    historySwitchPromise = (async () => {
+        // 下拉补回该历史项并选中（重开后下拉可能已重建）
+        if (chatSelectEl) {
+            let opt = Array.from(chatSelectEl.options).find(o => o.value === sessionName);
+            if (!opt) {
+                opt = doc.createElement('option');
+                opt.value = sessionName;
+                opt.textContent = sessionName;
+                chatSelectEl.prepend(opt);
+            }
+            chatSelectEl.value = sessionName;
+            chatSelectEl.disabled = false;
+        }
+        try {
+            const messages = await fetchChatByCharacter(sessionName, activeChar);
+            if (!Array.isArray(messages) || messages.length === 0) return false;
+            activeChatMessages = messages;
+            activeChatKey = `file:${sessionName}`;
+            enterReadingView(messages);
+            showToast.info?.(`已退出当前聊天，「${sessionName}」转为只读模式`);
+            return true;
+        } catch (e) {
+            errorLog(LOG_TAG, '转为历史只读失败:', e);
+            return false;
+        } finally {
+            historySwitchPromise = null;
+        }
+    })();
+    return historySwitchPromise;
 }
 
 /**
@@ -873,8 +932,8 @@ async function openChatFromFiles(chatName, char) {
  * 同一聊天不会重复请求；保存后更新缓存。
  */
 const CHAT_FILE_TTL = 5 * 60 * 1000;
-const CHAT_FILE_CACHE_MAX = 8;
-const chatFileCache = new Map(); // key -> { messages, ts }
+const CHAT_FILE_CACHE_MAX = 1;
+const chatFileCache = new Map(); // key -> { messages, meta, ts }
 const chatFileInflight = new Map(); // key -> Promise
 
 function getCachedChatFile(key) {
@@ -890,9 +949,20 @@ function getCachedChatFile(key) {
     return item.messages;
 }
 
-function setCachedChatFile(key, messages) {
+/** 取缓存中的首行元数据（与消息同源、同 TTL），未命中返回 null */
+function getCachedChatMeta(key) {
+    const item = chatFileCache.get(key);
+    if (!item) return null;
+    if (Date.now() - item.ts > CHAT_FILE_TTL) {
+        chatFileCache.delete(key);
+        return null;
+    }
+    return item.meta || null;
+}
+
+function setCachedChatFile(key, messages, meta) {
     chatFileCache.delete(key);
-    chatFileCache.set(key, { messages, ts: Date.now() });
+    chatFileCache.set(key, { messages, meta: meta || null, ts: Date.now() });
     while (chatFileCache.size > CHAT_FILE_CACHE_MAX) {
         chatFileCache.delete(chatFileCache.keys().next().value);
     }
@@ -1033,9 +1103,11 @@ async function fetchChatByCharacter(chatName, char) {
             if (!response.ok) return null;
             const data = await readJsonWithProgress(response);
             if (!Array.isArray(data)) return null;
-            // 移除首条元数据（与 ST getChatsFromFiles 一致）
+            // 首行是聊天元数据（user_name / create_date / chat_metadata），
+            // 消息数组按 ST getChatsFromFiles 的语义切掉它，但元数据要留着给保存用
+            const meta = data[0] || null;
             const messages = data.slice(1);
-            setCachedChatFile(key, messages);
+            setCachedChatFile(key, messages, meta);
             return messages;
         } finally {
             progressDone();
@@ -1057,21 +1129,24 @@ async function fetchChatByCharacter(chatName, char) {
  */
 async function saveChatByCharacter(chatName, char, messages) {
     if (!char || !Array.isArray(messages)) throw new Error('参数不完整');
-    // 先取原始文件的首行元数据，原样写回
-    let meta = null;
-    try {
-        const rawResp = await fetch('/api/chats/get', {
-            method: 'POST',
-            headers: getRequestHeaders(),
-            body: JSON.stringify({ ch_name: char.name, file_name: chatName, avatar_url: char.avatar }),
-            cache: 'no-cache',
-        });
-        if (rawResp.ok) {
-            const data = await rawResp.json();
-            if (Array.isArray(data) && data.length > 0) meta = data[0];
+    const cacheKey = `${char.name}::${chatName}`;
+    // 首行元数据优先用加载时缓存的（与消息同一个响应），未命中才重新拉取整份文件
+    let meta = getCachedChatMeta(cacheKey);
+    if (!meta) {
+        try {
+            const rawResp = await fetch('/api/chats/get', {
+                method: 'POST',
+                headers: getRequestHeaders(),
+                body: JSON.stringify({ ch_name: char.name, file_name: chatName, avatar_url: char.avatar }),
+                cache: 'no-cache',
+            });
+            if (rawResp.ok) {
+                const data = await rawResp.json();
+                if (Array.isArray(data) && data.length > 0) meta = data[0];
+            }
+        } catch (e) {
+            // 元数据读取失败时按无元数据写回
         }
-    } catch (e) {
-        // 元数据读取失败时按无元数据写回
     }
     const response = await fetch('/api/chats/save', {
         method: 'POST',
@@ -1086,8 +1161,8 @@ async function saveChatByCharacter(chatName, char, messages) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json().catch(() => ({}));
     if (result?.error) throw new Error(result.error);
-    // 保存成功：同步缓存，另一视图再打开同一聊天时直接命中
-    setCachedChatFile(`${char.name}::${chatName}`, messages);
+    // 保存成功：同步缓存（连同首行元数据），另一视图再打开同一聊天时直接命中
+    setCachedChatFile(cacheKey, messages, meta);
     // 列表里的层数/最后消息时间已变，失效该角色的列表缓存
     chatListCache.delete(chatListKey(char, -1));
 }
@@ -1127,7 +1202,7 @@ function enterReadingView(messages) {
     // 时间线：进入阅读视图显示入口；切换聊天/重新进入时索引失效
     if (timelineToggleBtn) timelineToggleBtn.hidden = false;
     timelineCache = null;
-    timelinePageMesIds = new Set();
+    timelinePageRange = { start: 0, end: 0 };
     timelineSelectedMesId = null;
     timelineExpandedMesId = null;
     timelineScrollTargetMesId = null;
@@ -1338,7 +1413,7 @@ function renderTimeline(autoScroll = false) {
     if (!doc || !timelineListEl) return;
 
     const entries = getTimelineEntries();
-    timelinePageMesIds = computeTimelinePageMesIds(entries);
+    timelinePageRange = getTimelinePageRange();
     const query = (timelineSearchEl?.value || '').trim().toLowerCase();
     const filtered = query
         ? entries.filter(entry => [
@@ -1386,15 +1461,15 @@ function renderTimeline(autoScroll = false) {
     applyTimelinePageHighlight(autoScroll);
 }
 
-/** 当前页覆盖的时间线楼层集合（页码区间内） */
-function computeTimelinePageMesIds(entries) {
+/** 当前页覆盖的楼层区间（不依赖时间线索引，索引未构建时也能算） */
+function getTimelinePageRange() {
     const start = currentPage * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
-    return new Set(
-        (entries || [])
-            .filter((entry) => entry.mesId >= start && entry.mesId < end)
-            .map((entry) => entry.mesId),
-    );
+    return { start, end: start + PAGE_SIZE };
+}
+
+/** 楼层是否落在当前页区间内 */
+function isOnTimelinePage(mesId) {
+    return mesId >= timelinePageRange.start && mesId < timelinePageRange.end;
 }
 
 /**
@@ -1405,7 +1480,7 @@ function applyTimelinePageHighlight(autoScroll = false) {
     if (!timelineListEl) return;
     const items = [];
     timelineListEl.querySelectorAll('.reader-timeline-item').forEach((el) => {
-        const on = timelinePageMesIds.has(Number(el.getAttribute('data-mes-id')));
+        const on = isOnTimelinePage(Number(el.getAttribute('data-mes-id')));
         el.classList.toggle('active', on);
         if (on) items.push(el);
     });
@@ -1437,9 +1512,9 @@ function scrollTimelineItemIntoView(item) {
     }
 }
 
-/** 翻页后同步时间线高亮（页内条目全部浅高亮） */
+/** 翻页后同步时间线高亮（只更新页区间 + 已渲染 DOM，不触发索引构建） */
 function syncTimelineToPage() {
-    timelinePageMesIds = computeTimelinePageMesIds(getTimelineEntries());
+    timelinePageRange = getTimelinePageRange();
     applyTimelinePageHighlight(true);
 }
 
@@ -1490,7 +1565,7 @@ function toggleTimelineDetail(item, mesId) {
 function buildTimelineItem(entry, groupDayKey) {
     const item = doc.createElement('div');
     item.className = 'reader-timeline-item';
-    if (timelinePageMesIds.has(entry.mesId)) item.classList.add('active');
+    if (isOnTimelinePage(entry.mesId)) item.classList.add('active');
     if (entry.mesId === timelineExpandedMesId) item.classList.add('expanded');
     item.setAttribute('data-mes-id', String(entry.mesId));
 
