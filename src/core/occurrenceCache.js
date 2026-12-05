@@ -44,17 +44,39 @@ function sourceMapOf(chatKey, source) {
 }
 
 /**
- * 深拷贝 raw 模块（structuredClone 兜底 JSON）。
+ * 复制单个 raw 模块（按已知结构定点复制，等价深拷贝但远快于 structuredClone）。
+ *
+ * raw 的结构固定为「顶层标量 + nestedInfo（标量 + 两个字符串数组）」：
+ *   { raw, processedRaw, messageIndex, isUserMessage, speakerName, timestamp, source,
+ *     nestedInfo: { level, isNested, isContainer, parentModule, childrenCount,
+ *                   childrenModules: string[], nestedVariables: string[] } }
+ * 逐字段复制即可完成隔离；structuredClone 走通用对象图遍历（还要处理 Map/Set/ArrayBuffer、
+ * 保留原型等），在长聊天里「每层每源都复制一次」是纯浪费。
+ *
+ * ⚠️ 若将来 raw 增加新的对象/数组字段，必须在这里一并复制，否则该字段会被缓存与下游共享，
+ *    下游就地修改就会污染缓存（表现为二次读取数据/样式错乱）。
+ */
+function cloneRawModule(raw) {
+    const copy = { ...raw };
+    const nestedInfo = raw?.nestedInfo;
+    if (nestedInfo) {
+        copy.nestedInfo = {
+            ...nestedInfo,
+            childrenModules: Array.isArray(nestedInfo.childrenModules) ? [...nestedInfo.childrenModules] : nestedInfo.childrenModules,
+            nestedVariables: Array.isArray(nestedInfo.nestedVariables) ? [...nestedInfo.nestedVariables] : nestedInfo.nestedVariables,
+        };
+    }
+    return copy;
+}
+
+/**
+ * 深拷贝 raw 模块数组。
  * ⚠️ 必须：下游 normalize/dedup/merge 会就地修改 module 对象（messageIndexHistory、
  * messageIndex、isAddTime、variables 等），缓存必须存「提取时的纯净快照」，
  * 否则缓存对象被污染导致二次读取数据/样式错乱。
  */
 function cloneRaws(raws) {
-    try {
-        return structuredClone(raws);
-    } catch (e) {
-        return Array.isArray(raws) ? raws.map(r => JSON.parse(JSON.stringify(r))) : raws;
-    }
+    return Array.isArray(raws) ? raws.map(raw => (raw ? cloneRawModule(raw) : raw)) : raws;
 }
 
 /**
