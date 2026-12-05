@@ -17,6 +17,7 @@ import { incrementalModulesChanged } from "./pipeline/incrementalModuleCompare.j
 import { getChatCacheKey, invalidateOccurrence, invalidateSourceAll, clearOccurrenceCache } from "./occurrenceCache.js";
 import { markSnapshotDirty, resetSnapshotDirty, clearSnapshots } from "./snapshotStore.js";
 import { clearBuildCache } from "./rebuildProcessor.js";
+import { resetModuleStylePool } from "./context-ui/stylePool.js";
 import { taskRegistry } from "./taskRegistry.js";
 import { isBodyProperlyClosed } from "../utils/tagTailCheck.js";
 import { resolveAsyncConfig, resolveDefaultPromptGroup } from "../services/asyncConfigResolver.js";
@@ -127,6 +128,8 @@ export class EventHandler {
                 resetSnapshotDirty();
                 // build 增量缓存按聊天隔离，切聊天清空
                 clearBuildCache();
+                // 主文档模块样式池：切聊天清空，避免旧模块 CSS 常驻
+                resetModuleStylePool();
             }, false, "", true);
             // ⚠️ 监听 ST 编辑框打开（document 委托 .mes_edit 点击）缓存该层旧文本：
             // ST 无编辑开始事件、MESSAGE_UPDATED 触发时 chat 已是新文本，拿不到 before。
@@ -484,6 +487,7 @@ export class EventHandler {
             resetSnapshotDirty();
             clearBuildCache();
             generatedContentCache.clear();
+            resetModuleStylePool();
 
             this.isInitialized = false;
             infoLog('[EVENTS]事件处理器已销毁，所有事件监听器已移除');

@@ -1,4 +1,5 @@
 import { syncStThemeToIframe } from '../../shared/iframeThemeSync.js';
+import { mergeStyleTags } from './stylePool.js';
 
 /**
  * Renders Continuity custom HTML inside an isolated iframe.
@@ -203,7 +204,9 @@ export function injectHtmlToIframe(container, htmlString) {
 
     const doc = iframe.contentDocument;
     const contentRoot = doc && doc.getElementById(CONTENT_ROOT_ID);
-    const signature = computeHtmlSignature(htmlString);
+    // 同一文档内多个模块的 <style> 合并成一个（相同内容只保留一份），减少 stylesheet 数量
+    const mergedHtml = mergeStyleTags(htmlString);
+    const signature = computeHtmlSignature(mergedHtml);
 
     // 已加载过（挂载点存在）：仅替换内部 HTML，保留 head CSS link + 已注册的 ResizeObserver/脚本。
     // 这样每次刷新不再重拉 CSS、不重建 window/observer，消除 O(刷新次数) 的文档重建开销。
@@ -213,7 +216,7 @@ export function injectHtmlToIframe(container, htmlString) {
         if (iframe.__ccoreHtmlSig === signature) return;
         iframe.__ccoreHtmlSig = signature;
 
-        contentRoot.innerHTML = htmlString;
+        contentRoot.innerHTML = mergedHtml;
         rerunContentScripts(contentRoot);
         ensureBaseScripts(iframe);
         // 新注入的整页占位要重新登记（折叠态只登记观察、不挂载）
@@ -237,12 +240,22 @@ export function injectHtmlToIframe(container, htmlString) {
 <!DOCTYPE html>
 <html>
 <head><link rel="stylesheet" href="./scripts/extensions/third-party/ST-Continuity-Core/assets/css/context-bottom-ui.css"></head>
-<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${htmlString}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script></body>
+<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${mergedHtml}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script></body>
 </html>`;
 
-    // 继承 ST 主题（消息内 iframe 保持透明背景，不继承 ST body 背景）
-    iframe.onload = () => syncStThemeToIframe(iframe, { inheritBackground: false });
     iframe.__ccoreHtmlSig = signature;
-    iframe.srcdoc = fullHtml;
+
+    // ⚠️ 不用 srcdoc：srcdoc 会把整份 HTML 字符串作为属性长期留在 iframe 元素上（每个可到几百 KB）。
+    //    改用 document.write 构建文档，属性上不留副本；内容与脚本行为一致。
+    if (doc) {
+        doc.open();
+        doc.write(fullHtml);
+        doc.close();
+        syncStThemeToIframe(iframe, { inheritBackground: false });
+    } else {
+        // 极端兜底：拿不到文档时才退回 srcdoc
+        iframe.onload = () => syncStThemeToIframe(iframe, { inheritBackground: false });
+        iframe.srcdoc = fullHtml;
+    }
 }
 
