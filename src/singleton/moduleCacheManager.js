@@ -288,23 +288,72 @@ class ModuleCacheManager {
 
     /**
      * 获取缓存统计信息
+     * 除数量外还统计各字段的字符量，用于判断缓存占用（customStyles/containerStyles 是渲染产物，最容易膨胀）。
      * @returns {Object} 缓存统计信息
      */
     getCacheStats() {
-        let totalEntries = 0;
         const chatStats = {};
+        const grand = {
+            totalChats: 0,
+            totalKeys: 0,
+            modules: 0,
+            entries: 0,
+            rawChars: 0,
+            customStylesChars: 0,
+            containerStylesChars: 0,
+            timelineVersions: 0,
+            timelineChars: 0,
+        };
 
-        for (const [chatIdHash, chatCache] of this.cache) {
-            const entryCount = chatCache.size;
-            chatStats[chatIdHash] = entryCount;
-            totalEntries += entryCount;
+        for (const [chatIdHash, rangeMap] of this.cache) {
+            const stat = {
+                keys: rangeMap.size,
+                modules: 0,
+                entries: 0,
+                rawChars: 0,
+                customStylesChars: 0,
+                containerStylesChars: 0,
+                timelineVersions: 0,
+                timelineChars: 0,
+            };
+
+            for (const [, data] of rangeMap) {
+                const content = data && data.content;
+                if (!content || typeof content !== 'object') continue;
+                for (const moduleName of Object.keys(content)) {
+                    const wrapper = content[moduleName];
+                    if (!wrapper) continue;
+                    stat.modules++;
+                    stat.containerStylesChars += wrapper.containerStyles ? wrapper.containerStyles.length : 0;
+                    const list = Array.isArray(wrapper.data) ? wrapper.data : [];
+                    stat.entries += list.length;
+                    for (const entry of list) {
+                        stat.rawChars += entry?.moduleData?.raw ? entry.moduleData.raw.length : 0;
+                        stat.customStylesChars += entry?.customStyles ? entry.customStyles.length : 0;
+                        const timeline = entry?.moduleData?.timeline;
+                        if (Array.isArray(timeline)) {
+                            stat.timelineVersions += timeline.length;
+                            for (const version of timeline) {
+                                stat.timelineChars += version?.customStyles ? version.customStyles.length : 0;
+                            }
+                        }
+                    }
+                }
+            }
+
+            chatStats[chatIdHash] = stat;
+            grand.totalChats++;
+            grand.totalKeys += stat.keys;
+            grand.modules += stat.modules;
+            grand.entries += stat.entries;
+            grand.rawChars += stat.rawChars;
+            grand.customStylesChars += stat.customStylesChars;
+            grand.containerStylesChars += stat.containerStylesChars;
+            grand.timelineVersions += stat.timelineVersions;
+            grand.timelineChars += stat.timelineChars;
         }
 
-        return {
-            totalChats: this.cache.size,
-            totalEntries: totalEntries,
-            chatStats: chatStats
-        };
+        return { ...grand, chatStats };
     }
 
 
@@ -317,10 +366,27 @@ class ModuleCacheManager {
     }
 
     /**
-     * 打印当前缓存数据
+     * 打印当前缓存数据（只输出统计，不输出原始 Map）
+     * ⚠️ 不要把整个 this.cache 打到 console：控制台会持有对象引用，阻止 GC，
+     *    排查内存问题时反而会制造假象。需要看原始内容时手动开 ccore_cache_dump。
      */
     outputCache() {
-        infoLog("[Module Cache]打印当前缓存数据:", moduleCacheManager.cache);
+        const stats = this.getCacheStats();
+        const kb = (n) => +(n / 1024).toFixed(1);
+        infoLog('[Module Cache] 缓存统计:', {
+            聊天数: stats.totalChats,
+            范围键数: stats.totalKeys,
+            模块条目: stats.entries,
+            时间线版本: stats.timelineVersions,
+            raw_KB: kb(stats.rawChars),
+            customStyles_KB: kb(stats.customStylesChars),
+            containerStyles_KB: kb(stats.containerStylesChars),
+            timelineStyles_KB: kb(stats.timelineChars),
+        });
+        infoLog('[Module Cache] 每个聊天明细（字符量）:', stats.chatStats);
+        if (localStorage.getItem('ccore_cache_dump') === '1') {
+            console.log('[Module Cache] 原始 Map（ccore_cache_dump=1）:', this.cache);
+        }
     }
 }
 

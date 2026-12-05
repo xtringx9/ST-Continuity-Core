@@ -148,17 +148,40 @@ export function clearOccurrenceCache() {
     cache.clear();
 }
 
-/** 调试：统计信息。 */
+/** 调试：统计信息（含 raw 字符量，用于判断逐层缓存占用）。 */
 export function getOccurrenceStats() {
     let total = 0;
     let chats = 0;
+    let modules = 0;
+    let rawChars = 0;
+    const bySource = {};
+
     for (const [chatKey, srcMap] of cache) {
         chats++;
         for (const [source, floorMap] of srcMap) {
+            if (!bySource[source]) bySource[source] = { floors: 0, modules: 0, rawKB: 0, rawChars: 0 };
+            const info = bySource[source];
+            info.floors += floorMap.size;
             total += floorMap.size;
+            for (const [, raws] of floorMap) {
+                if (!Array.isArray(raws)) continue;
+                modules += raws.length;
+                info.modules += raws.length;
+                for (const raw of raws) {
+                    const len = raw?.raw ? raw.raw.length : 0;
+                    rawChars += len;
+                    info.rawChars += len;
+                }
+            }
         }
     }
-    return { chats, total };
+
+    for (const info of Object.values(bySource)) {
+        info.rawKB = +(info.rawChars / 1024).toFixed(1);
+        delete info.rawChars;
+    }
+
+    return { chats, total, modules, rawKB: +(rawChars / 1024).toFixed(1), bySource };
 }
 
 /**
