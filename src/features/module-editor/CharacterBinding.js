@@ -560,8 +560,8 @@ async function renderDetail() {
 function bindChatOpMigrateButton() {
     const btn = detailEl.querySelector('.chat-op-migrate-wb');
     if (!btn) return;
-    btn.addEventListener('click', () => {
-        const count = migrateWorldBookModulesToChatEntries();
+    btn.addEventListener('click', async () => {
+        const count = await migrateWorldBookModulesToChatEntries();
         showToast(`${translate('ccore_btn_migrate_worldbook_chat')} 完成，复制 ${count} 条到当前聊天`, 'success');
         renderDetail(); // 刷新条目列表显示新搬迁的条目
     });

@@ -16,7 +16,6 @@ class ModuleCacheManager {
         // 第一层：chat_id_hash -> Map
         // 第二层：messageIndex范围 -> 缓存数据
         this.cache = new Map();
-        this.charWorldBookCache = new Map();
 
         debugLog("[Module Cache]ModuleCacheManager 初始化完成");
     }
@@ -319,7 +318,7 @@ class ModuleCacheManager {
      * 打印当前缓存数据
      */
     outputCache() {
-        infoLog("[Module Cache]打印当前缓存数据:", moduleCacheManager.cache, moduleCacheManager.charWorldBookCache);
+        infoLog("[Module Cache]打印当前缓存数据:", moduleCacheManager.cache);
     }
 }
 

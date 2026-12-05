@@ -1,6 +1,6 @@
 // 事件处理器 - 处理SillyTavern扩展事件
 import { registerContinuityRegexPattern } from "../utils/regexUtils.js";
-import { updateCurrentCharWorldBookCache, checkAndInitializeWorldBook, getCurrentCharBooks, getTestData } from "../utils/worldBookUtils.js";
+import { checkAndInitializeWorldBook, getTestData } from "../utils/worldBookUtils.js";
 import configManager from "../singleton/configManager.js";
 import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import generatedContentCache from "../singleton/generatedContentCache.js";
@@ -545,16 +545,6 @@ export class EventHandler {
      */
     initializeWorldBookIntegration() {
         this.registerEvent(event_types.EXTENSION_SETTINGS_LOADED, checkAndInitializeWorldBook, false, "", true);
-        // 世界书数据变更：刷新角色世界书缓存 + 失效 charBook 源第 0 层 occurrence。
-        // charBook 源读 getCurrentCharBooksEnabledEntries（charWorldBookCache），世界书模块条目统一
-        // -99 起始态、只并入第 0 层缓存 → 变更需先刷新 cache 再清第 0 层 + B 层 + 标脏（与 chatMeta 负数一致）。
-        const onWorldBookChanged = async () => {
-            await updateCurrentCharWorldBookCache();
-            this._freshFloorCache(0, { sources: ['charBook'], snapshotDirty: true });
-        };
-        this.registerEvent(event_types.WORLDINFO_SETTINGS_UPDATED, onWorldBookChanged, false, "", true);
-        this.registerEvent(event_types.WORLDINFO_UPDATED, onWorldBookChanged, false, "", true);
-        this.registerEvent(event_types.CHARACTER_EDITOR_OPENED, updateCurrentCharWorldBookCache, false, "", true);
     }
 
     initializeModuleCache() {
@@ -564,9 +554,6 @@ export class EventHandler {
         // - CHAT_COMPLETION_PROMPT_READY 移除：生成前触发、缓存已 warm、立即被后续事件覆盖，纯浪费
         this.registerEvent(event_types.CHAT_CHANGED, async () => {
             moduleCacheManager.clearAllCache();
-            // charBook 源依赖角色世界书 cache：切聊天/换角色时刷新（不同角色/聊天的世界书不同）。
-            // await 确保 cache 就绪再 warm，避免 charBook 源读到旧角色的世界书缓存。
-            await updateCurrentCharWorldBookCache();
             await withProgress(() => moduleCacheManager.updateModuleCacheImmediate(false));
         }, true, "Module Cache", true);
         this.registerEvent(event_types.CHAT_CHANGED, () => generatedContentCache.clear(), true, "Generated Content Cache", true);
