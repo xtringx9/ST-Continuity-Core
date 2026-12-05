@@ -61,7 +61,7 @@
     "ccore_label_var_backup_identifier": "设为副键",
     "ccore_label_var_hide_condition": "设为隐藏条件",
     "ccore_label_var_hide_values": "隐藏条件值 (逗号分隔)",
-    "ccore_label_var_no_normalize": "不进行规范化处理",
+    "ccore_label_var_normalize": "规范化处理",
     "ccore_label_var_keep_full": "完整保留",
     "ccore_label_var_added": "新增变量",
     "ccore_label_var_deleted": "删除变量",

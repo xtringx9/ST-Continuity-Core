@@ -422,7 +422,7 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
             keepFull: false,
             isHideCondition: false,
             hideConditionValues: [],
-            isNoNormalize: false,
+            isNormalize: false,
             customStyles: ''
         });
         renderVariableList(module, doc.getElementById('variable-list-container'), doc, checkForChanges, allModules, -1, refreshSidebar);

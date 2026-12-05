@@ -45,8 +45,9 @@ export function parseSingleVariableInProcess(part, variablesMap, variableNameMap
         const currentVarName = variableNameMap[varName];
         if (variableNameMap.hasOwnProperty(varName)) {
             const variableConfig = (moduleConfig.variables || []).find(v => v.name === currentVarName);
-            const isNoNormalize = variableConfig?.isNoNormalize;
-            let finalValue = (!isNoNormalize && !isNestedVar && currentVarName !== 'time' && currentVarName !== 'id' && currentVarName !== 'log') ? removeHyphens(varValue) : varValue;
+            const isNormalize = variableConfig?.isNormalize === true;
+            // time / id / log 与嵌套变量保持硬编码「不规范化」（历史行为）
+            let finalValue = (isNormalize && !isNestedVar && currentVarName !== 'time' && currentVarName !== 'id' && currentVarName !== 'log') ? removeHyphens(varValue) : varValue;
             if (currentVarName === 'id') finalValue = tryParseNumber(varValue);
             variablesMap[currentVarName] = finalValue;
         }

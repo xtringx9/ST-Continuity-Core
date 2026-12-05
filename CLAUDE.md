@@ -703,6 +703,8 @@ const key = `${generatorName}::${mesId}`;
 - **提取楼层输入优化**：改为更友好的 UI（如两个 number input），替代 prompt 弹窗
 - **JSONL 行号与 mesId 对齐**：已实现 — 服务端 `writeMessage`/`readMessage` 支持 `batchStart` 参数，按行号（mesId - batchStart）直接定位读写，铁律：第N行 = mesId - batchStart
 - **`appendMessage` 方法重命名**：已完成 — 改为 `writeMessage`，支持 `{ merge, skipEmpty }` 选项；`updateMessage` 委托给 `writeMessage({ merge: true, skipEmpty: false })`
+- **`<style>` 去重（必做）**：模块 `customStyles` 自带 `<style>`（示例配置 38 模块 / 352KB，31 个模块带 `<style>`，最大单模块 37KB）；正文内联路径会按楼层把同样 CSS 重复注入主文档，CSSOM 规则数线性膨胀，是样式重算变慢的主因之一。方案：按**完整 CSS 文本 hash** 去重，相同内容只注入 head 里一个共享 `<style data-ccore-pool>`，正文中移除重复块；切聊天 / 改配置时重建。注意模板含变量插值，不能按模块名去重。
+- **内容签名跳过重写**：`injectHtmlToIframe` 目前对目标容器无条件 `innerHTML = html`；加"上次写入签名"对比，内容未变直接跳过，避免无谓的节点重建与扩展全树扫描。
 
 ## 国际化（i18n）
 

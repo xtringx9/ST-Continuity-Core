@@ -191,9 +191,9 @@ export function renderVariableList(module, container, doc, checkForChanges, allM
                         <input type="checkbox" ${variable.isHideCondition ? 'checked' : ''}>
                         ${translate('ccore_label_var_hide_condition')}
                     </button>
-                    <button class="btn-text-toggle var-no-normalize ${variable.isNoNormalize ? 'active' : ''}">
-                        <input type="checkbox" ${variable.isNoNormalize ? 'checked' : ''}>
-                        ${translate('ccore_label_var_no_normalize')}
+                    <button class="btn-text-toggle var-normalize ${variable.isNormalize ? 'active' : ''}">
+                        <input type="checkbox" ${variable.isNormalize ? 'checked' : ''}>
+                        ${translate('ccore_label_var_normalize')}
                     </button>
                     <button class="btn-text-toggle var-keep-full ${variable.keepFull ? 'active' : ''}">
                         <input type="checkbox" ${variable.keepFull ? 'checked' : ''}>
@@ -230,7 +230,7 @@ export function renderVariableList(module, container, doc, checkForChanges, allM
             variable.enabled = item.querySelector('.var-enabled').checked;
             variable.isIdentifier = item.querySelector('.var-identifier').classList.contains('active');
             variable.isBackupIdentifier = item.querySelector('.var-backup-identifier').classList.contains('active');
-            variable.isNoNormalize = item.querySelector('.var-no-normalize').classList.contains('active');
+            variable.isNormalize = item.querySelector('.var-normalize').classList.contains('active');
             variable.keepFull = item.querySelector('.var-keep-full').classList.contains('active');
             variable.isHideCondition = item.querySelector('.var-hide-condition').classList.contains('active');
             variable.hideConditionValues = item.querySelector('.var-hide-values').value.split(',').map(s => s.trim()).filter(s => s);
