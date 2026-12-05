@@ -21,6 +21,15 @@ export function buildStyledProcessResult(container, extractParams) {
         });
         debugLog('[CUSTOM STYLES] 提取结果:', processResult);
 
+        // 按需出样式：只渲染某几层时（消息底部/正文内），只算这些楼层的条目，
+        // 且不需要整模块 containerStyles（那是汇总/弹窗才用的）。
+        const targetMesIds = Array.isArray(extractParams.targetMesIds)
+            ? new Set(extractParams.targetMesIds.map(Number).filter(n => !Number.isNaN(n)))
+            : null;
+        const styleOptions = targetMesIds && targetMesIds.size > 0
+            ? { onlyMesIds: targetMesIds, skipContainerStyles: true }
+            : {};
+
         Object.keys(processResult.content).forEach(moduleName => {
             const moduleData = processResult.content[moduleName];
             const moduleConfig = moduleData.moduleConfig;
@@ -30,7 +39,7 @@ export function buildStyledProcessResult(container, extractParams) {
             }
             debugLog(`[CUSTOM STYLES] 处理模块 ${moduleName}`, moduleData);
 
-            insertCombinedStylesToDetails(moduleData);
+            insertCombinedStylesToDetails(moduleData, styleOptions);
         });
         return processResult;
     } catch (error) {

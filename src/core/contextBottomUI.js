@@ -273,7 +273,9 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
         const extractParams = {
             startIndex: 0,
             endIndex: null, // null表示提取到最新楼层
-            moduleFilters: getMsgUIFilteredModuleConfigs() // 只提取符合条件的模块
+            moduleFilters: getMsgUIFilteredModuleConfigs(), // 只提取符合条件的模块
+            // 只重注入指定楼层时，样式也只算这些楼层（null=全量）
+            targetMesIds,
         };
 
         const processResult = buildStyledProcessResult(null, extractParams);

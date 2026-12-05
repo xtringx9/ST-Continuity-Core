@@ -42,6 +42,8 @@ export function renderCurrentMessageContext(mesIds = null, force = false) {
             startIndex: 0,
             endIndex: null,
             moduleFilters: getRenderUIFilteredModuleConfigs(),
+            // 只渲染指定楼层时，样式也只算这些楼层（null=全量）
+            targetMesIds: mesIds === null ? null : (Array.isArray(mesIds) ? mesIds : [mesIds]),
         };
 
         const processResult = buildStyledProcessResult(null, extractParams);
