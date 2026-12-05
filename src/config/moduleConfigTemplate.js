@@ -353,10 +353,10 @@ export const MODULE_CONFIG_TEMPLATE = {
                         default: [],
                         description: '隐藏条件值（逗号分隔）'
                     },
-                    isNoNormalize: {
+                    isNormalize: {
                         type: 'boolean',
                         default: false,
-                        description: '是否不需要规范化'
+                        description: '是否进行规范化处理（去掉变量值中的 - 符号）'
                     },
                     // required: {
                     //     type: 'boolean',
@@ -625,7 +625,13 @@ export function normalizeConfig(config, extension_config = null) {
                     keepFull: variable.keepFull === true, // 完整保留：摘要模式下也完整发送该变量
                     isHideCondition: variable.isHideCondition || false,
                     hideConditionValues: variable.hideConditionValues || '',
-                    isNoNormalize: variable.isNoNormalize || false,
+                    // 规范化开关（默认不勾）。旧字段 isNoNormalize 在此一次性迁移：
+                    // 旧配置里只有「备用标识符」原本会去 -，迁移后勾上以保持原行为；
+                    // 其余变量（含主键 / id / time / log）一律默认不勾，需要时手动勾选。
+                    // 迁移是幂等的：一旦写出 isNormalize，后续保存/加载都以它为准。
+                    isNormalize: variable.isNormalize !== undefined
+                        ? variable.isNormalize === true
+                        : (variable.isNoNormalize !== undefined ? variable.isBackupIdentifier === true : false),
                     // required: variable.required || false,
                     customStyles: variable.customStyles || '',
                     // options: Array.isArray(variable.options) ? variable.options : []

@@ -328,7 +328,7 @@ const variableKeyToI18nKey = {
     'isBackupIdentifier': 'label_var_backup_identifier',
     'isHideCondition': 'label_var_hide_condition',
     'hideConditionValues': 'label_var_hide_values',
-    'isNoNormalize': 'label_var_no_normalize',
+    'isNormalize': 'label_var_normalize',
     'customStyles': 'label_var_custom_styles',
     'keepFull': 'label_var_keep_full',
     'compatibleVariableNames': 'label_compatible_variables'

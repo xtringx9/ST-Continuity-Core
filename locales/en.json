@@ -61,7 +61,7 @@
     "ccore_label_var_backup_identifier": "Backup Identifier",
     "ccore_label_var_hide_condition": "Hide Condition",
     "ccore_label_var_hide_values": "Hide Values (comma separated)",
-    "ccore_label_var_no_normalize": "No Normalize",
+    "ccore_label_var_normalize": "Normalize",
     "ccore_label_var_keep_full": "Keep Full",
     "ccore_label_var_added": "Added Variable",
     "ccore_label_var_deleted": "Deleted Variable",
