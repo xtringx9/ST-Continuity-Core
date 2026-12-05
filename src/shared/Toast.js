@@ -314,11 +314,17 @@ export function showProgressToast(message) {
     container.appendChild(toast);
 
     let closed = false;
-    return () => {
+    const close = () => {
         if (closed) return;
         closed = true;
         if (toast.parentNode) toast.parentNode.removeChild(toast);
     };
+    // 供长期任务更新文案（如分步进度）
+    close.update = (text) => {
+        if (closed) return;
+        msg.textContent = text || '';
+    };
+    return close;
 }
 
 function getOrCreateContainer(doc) {

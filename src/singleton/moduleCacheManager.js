@@ -4,6 +4,7 @@ import { getContext, extension_settings } from "../../../../../extensions.js";
 import { errorLog, debugLog, infoLog } from "../utils/logger.js";
 import { runModulePipeline } from "../core/pipeline/runModulePipeline.js";
 import { withProgress } from "../shared/progressOverlay.js";
+import { translate } from "../../../../../i18n.js";
 
 // Tier 2：缓存更新防抖状态（模块级单例状态）
 const CACHE_DEBOUNCE_MS = 80;
@@ -91,7 +92,7 @@ class ModuleCacheManager {
             const force = _cacheUpdatePendingForce;
             _cacheUpdatePendingForce = false;
             _cacheUpdateTimer = null;
-            withProgress(() => moduleCacheManager._doUpdateModuleCache(force))
+            withProgress(() => moduleCacheManager._doUpdateModuleCache(force), translate('ccore_progress_step_warm_cache'))
                 .catch((err) => errorLog('[Module Cache]缓存刷新失败:', err));
         }, CACHE_DEBOUNCE_MS);
     }

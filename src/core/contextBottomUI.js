@@ -11,6 +11,7 @@
  */
 
 import { debugLog, errorLog } from '../utils/logger.js';
+import { translate } from '../../../../../i18n.js';
 import { getContext } from '../../../../../extensions.js';
 import { groupProcessResultByMessageIndex } from './moduleProcessor.js';
 import configManager from '../singleton/configManager.js';
@@ -97,7 +98,7 @@ function collectTargetMesIds() {
 
 async function flushMsgBottom() {
     const targetMesIds = collectTargetMesIds();
-    await withProgress(() => updateUItoMsgBottom(targetMesIds));
+    await withProgress(() => updateUItoMsgBottom(targetMesIds), translate('ccore_progress_step_msg_bottom'));
     // trailing：flush 期间又有事件累计则再排一轮，否则释放单飞标记
     if (fullRefreshRequested || refreshFromIndex !== null || dirtyMesIds.size > 0) {
         setTimeout(flushMsgBottom, REFRESH_DEBOUNCE_MS);
@@ -901,15 +902,15 @@ export function checkRenderCurrentMessageContext(mesid, force = false) {
             }
             isUpdatingRenderUI = true;
             try {
-                await withProgress(() => renderCurrentMessageContext(mesIds, force));
+                await withProgress(() => renderCurrentMessageContext(mesIds, force), translate('ccore_progress_step_inline'));
             } finally {
                 isUpdatingRenderUI = false;
             }
         };
 
         if (mesIds === null) {
-            // 全量渲染（CHAT_CHANGED 等）：立即执行
-            doRender();
+            // 全量渲染（CHAT_CHANGED 等）：立即执行；返回 Promise 供重活队列串行等待
+            return doRender();
         } else {
             // ⚠️ 增量渲染（swipe 等）：moduleCacheManager 缓存 key 不含 swipe_id，
             // 切 swipe 后旧缓存仍命中 → 立即渲染会读到旧 swipe 内容，DOM 已是新内容
@@ -936,7 +937,7 @@ export function openContextBottomAsModal() {
     if (!configManager.isLoaded) return;
     if (!configManager.isExtensionEnabled()) return;
     // 同步管线会阻塞主线程：先让出一帧把进度浮层画出来，再渲染弹窗
-    withProgress(() => openContextBottomAsModalSync())
+    withProgress(() => openContextBottomAsModalSync(), translate('ccore_progress_step_msg_bottom'))
         .catch((err) => errorLog('汇总弹窗渲染失败:', err));
 }
 

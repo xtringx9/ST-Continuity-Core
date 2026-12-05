@@ -13,12 +13,14 @@ import { translate } from '../../../../../i18n.js';
 let activeCount = 0;
 /** @type {null | (() => void)} */
 let closeToast = null;
+/** @type {null | ((text: string) => void)} */
+let labelUpdater = null;
 
 /**
  * 等待一次真实绘制（双 rAF）。后台标签页 rAF 暂停，用 timeout 兜底。
  * @returns {Promise<void>}
  */
-function nextPaint() {
+export function nextPaint() {
     return new Promise(resolve => {
         let done = false;
         const finish = () => {
@@ -34,13 +36,25 @@ function nextPaint() {
 }
 
 /**
+ * 更新当前进度 toast 的文案（无 toast 时忽略）。
+ * @param {string} label
+ */
+export function setProgressLabel(label) {
+    if (labelUpdater && label) labelUpdater(label);
+}
+
+/**
  * 包住一段同步重活：先画出进度 toast，再执行。
  * @param {Function} fn 同步或异步任务
+ * @param {string} [label] 初始文案；不传时用默认「CCore处理中」
  * @returns {Promise<*>} fn 的返回值
  */
-export async function withProgress(fn) {
+export async function withProgress(fn, label) {
     if (activeCount === 0) {
-        closeToast = showProgressToast(translate('ccore_progress_processing'));
+        closeToast = showProgressToast(label || translate('ccore_progress_processing'));
+        labelUpdater = typeof closeToast.update === 'function' ? closeToast.update : null;
+    } else if (label) {
+        setProgressLabel(label);
     }
     activeCount++;
     try {
@@ -51,6 +65,7 @@ export async function withProgress(fn) {
         if (activeCount === 0 && closeToast) {
             closeToast();
             closeToast = null;
+            labelUpdater = null;
         }
     }
 }
