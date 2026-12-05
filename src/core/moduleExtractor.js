@@ -107,7 +107,7 @@ export function extractModulesFromChat(startIndex = 0, endIndex = null, moduleFi
         //    按钮一次性复制到聊天级条目（messageIndex=-1），之后世界书不再被扫描。
         //    理由：世界书条目变更事件（WORLDINFO_UPDATED 等）不带具体楼层，无法精确做 occurrence
         //    缓存失效；搬迁到聊天级条目后，失效统一走 CHAT_MODULE_ENTRIES_UPDATED_EVENT（锚定层）。
-        //    搬迁逻辑保留在 Toolbox（复用 getCurrentCharBooksModuleEntries）。
+        //    搬迁逻辑在 chatModuleEntryStore.migrateWorldBookModulesToChatEntries（点按钮时异步直读世界书）。
         //    如需恢复旧行为（继续扫世界书），恢复下方逻辑 + moduleDataSources 的 chatMeta 负数层
         //    共享即可（世界书固定 messageIndex=-1）。
     } catch (error) {

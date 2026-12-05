@@ -28,7 +28,6 @@ import {
 } from '../../../../../world-info.js';
 import { CONTINUITY_CORE_IDENTIFIER } from '../singleton/configManager.js';
 import configManager from '../singleton/configManager.js';
-import moduleCacheManager from '../singleton/moduleCacheManager.js';
 
 // 世界书相关常量定义
 export const WORLD_BOOK_CONSTANTS = {
@@ -165,16 +164,6 @@ async function registerCallback() {
     await createEntry(worldBookName, worldBookData);
     await createConfigEntry(worldBookName, worldBookData);
     await updateWorldInfoList();
-}
-
-export async function updateCurrentCharWorldBookCache() {
-    const currentCharBooks = await getCurrentCharBooks();
-    moduleCacheManager.charWorldBookCache.set(this_chid, currentCharBooks);
-    debugLog('[WORLD BOOK]更新当前角色世界书缓存', moduleCacheManager.charWorldBookCache);
-}
-
-function getCurrentCharWorldBookCache() {
-    return moduleCacheManager.charWorldBookCache.get(this_chid);
 }
 
 /**
@@ -509,36 +498,4 @@ async function getAllBooksData(books) {
         }
     }
     return booksData;
-}
-
-export function getCurrentCharBooksEnabledEntries() {
-    const booksData = getCurrentCharWorldBookCache();
-    let enabledEntries = [];
-    if (!Array.isArray(booksData)) {
-        return enabledEntries;
-    }
-    for (const book of booksData) {
-        // book.entries 是一个对象 { [uid: number]: entry }，需要转换为数组
-        if (book.entries && typeof book.entries === 'object') {
-            const entriesArray = Object.values(book.entries);
-            enabledEntries.push(...entriesArray.filter(entry => !entry.disable));
-        }
-    }
-    return enabledEntries;
-}
-
-export function getCurrentCharBooksModuleEntries() {
-    const booksData = getCurrentCharWorldBookCache();
-    let enabledEntries = [];
-    if (!Array.isArray(booksData)) {
-        return enabledEntries;
-    }
-    for (const book of booksData) {
-        // book.entries 是一个对象 { [uid: number]: entry }，需要转换为数组
-        if (book.entries && typeof book.entries === 'object') {
-            const entriesArray = Object.values(book.entries);
-            enabledEntries.push(...entriesArray.filter(entry => entry.comment && entry.comment.includes(CONTINUITY_CORE_IDENTIFIER)));
-        }
-    }
-    return enabledEntries;
 }
