@@ -269,13 +269,23 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             return false;
         }
 
+        // 全量刷新也只在「当前 DOM 中的消息块」上算样式：14,416 个历史条目里绝大多数楼层并不在页面上
+        let effectiveTargetMesIds = targetMesIds;
+        if (effectiveTargetMesIds === null) {
+            effectiveTargetMesIds = [...document.querySelectorAll('#chat .mes[mesid]')]
+                .map(el => Number(el.getAttribute('mesid')))
+                .filter(n => !Number.isNaN(n));
+        }
+
         // 提取全部聊天记录的所有模块数据（一次性获取）
         const extractParams = {
             startIndex: 0,
             endIndex: null, // null表示提取到最新楼层
             moduleFilters: getMsgUIFilteredModuleConfigs(), // 只提取符合条件的模块
             // 只重注入指定楼层时，样式也只算这些楼层（null=全量）
-            targetMesIds,
+            targetMesIds: effectiveTargetMesIds,
+            // 消息底部只读条目样式，容器样式由全局设置当场拼（不读模块级 containerStyles）
+            skipContainerStyles: true,
         };
 
         const processResult = buildStyledProcessResult(null, extractParams);

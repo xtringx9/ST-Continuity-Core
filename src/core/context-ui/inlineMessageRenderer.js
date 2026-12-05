@@ -38,12 +38,22 @@ export function renderCurrentMessageContext(mesIds = null, force = false) {
         }
         if (!containers.length) return false;
 
+        // 全量渲染也只对当前 DOM 中的消息算样式（历史条目大多不在页面上）
+        let effectiveMesIds = mesIds;
+        if (effectiveMesIds === null) {
+            effectiveMesIds = containers.toArray()
+                .map(el => Number(el.getAttribute('mesid')))
+                .filter(n => !Number.isNaN(n));
+        }
+
         const extractParams = {
             startIndex: 0,
             endIndex: null,
             moduleFilters: getRenderUIFilteredModuleConfigs(),
             // 只渲染指定楼层时，样式也只算这些楼层（null=全量）
-            targetMesIds: mesIds === null ? null : (Array.isArray(mesIds) ? mesIds : [mesIds]),
+            targetMesIds: effectiveMesIds,
+            // 正文内只替换条目样式，不需要模块级容器样式
+            skipContainerStyles: true,
         };
 
         const processResult = buildStyledProcessResult(null, extractParams);
