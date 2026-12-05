@@ -18,6 +18,7 @@ import moduleCacheManager from '../singleton/moduleCacheManager.js';
 import { clearOccurrenceCache } from './occurrenceCache.js';
 import { clearSnapshots, resetSnapshotDirty } from './snapshotStore.js';
 import { clearBuildCache } from './rebuildProcessor.js';
+import { resetModuleStylePool } from './context-ui/stylePool.js';
 import { readAllGeneratorContents } from './floorModuleStore.js';
 import {
     CONTEXT_BOTTOM_CONTAINER_ID,
@@ -852,6 +853,7 @@ export function refreshOnModuleConfigChange() {
     clearSnapshots();                     // 快照 checkpoint
     resetSnapshotDirty();                 // 快照 dirty 会话
     clearBuildCache();                    // build 增量缓存
+    resetModuleStylePool();               // 主文档模块样式池（样式可能已改）
     scheduleMsgBottom('full');            // 消息底部全量刷新（内部重新提取重建缓存）
     checkRenderCurrentMessageContext(null); // 正文内全量刷新
 }

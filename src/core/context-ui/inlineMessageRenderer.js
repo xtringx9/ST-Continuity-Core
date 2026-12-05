@@ -5,6 +5,7 @@ import { getRenderUIFilteredModuleConfigs } from './moduleFilters.js';
 import { buildStyledProcessResult } from './processResultBuilder.js';
 import { buildNestedAnchorIndex, replaceNestedAnchorInDom } from './nestedModuleAnchors.js';
 import { chat, messageFormatting } from '../../../../../../../script.js';
+import { stripAndPoolStyles } from './stylePool.js';
 
 /**
  * 渲染消息正文内的模块样式。
@@ -189,12 +190,15 @@ function replaceRawWithStyles(root, raw, customStylesHtml) {
     }
     if (matches.length === 0) return 0;
 
+    // 主文档：同一份 CSS 只注入一次（head 共享池），正文里不再按楼层重复挂 <style>
+    const styledHtml = stripAndPoolStyles(customStylesHtml);
+
     // 从后往前替换：后部替换不改变前部偏移/节点，DOM 引用保持有效
     for (let k = matches.length - 1; k >= 0; k--) {
         const pos = matches[k];
         const range = buildRangeForOffset(segments, pos, pos + raw.length);
         if (!range) continue;
-        const fragment = range.createContextualFragment(customStylesHtml);
+        const fragment = range.createContextualFragment(styledHtml);
         range.deleteContents();
         range.insertNode(fragment);
     }
