@@ -62,12 +62,20 @@ let chatChangedListener = null;   // CHAT_CHANGED 监听（聊天页门控：进
 // —— 性能优化缓存（A+D）——
 let cachedAllMes = [];            // D) 由 MutationObserver 维护的全部 .mes 元素数组，避免每帧 querySelectorAll
 let cachedCenters = null;         // A) 圆点中心 y 数组（相对 nav 条顶），布局不变时复用
-let cachedCenterSig = '';         // A) 布局签名；变化（消息数/高度/视口高变）时重算 centers
 // 布局阶段缓存每条消息的 offsetTop/offsetHeight + mesid→index 映射，
 // 滚动阶段（每帧）直接据此 + chatEl.scrollTop 推算视口内位置，完全不读 getBoundingClientRect，
 // 从而把每帧的强制同步布局（layout thrashing）从 ~3N 次 rect 读降到 0 次消息 rect 读。
 let cachedMesBoxes = [];          // [{top, bottom}] 相对 #chat 滚动内容顶（offsetTop / offsetTop+offsetHeight）
 let cachedMesIndex = new Map();   // mesid(string) -> index（在 cachedAllMes 中的位置）
+
+// —— 滚动阶段零几何读取 ——
+// 视口矩形由 ResizeObserver 维护，滚动时不再 getBoundingClientRect；
+// nav 容器样式与圆点中心只在布局变化时写，避免"每帧写样式 → 下一页读几何 → 强制布局"。
+let cachedChatRect = null;
+let chatResizeObserver = null;
+let mesResizeObserver = null;     // 观察每条消息的尺寸变化（iframe 高度更新会改变 offsetTop）
+let navStyleSig = '';
+let centersDirty = true;
 
 /**
  * 顶/底按钮功能已废弃（设置入口已移除），仅保留右侧圆点导航。
@@ -372,6 +380,7 @@ function getMesAtY(y, vis) {
  *  同时重建 cachedMesBoxes（相对 #chat 内容顶的 offset 区间，布局变化低频）与
  *  cachedMesIndex（mesid→index），供滚动阶段免 getBoundingClientRect 推算位置。 */
 function refreshAllMesCache() {
+    centersDirty = true;
     cachedAllMes = Array.from(document.querySelectorAll('#chat .mes'));
     cachedMesBoxes = new Array(cachedAllMes.length);
     cachedMesIndex = new Map();
@@ -383,6 +392,45 @@ function refreshAllMesCache() {
         const id = el.getAttribute('mesid');
         if (id !== null) cachedMesIndex.set(id, i);
     }
+    // 消息自身尺寸变化（例如模块 iframe 异步撑高）不会触发 #chat 的 ResizeObserver，
+    // 这里统一观察每条消息：回调在布局之后执行，不会造成强制同步布局。
+    ensureMesResizeObserver();
+}
+
+/** 仅重读每条消息的 offsetTop/offsetHeight（消息尺寸变化时调用，不重建观察列表）。 */
+function refreshMesBoxes() {
+    for (let i = 0; i < cachedAllMes.length; i++) {
+        const el = cachedAllMes[i];
+        const top = el.offsetTop;
+        cachedMesBoxes[i] = { top, bottom: top + el.offsetHeight };
+    }
+    centersDirty = true;
+}
+
+/** 建立/更新「每条消息」的 ResizeObserver；回调只刷新盒模型，不重建观察列表（避免自触发循环）。 */
+function ensureMesResizeObserver() {
+    if (typeof ResizeObserver === 'undefined') return;
+    if (!mesResizeObserver) {
+        mesResizeObserver = new ResizeObserver(() => {
+            refreshMesBoxes();
+            scheduleReposition();
+        });
+    }
+    mesResizeObserver.disconnect();
+    cachedAllMes.forEach((el) => mesResizeObserver.observe(el));
+}
+
+/** 读取并缓存 #chat 的视口矩形（仅在 ResizeObserver / resize / 初次进入时调用）。 */
+function updateChatRectCache() {
+    const el = document.getElementById('chat');
+    cachedChatRect = el ? el.getBoundingClientRect() : null;
+}
+
+/** 视口尺寸变化：刷新矩形与布局缓存，再调度一次重排。 */
+function handleViewportResize() {
+    updateChatRectCache();
+    refreshAllMesCache();
+    scheduleReposition();
 }
 
 /**
@@ -466,15 +514,6 @@ function recomputeCenters(allMes, total, barH, list) {
     return centers;
 }
 
-/** 计算圆点布局签名：消息数 / 视口高 / 首尾消息 offsetTop·offsetHeight 任一变化即需重算 centers */
-function computeCenterSig(allMes, total, barH) {
-    const f = allMes[0];
-    const l = allMes[total - 1];
-    return `${total}|${Math.round(barH)}`
-        + `|${f ? f.offsetTop : 0}|${f ? f.offsetHeight : 0}`
-        + `|${l ? l.offsetTop : 0}|${l ? l.offsetHeight : 0}`;
-}
-
 /** 创建常驻的消息圆点条容器（含背景进度条 + 圆点挂载层），已存在则跳过 */
 function createNavControl() {
     if (document.querySelector(`.${NAV_CLASS}`)) return;
@@ -556,7 +595,7 @@ function repositionButtons() {
         if (navEl) navEl.style.display = 'none';
         return;
     }
-    const chatRect = chatEl.getBoundingClientRect();
+    const chatRect = cachedChatRect || chatEl.getBoundingClientRect();
     const vpMin = chatRect.top + EDGE_GAP; // 聊天视口顶部（避免压到 ST 顶栏）
     const vpMax = chatRect.bottom - BUTTON_SIZE - EDGE_GAP; // 聊天视口底部（避免压到输入区）
 
@@ -683,10 +722,15 @@ function repositionButtons() {
             // 竖线撑满：圆点条高度 = 整个聊天视口高度（上下不留白），背景竖线由 CSS height:100% 贯穿到底
             const barH = chatRect.height;
             const barTop = chatRect.top;
-            navEl.style.left = `${chatRect.right - NAV_BAR_WIDTH - EDGE_GAP}px`;
-            navEl.style.top = `${barTop}px`;
-            navEl.style.width = `${NAV_BAR_WIDTH}px`;
-            navEl.style.height = `${barH}px`;
+            // 仅当视口矩形变化时写样式；每帧重复写会让布局变脏，下一帧几何读取就变成强制同步布局
+            const navSig = `${chatRect.right}|${barTop}|${barH}`;
+            if (navSig !== navStyleSig) {
+                navStyleSig = navSig;
+                navEl.style.left = `${chatRect.right - NAV_BAR_WIDTH - EDGE_GAP}px`;
+                navEl.style.top = `${barTop}px`;
+                navEl.style.width = `${NAV_BAR_WIDTH}px`;
+                navEl.style.height = `${barH}px`;
+            }
 
             const allMes = cachedAllMes;
             const total = allMes.length;
@@ -697,10 +741,10 @@ function repositionButtons() {
             if (list && list.childElementCount === total + 2) {
                 // A) 圆点中心仅在「布局签名」变化时才重算（消息数 / 视口高 / 首尾高度变），
                 //    否则复用缓存，避免每帧 O(N) offsetTop 读 + dot style 写造成的强制同步布局。
-                const sig = computeCenterSig(allMes, total, barH);
-                if (sig !== cachedCenterSig || !cachedCenters) {
+                // 只在布局变化（消息增删 / 尺寸变化）时重算；滚动阶段完全不做几何读取
+                if (centersDirty || !cachedCenters) {
                     cachedCenters = recomputeCenters(allMes, total, barH, list);
-                    cachedCenterSig = sig;
+                    centersDirty = false;
                 }
             }
 
@@ -845,16 +889,26 @@ export function removeMessageScrollToTop() {
     cachedMesBoxes = [];
     cachedMesIndex = new Map();
     cachedCenters = null;
-    cachedCenterSig = '';
     if (refreshDebounceTimer) {
         clearTimeout(refreshDebounceTimer);
         refreshDebounceTimer = null;
     }
+    if (chatResizeObserver) {
+        chatResizeObserver.disconnect();
+        chatResizeObserver = null;
+    }
+    if (mesResizeObserver) {
+        mesResizeObserver.disconnect();
+        mesResizeObserver = null;
+    }
     if (chatScrollEl) {
         chatScrollEl.removeEventListener('scroll', scheduleReposition);
-        window.removeEventListener('resize', scheduleReposition);
+        window.removeEventListener('resize', handleViewportResize);
         chatScrollEl = null;
     }
+    cachedChatRect = null;
+    navStyleSig = '';
+    centersDirty = true;
     $(document).off('click.ccore-scroll-to-top');
     $(document).off('click.ccore-msg-nav');
     $(document).off('click.ccore-msg-nav-line');
@@ -886,14 +940,24 @@ function setupChatObserver() {
     scrollObserver.observe(chatEl, { childList: true });
     refreshAllMesCache();
 
+    // 视口矩形用 ResizeObserver 维护：滚动阶段不再读 getBoundingClientRect
+    if (!chatResizeObserver && typeof ResizeObserver !== 'undefined') {
+        chatResizeObserver = new ResizeObserver(() => handleViewportResize());
+    }
+    if (chatResizeObserver) {
+        chatResizeObserver.disconnect();
+        chatResizeObserver.observe(chatEl);
+    }
+    updateChatRectCache();
+
     if (chatScrollEl !== chatEl) {
         if (chatScrollEl) {
             chatScrollEl.removeEventListener('scroll', scheduleReposition);
-            window.removeEventListener('resize', scheduleReposition);
+            window.removeEventListener('resize', handleViewportResize);
         }
         chatScrollEl = chatEl;
         chatEl.addEventListener('scroll', scheduleReposition);
-        window.addEventListener('resize', scheduleReposition);
+        window.addEventListener('resize', handleViewportResize);
     }
 }
 
