@@ -36,7 +36,7 @@ import {
     getMsgUIFilteredModuleConfigs,
 } from './context-ui/moduleFilters.js';
 import { buildStyledProcessResult, buildStyledProcessResultAsync } from './context-ui/processResultBuilder.js';
-import { buildNestedAnchorIndex, replaceNestedByAnchors } from './context-ui/nestedModuleAnchors.js';
+import { buildNestedAnchorIndex, replaceNestedByAnchors, buildLazyNestedIndex, replaceNestedLazy, replaceNestedInDomLazy } from './context-ui/nestedModuleAnchors.js';
 import { renderCurrentMessageContext } from './context-ui/inlineMessageRenderer.js';
 import { IframeModal } from '../shared/IframeModal.js';
 import { withProgress, setProgressLabel } from '../shared/progressOverlay.js';
@@ -300,8 +300,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
         // debugLog('按messageIndex分组前的模块数据:', processResult);
         // 按messageIndex分组处理模块数据
         const groupedByMessageIndex = groupProcessResultByMessageIndex(processResult, false, false);
-        // 内容锚点索引：按「模块名+主键值」索引全部条目（含增量 timeline 版本），供循环内嵌套兜底
-        const anchorIndex = buildNestedAnchorIndex(processResult);
+        // 惰性嵌套索引：只收原料，不算样式；片段真的出现时才为目标条目补算（不改缓存对象）
+        const nestedIndex = buildLazyNestedIndex(processResult);
         debugLog('[CUSTOM STYLES]按messageIndex分组前后的模块数据:', processResult, groupedByMessageIndex);
 
         // 仅选取需要重注入样式的消息容器（Q1：精准/后缀刷新，避免对全部消息重建 iframe）
@@ -359,10 +359,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             }
             finalString = finalString.replace('${mesid}', messageIndex);
             // 嵌套子模块二次替换：父模块 customStyles 内嵌的 [file|...] 原文 → 子模块样式
-            // （消息底部区块只拼接 customStyles，不做嵌套替换，这里统一补上）
-            finalString = replaceNestedRawWithStyles(finalString, modulesForThisMessage);
-            // 内容锚点兜底：全文匹配失败时按「模块名+主键」解析内嵌片段替换（增量 file 变化也能命中）
-            finalString = replaceNestedByAnchors(finalString, anchorIndex);
+            // （精确优先，锚点兜底；只在真的出现片段时才计算子条目样式）
+            finalString = replaceNestedLazy(finalString, nestedIndex);
             // 追加普通 generator 内容（无则空串，不影响模块注入）。
             // 开关：globalSettings.showGeneratorInMessages 默认关闭，关闭时不内联展示，
             // 生成内容改由「生成内容总览」面板集中查看（模块展示不受影响）。
@@ -383,6 +381,14 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
                 messageText.after(container);
             }
             injectHtmlToIframe(container, finalString);
+            // 脚本驱动的模块（file/msg 等）把内嵌原文写在文本节点里，注入后按文本兜底一次。
+            // 注意：container 是主文档里的外层 div，内容在它内部的 iframe 文档里，必须取 iframe 的 body。
+            if (nestedIndex.hasNested) {
+                const host = container?.jquery ? container[0] : container;
+                const innerIframe = host?.querySelector?.('iframe');
+                const innerBody = innerIframe?.contentDocument?.body;
+                if (innerBody) replaceNestedInDomLazy(innerBody, nestedIndex);
+            }
         }
 
         return true;
@@ -985,6 +991,28 @@ function waitIframeReady(iframe) {
 }
 
 /**
+ * 把一块汇总 HTML 插到占位容器前，并激活其中的 <script>。
+ * insertAdjacentHTML 插入的内联脚本不会执行，而部分模块（file/msg 等）
+ * 的可见内容完全由脚本从数据舱渲染，必须重建 script 节点才会运行。
+ */
+function insertSummaryChunk(holderEl, html) {
+    const doc = holderEl.ownerDocument;
+    const template = doc.createElement('template');
+    template.innerHTML = html;
+    const scripts = Array.from(template.content.querySelectorAll('script'));
+    holderEl.parentNode.insertBefore(template.content, holderEl);
+    // 逐个重建并按原顺序执行；document.currentScript 在重建后的节点上可用
+    for (const oldScript of scripts) {
+        const script = doc.createElement('script');
+        for (const attr of Array.from(oldScript.attributes)) {
+            script.setAttribute(attr.name, attr.value);
+        }
+        script.textContent = oldScript.textContent;
+        oldScript.replaceWith(script);
+    }
+}
+
+/**
  * 以弹窗形式打开模块汇总（替代原底部固定容器）
  * 每次打开实时渲染最新数据，主题与 module-editor 同步
  */
@@ -1048,9 +1076,9 @@ async function renderSummaryModal(token) {
     });
     if (!processResult || shouldCancel()) return;
 
-    // 3) 嵌套替换索引依赖全部模块样式，必须等合成完成后再构建
-    const nestedEntries = collectStyledEntriesForNestedReplace(processResult);
-    const anchorIndex = buildNestedAnchorIndex(processResult);
+    // 3) 惰性嵌套索引：只收原料（raw/variables/条目引用），不做样式计算；
+    //    只有块里真的出现 `[..]` 片段时，才为命中的条目补算样式
+    const nestedIndex = buildLazyNestedIndex(processResult);
 
     // 4) 逐模块写入 iframe（每块后让出主线程，浏览器分批解析）
     const moduleNames = Object.keys(processResult.content);
@@ -1058,14 +1086,17 @@ async function renderSummaryModal(token) {
         if (shouldCancel()) return;
         let chunk = buildModuleSummaryHtml(processResult.content[moduleNames[i]]);
         if (chunk) {
-            // 嵌套子模块二次替换：父样式内嵌的子模块原文 → 子模块样式
-            chunk = replaceNestedRawWithStyles(chunk, nestedEntries);
-            // 内容锚点兜底：全文匹配失败时按「模块名+主键」解析内嵌片段替换（增量 file 变化也能命中）
-            chunk = replaceNestedByAnchors(chunk, anchorIndex);
-            holderEl.insertAdjacentHTML('beforebegin', chunk);
+            // 嵌套子模块二次替换：父样式内嵌的子模块原文 → 子模块样式（精确优先，锚点兜底）
+            chunk = replaceNestedLazy(chunk, nestedIndex);
+            insertSummaryChunk(holderEl, chunk);
         }
         setProgressLabel(`${translate('ccore_progress_step_msg_bottom')} ${i + 1}/${moduleNames.length}`);
         await yieldToMain();
     }
     holderEl.remove();
+
+    // 5) 脚本驱动的模块（file/msg 等）把内嵌原文写在文本节点里，字符串阶段看不到；
+    //    脚本执行后按文本节点再兜底一次（仅当确有嵌套标记时执行，避免无谓遍历）
+    const iframeBody = iframe.contentDocument?.body;
+    if (iframeBody) replaceNestedInDomLazy(iframeBody, nestedIndex);
 }

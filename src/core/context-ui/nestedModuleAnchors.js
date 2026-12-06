@@ -19,6 +19,7 @@
 // 无 ST DOM 依赖，可被 iframe/父窗口复用。
 
 import { debugLog } from '../../utils/logger.js';
+import { getCombinedCustomStyles } from '../../modules/styleCombiner.js';
 
 /** 内嵌模块片段正则：`[模块名|...]`（含 |，不含嵌套 [ ]） */
 const FRAG_RE = /\[([^\[\]]*\|[^\[\]]*)\]/g;
@@ -65,8 +66,8 @@ function parseKvSegments(body) {
     return kv;
 }
 
-/** 在该模块版本里挑「共享键且值相同的段数最多」的版本样式；同分取后者（最新）。无 → null。 */
-function pickStyle(versions, kvSegments) {
+/** 在该模块版本里挑「共享键且值相同的段数最多」的版本；同分取后者（最新）。无 → null。 */
+function pickVersion(versions, kvSegments) {
     if (!versions || versions.length === 0 || !kvSegments || kvSegments.length === 0) return null;
     let best = null;
     let bestScore = 0;
@@ -78,10 +79,16 @@ function pickStyle(versions, kvSegments) {
         }
         if (score > 0 && score >= bestScore) {
             bestScore = score;
-            best = ver.customStyles;
+            best = ver;
         }
     }
     return best;
+}
+
+/** 在该模块版本里挑「共享键且值相同的段数最多」的版本样式；同分取后者（最新）。无 → null。 */
+function pickStyle(versions, kvSegments) {
+    const ver = pickVersion(versions, kvSegments);
+    return ver ? ver.customStyles : null;
 }
 
 /** 保护 HTML 属性值（防止把 data-raw 等属性里的 [..] 当作内嵌片段替换破坏结构） */
@@ -183,6 +190,220 @@ export function replaceNestedAnchorInDom(loc, index) {
         } catch (e) {
             debugLog('[anchor-dom] 片段替换失败:', r.frag, e);
         }
+    }
+    return count;
+}
+
+/* ================= 惰性嵌套替换（汇总路径） =================
+ * 旧实现先给所有条目算样式、再拿全文逐个匹配；汇总必须显示全部历史状态，
+ * 条目多时这一步是主要开销。惰性版只收原料（raw / variables / 条目引用），
+ * 扫描到 `[..]` 片段时才为目标条目现算样式，并复用同一份结果。
+ * 无嵌套数据的聊天：只有若干次正则扫描，零样式计算。
+ */
+
+/**
+ * 构建惰性索引：不做任何样式计算。
+ * @param {Object} processResult buildStyledProcessResultAsync 的返回（条目为渲染副本）
+ * @returns {{versionsByModule: Map<string, Array<Object>>, exact: Map<string, Object>, hasNested: boolean}}
+ */
+export function buildLazyNestedIndex(processResult) {
+    const versionsByModule = new Map();
+    const exact = new Map();
+    let hasNested = false;
+
+    Object.keys(processResult?.content || {}).forEach(moduleName => {
+        const md = processResult.content[moduleName];
+        const moduleConfig = md?.moduleConfig;
+        const data = md?.data;
+        if (!moduleConfig || !Array.isArray(data)) return;
+
+        const versions = [];
+        data.forEach(entry => {
+            if (!entry) return;
+            const nestedInfo = entry.moduleData?.nestedInfo;
+            if (nestedInfo && (nestedInfo.isNested || (Array.isArray(nestedInfo.nestedVariables) && nestedInfo.nestedVariables.length > 0))) {
+                hasNested = true;
+            }
+            const evs = (entry.moduleData?.timeline && entry.moduleData.timeline.length)
+                ? entry.moduleData.timeline
+                : [entry.moduleData || entry];
+            evs.forEach(ver => {
+                if (!ver) return;
+                const raw = ver.raw;
+                if (typeof raw !== 'string' || !raw) return;
+                const ref = { entry, ver, moduleConfig, variables: ver.variables || {} };
+                versions.push(ref);
+                // 精确匹配：同一 raw 后出现的覆盖先出现的（与旧的顺序替换一致）
+                exact.set(raw, ref);
+            });
+        });
+        if (versions.length) versionsByModule.set(moduleName, versions);
+    });
+
+    return { versionsByModule, exact, hasNested };
+}
+
+/**
+ * 按需为一条/一个版本算样式；已算过直接返回。
+ * ⚠️ 未算过的条目可能是 B 层缓存对象（消息底部按楼层渲染时，范围外条目是原引用），
+ *    因此这里在浅拷贝上计算，绝不把 customStyles 写回缓存。
+ */
+function ensureRefStyle(ref) {
+    if (ref._style !== undefined) return ref._style;
+    const { entry, ver, moduleConfig } = ref;
+    if (!moduleConfig) {
+        ref._style = '';
+        return '';
+    }
+
+    // 嵌套子卡片统一用“普通样式”：不套增量变更高亮（cc-variable-change-current 会加粗+引用色），
+    // 与汇总里的独立模块卡保持一致。在浅拷贝上计算，绝不写回缓存对象。
+    const tempEntry = { ...entry };
+    const srcData = entry.moduleData;
+    if (srcData) {
+        tempEntry.moduleData = { ...srcData, isIncremental: false };
+        if (Array.isArray(srcData.timeline)) {
+            tempEntry.moduleData.timeline = srcData.timeline.map(v => ({ ...v }));
+        }
+    }
+    // 该函数会为条目及其 timeline 版本写 customStyles（只写在临时副本上）
+    getCombinedCustomStyles(moduleConfig, tempEntry, null, null);
+
+    const timeline = srcData?.timeline;
+    if (Array.isArray(timeline)) {
+        const idx = timeline.indexOf(ver);
+        if (idx >= 0) {
+            const styledVer = tempEntry.moduleData.timeline[idx];
+            if (styledVer?.customStyles) {
+                ref._style = styledVer.customStyles;
+                return ref._style;
+            }
+        }
+    }
+    ref._style = tempEntry.customStyles || '';
+    return ref._style;
+}
+
+/** 扫描任意 `[..]` 片段（精确匹配含无竖线形态；锚点匹配仍要求有竖线）。 */
+const FRAG_ALL_RE = /\[[^\[\]]*\]/g;
+
+/** 解析单个片段对应的样式（精确优先，锚点兜底）；无匹配返回 null。 */
+function resolveFragmentStyle(frag, index) {
+    // ① 精确匹配（含 ST 把 ... 渲染为 … 的兜底）
+    let ref = index.exact.get(frag);
+    if (!ref && frag.includes('…')) {
+        ref = index.exact.get(frag.replace(/…/g, '...'));
+    }
+    if (ref) return ensureRefStyle(ref) || null;
+
+    // ② 内容锚点：按「模块名 + 键值段重合度」找最像的版本
+    const body = frag.slice(1, -1);
+    const sep = body.indexOf('|');
+    if (sep <= 0) return null;
+    const moduleName = body.slice(0, sep).trim();
+    const versions = index.versionsByModule.get(moduleName);
+    if (!versions || versions.length === 0) return null;
+    const picked = pickVersion(versions, parseKvSegments(body));
+    return picked ? (ensureRefStyle(picked) || null) : null;
+}
+
+/**
+ * 惰性嵌套替换（字符串版）：精确匹配优先，未命中再走内容锚点；命中后才算样式。
+ * @param {string} html 单个模块块的 HTML
+ * @param {{versionsByModule: Map, exact: Map}} index buildLazyNestedIndex 的返回
+ * @returns {string}
+ */
+export function replaceNestedLazy(html, index) {
+    if (!html || !index) return html;
+    if (index.exact.size === 0 && index.versionsByModule.size === 0) return html;
+
+    const { protected_, restore } = protectAttrs(html);
+    let result = protected_;
+    const replacements = [];
+
+    FRAG_ALL_RE.lastIndex = 0;
+    let m;
+    while ((m = FRAG_ALL_RE.exec(result)) !== null) {
+        const style = resolveFragmentStyle(m[0], index);
+        if (!style) continue;
+        replacements.push({ start: m.index, end: m.index + m[0].length, style });
+    }
+
+    if (replacements.length === 0) return restore(result);
+    for (let i = replacements.length - 1; i >= 0; i--) {
+        const r = replacements[i];
+        result = result.slice(0, r.start) + r.style + result.slice(r.end);
+    }
+    return restore(result);
+}
+
+const DOM_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT']);
+
+/**
+ * DOM 版惰性替换：脚本驱动的模块（file/msg 等）把 data-raw 写成文本节点，
+ * 字符串阶段看不到，只能在脚本执行后按文本节点兜底。
+ * 仅在索引确有嵌套标记（hasNested）时执行，避免普通汇总做全树遍历。
+ * @param {Node} root 汇总 iframe 的内容根
+ * @param {{versionsByModule: Map, exact: Map, hasNested: boolean}} index
+ * @returns {number} 替换的文本节点数
+ */
+export function replaceNestedInDomLazy(root, index) {
+    if (!root || !index || !index.hasNested) return 0;
+    const doc = root.ownerDocument;
+    if (!doc) return 0;
+
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+            if (!node.nodeValue || node.nodeValue.indexOf('[') === -1) return NodeFilter.FILTER_REJECT;
+            const parent = node.parentElement;
+            if (parent && DOM_SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+        },
+    });
+
+    const targets = [];
+    let node;
+    while ((node = walker.nextNode())) targets.push(node);
+
+    let count = 0;
+    for (const textNode of targets) {
+        if (!textNode.isConnected) continue;
+        const text = textNode.nodeValue;
+        const matches = [];
+        FRAG_ALL_RE.lastIndex = 0;
+        let m;
+        while ((m = FRAG_ALL_RE.exec(text)) !== null) {
+            const style = resolveFragmentStyle(m[0], index);
+            if (style) matches.push({ start: m.index, end: m.index + m[0].length, style });
+        }
+        if (matches.length === 0) continue;
+
+        // 逐段构建：普通文本保持文本节点，命中片段插入解析后的 DOM（不改写周围文本）
+        const frag = doc.createDocumentFragment();
+        let cursor = 0;
+        const insertedScripts = [];
+        for (const r of matches) {
+            if (r.start > cursor) frag.appendChild(doc.createTextNode(text.slice(cursor, r.start)));
+            const holder = doc.createElement('div');
+            holder.innerHTML = r.style;
+            insertedScripts.push(...Array.from(holder.querySelectorAll('script')));
+            while (holder.firstChild) frag.appendChild(holder.firstChild);
+            cursor = r.end;
+        }
+        if (cursor < text.length) frag.appendChild(doc.createTextNode(text.slice(cursor)));
+
+        textNode.replaceWith(frag);
+        // 片段里若自带脚本（如 file/msg），重建以触发执行
+        for (const oldScript of insertedScripts) {
+            if (!oldScript.isConnected) continue;
+            const script = doc.createElement('script');
+            for (const attr of Array.from(oldScript.attributes)) {
+                script.setAttribute(attr.name, attr.value);
+            }
+            script.textContent = oldScript.textContent;
+            oldScript.replaceWith(script);
+        }
+        count++;
     }
     return count;
 }
