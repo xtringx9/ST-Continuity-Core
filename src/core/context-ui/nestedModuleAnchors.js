@@ -206,7 +206,7 @@ export function replaceNestedAnchorInDom(loc, index) {
  * @param {Object} processResult buildStyledProcessResultAsync 的返回（条目为渲染副本）
  * @returns {{versionsByModule: Map<string, Array<Object>>, exact: Map<string, Object>, hasNested: boolean}}
  */
-export function buildLazyNestedIndex(processResult) {
+export function buildLazyNestedIndex(processResult, { withChangeHighlight = false } = {}) {
     const versionsByModule = new Map();
     const exact = new Map();
     let hasNested = false;
@@ -243,7 +243,7 @@ export function buildLazyNestedIndex(processResult) {
         if (versions.length) versionsByModule.set(moduleName, versions);
     });
 
-    return { versionsByModule, exact, hasNested };
+    return { versionsByModule, exact, hasNested, withChangeHighlight };
 }
 
 /**
@@ -251,7 +251,7 @@ export function buildLazyNestedIndex(processResult) {
  * ⚠️ 未算过的条目可能是 B 层缓存对象（消息底部按楼层渲染时，范围外条目是原引用），
  *    因此这里在浅拷贝上计算，绝不把 customStyles 写回缓存。
  */
-function ensureRefStyle(ref) {
+function ensureRefStyle(ref, index) {
     if (ref._style !== undefined) return ref._style;
     const { entry, ver, moduleConfig } = ref;
     if (!moduleConfig) {
@@ -259,12 +259,17 @@ function ensureRefStyle(ref) {
         return '';
     }
 
-    // 嵌套子卡片统一用“普通样式”：不套增量变更高亮（cc-variable-change-current 会加粗+引用色），
-    // 与汇总里的独立模块卡保持一致。在浅拷贝上计算，绝不写回缓存对象。
+    // 是否带增量高亮由索引决定：
+    // - 消息底部：withChangeHighlight=true，与按楼层渲染的独立卡一致（新旧值 + 点击切换）
+    // - 汇总：false，汇总展示的是合并后的当前状态，独立卡本身也没有 changedKeys 高亮
+    // 只在浅拷贝上计算，绝不把 customStyles 写回缓存对象。
+    const keepIncremental = index?.withChangeHighlight === true;
     const tempEntry = { ...entry };
     const srcData = entry.moduleData;
     if (srcData) {
-        tempEntry.moduleData = { ...srcData, isIncremental: false };
+        tempEntry.moduleData = keepIncremental
+            ? { ...srcData }
+            : { ...srcData, isIncremental: false };
         if (Array.isArray(srcData.timeline)) {
             tempEntry.moduleData.timeline = srcData.timeline.map(v => ({ ...v }));
         }
@@ -297,7 +302,7 @@ function resolveFragmentStyle(frag, index) {
     if (!ref && frag.includes('…')) {
         ref = index.exact.get(frag.replace(/…/g, '...'));
     }
-    if (ref) return ensureRefStyle(ref) || null;
+    if (ref) return ensureRefStyle(ref, index) || null;
 
     // ② 内容锚点：按「模块名 + 键值段重合度」找最像的版本
     const body = frag.slice(1, -1);
@@ -307,7 +312,7 @@ function resolveFragmentStyle(frag, index) {
     const versions = index.versionsByModule.get(moduleName);
     if (!versions || versions.length === 0) return null;
     const picked = pickVersion(versions, parseKvSegments(body));
-    return picked ? (ensureRefStyle(picked) || null) : null;
+    return picked ? (ensureRefStyle(picked, index) || null) : null;
 }
 
 /**
