@@ -231,6 +231,9 @@ export function buildLazyNestedIndex(processResult) {
                 if (!ver) return;
                 const raw = ver.raw;
                 if (typeof raw !== 'string' || !raw) return;
+                // 兜底判定：raw 自身在首字符之后还出现 `[`，说明值里内嵌了别的模块。
+                // 不依赖 nestedInfo（历史缓存/新数据源可能没有该字段），成本仅一次 indexOf。
+                if (!hasNested && raw.indexOf('[', 1) !== -1) hasNested = true;
                 const ref = { entry, ver, moduleConfig, variables: ver.variables || {} };
                 versions.push(ref);
                 // 精确匹配：同一 raw 后出现的覆盖先出现的（与旧的顺序替换一致）
@@ -342,14 +345,13 @@ const DOM_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT']);
 /**
  * DOM 版惰性替换：脚本驱动的模块（file/msg 等）把 data-raw 写成文本节点，
  * 字符串阶段看不到，只能在脚本执行后按文本节点兜底。
- * 不做 hasNested 前置判断：索引里的 nestedInfo 可能因增量合并/过滤缺失，
- * 而文本节点本身就带 `[` 检测，遍历成本远低于漏替换的代价。
+ * 仅当索引判定确有嵌套（hasNested：nestedInfo 或 raw 内嵌标记）时遍历，避免普通聊天做全树扫描。
  * @param {Node} root iframe 的内容根（body）
  * @param {{versionsByModule: Map, exact: Map, hasNested: boolean}} index
  * @returns {number} 替换的文本节点数
  */
 export function replaceNestedInDomLazy(root, index) {
-    if (!root || !index) return 0;
+    if (!root || !index || !index.hasNested) return 0;
     const doc = root.ownerDocument;
     if (!doc) return 0;
 
