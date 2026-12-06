@@ -310,6 +310,7 @@ class ModuleCacheManager {
             timelineStylesChars: 0,
             timelineRawChars: 0,
             timelineVariablesChars: 0,
+            timelineLastVariablesChars: 0,
             nestedEntries: 0,
             nestedVarEntries: 0,
             nestedNameChars: 0,
@@ -361,6 +362,7 @@ class ModuleCacheManager {
                 timelineStylesChars: 0,
                 timelineRawChars: 0,
                 timelineVariablesChars: 0,
+                timelineLastVariablesChars: 0,
                 nestedEntries: 0,
                 nestedVarEntries: 0,
                 nestedNameChars: 0,
@@ -417,8 +419,8 @@ class ModuleCacheManager {
                                 if (!version) continue;
                                 stat.timelineStylesChars += version.customStyles ? version.customStyles.length : 0;
                                 stat.timelineRawChars += version.raw ? version.raw.length : 0;
-                                stat.timelineVariablesChars += flatChars(version.variables)
-                                    + flatChars(version.lastVariables)
+                                stat.timelineVariablesChars += flatChars(version.variables);
+                                stat.timelineLastVariablesChars += flatChars(version.lastVariables)
                                     + flatChars(version.changedKeys);
                                 if (Array.isArray(version.messageIndexHistory)) {
                                     stat.historyIndexItems += version.messageIndexHistory.length;
@@ -432,7 +434,8 @@ class ModuleCacheManager {
             // 估算：字符按 UTF-16 双字节；条目/版本/模块按粗粒度对象开销；索引历史项按数字槽位
             const totalChars = stat.rawChars + stat.processedRawChars + stat.customStylesChars
                 + stat.containerStylesChars + stat.wrapperOtherChars
-                + stat.timelineStylesChars + stat.timelineRawChars + stat.timelineVariablesChars
+                + stat.timelineStylesChars + stat.timelineRawChars
+                + stat.timelineVariablesChars + stat.timelineLastVariablesChars
                 + stat.nestedNameChars;
             stat.estimatedBytes = totalChars * 2
                 + (stat.entries + stat.timelineVersions) * 160
@@ -453,6 +456,7 @@ class ModuleCacheManager {
             grand.timelineStylesChars += stat.timelineStylesChars;
             grand.timelineRawChars += stat.timelineRawChars;
             grand.timelineVariablesChars += stat.timelineVariablesChars;
+            grand.timelineLastVariablesChars += stat.timelineLastVariablesChars;
             grand.nestedEntries += stat.nestedEntries;
             grand.nestedVarEntries += stat.nestedVarEntries;
             grand.nestedNameChars += stat.nestedNameChars;
@@ -503,6 +507,7 @@ class ModuleCacheManager {
             timelineStyles_KB: kb(stats.timelineStylesChars),
             timelineRaw_KB: kb(stats.timelineRawChars),
             timelineVariables_KB: kb(stats.timelineVariablesChars),
+            timelineLastVariables_KB: kb(stats.timelineLastVariablesChars),
             nestedNames_KB: kb(stats.nestedNameChars),
             估算总占用_MB: mb(stats.estimatedBytes),
         });
