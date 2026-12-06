@@ -61,6 +61,115 @@ async function acquirePresetLock() {
     return release;
 }
 
+// ⚠️ 2026-12-04 发送期串行锁（修复独立 API 串台）：
+//   CHAT_COMPLETION_SETTINGS_READY 是全局事件，且 ST 不提供请求标识；多个生成同时存活时，
+//   先发送的请求会触发所有监听器，后注册者会覆盖前者的 custom_url / source / key
+//   → 请求被发到错误的端点，同时另一个请求退回主 API。
+//   现在把「注册拦截器 → 等到本请求的发送事件」整段串行，并用 messages 数组引用精确匹配。
+let sendInterceptLockTail = Promise.resolve();
+
+/**
+ * 获取发送拦截器锁：任一时刻只有一个扩展请求持有 SETTINGS_READY 拦截器。
+ * @returns {Promise<function(): void>} 释放函数（必须与 acquire 成对调用）
+ */
+async function acquireSendInterceptLock() {
+    let release;
+    const myTurn = new Promise((resolve) => { release = resolve; });
+    const prev = sendInterceptLockTail;
+    sendInterceptLockTail = prev.then(() => myTurn);
+    await prev;
+    return release;
+}
+
+/**
+ * 在串行锁内执行一次发送：注册 SETTINGS_READY 拦截器 → 触发 send() → 命中本请求后释放。
+ * 拦截器只处理 messages 引用与本次发送数组一致的事件，避免改到并发的其他请求。
+ *
+ * @param {object} params
+ * @param {object} [params.customApi] 独立 API 配置
+ * @param {object} params.capture 调用捕获对象（写入 apiUsed）
+ * @param {object} params.options 调用参数（用于 onApiUsed 回调）
+ * @param {() => any} params.send 实际发送函数
+ * @param {() => (Array|null)} [params.getExpectedMessages] 本请求将发送的 messages 数组
+ */
+async function sendWithSettingsInterceptor({ customApi, capture, options, send, getExpectedMessages }) {
+    const release = await acquireSendInterceptLock();
+    let released = false;
+    const releaseOnce = () => { if (!released) { released = true; release(); } };
+
+    const useSecretChannel = !!(customApi && customApi.secretId);
+    let restoreSecretId = null;
+    if (useSecretChannel) {
+        restoreSecretId = await _transientlyActivateSecret(customApi.secretId);
+    }
+
+    const handler = (data) => {
+        // 只处理本请求自己的发送事件：ST 的 sendOpenAIRequest 会对 messages 做一次 filter（新数组、
+        // 元素引用不变），故按「长度 + 逐项引用」匹配，避免并发的其他请求被本拦截器改写。
+        const expected = typeof getExpectedMessages === 'function' ? getExpectedMessages() : null;
+        if (Array.isArray(expected)) {
+            const actual = data?.messages;
+            let matched = Array.isArray(actual) && actual.length === expected.length;
+            if (matched) {
+                for (let i = 0; i < expected.length; i++) {
+                    if (actual[i] !== expected[i]) { matched = false; break; }
+                }
+            }
+            if (!matched) return;
+        }
+
+        const isCustom = !!(customApi && customApi.apiurl);
+        if (isCustom) {
+            if (useSecretChannel) {
+                // secretId 通道：source=custom + custom_url，服务端用临时激活的 CUSTOM 密钥
+                delete data.reverse_proxy;
+                delete data.proxy_password;
+                data.chat_completion_source = 'custom';
+                data.custom_url = customApi.apiurl;
+            } else {
+                // 明文 key 通道：保持原语义（openai/claude + reverse_proxy + proxy_password）
+                data.reverse_proxy = customApi.apiurl;
+                data.chat_completion_source = customApi.source || 'openai';
+                data.proxy_password = customApi.key || '';
+            }
+            if (customApi.model) data.model = customApi.model;
+            if (customApi.temperature !== undefined) data.temperature = customApi.temperature;
+            if (customApi.max_tokens > 0) data.max_tokens = customApi.max_tokens;
+        }
+        capture.apiUsed = {
+            apiurl: isCustom ? customApi.apiurl : (data.reverse_proxy || ''),
+            model: isCustom ? (customApi.model || data.model) : (data.model || ''),
+            source: isCustom ? (useSecretChannel ? 'custom' : (customApi.source || 'openai')) : (data.chat_completion_source || ''),
+            temperature: isCustom ? (customApi.temperature ?? data.temperature) : (data.temperature),
+            max_tokens: isCustom ? (customApi.max_tokens ?? data.max_tokens) : (data.max_tokens),
+            custom: isCustom, // 标记是否为独立 API
+            viaSecret: useSecretChannel, // 是否经服务端 secretId 通道
+        };
+        // 实时推送 API 信息（阶段 2：生成中面板显示「API 信息」）
+        options.onApiUsed?.(capture.apiUsed);
+        debugLog(LOG_TAG, isCustom ? '独立 API 拦截已生效' : '主 API 信息已捕获', capture.apiUsed);
+        releaseOnce();
+    };
+
+    eventSource.on(event_types.CHAT_COMPLETION_SETTINGS_READY, handler);
+    try {
+        return await send();
+    } finally {
+        eventSource.removeListener(event_types.CHAT_COMPLETION_SETTINGS_READY, handler);
+        // 还原临时激活的密钥。⚠️ 仅当全局激活的仍是本次用的密钥时才还原，
+        // 避免并发的下一个任务刚激活了自己的密钥又被本任务的收尾覆盖。
+        if (restoreSecretId && customApi?.secretId) {
+            try {
+                const active = (secret_state[SECRET_KEYS.CUSTOM] || []).find(s => s && s.active);
+                if (active && String(active.id) === String(customApi.secretId)) {
+                    rotateSecretQuiet(SECRET_KEYS.CUSTOM, restoreSecretId);
+                }
+            } catch (e) { /* 忽略还原失败 */ }
+        }
+        releaseOnce();
+    }
+}
+
 // ===== 临时预设应用方式（2026-08-28，A/B 对比用，改这一行即可切换）=====
 // ST 的 dryRun 组装只认「活动的设置对象」，要让它读非当前预设只有两条路：
 //   'serviceSettings'（路 b）：只临时替换 promptManager.serviceSettings 的引用 → oai_settings
@@ -482,15 +591,8 @@ export const aiCaller = {
      * @returns {Promise<{text: string, debug: {prompt: string|Array, response: string, apiUsed: object}}>}
      */
     async call(options = {}) {
-        const { mode, customApi, responseLength } = options;
+        const { mode } = options;
         const callStartedAt = Date.now();
-        // 方案 B（2026-08-26）：有 secretId 时走 ST 服务端 CUSTOM 通道——先临时激活目标密钥，
-        //   服务端 readSecret(CUSTOM) 读到的即该密钥；明文 key 场景保持原有 reverse_proxy+proxy_password。
-        const useSecretChannel = !!(customApi && customApi.secretId);
-        let restoreSecretId = null;
-        if (useSecretChannel) {
-            restoreSecretId = await _transientlyActivateSecret(customApi.secretId);
-        }
         // 包装 onStream：统计本次是否收到过流式数据（供“结束情况”诊断）。纯扩展，不改变现有回调语义。
         const userOnStream = options.onStream;
         let streamed = false;
@@ -498,49 +600,8 @@ export const aiCaller = {
             options.onStream = (t) => { streamed = true; userOnStream(t); };
         }
         let result = '';
-        const capture = { prompt: '' };
-        let apiUsed = {};
-
-        // 注册 API 拦截器（总是监听，用于捕获实际使用的 API 信息）
-        // - 有 customApi：覆盖成独立 API（覆盖 source/model/url/key）
-        // - 无 customApi：只捕获主 API 的 source/model（调试面板显示用）
-        let settingsCleanup = null;
-        {
-            const handler = (data) => {
-                const isCustom = !!(customApi && customApi.apiurl);
-                if (isCustom) {
-                    if (useSecretChannel) {
-                        // secretId 通道：source=custom + custom_url，服务端用临时激活的 CUSTOM 密钥
-                        delete data.reverse_proxy;
-                        delete data.proxy_password;
-                        data.chat_completion_source = 'custom';
-                        data.custom_url = customApi.apiurl;
-                    } else {
-                        // 明文 key 通道：保持原语义（openai/claude + reverse_proxy + proxy_password）
-                        data.reverse_proxy = customApi.apiurl;
-                        data.chat_completion_source = customApi.source || 'openai';
-                        data.proxy_password = customApi.key || '';
-                    }
-                    if (customApi.model) data.model = customApi.model;
-                    if (customApi.temperature !== undefined) data.temperature = customApi.temperature;
-                    if (customApi.max_tokens > 0) data.max_tokens = customApi.max_tokens;
-                }
-                apiUsed = {
-                    apiurl: isCustom ? customApi.apiurl : (data.reverse_proxy || ''),
-                    model: isCustom ? (customApi.model || data.model) : (data.model || ''),
-                    source: isCustom ? (useSecretChannel ? 'custom' : (customApi.source || 'openai')) : (data.chat_completion_source || ''),
-                    temperature: isCustom ? (customApi.temperature ?? data.temperature) : (data.temperature),
-                    max_tokens: isCustom ? (customApi.max_tokens ?? data.max_tokens) : (data.max_tokens),
-                    custom: isCustom, // 标记是否为独立 API
-                    viaSecret: useSecretChannel, // 是否经服务端 secretId 通道
-                };
-                // 实时推送 API 信息（阶段 2：生成中面板显示「API 信息」）
-                options.onApiUsed?.(apiUsed);
-                debugLog(LOG_TAG, isCustom ? '独立 API 拦截已生效' : '主 API 信息已捕获', apiUsed);
-            };
-            eventSource.once(event_types.CHAT_COMPLETION_SETTINGS_READY, handler);
-            settingsCleanup = () => eventSource.removeListener(event_types.CHAT_COMPLETION_SETTINGS_READY, handler);
-        }
+        // apiUsed 由发送期的拦截器写入（见 sendWithSettingsInterceptor）
+        const capture = { prompt: '', apiUsed: {} };
 
         let callError = null;
         try {
@@ -556,18 +617,12 @@ export const aiCaller = {
         } catch (e) {
             callError = e;
             errorLog(LOG_TAG, `AI 调用失败(仍会触发 debug): ${e?.message || e}`);
-        } finally {
-            if (settingsCleanup) settingsCleanup();
-            // 还原 active 密钥（临时激活的 secretId 用完后切回原激活）
-            if (restoreSecretId) {
-                try { rotateSecretQuiet(SECRET_KEYS.CUSTOM, restoreSecretId); } catch (e) { /* 忽略还原失败 */ }
-            }
         }
 
         const debugInfo = {
             prompt: capture.prompt,
             response: result,
-            apiUsed,
+            apiUsed: capture.apiUsed || {},
             error: callError?.message || null,
             // 结束外围信息（方案A：纯扩展，不依赖 ST 透传）。status: 'success'|'error'；
             // streamed 表示本次是否收到过流式 chunk；textLength/durationMs 便于排查“半成品当成功”。
@@ -601,8 +656,13 @@ export const aiCaller = {
             throw new Error('raw 模式需要提供 prompt 消息数组');
         }
 
+        /** @type {Array|null} raw 模式实际发送的 messages（用于拦截器匹配） */
+        let sentMessages = null;
         const promptHandler = (eventData) => {
             if (Array.isArray(eventData.chat)) {
+                // raw 发送时 generateRaw 会把该数组原样交给 sendOpenAIRequest，
+                // 保存引用供发送期拦截器精确匹配本请求的 SETTINGS_READY。
+                sentMessages = eventData.chat;
                 capture.prompt = eventData.chat.map(m => ({ ...m }));
             }
         };
@@ -622,9 +682,15 @@ export const aiCaller = {
                 capture.prompt = prompt;
                 return INTERCEPT_MOCK_RESPONSE;
             }
-            const result = await generateRaw({
-                prompt: prompt,
-                responseLength: responseLength || 500,
+            const result = await sendWithSettingsInterceptor({
+                customApi: options.customApi,
+                capture,
+                options,
+                send: () => generateRaw({
+                    prompt: prompt,
+                    responseLength: responseLength || 500,
+                }),
+                getExpectedMessages: () => sentMessages,
             });
             return result || '';
         } finally {
@@ -973,7 +1039,13 @@ export const aiCaller = {
             options.onAbort?.(() => abortController.abort());
             // ⚠️ 续写模式必须发 type='continue'：该后端据此把末尾 assistant 当「待继续」；发 normal 会被当普通生成 → 空返回。
             const sendType = (typeof continuePrefix === 'string' && continuePrefix) ? 'continue' : 'normal';
-            const responseData = await sendOpenAIRequest(sendType, assembledChat, abortController.signal);
+            const responseData = await sendWithSettingsInterceptor({
+                customApi: options.customApi,
+                capture,
+                options,
+                send: () => sendOpenAIRequest(sendType, assembledChat, abortController.signal),
+                getExpectedMessages: () => assembledChat,
+            });
 
             // 解析响应：流式（async generator）与非流式（对象/字符串）
             let resultText = '';
