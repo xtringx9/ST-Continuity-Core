@@ -21,7 +21,7 @@ let pendingJob = null;
 let running = false;
 
 /** 让出主线程一轮。MessageChannel 比 setTimeout(0) 更及时，且不受嵌套定时器钳制。 */
-function yieldToMain() {
+export function yieldToMain() {
     return new Promise(resolve => {
         if (typeof MessageChannel === 'function') {
             const channel = new MessageChannel();
