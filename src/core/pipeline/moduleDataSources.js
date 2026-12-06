@@ -141,13 +141,13 @@ registerModuleDataSource('asyncChat', {
                     timestamp: new Date().toISOString(),
                     source: 'floor',
                     nestedInfo: {
-                        level: 0,
-                        isNested: false,
-                        isContainer: false,
-                        parentModule: null,
-                        childrenCount: 0,
-                        childrenModules: [],
-                        nestedVariables: [],
+                        level: block.level ?? 0,
+                        isNested: block.isNested ?? false,
+                        isContainer: block.isContainer ?? false,
+                        parentModule: block.parentModule ?? null,
+                        childrenCount: block.childrenModules?.length ?? 0,
+                        childrenModules: block.childrenModules || [],
+                        nestedVariables: block.nestedVariables || [],
                     },
                 });
             }
@@ -180,7 +180,18 @@ function parseRawTextIntoModules(rawText, matchesFilter) {
     for (const m of parsed) {
         const moduleName = m.moduleName;
         if (matchesFilter && !matchesFilter(moduleName)) continue;
-        out.push({ raw: m.raw, moduleName });
+        // 透传嵌套关系：hasNested 判定（嵌套替换）与 normalize 的「嵌套变量跳过清洗」都依赖它，
+        // 丢弃会让存储源提取的嵌套模块退化成普通模块。
+        out.push({
+            raw: m.raw,
+            moduleName,
+            level: m.level,
+            isNested: m.isNested,
+            isContainer: m.isContainer,
+            parentModule: m.parent ? m.parent.moduleName : null,
+            childrenModules: (m.children || []).map(c => c.moduleName),
+            nestedVariables: m.nestedVariables || [],
+        });
     }
     return out;
 }
@@ -266,13 +277,13 @@ registerModuleDataSource('chatMeta', {
                     timestamp: new Date().toISOString(),
                     source: 'chatmeta',
                     nestedInfo: {
-                        level: 0,
-                        isNested: false,
-                        isContainer: false,
-                        parentModule: null,
-                        childrenCount: 0,
-                        childrenModules: [],
-                        nestedVariables: [],
+                        level: block.level ?? 0,
+                        isNested: block.isNested ?? false,
+                        isContainer: block.isContainer ?? false,
+                        parentModule: block.parentModule ?? null,
+                        childrenCount: block.childrenModules?.length ?? 0,
+                        childrenModules: block.childrenModules || [],
+                        nestedVariables: block.nestedVariables || [],
                     },
                 });
             }

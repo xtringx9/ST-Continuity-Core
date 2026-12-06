@@ -408,7 +408,7 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             }
             injectHtmlToIframe(container, finalString);
             // 脚本驱动的模块（file/msg 等）把内嵌原文写在文本节点里，注入后按文本兜底
-            scheduleNestedDomReplace(container, nestedIndex);
+            if (nestedIndex.hasNested) scheduleNestedDomReplace(container, nestedIndex);
         }
 
         return true;
