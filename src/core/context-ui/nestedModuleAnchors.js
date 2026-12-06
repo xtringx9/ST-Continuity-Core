@@ -342,13 +342,14 @@ const DOM_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT']);
 /**
  * DOM 版惰性替换：脚本驱动的模块（file/msg 等）把 data-raw 写成文本节点，
  * 字符串阶段看不到，只能在脚本执行后按文本节点兜底。
- * 仅在索引确有嵌套标记（hasNested）时执行，避免普通汇总做全树遍历。
- * @param {Node} root 汇总 iframe 的内容根
+ * 不做 hasNested 前置判断：索引里的 nestedInfo 可能因增量合并/过滤缺失，
+ * 而文本节点本身就带 `[` 检测，遍历成本远低于漏替换的代价。
+ * @param {Node} root iframe 的内容根（body）
  * @param {{versionsByModule: Map, exact: Map, hasNested: boolean}} index
  * @returns {number} 替换的文本节点数
  */
 export function replaceNestedInDomLazy(root, index) {
-    if (!root || !index || !index.hasNested) return 0;
+    if (!root || !index) return 0;
     const doc = root.ownerDocument;
     if (!doc) return 0;
 
