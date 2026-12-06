@@ -289,7 +289,9 @@ class ModuleCacheManager {
 
     /**
      * 获取缓存统计信息
-     * 除数量外还统计各字段的字符量，用于判断缓存占用（customStyles/containerStyles 是渲染产物，最容易膨胀）。
+     * 统计缓存内各类字符串字符量与结构数量，并按“字符×2 + 对象/数组粗开销”估算占用。
+     * 覆盖：raw / processedRaw / customStyles / containerStyles / timeline 版本样式 /
+     * timeline raw / timeline variables / nestedInfo 名称 / 索引历史项。
      * @returns {Object} 缓存统计信息
      */
     getCacheStats() {
@@ -300,10 +302,49 @@ class ModuleCacheManager {
             modules: 0,
             entries: 0,
             rawChars: 0,
+            processedRawChars: 0,
             customStylesChars: 0,
             containerStylesChars: 0,
+            wrapperOtherChars: 0,
             timelineVersions: 0,
-            timelineChars: 0,
+            timelineStylesChars: 0,
+            timelineRawChars: 0,
+            timelineVariablesChars: 0,
+            nestedEntries: 0,
+            nestedVarEntries: 0,
+            nestedNameChars: 0,
+            historyIndexItems: 0,
+            estimatedBytes: 0,
+        };
+
+        // 嵌套信息里的字符串：父模块名 + 子模块名 + 嵌套变量名
+        const nestedChars = (info) => {
+            if (!info) return 0;
+            let n = info.parentModule ? info.parentModule.length : 0;
+            if (Array.isArray(info.childrenModules)) {
+                for (const c of info.childrenModules) n += c ? c.length : 0;
+            }
+            if (Array.isArray(info.nestedVariables)) {
+                for (const v of info.nestedVariables) n += v ? v.length : 0;
+            }
+            return n;
+        };
+
+        // 扁平对象的键值字符量（variables / lastVariables / changedKeys）
+        const flatChars = (obj) => {
+            if (obj == null) return 0;
+            if (Array.isArray(obj)) {
+                let n = 0;
+                for (const v of obj) n += v == null ? 0 : String(v).length;
+                return n;
+            }
+            if (typeof obj !== 'object') return String(obj).length;
+            let n = 0;
+            for (const k of Object.keys(obj)) {
+                const v = obj[k];
+                n += k.length + (v == null ? 0 : String(v).length);
+            }
+            return n;
         };
 
         for (const [chatIdHash, rangeMap] of this.cache) {
@@ -312,10 +353,19 @@ class ModuleCacheManager {
                 modules: 0,
                 entries: 0,
                 rawChars: 0,
+                processedRawChars: 0,
                 customStylesChars: 0,
                 containerStylesChars: 0,
+                wrapperOtherChars: 0,
                 timelineVersions: 0,
-                timelineChars: 0,
+                timelineStylesChars: 0,
+                timelineRawChars: 0,
+                timelineVariablesChars: 0,
+                nestedEntries: 0,
+                nestedVarEntries: 0,
+                nestedNameChars: 0,
+                historyIndexItems: 0,
+                estimatedBytes: 0,
             };
 
             for (const [, data] of rangeMap) {
@@ -326,21 +376,68 @@ class ModuleCacheManager {
                     if (!wrapper) continue;
                     stat.modules++;
                     stat.containerStylesChars += wrapper.containerStyles ? wrapper.containerStyles.length : 0;
+                    // 包装层其余字符串字段（模块名等），与 containerStyles 分开统计避免漏项
+                    for (const k of Object.keys(wrapper)) {
+                        if (k === 'data' || k === 'containerStyles') continue;
+                        const v = wrapper[k];
+                        if (typeof v === 'string') stat.wrapperOtherChars += v.length;
+                    }
+
                     const list = Array.isArray(wrapper.data) ? wrapper.data : [];
                     stat.entries += list.length;
                     for (const entry of list) {
-                        stat.rawChars += entry?.moduleData?.raw ? entry.moduleData.raw.length : 0;
-                        stat.customStylesChars += entry?.customStyles ? entry.customStyles.length : 0;
-                        const timeline = entry?.moduleData?.timeline;
+                        if (!entry) continue;
+                        stat.customStylesChars += entry.customStyles ? entry.customStyles.length : 0;
+
+                        const md = entry.moduleData;
+                        if (!md) continue;
+
+                        const raw = md.raw || '';
+                        stat.rawChars += raw.length;
+                        if (md.processedRaw && md.processedRaw !== md.raw) {
+                            stat.processedRawChars += md.processedRaw.length;
+                        }
+                        if (Array.isArray(md.messageIndexHistory)) {
+                            stat.historyIndexItems += md.messageIndexHistory.length;
+                        }
+
+                        const info = md.nestedInfo;
+                        if (info) {
+                            if (info.isNested) stat.nestedEntries++;
+                            if (Array.isArray(info.nestedVariables) && info.nestedVariables.length > 0) {
+                                stat.nestedVarEntries++;
+                            }
+                            stat.nestedNameChars += nestedChars(info);
+                        }
+
+                        const timeline = md.timeline;
                         if (Array.isArray(timeline)) {
                             stat.timelineVersions += timeline.length;
                             for (const version of timeline) {
-                                stat.timelineChars += version?.customStyles ? version.customStyles.length : 0;
+                                if (!version) continue;
+                                stat.timelineStylesChars += version.customStyles ? version.customStyles.length : 0;
+                                stat.timelineRawChars += version.raw ? version.raw.length : 0;
+                                stat.timelineVariablesChars += flatChars(version.variables)
+                                    + flatChars(version.lastVariables)
+                                    + flatChars(version.changedKeys);
+                                if (Array.isArray(version.messageIndexHistory)) {
+                                    stat.historyIndexItems += version.messageIndexHistory.length;
+                                }
                             }
                         }
                     }
                 }
             }
+
+            // 估算：字符按 UTF-16 双字节；条目/版本/模块按粗粒度对象开销；索引历史项按数字槽位
+            const totalChars = stat.rawChars + stat.processedRawChars + stat.customStylesChars
+                + stat.containerStylesChars + stat.wrapperOtherChars
+                + stat.timelineStylesChars + stat.timelineRawChars + stat.timelineVariablesChars
+                + stat.nestedNameChars;
+            stat.estimatedBytes = totalChars * 2
+                + (stat.entries + stat.timelineVersions) * 160
+                + stat.modules * 120
+                + stat.historyIndexItems * 8;
 
             chatStats[chatIdHash] = stat;
             grand.totalChats++;
@@ -348,10 +445,19 @@ class ModuleCacheManager {
             grand.modules += stat.modules;
             grand.entries += stat.entries;
             grand.rawChars += stat.rawChars;
+            grand.processedRawChars += stat.processedRawChars;
             grand.customStylesChars += stat.customStylesChars;
             grand.containerStylesChars += stat.containerStylesChars;
+            grand.wrapperOtherChars += stat.wrapperOtherChars;
             grand.timelineVersions += stat.timelineVersions;
-            grand.timelineChars += stat.timelineChars;
+            grand.timelineStylesChars += stat.timelineStylesChars;
+            grand.timelineRawChars += stat.timelineRawChars;
+            grand.timelineVariablesChars += stat.timelineVariablesChars;
+            grand.nestedEntries += stat.nestedEntries;
+            grand.nestedVarEntries += stat.nestedVarEntries;
+            grand.nestedNameChars += stat.nestedNameChars;
+            grand.historyIndexItems += stat.historyIndexItems;
+            grand.estimatedBytes += stat.estimatedBytes;
         }
 
         return { ...grand, chatStats };
@@ -379,17 +485,28 @@ class ModuleCacheManager {
     outputCacheStats() {
         const stats = this.getCacheStats();
         const kb = (n) => +(n / 1024).toFixed(1);
+        const mb = (n) => +(n / 1024 / 1024).toFixed(2);
         infoLog('[Module Cache] 缓存统计:', {
             聊天数: stats.totalChats,
             范围键数: stats.totalKeys,
+            模块数: stats.modules,
             模块条目: stats.entries,
             时间线版本: stats.timelineVersions,
+            嵌套条目: stats.nestedEntries,
+            含嵌套变量条目: stats.nestedVarEntries,
+            索引历史项: stats.historyIndexItems,
             raw_KB: kb(stats.rawChars),
+            processedRaw_KB: kb(stats.processedRawChars),
             customStyles_KB: kb(stats.customStylesChars),
             containerStyles_KB: kb(stats.containerStylesChars),
-            timelineStyles_KB: kb(stats.timelineChars),
+            wrapperOther_KB: kb(stats.wrapperOtherChars),
+            timelineStyles_KB: kb(stats.timelineStylesChars),
+            timelineRaw_KB: kb(stats.timelineRawChars),
+            timelineVariables_KB: kb(stats.timelineVariablesChars),
+            nestedNames_KB: kb(stats.nestedNameChars),
+            估算总占用_MB: mb(stats.estimatedBytes),
         });
-        infoLog('[Module Cache] 每个聊天明细（字符量）:', stats.chatStats);
+        infoLog('[Module Cache] 每个聊天明细（字符量与估算）:', stats.chatStats);
     }
 }
 
