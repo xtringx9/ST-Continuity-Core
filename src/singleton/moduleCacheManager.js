@@ -291,7 +291,8 @@ class ModuleCacheManager {
      * 获取缓存统计信息
      * 统计缓存内各类字符串字符量与结构数量，并按“字符×2 + 对象/数组粗开销”估算占用。
      * 覆盖：raw / customStyles / containerStyles / timeline 版本样式 /
-     * timeline raw / timeline variables / nestedInfo 名称 / 索引历史项。
+     * timeline raw / timeline variables / nestedInfo 名称 / 索引历史项；
+     * 另给出 raw 与变量值的“去重后”字符量，用于区分真实占用与共享引用。
      * @returns {Object} 缓存统计信息
      */
     getCacheStats() {
@@ -305,6 +306,7 @@ class ModuleCacheManager {
             customStylesChars: 0,
             containerStylesChars: 0,
             wrapperOtherChars: 0,
+            entryVariablesChars: 0,
             timelineVersions: 0,
             timelineStylesChars: 0,
             timelineRawChars: 0,
@@ -314,6 +316,10 @@ class ModuleCacheManager {
             nestedVarEntries: 0,
             nestedNameChars: 0,
             historyIndexItems: 0,
+            // 去重后的“真实”字符串量（共享引用只算一次）
+            uniqueRawChars: 0,
+            sharedRawChars: 0,
+            uniqueVarValueChars: 0,
             estimatedBytes: 0,
         };
 
@@ -356,6 +362,7 @@ class ModuleCacheManager {
                 customStylesChars: 0,
                 containerStylesChars: 0,
                 wrapperOtherChars: 0,
+                entryVariablesChars: 0,
                 timelineVersions: 0,
                 timelineStylesChars: 0,
                 timelineRawChars: 0,
@@ -365,7 +372,31 @@ class ModuleCacheManager {
                 nestedVarEntries: 0,
                 nestedNameChars: 0,
                 historyIndexItems: 0,
+                uniqueRawChars: 0,
+                sharedRawChars: 0,
+                uniqueVarValueChars: 0,
                 estimatedBytes: 0,
+            };
+
+            // 每个聊天独立去重：raw 字符串按引用，变量值按内容
+            const seenRaw = new Set();
+            const seenVarValues = new Set();
+            const trackRaw = (s) => {
+                if (!s || seenRaw.has(s)) return;
+                seenRaw.add(s);
+                stat.uniqueRawChars += s.length;
+            };
+            const trackVarValues = (vars) => {
+                if (!vars || typeof vars !== 'object') return;
+                for (const k of Object.keys(vars)) {
+                    const v = vars[k];
+                    if (v == null) continue;
+                    const s = String(v);
+                    if (!seenVarValues.has(s)) {
+                        seenVarValues.add(s);
+                        stat.uniqueVarValueChars += s.length;
+                    }
+                }
             };
 
             for (const [, data] of rangeMap) {
@@ -394,6 +425,9 @@ class ModuleCacheManager {
 
                         const raw = md.raw || '';
                         stat.rawChars += raw.length;
+                        trackRaw(raw);
+                        stat.entryVariablesChars += flatChars(md.variables);
+                        trackVarValues(md.variables);
                         if (Array.isArray(md.messageIndexHistory)) {
                             stat.historyIndexItems += md.messageIndexHistory.length;
                         }
@@ -414,7 +448,14 @@ class ModuleCacheManager {
                                 if (!version) continue;
                                 stat.timelineStylesChars += version.customStyles ? version.customStyles.length : 0;
                                 stat.timelineRawChars += version.raw ? version.raw.length : 0;
+                                if (version.raw) {
+                                    trackRaw(version.raw);
+                                    if (version.raw === md.raw) {
+                                        stat.sharedRawChars += version.raw.length;
+                                    }
+                                }
                                 stat.timelineVariablesChars += flatChars(version.variables);
+                                trackVarValues(version.variables);
                                 stat.timelineLastVariablesChars += flatChars(version.lastVariables)
                                     + flatChars(version.changedKeys);
                                 if (Array.isArray(version.messageIndexHistory)) {
@@ -428,7 +469,7 @@ class ModuleCacheManager {
 
             // 估算：字符按 UTF-16 双字节；条目/版本/模块按粗粒度对象开销；索引历史项按数字槽位
             const totalChars = stat.rawChars + stat.customStylesChars
-                + stat.containerStylesChars + stat.wrapperOtherChars
+                + stat.containerStylesChars + stat.wrapperOtherChars + stat.entryVariablesChars
                 + stat.timelineStylesChars + stat.timelineRawChars
                 + stat.timelineVariablesChars + stat.timelineLastVariablesChars
                 + stat.nestedNameChars;
@@ -446,6 +487,10 @@ class ModuleCacheManager {
             grand.customStylesChars += stat.customStylesChars;
             grand.containerStylesChars += stat.containerStylesChars;
             grand.wrapperOtherChars += stat.wrapperOtherChars;
+            grand.entryVariablesChars += stat.entryVariablesChars;
+            grand.uniqueRawChars += stat.uniqueRawChars;
+            grand.sharedRawChars += stat.sharedRawChars;
+            grand.uniqueVarValueChars += stat.uniqueVarValueChars;
             grand.timelineVersions += stat.timelineVersions;
             grand.timelineStylesChars += stat.timelineStylesChars;
             grand.timelineRawChars += stat.timelineRawChars;
@@ -497,11 +542,15 @@ class ModuleCacheManager {
             customStyles_KB: kb(stats.customStylesChars),
             containerStyles_KB: kb(stats.containerStylesChars),
             wrapperOther_KB: kb(stats.wrapperOtherChars),
+            entryVariables_KB: kb(stats.entryVariablesChars),
             timelineStyles_KB: kb(stats.timelineStylesChars),
             timelineRaw_KB: kb(stats.timelineRawChars),
             timelineVariables_KB: kb(stats.timelineVariablesChars),
             timelineLastVariables_KB: kb(stats.timelineLastVariablesChars),
             nestedNames_KB: kb(stats.nestedNameChars),
+            唯一raw_KB: kb(stats.uniqueRawChars),
+            raw共享引用_KB: kb(stats.sharedRawChars),
+            唯一变量值_KB: kb(stats.uniqueVarValueChars),
             估算总占用_MB: mb(stats.estimatedBytes),
         });
         infoLog('[Module Cache] 每个聊天明细（字符量与估算）:', stats.chatStats);
