@@ -83,7 +83,8 @@ export async function buildStyledProcessResultAsync(extractParams, { onModule, s
         const processResult = runStyledPipeline(extractParams);
         const styledResult = createStyledShell(processResult);
         const moduleNames = Object.keys(processResult.content);
-        const styleOptions = { onlyMesIds: null, skipContainerStyles: false };
+        // 汇总惰性路径：隐藏条目先不算样式（嵌套替换真的引用到它时再补算）
+        const styleOptions = { onlyMesIds: null, skipContainerStyles: false, skipHiddenStyles: true };
 
         for (let i = 0; i < moduleNames.length; i++) {
             if (shouldCancel?.()) return null;

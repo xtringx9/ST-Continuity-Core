@@ -64,6 +64,10 @@ const resizeScript = `
 function rerunContentScripts(root) {
     root.querySelectorAll('script').forEach(old => {
         const neo = root.ownerDocument.createElement('script');
+        // 连同属性一起复制：type="text/template" / module / src 等语义不能丢
+        for (const attr of Array.from(old.attributes)) {
+            neo.setAttribute(attr.name, attr.value);
+        }
         neo.textContent = old.textContent;
         old.replaceWith(neo);
     });

@@ -159,6 +159,8 @@ export function generateStylesForModuleEntries(moduleData, options = {}) {
         // 为每个模块条目生成样式
         moduleData.data.forEach((entry) => {
             if (!isEntryInScope(entry, onlyMesIds)) return;
+            // 汇总惰性路径：隐藏条目先不算，等嵌套替换真的引用到它时再补算
+            if (options.skipHiddenStyles && entry.shouldHide) return;
             // 生成当前模块条目的样式
             getCombinedCustomStyles(moduleData.moduleConfig, entry, template, onlyMesIds);
             if (entry.customStyles && !entry.shouldHide) {
