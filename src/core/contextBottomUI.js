@@ -327,7 +327,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
         // 按messageIndex分组处理模块数据
         const groupedByMessageIndex = groupProcessResultByMessageIndex(processResult, false, false);
         // 惰性嵌套索引：只收原料，不算样式；片段真的出现时才为目标条目补算（不改缓存对象）
-        const nestedIndex = buildLazyNestedIndex(processResult);
+        // 消息底部按楼层渲染的是 timeline 版本（有 changedKeys），嵌套卡也保留增量高亮保持一致
+        const nestedIndex = buildLazyNestedIndex(processResult, { withChangeHighlight: true });
         debugLog('[CUSTOM STYLES]按messageIndex分组前后的模块数据:', processResult, groupedByMessageIndex);
 
         // 仅选取需要重注入样式的消息容器（Q1：精准/后缀刷新，避免对全部消息重建 iframe）
