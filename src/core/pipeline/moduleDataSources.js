@@ -17,7 +17,6 @@ import { extractModulesFromChat, parseNestedModules } from '../moduleExtractor.j
 import { readFloorModules } from '../floorModuleStore.js';
 import { getChatModuleEntryConfig, getChatModuleEntries } from '../chatModuleEntryStore.js';
 import { debugLog } from '../../utils/logger.js';
-import { processTextForMatching } from '../../utils/textConverter.js';
 
 /** 源注册表 */
 const sources = new Map();
@@ -134,7 +133,6 @@ registerModuleDataSource('asyncChat', {
                 const trimmed = block.raw;
                 extracted.push({
                     raw: trimmed,
-                    processedRaw: processTextForMatching(trimmed) || trimmed,
                     messageIndex: index,
                     isUserMessage,
                     speakerName,
@@ -270,7 +268,6 @@ registerModuleDataSource('chatMeta', {
                 const trimmed = block.raw;
                 extracted.push({
                     raw: trimmed,
-                    processedRaw: processTextForMatching(trimmed) || trimmed,
                     messageIndex,
                     isUserMessage: false,
                     speakerName: 'chatmeta',
