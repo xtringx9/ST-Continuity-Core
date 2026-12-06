@@ -52,6 +52,9 @@ export function mergeStep(prevState, module, isIncremental) {
     const currentVariables = { ...cumulativeVariables };
     const lastVariables = { ...cumulativeVariables };
     const changedKeys = [];
+    // 只保留 changedKeys 对应的旧值：消费方（styleCombiner / buildModuleString）都只按 changedKeys 取 lastVariables，
+    // 存整份快照会让每个版本多背一份与 variables 等量的数据。
+    const lastChangedVariables = {};
 
     Object.keys(module.variables).forEach(key => {
         let value = module.variables[key];
@@ -83,6 +86,9 @@ export function mergeStep(prevState, module, isIncremental) {
 
             if (currentVariables[key] !== value && canSave) {
                 changedKeys.push(key);
+                if (lastVariables[key] !== undefined) {
+                    lastChangedVariables[key] = lastVariables[key];
+                }
             }
             currentVariables[key] = value;
             cumulativeVariables[key] = value;
@@ -104,7 +110,7 @@ export function mergeStep(prevState, module, isIncremental) {
             processedRaw: module.processedRaw || '',
             nestedInfo: module.nestedInfo,
             variables: { ...currentVariables },
-            lastVariables: { ...lastVariables },
+            lastVariables: lastChangedVariables,
             changedKeys: changedKeys,
         });
     }
