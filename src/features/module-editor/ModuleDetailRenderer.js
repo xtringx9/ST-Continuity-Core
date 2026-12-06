@@ -200,9 +200,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
     // 渲染变量列表
     renderVariableList(module, doc.getElementById('variable-list-container'), doc, checkForChanges, allModules, -1, refreshSidebar);
 
-    // 绑定 Tab 切换事件
-    const tabs = doc.querySelectorAll('.detail-tab-item');
-    const panels = doc.querySelectorAll('.detail-tab-panel');
+    // 绑定 Tab 切换事件（限定在模块详情容器内，避免误绑定/误清理 generator 等其他详情页的 tab 与面板）
+    const tabs = container.querySelectorAll('.detail-tab-item');
+    const panels = container.querySelectorAll('.detail-tab-panel');
     tabs.forEach(tab => {
         tab.addEventListener('click', () => {
             tabs.forEach(t => t.classList.remove('active'));
