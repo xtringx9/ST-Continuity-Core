@@ -107,7 +107,6 @@ export function mergeStep(prevState, module, isIncremental) {
             messageIndex: entryMessageIndex,
             messageIndexHistory: module.messageIndexHistory || [module.messageIndex],
             raw: module.raw || '',
-            processedRaw: module.processedRaw || '',
             nestedInfo: module.nestedInfo,
             variables: { ...currentVariables },
             lastVariables: lastChangedVariables,

@@ -2,7 +2,6 @@
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
 import { chat } from '../../../../../../script.js';
 import configManager from '../singleton/configManager.js';
-import { processTextForMatching } from '../utils/textConverter.js';
 
 export const MODULE_REGEX = /\[([^:|]+?)\|(.*?)\]/g;
 export const MODULE_NAME_REGEX = /^\[([^:|]+?)\|/;
@@ -75,10 +74,8 @@ export function extractModulesFromChat(startIndex = 0, endIndex = null, moduleFi
                         }
                     }
 
-                    const processedRaw = processTextForMatching(moduleObj.raw);
                     const moduleData = {
                         raw: moduleObj.raw,
-                        processedRaw: processedRaw ? processedRaw : moduleObj.raw,
                         messageIndex: index,
                         isUserMessage: isUserMessage,
                         speakerName: speakerName,

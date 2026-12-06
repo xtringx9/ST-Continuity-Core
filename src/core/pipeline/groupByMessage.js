@@ -39,7 +39,7 @@ export function groupProcessResultByMessageIndex(processResult, moveIncrementalE
                     entry.moduleData.timeline.forEach(timelineEntry => {
                         const timelineData = {
                             ...timelineEntry,
-                            moduleData: { raw: timelineEntry.raw, processedRaw: timelineEntry.processedRaw, nestedInfo: timelineEntry.nestedInfo }
+                            moduleData: { raw: timelineEntry.raw, nestedInfo: timelineEntry.nestedInfo }
                         }
 
                         if (!groupedResult[timelineEntry.messageIndex]) {

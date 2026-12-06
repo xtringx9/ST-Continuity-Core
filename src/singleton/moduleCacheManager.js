@@ -290,7 +290,7 @@ class ModuleCacheManager {
     /**
      * 获取缓存统计信息
      * 统计缓存内各类字符串字符量与结构数量，并按“字符×2 + 对象/数组粗开销”估算占用。
-     * 覆盖：raw / processedRaw / customStyles / containerStyles / timeline 版本样式 /
+     * 覆盖：raw / customStyles / containerStyles / timeline 版本样式 /
      * timeline raw / timeline variables / nestedInfo 名称 / 索引历史项。
      * @returns {Object} 缓存统计信息
      */
@@ -302,7 +302,6 @@ class ModuleCacheManager {
             modules: 0,
             entries: 0,
             rawChars: 0,
-            processedRawChars: 0,
             customStylesChars: 0,
             containerStylesChars: 0,
             wrapperOtherChars: 0,
@@ -354,7 +353,6 @@ class ModuleCacheManager {
                 modules: 0,
                 entries: 0,
                 rawChars: 0,
-                processedRawChars: 0,
                 customStylesChars: 0,
                 containerStylesChars: 0,
                 wrapperOtherChars: 0,
@@ -396,9 +394,6 @@ class ModuleCacheManager {
 
                         const raw = md.raw || '';
                         stat.rawChars += raw.length;
-                        if (md.processedRaw && md.processedRaw !== md.raw) {
-                            stat.processedRawChars += md.processedRaw.length;
-                        }
                         if (Array.isArray(md.messageIndexHistory)) {
                             stat.historyIndexItems += md.messageIndexHistory.length;
                         }
@@ -432,7 +427,7 @@ class ModuleCacheManager {
             }
 
             // 估算：字符按 UTF-16 双字节；条目/版本/模块按粗粒度对象开销；索引历史项按数字槽位
-            const totalChars = stat.rawChars + stat.processedRawChars + stat.customStylesChars
+            const totalChars = stat.rawChars + stat.customStylesChars
                 + stat.containerStylesChars + stat.wrapperOtherChars
                 + stat.timelineStylesChars + stat.timelineRawChars
                 + stat.timelineVariablesChars + stat.timelineLastVariablesChars
@@ -448,7 +443,6 @@ class ModuleCacheManager {
             grand.modules += stat.modules;
             grand.entries += stat.entries;
             grand.rawChars += stat.rawChars;
-            grand.processedRawChars += stat.processedRawChars;
             grand.customStylesChars += stat.customStylesChars;
             grand.containerStylesChars += stat.containerStylesChars;
             grand.wrapperOtherChars += stat.wrapperOtherChars;
@@ -500,7 +494,6 @@ class ModuleCacheManager {
             含嵌套变量条目: stats.nestedVarEntries,
             索引历史项: stats.historyIndexItems,
             raw_KB: kb(stats.rawChars),
-            processedRaw_KB: kb(stats.processedRawChars),
             customStyles_KB: kb(stats.customStylesChars),
             containerStyles_KB: kb(stats.containerStylesChars),
             wrapperOther_KB: kb(stats.wrapperOtherChars),

@@ -47,7 +47,7 @@ function sourceMapOf(chatKey, source) {
  * 复制单个 raw 模块（按已知结构定点复制，等价深拷贝但远快于 structuredClone）。
  *
  * raw 的结构固定为「顶层标量 + nestedInfo（标量 + 两个字符串数组）」：
- *   { raw, processedRaw, messageIndex, isUserMessage, speakerName, timestamp, source,
+ *   { raw, messageIndex, isUserMessage, speakerName, timestamp, source,
  *     nestedInfo: { level, isNested, isContainer, parentModule, childrenCount,
  *                   childrenModules: string[], nestedVariables: string[] } }
  * 逐字段复制即可完成隔离；structuredClone 走通用对象图遍历（还要处理 Map/Set/ArrayBuffer、
