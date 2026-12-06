@@ -260,6 +260,32 @@ function buildGeneratorMessageHtml(mesId) {
 }
 
 /**
+ * 脚本驱动的模块（file/msg 等）把内嵌原文写回文本节点后，按 DOM 兜底替换。
+ * 首次创建 iframe 时内容可能尚未就绪（srcdoc 兜底 / 文档未 ready），
+ * 所以立即尝试一次，并在 iframe load 后再试一次；索引挂在 iframe 上供 load 回调读取。
+ * @param {Element|jQuery} container 消息底部容器（内部含 iframe）
+ * @param {Object} index buildLazyNestedIndex 的返回
+ */
+function scheduleNestedDomReplace(container, index) {
+    const host = container?.jquery ? container[0] : container;
+    const iframe = host?.querySelector?.('iframe');
+    if (!iframe) return;
+    iframe.__ccoreNestedIndex = index;
+    const run = () => {
+        const body = iframe.contentDocument?.body;
+        const idx = iframe.__ccoreNestedIndex;
+        if (!body || !idx) return;
+        const count = replaceNestedInDomLazy(body, idx);
+        debugLog('[NestedDOM] 文本节点嵌套替换:', count);
+    };
+    run();
+    if (!iframe.__ccoreNestedBound) {
+        iframe.__ccoreNestedBound = true;
+        iframe.addEventListener('load', run);
+    }
+}
+
+/**
  * 将UI插入到mes_text下方。
  * @param {string[]|null} targetMesIds 需要重注入样式的 mesid 集合；null = 全部消息。
  * 数据层始终全量提取（moduleProcessor 不支持部分刷新），优化点在样式注入范围。
@@ -381,14 +407,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
                 messageText.after(container);
             }
             injectHtmlToIframe(container, finalString);
-            // 脚本驱动的模块（file/msg 等）把内嵌原文写在文本节点里，注入后按文本兜底一次。
-            // 注意：container 是主文档里的外层 div，内容在它内部的 iframe 文档里，必须取 iframe 的 body。
-            if (nestedIndex.hasNested) {
-                const host = container?.jquery ? container[0] : container;
-                const innerIframe = host?.querySelector?.('iframe');
-                const innerBody = innerIframe?.contentDocument?.body;
-                if (innerBody) replaceNestedInDomLazy(innerBody, nestedIndex);
-            }
+            // 脚本驱动的模块（file/msg 等）把内嵌原文写在文本节点里，注入后按文本兜底
+            scheduleNestedDomReplace(container, nestedIndex);
         }
 
         return true;
