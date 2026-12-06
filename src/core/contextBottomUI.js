@@ -35,11 +35,12 @@ import {
     getContextBottomUIFilteredModuleConfigs,
     getMsgUIFilteredModuleConfigs,
 } from './context-ui/moduleFilters.js';
-import { buildStyledProcessResult } from './context-ui/processResultBuilder.js';
+import { buildStyledProcessResult, buildStyledProcessResultAsync } from './context-ui/processResultBuilder.js';
 import { buildNestedAnchorIndex, replaceNestedByAnchors } from './context-ui/nestedModuleAnchors.js';
 import { renderCurrentMessageContext } from './context-ui/inlineMessageRenderer.js';
 import { IframeModal } from '../shared/IframeModal.js';
-import { withProgress } from '../shared/progressOverlay.js';
+import { withProgress, setProgressLabel } from '../shared/progressOverlay.js';
+import { yieldToMain } from './heavyTaskQueue.js';
 import { renderMarkdownToSafeHtml } from '../shared/messageRenderer.js';
 import { splitHtmlDocument, buildDocumentFrame } from '../shared/htmlDocument.js';
 // context-bottom-ui.css 路径（与原底部汇总一致，复用同一套样式）
@@ -621,31 +622,26 @@ export async function updateUItoContextBottom() {
     }
 }
 
+/** 单个模块的汇总 HTML（containerStyles 优先，缺省回退为数据详情块）。 */
+function buildModuleSummaryHtml(moduleData) {
+    const moduleConfig = moduleData?.moduleConfig;
+    if (!moduleConfig) return '';
+    if (moduleData.containerStyles) {
+        return moduleData.containerStyles;
+    }
+    const moduleStrings = moduleData?.data?.map(item => item.moduleString || JSON.stringify(item)).join('\n') || '';
+    return `<div class="module-data-container"><details class="module-data"><summary>${moduleConfig.displayName || moduleConfig.name} (${moduleData.moduleCount})</summary><div class="module-data-content" style="white-space: pre-wrap;max-height: 200px;">${moduleStrings}</div></details></div>`;
+}
+
 function getModulesDataAndStyles(data) {
     let resultString = '';
     Object.keys(data.content).forEach(moduleName => {
-        const moduleData = data.content[moduleName];
-        const moduleConfig = moduleData.moduleConfig;
-        if (!moduleConfig) {
+        const html = buildModuleSummaryHtml(data.content[moduleName]);
+        if (!html) {
             debugLog(`[CUSTOM STYLES] 模块 ${moduleName} 没有配置`);
             return;
         }
-        if (moduleData.containerStyles) {
-            resultString += `${moduleData.containerStyles}`;
-            debugLog(`模块 ${moduleName} 的样式已插入到模块内容容器`);
-        }
-        else {
-            let moduleStrings = moduleData?.data?.map(item => item.moduleString || JSON.stringify(item)).join('\n') || '';
-            resultString += `<div class="module-data-container"><details class="module-data"><summary>${moduleConfig.displayName || moduleConfig.name} (${moduleData.moduleCount})</summary><div class="module-data-content" style="white-space: pre-wrap;max-height: 200px;">${moduleStrings}</div></details></div>`;
-            // // 创建模块数据元素
-            // const moduleDataElement = document.createElement('div');
-            // moduleDataElement.className = 'module-data-container';
-            // // 添加处理后的模块数据
-            // const moduleContent = `<details class="module-data"><summary>${moduleConfig.displayName || moduleConfig.name} (${moduleData.moduleCount})</summary><div class="module-data-content" style="white-space: pre-wrap;max-height: 200px;">${moduleStrings}</div></details>`;
-            // moduleDataElement.innerHTML = moduleContent;
-            // contentContainer.appendChild(moduleDataElement);
-            // debugLog(`模块 ${moduleName} 的数据已插入到模块内容容器`);
-        }
+        resultString += html;
     });
     return resultString;
 }
@@ -929,40 +925,12 @@ export function checkRenderCurrentMessageContext(mesid, force = false) {
 
 
 
-/**
- * 以弹窗形式打开模块汇总（替代原底部固定容器）
- * 每次打开实时渲染最新数据，主题与 module-editor 同步
- */
-export function openContextBottomAsModal() {
-    if (!configManager.isLoaded) return;
-    if (!configManager.isExtensionEnabled()) return;
-    // 同步管线会阻塞主线程：先让出一帧把进度浮层画出来，再渲染弹窗
-    withProgress(() => openContextBottomAsModalSync(), translate('ccore_progress_step_msg_bottom'))
-        .catch((err) => errorLog('汇总弹窗渲染失败:', err));
-}
+// 汇总弹窗分片渲染令牌：重新打开 / 关闭后旧任务自动失效
+let summaryRenderToken = 0;
+const SUMMARY_HOLDER_ID = 'ccore-summary-holder';
 
-function openContextBottomAsModalSync() {
-    // 实时渲染：提取全部聊天记录模块数据
-    const extractParams = {
-        startIndex: 0,
-        endIndex: null,
-        moduleFilters: getContextBottomUIFilteredModuleConfigs(),
-    };
-    const processResult = buildStyledProcessResult(null, extractParams);
-    if (!processResult) {
-        errorLog('汇总弹窗渲染失败：无数据');
-        return;
-    }
-
-    const resultString = getModulesDataAndStyles(processResult);
-    let bodyContent = configManager.getGlobalSettings().bottomStyles ||
-        '<div id="continuity-context-bottom-container" class="context-bottom-wrapper"><details class="bottom-summary"><summary class="summary-title">Modules</summary><div class="modules-content-container">${customStyles}</div></details></div>';
-    bodyContent = bodyContent.replace('${customStyles}', resultString);
-    // 嵌套子模块二次替换：弹窗汇总同样只拼接 containerStyles，父样式内嵌的子模块原文 → 子模块样式
-    bodyContent = replaceNestedRawWithStyles(bodyContent, collectStyledEntriesForNestedReplace(processResult));
-    // 内容锚点兜底：全文匹配失败时按「模块名+主键」解析内嵌片段替换（增量 file 变化也能命中）
-    bodyContent = replaceNestedByAnchors(bodyContent, buildNestedAnchorIndex(processResult));
-
+/** 汇总弹窗 HTML 外壳（head + body + 交互脚本）。 */
+function buildSummaryShell(bodyContent) {
     // interactionScript：toggle 变量显示功能（与 injectHtmlToIframe 一致）
     const interactionScript = `
     <script>
@@ -984,7 +952,7 @@ function openContextBottomAsModalSync() {
         };
     </script>`;
 
-    const html = `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -998,12 +966,106 @@ ${bodyContent}
 ${interactionScript}
 </body>
 </html>`;
+}
 
-    // 单实例：同时只开一个
-    if (!summaryModal) summaryModal = new IframeModal();
-    summaryModal.open(null, '模块汇总', { srcdoc: html, variant: 'center' });
+/** 等待 iframe 文档就绪（srcdoc 是异步导航，load 未必已触发）。 */
+function waitIframeReady(iframe) {
+    return new Promise(resolve => {
+        const ready = () => iframe.contentDocument?.getElementById(SUMMARY_HOLDER_ID);
+        if (ready()) return resolve(true);
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve(!!ready());
+        };
+        iframe.addEventListener('load', finish, { once: true });
+        setTimeout(finish, 2000);
+    });
+}
+
+/**
+ * 以弹窗形式打开模块汇总（替代原底部固定容器）
+ * 每次打开实时渲染最新数据，主题与 module-editor 同步
+ */
+export function openContextBottomAsModal() {
+    if (!configManager.isLoaded) return;
+    if (!configManager.isExtensionEnabled()) return;
+    const token = ++summaryRenderToken;
+    withProgress(() => renderSummaryModal(token), translate('ccore_progress_step_msg_bottom'))
+        .catch((err) => errorLog('汇总弹窗渲染失败:', err));
+}
+
+/**
+ * 分片渲染汇总：先开骨架，再逐模块合成样式、逐模块写入 iframe。
+ * 汇总必须显示全部模块与历史状态（不能减量），只能靠分片把长任务摊开。
+ */
+async function renderSummaryModal(token) {
+    // 实时渲染：提取全部聊天记录模块数据
+    const extractParams = {
+        startIndex: 0,
+        endIndex: null,
+        moduleFilters: getContextBottomUIFilteredModuleConfigs(),
+    };
+
+    // 1) 先开骨架：模板的 ${customStyles} 位置放占位容器，模块块随后插到它前面
+    const template = configManager.getGlobalSettings().bottomStyles ||
+        '<div id="continuity-context-bottom-container" class="context-bottom-wrapper"><details class="bottom-summary"><summary class="summary-title">Modules</summary><div class="modules-content-container">${customStyles}</div></details></div>';
+    const holder = `<div id="${SUMMARY_HOLDER_ID}"></div>`;
+    const skeletonBody = template.includes('${customStyles}')
+        ? template.replace('${customStyles}', holder)
+        : template + holder;
+
+    // 单实例：同时只开一个。已开着则先销毁（close 有 300ms 动画延迟，无法立即重开）
+    if (!summaryModal) {
+        summaryModal = new IframeModal();
+    } else {
+        summaryModal.destroy();
+    }
+    summaryModal.open(null, '模块汇总', { srcdoc: buildSummaryShell(skeletonBody), variant: 'center' });
 
     // 汇总内容自带样式（context-bottom-ui.css），container 设透明避免深色背景透出
     const container = summaryModal.backdrop?.querySelector('.st-continuity-iframe-container');
     if (container) container.style.backgroundColor = 'transparent';
+
+    const iframe = summaryModal.backdrop?.querySelector('iframe');
+    if (!iframe || !(await waitIframeReady(iframe))) {
+        errorLog('汇总弹窗渲染失败：iframe 未就绪');
+        return;
+    }
+    const holderEl = iframe.contentDocument.getElementById(SUMMARY_HOLDER_ID);
+    if (!holderEl) {
+        errorLog('汇总弹窗渲染失败：占位容器缺失');
+        return;
+    }
+
+    // 2) 逐模块合成样式（每模块让出主线程，可取消）
+    const shouldCancel = () => token !== summaryRenderToken || !summaryModal?.backdrop;
+    const processResult = await buildStyledProcessResultAsync(extractParams, {
+        onModule: (name, index, total) =>
+            setProgressLabel(`${translate('ccore_progress_step_msg_bottom')} ${index + 1}/${total}`),
+        shouldCancel,
+    });
+    if (!processResult || shouldCancel()) return;
+
+    // 3) 嵌套替换索引依赖全部模块样式，必须等合成完成后再构建
+    const nestedEntries = collectStyledEntriesForNestedReplace(processResult);
+    const anchorIndex = buildNestedAnchorIndex(processResult);
+
+    // 4) 逐模块写入 iframe（每块后让出主线程，浏览器分批解析）
+    const moduleNames = Object.keys(processResult.content);
+    for (let i = 0; i < moduleNames.length; i++) {
+        if (shouldCancel()) return;
+        let chunk = buildModuleSummaryHtml(processResult.content[moduleNames[i]]);
+        if (chunk) {
+            // 嵌套子模块二次替换：父样式内嵌的子模块原文 → 子模块样式
+            chunk = replaceNestedRawWithStyles(chunk, nestedEntries);
+            // 内容锚点兜底：全文匹配失败时按「模块名+主键」解析内嵌片段替换（增量 file 变化也能命中）
+            chunk = replaceNestedByAnchors(chunk, anchorIndex);
+            holderEl.insertAdjacentHTML('beforebegin', chunk);
+        }
+        setProgressLabel(`${translate('ccore_progress_step_msg_bottom')} ${i + 1}/${moduleNames.length}`);
+        await yieldToMain();
+    }
+    holderEl.remove();
 }
