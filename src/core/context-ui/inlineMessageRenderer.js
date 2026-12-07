@@ -236,6 +236,12 @@ export function renderSingleMessageContext(messages, container, mes, anchorIndex
                 return normalized !== entry.moduleData.raw && fullText.indexOf(normalized) !== -1;
             });
             if (!anyFound) {
+                // 跳过 DOM 替换前补齐样式池：样式池被 reset（切聊天 / 模块配置保存）后，
+                // 已渲染楼层不会再走替换路径，若不补注入，卡片会只剩无样式 DOM。
+                // stripAndPoolStyles 按内容 hash 去重，重复调用只做一次 O(n) 扫描，代价很低。
+                for (const entry of renderable) {
+                    stripAndPoolStyles(entry.customStyles);
+                }
                 debugLog(`renderSingleMessageContext: 楼层 ${mes.attr('mesid')} 模块原文已不在 DOM 中（可能已渲染），跳过`);
                 return;
             }
