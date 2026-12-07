@@ -27,7 +27,7 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
-import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta } from '../../core/floorModuleStore.js';
+import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta, appendGeneratorContent } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
 import { getCharacterChatsCached, invalidateStaleCurrentChatCache } from './ChatReader.js';
@@ -75,6 +75,7 @@ let nextVerBtn = null;
 let tocSearchEl = null;
 let tocSearchTerm = '';
 let editBtn = null;
+let newBtn = null;
 let genBtn = null;
 let continueBtn = null;
 let srcBtn = null;
@@ -214,6 +215,7 @@ function bindDom() {
     prevVerBtn = doc.getElementById('extras-ver-prev');
     nextVerBtn = doc.getElementById('extras-ver-next');
     editBtn = doc.getElementById('extras-edit-btn');
+    newBtn = doc.getElementById('extras-new-btn');
     genBtn = doc.getElementById('extras-gen-btn');
     continueBtn = doc.getElementById('extras-continue-btn');
     srcBtn = doc.getElementById('extras-src-btn');
@@ -246,6 +248,7 @@ function bindDom() {
     nextVerBtn?.addEventListener('click', () => switchVersion(1));
     doc.getElementById('extras-remap-btn')?.addEventListener('click', doRemap);
     editBtn?.addEventListener('click', startVersionEdit);
+    newBtn?.addEventListener('click', startNewVersionDraft);
     genBtn?.addEventListener('click', onGenerateClick);
     continueBtn?.addEventListener('click', onContinueClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
@@ -806,7 +809,8 @@ function collectEntries(messages) {
                 .map(Number)
                 .filter(Number.isFinite)
                 .sort((a, b) => a - b)
-                .filter((id) => versions[String(id)]);
+                // 空字符串也是有效版本（Cc「新建版本」会留空），不能按 falsy 过滤
+                .filter((id) => versions[String(id)] !== undefined && versions[String(id)] !== null);
             if (!ids.length) continue;
 
             // 激活版本：指针指向的版本优先；指针不在可见版本里则回退到最新一版
@@ -1339,6 +1343,7 @@ function renderReader(entry) {
         btn.title = isCurrentChat ? title : readonlyTitle;
     };
     setModifyBtn(editBtn, '编辑当前版本');
+    setModifyBtn(newBtn, '新增版本（点保存后才真正写入）');
     setModifyBtn(srcBtn, '设置/重映射提示词来源');
     setModifyBtn(metaBtn, '补录/修改该版本的楼层记忆记录（floorAnchor / 解析楼层）');
     setModifyBtn(refsBtn, '补录/修改该版本引用的番外（套娃番外指向）');
@@ -2147,6 +2152,51 @@ function switchVersion(delta) {
     saveScrollPos();
     entry.index = next;
     renderReader(entry);
+}
+
+/**
+ * 新增版本（草稿态）：先进入空编辑器，点「保存」才真正追加到楼层；
+ * 取消则什么都不写入（避免只点一下就多出一个空版本）。
+ */
+function startNewVersionDraft() {
+    if (!requireCurrentChat()) return;
+    const entry = getCurrentEntry();
+    if (!entry || !bodyEl) return;
+    const { mesId, genName, outer } = entry;
+    saveScrollPos();
+    isEditing = true;
+    bodyEl.classList.add('extras-editing');
+    bodyEl.innerHTML = '<textarea class="extras-edit-text" spellcheck="false"></textarea>'
+        + '<div class="extras-edit-actions">'
+        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
+        + '<button type="button" class="btn-secondary" data-act="cancel">取消</button>'
+        + '</div>';
+    const ta = bodyEl.querySelector('.extras-edit-text');
+    if (!ta) return;
+    ta.focus();
+
+    bodyEl.querySelector('[data-act="save"]')?.addEventListener('click', () => {
+        const newId = appendGeneratorContent(mesId, genName, outer, ta.value);
+        if (newId < 0) {
+            showToast('新增版本失败', 'error');
+            return;
+        }
+        isEditing = false;
+        refreshCurrentChatEntries({ rerenderBody: false });
+        const target = entries.find((e) => e.key === `${mesId}::${genName}`);
+        if (target) {
+            const idx = target.versions.findIndex((v) => v.id === newId);
+            selectEntry(target.key, idx >= 0 ? idx : target.versions.length - 1);
+        }
+        showToast('已新增版本', 'success');
+    });
+
+    bodyEl.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
+        isEditing = false;
+        bodyEl.classList.remove('extras-editing');
+        const cur = getCurrentEntry();
+        if (cur) renderReader(cur);
+    });
 }
 
 /** 存储 key 在配置里找不到同名项时，允许把历史数据迁移到某个已配置的 generator（仅当前聊天） */
