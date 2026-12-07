@@ -186,7 +186,7 @@ function renderGeneratorText(text) {
 function applyGeneratorFilters(text, filters) {
     let out = text;
     for (const f of filters || []) {
-        if (!f || !f.pattern) continue;
+        if (!f || !f.pattern || f.enabled === false) continue;
         try {
             out = out.replace(new RegExp(f.pattern, f.flags || 'g'), f.replacement ?? '');
         } catch (e) {

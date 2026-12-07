@@ -480,6 +480,30 @@
     background: var(--bg-input);
 }
 
+.gen-filter-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+    cursor: pointer;
+}
+
+.gen-filter-caret {
+    flex: 0 0 auto;
+    font-size: 11px;
+    opacity: 0.6;
+}
+
+.gen-filter-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .gen-filter-fields {
     display: flex;
     align-items: center;
@@ -499,6 +523,11 @@
     border-radius: 4px;
 }
 
+.gen-filter-fields .gen-filter-name {
+    flex: 0 1 140px;
+    min-width: 90px;
+}
+
 .gen-filter-fields .gen-filter-pattern {
     flex: 1;
 }
@@ -508,6 +537,7 @@
     flex: 0 0 auto;
 }
 
+.gen-filter-row .gen-filter-name,
 .gen-filter-row .gen-filter-pattern,
 .gen-filter-row .gen-filter-flags,
 .gen-filter-row .gen-filter-replacement {
