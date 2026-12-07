@@ -89,7 +89,8 @@ export function resolveGeneratorConfig(genName) {
  * @returns {Array}
  */
 export function getFiltersFor(genName, fallback = []) {
-    return resolveGeneratorConfig(genName)?.filters || fallback || [];
+    // 单条正则可单独停用（enabled=false）：这里只返回生效的规则
+    return (resolveGeneratorConfig(genName)?.filters || fallback || []).filter(f => f?.enabled !== false);
 }
 
 /**

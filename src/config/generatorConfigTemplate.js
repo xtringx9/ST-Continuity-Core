@@ -80,7 +80,7 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             filters: {
                 type: 'array',
                 default: [],
-                description: '过滤正则列表, 组合内容时对纯文本清洗(不改动落库原文), 每项 { pattern, flags, replacement, mode }; mode=filter(过滤, 同时用于 {{ccore_msg_gen}} 宏取值)/style(仅样式美化)'
+                description: '过滤正则列表, 组合内容时对纯文本清洗(不改动落库原文), 每项 { name, pattern, flags, replacement, mode, enabled }; mode=filter(过滤, 同时用于 {{ccore_msg_gen}} 宏取值)/style(仅样式美化); enabled=false 时跳过该条'
             },
         }
     ]
@@ -354,10 +354,12 @@ export function normalizeGeneratorConfig(config) {
                 multiContainerStyles: typeof gen.multiContainerStyles === 'string' ? gen.multiContainerStyles : '',
                 filters: Array.isArray(gen.filters)
                     ? gen.filters.map(f => ({
+                        name: typeof f?.name === 'string' ? f.name : '',
                         pattern: f?.pattern || '',
                         flags: f?.flags || '',
                         replacement: typeof f?.replacement === 'string' ? f.replacement : '',
                         mode: f?.mode === 'style' ? 'style' : 'filter',
+                        enabled: f?.enabled !== false,
                     })).filter(f => f.pattern)
                     : [],
             };

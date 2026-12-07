@@ -18,7 +18,7 @@ import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationCo
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 import { generateChatModuleDataForFloor, generateModuleDataPromptAt, generateModuleDataPromptAtCurrent, generateModuleDataPromptAtDefault } from '../modules/promptGenerator.js';
-import { applyFilters } from '../shared/generatorContentRender.js';
+import { applyFilters, getFiltersFor } from '../shared/generatorContentRender.js';
 
 // 注册 {{ccore_msg_module}} 自有宏的解析器 → generateChatModuleDataForFloor（管线现算，与 CONTINUITY_MSG_MODULE_X 同源）。
 // 固定传 async-alone：该宏用于取「当前楼层正文后(after_body)模块数据」注入提示词。
@@ -49,7 +49,7 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
     } else if (!raw) {
         debugLog(LOG_TAG, `{{ccore_msg_gen}}(${genName}) 楼层 ${mesId} 无内容，不记录引用`);
     }
-    const filters = configManager.getGeneratorByName?.(genName)?.filters || [];
+    const filters = getFiltersFor(genName);
     const filtered = applyFilters(raw, filters, 'filter');
     if (filtered !== raw) {
         debugLog(LOG_TAG, `{{ccore_msg_gen}} 过滤生效（${genName} 楼层 ${mesId} 版本 ${innerSwipeId}：${raw.length}→${filtered.length} 字符）`);
@@ -232,7 +232,7 @@ function _resolveGenRefTexts(targetMesId, currentGenName, selections = null, sou
             warnLog(LOG_TAG, `引用为空：${pick.generatorName} 楼层 ${pick.mesId} 版本 ${pick.versionId}，已跳过`);
             continue;
         }
-        const filters = configManager.getGeneratorByName?.(pick.generatorName)?.filters || [];
+        const filters = getFiltersFor(pick.generatorName);
         const text = applyFilters(raw, filters, 'filter');
         // 「第几版」快照（目标版本被删后用于孤儿展示；定位始终按 versionId）
         const ids = getGeneratorVersionIds(pick.mesId, pick.generatorName, pick.outerSwipeId);
@@ -1341,6 +1341,11 @@ export const moduleAiGenerator = {
                     text: '',
                     chatKey: taskChatKey,
                     recordId: emptyRecordId,
+                    // 失败记录同样保留来源/锚点/引用，避免面板上番外来源被清空
+                    promptIds: promptIds?.length ? promptIds : null,
+                    floorAnchor: effectiveModuleDataAnchor,
+                    floorAnchorFloor: effectiveFloorAnchor,
+                    refs: extraRefs,
                 };
                 const emptyKey = _pendingKey(generatorName, emptyMesId);
                 const emptyRecords = pendingResults.get(emptyKey) || [];
@@ -1512,6 +1517,11 @@ export const moduleAiGenerator = {
                     text: '',
                     chatKey: taskChatKey,
                     recordId: failRecordId,
+                    // 失败/中止记录同样保留来源/锚点/引用，避免面板上番外来源被清空
+                    promptIds: promptIds?.length ? promptIds : null,
+                    floorAnchor: effectiveModuleDataAnchor,
+                    floorAnchorFloor: effectiveFloorAnchor,
+                    refs: extraRefs,
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];

@@ -57,6 +57,8 @@ const PROMPT_ROW_HEIGHT = 43;
 const PROMPTS_CHROME_HEIGHT = 120;
 // 上一次渲染详情区的 generator id（用于判断是否切换了 generator）
 let lastDetailGenId = null;
+// 已展开的过滤正则行（key = `${genId}::${index}`，默认折叠只显示名称）
+const expandedFilters = new Set();
 // 详情页当前分栏：内容配置 / 异步配置
 let activeGenDetailTab = 'gen-tab-content';
 
@@ -761,28 +763,44 @@ function renderFilterList(gen) {
     const container = doc.getElementById('gen-filters-container');
     if (!container) return;
     const filters = gen.filters || [];
+    const filterKey = idx => `${gen.id}::${idx}`;
     if (filters.length === 0) {
         container.innerHTML = `<div class="empty-hint">${escapeHtml(translate('ccore_gen_no_filters'))}</div>`;
     } else {
-        container.innerHTML = filters.map((f, index) => `
+        container.innerHTML = filters.map((f, index) => {
+            const expanded = expandedFilters.has(filterKey(index));
+            const title = (f.name || '').trim() || (f.pattern || '').trim() || translate('ccore_gen_filter_untitled');
+            return `
             <div class="gen-filter-row" data-filter-idx="${index}" data-index="${index}">
-                <div class="gen-filter-fields">
+                <div class="gen-filter-header">
                     <span class="drag-handle" draggable="true" title="${escapeHtml(translate('ccore_title_drag_sort'))}">⋮⋮</span>
-                    <select class="gen-filter-mode" data-filter-idx="${index}" title="${escapeHtml(translate('ccore_gen_filter_mode_title'))}">
-                        <option value="filter" ${f.mode === 'style' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_filter_mode_filter'))}</option>
-                        <option value="style" ${f.mode === 'style' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_filter_mode_style'))}</option>
-                    </select>
-                    <input type="text" class="gen-filter-pattern" value="${escapeHtml(f.pattern || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_pattern_ph'))}">
-                    <input type="text" class="gen-filter-flags" value="${escapeHtml(f.flags || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_flags_ph'))}">
+                    <span class="gen-filter-caret">${expanded ? '▾' : '▸'}</span>
+                    <span class="gen-filter-title">${escapeHtml(title)}</span>
+                    <label class="toggle-switch" title="${escapeHtml(translate('ccore_gen_filter_enabled_title'))}">
+                        <input type="checkbox" class="gen-filter-enabled-box" ${f.enabled === false ? '' : 'checked'}>
+                        <span class="slider round"></span>
+                    </label>
                     <button class="btn-secondary gen-filter-del" data-filter-idx="${index}">✕</button>
                 </div>
-                <textarea class="gen-filter-replacement" rows="2" placeholder="${escapeHtml(translate('ccore_gen_filter_replacement_ph'))}">${escapeHtml(f.replacement || '')}</textarea>
+                <div class="gen-filter-body" ${expanded ? '' : 'hidden'}>
+                    <div class="gen-filter-fields">
+                        <input type="text" class="gen-filter-name" value="${escapeHtml(f.name || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_name_ph'))}">
+                        <select class="gen-filter-mode" data-filter-idx="${index}" title="${escapeHtml(translate('ccore_gen_filter_mode_title'))}">
+                            <option value="filter" ${f.mode === 'style' ? '' : 'selected'}>${escapeHtml(translate('ccore_gen_filter_mode_filter'))}</option>
+                            <option value="style" ${f.mode === 'style' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_filter_mode_style'))}</option>
+                        </select>
+                        <input type="text" class="gen-filter-pattern" value="${escapeHtml(f.pattern || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_pattern_ph'))}">
+                        <input type="text" class="gen-filter-flags" value="${escapeHtml(f.flags || '')}" placeholder="${escapeHtml(translate('ccore_gen_filter_flags_ph'))}">
+                    </div>
+                    <textarea class="gen-filter-replacement" rows="2" placeholder="${escapeHtml(translate('ccore_gen_filter_replacement_ph'))}">${escapeHtml(f.replacement || '')}</textarea>
+                </div>
             </div>
-        `).join('');
+        `;
+        }).join('');
     }
 
     // 过滤行会随「新增过滤」局部重渲，故监听必须在这里绑定（detail 初次渲染时的统一绑定覆盖不到新行）
-    container.querySelectorAll('.gen-filter-mode, .gen-filter-pattern, .gen-filter-flags, .gen-filter-replacement').forEach(el => {
+    container.querySelectorAll('.gen-filter-mode, .gen-filter-name, .gen-filter-pattern, .gen-filter-flags, .gen-filter-replacement, .gen-filter-enabled-box').forEach(el => {
         el.addEventListener('input', checkForChanges);
         el.addEventListener('change', checkForChanges);
     });
@@ -794,19 +812,48 @@ function renderFilterList(gen) {
         });
     });
 
-    // 拖拽排序：顺序 = 执行顺序（applyFilters 按数组顺序依次 replace）
-    container.querySelectorAll('.gen-filter-row').forEach(item => {
-        const handle = item.querySelector('.drag-handle');
+    // 折叠：平时只显示名称，点表头展开详情（启用开关/删除/拖拽不触发展开）
+    container.querySelectorAll('.gen-filter-header').forEach(header => {
+        header.addEventListener('click', (e) => {
+            if (e.target.closest('.toggle-switch, .gen-filter-del, .drag-handle')) return;
+            const row = header.closest('.gen-filter-row');
+            const idx = parseInt(row?.dataset.filterIdx, 10);
+            if (isNaN(idx)) return;
+            const body = row.querySelector('.gen-filter-body');
+            const caret = header.querySelector('.gen-filter-caret');
+            const willExpand = body.hidden;
+            body.hidden = !willExpand;
+            if (caret) caret.textContent = willExpand ? '▾' : '▸';
+            if (willExpand) expandedFilters.add(filterKey(idx));
+            else expandedFilters.delete(filterKey(idx));
+        });
+    });
+
+    // 名称/正则变化时同步折叠标题
+    container.querySelectorAll('.gen-filter-row').forEach(row => {
+        const nameEl = row.querySelector('.gen-filter-name');
+        const patternEl = row.querySelector('.gen-filter-pattern');
+        const titleEl = row.querySelector('.gen-filter-title');
+        const syncTitle = () => {
+            if (!titleEl) return;
+            titleEl.textContent = (nameEl?.value || '').trim()
+                || (patternEl?.value || '').trim()
+                || translate('ccore_gen_filter_untitled');
+        };
+        nameEl?.addEventListener('input', syncTitle);
+        patternEl?.addEventListener('input', syncTitle);
+
+        const handle = row.querySelector('.drag-handle');
         if (!handle) return;
-        handle.addEventListener('dragstart', (e) => handleDragStart(e, item, 'filter', item));
-        item.addEventListener('dragover', handleDragOver);
-        item.addEventListener('dragenter', handleDragEnter);
-        item.addEventListener('dragleave', handleDragLeave);
-        item.addEventListener('drop', (e) => handleDrop(e, item, 'filter', gen.filters, () => {
+        handle.addEventListener('dragstart', (e) => handleDragStart(e, row, 'filter', row));
+        row.addEventListener('dragover', handleDragOver);
+        row.addEventListener('dragenter', handleDragEnter);
+        row.addEventListener('dragleave', handleDragLeave);
+        row.addEventListener('drop', (e) => handleDrop(e, row, 'filter', gen.filters, () => {
             renderFilterList(gen);
             checkForChanges();
         }));
-        item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
+        row.addEventListener('dragend', (e) => handleDragEnd(e, doc));
     });
 }
 
@@ -851,18 +898,22 @@ function collectCurrentDetail() {
     // 提示词列表是只读渲染（编辑走弹窗，改动直接写 gen.prompts），这里不需要从 DOM 回写
 
     const modeSelects = doc.querySelectorAll('.gen-filter-mode');
+    const nameInputs = doc.querySelectorAll('.gen-filter-name');
     const patternInputs = doc.querySelectorAll('.gen-filter-pattern');
     const flagsInputs = doc.querySelectorAll('.gen-filter-flags');
     const replacementInputs = doc.querySelectorAll('.gen-filter-replacement');
+    const enabledBoxes = doc.querySelectorAll('.gen-filter-enabled-box');
     gen.filters = [];
     for (let i = 0; i < patternInputs.length; i++) {
         const pattern = (patternInputs[i].value || '').trim();
         if (!pattern) continue;
         gen.filters.push({
+            name: (nameInputs[i]?.value || '').trim(),
             pattern,
             flags: (flagsInputs[i].value || '').trim(),
             replacement: replacementInputs[i] ? replacementInputs[i].value : '',
             mode: modeSelects[i]?.value === 'style' ? 'style' : 'filter',
+            enabled: enabledBoxes[i] ? !!enabledBoxes[i].checked : true,
         });
     }
 }
@@ -875,7 +926,9 @@ function addFilter() {
     if (!gen) return;
     collectCurrentDetail();
     gen.filters = gen.filters || [];
-    gen.filters.push({ pattern: '', flags: '', replacement: '', mode: 'filter' });
+    gen.filters.push({ name: '', pattern: '', flags: '', replacement: '', mode: 'filter', enabled: true });
+    // 新增行默认展开，便于直接填写
+    expandedFilters.add(`${gen.id}::${gen.filters.length - 1}`);
     renderFilterList(gen);
     checkForChanges();
 }
@@ -889,6 +942,14 @@ function deleteFilter(index) {
     collectCurrentDetail();
     if (!gen.filters) return;
     gen.filters.splice(index, 1);
+    // 删除后索引左移：重建该 generator 的展开状态
+    const prefix = `${gen.id}::`;
+    [...expandedFilters].filter(k => k.startsWith(prefix)).forEach(k => {
+        expandedFilters.delete(k);
+        const i = Number(k.slice(prefix.length));
+        if (i < index) expandedFilters.add(k);
+        else if (i > index) expandedFilters.add(`${prefix}${i - 1}`);
+    });
     renderFilterList(gen);
     checkForChanges();
 }
