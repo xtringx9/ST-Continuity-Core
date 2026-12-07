@@ -17,6 +17,7 @@ import configManager from '../../singleton/configManager.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
 import { confirmWithDialog, IframeDialog } from '../../shared/IframeDialog.js';
+import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../../shared/promptFilter.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { splitHtmlDocument } from '../../shared/htmlDocument.js';
 import {
@@ -1560,20 +1561,15 @@ function openSourceRemap(entry, version) {
         showToast('该生成内容没有可选的提示词', 'warning');
         return;
     }
-    const tags = [...new Set(prompts.flatMap(p => (Array.isArray(p.tags) ? p.tags : [])))];
+    const tags = collectPromptTags(prompts);
+    const hasUntagged = hasUntaggedPrompt(prompts);
     const currentId = version?.meta?.promptIds?.[0] || '';
     let selectedId = currentId;
     let activeTag = '';
     let keyword = '';
 
-    const visiblePrompts = () => prompts.filter(p => {
-        if (activeTag && !(p.tags || []).includes(activeTag)) return false;
-        if (keyword) {
-            const hay = `${p.label || ''} ${p.id || ''}`.toLowerCase();
-            if (!hay.includes(keyword)) return false;
-        }
-        return true;
-    });
+    // 标签单选 + 搜索（与生成内容编辑器同一口径：AND 关系，字段 label/source/content/tags）
+    const visiblePrompts = () => prompts.filter(p => matchesPromptTag(p, activeTag) && matchesPromptKeyword(p, keyword));
 
     // 复用生成内容配置里的提示词卡片（.prompt-item / .prompt-grid，宽屏双列）
     const cardHtml = (p) => `
@@ -1589,6 +1585,7 @@ function openSourceRemap(entry, version) {
 
     const tagbarHtml = () => [
         `<button type="button" class="cc-tag-pool-chip ${activeTag ? '' : 'selected'}" data-tag="">全部</button>`,
+        ...(hasUntagged ? [`<button type="button" class="cc-tag-pool-chip ${activeTag === PROMPT_FILTER_UNTAGGED ? 'selected' : ''}" data-tag="${PROMPT_FILTER_UNTAGGED}">未打标签</button>`] : []),
         ...tags.map(t => `<button type="button" class="cc-tag-pool-chip ${activeTag === t ? 'selected' : ''}" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</button>`),
     ].join('');
 
@@ -2297,6 +2294,8 @@ async function onGenerateClick() {
         await generateWithPromptDialog(entry.mesId, entry.genName, {
             sourceInnerSwipeId: entry.versions[entry.index]?.id,
             notify: true,
+            // 番外在 iframe 内：弹窗跟随阅读器样式（Cc 内仍用 ST 原生 Popup）
+            hostDoc: doc,
         });
     } catch (err) {
         errorLog(LOG_TAG, '番外弹窗生成失败:', err);
