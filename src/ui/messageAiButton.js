@@ -1703,7 +1703,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     }
 
     // 弹窗内容统一用 flex gap 控制行距：不再依赖各行的 margin，避免被控件自带 margin 干扰
-    const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '0' });
+    // iframe 宿主（番外）沿用原来的 6px 行距；小 Cc 的 ST Popup 行距为 0
+    const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: host.isIframe ? '6px' : '0' });
     // iframe 宿主：用阅读器里的表单样式（layout.css 的 .extras-gen-dialog）
     if (host.isIframe) $body.addClass('extras-gen-dialog');
     if (meta && meta.mesId !== undefined && meta.mesId !== null) {
@@ -1713,7 +1714,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 左列：搜索框 + 标签池；右列：结果池（高度与左列对齐）
     const $leftCol = $('<div>')
         // alignSelf:flex-start 避免左列被结果池撑高，量到的才是「搜索框+标签池」的真实高度
-        .css({ display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 0', minWidth: '0', alignSelf: 'flex-start' });
+        .css({ display: 'flex', flexDirection: 'column', gap: host.isIframe ? '6px' : '4px', flex: '1 1 0', minWidth: '0', alignSelf: 'flex-start' });
     leftColRef = $leftCol;
     if (groups.length) $leftCol.append($searchInput);
     if ($tagBar) $leftCol.append($tagBar);
