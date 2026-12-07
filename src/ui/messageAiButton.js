@@ -12,6 +12,8 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderCurrentMessageContext } from '../core/contextBottomUI.js';
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
+import { IframeDialog } from '../shared/IframeDialog.js';
+import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
 import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
@@ -940,6 +942,56 @@ function _writePromptDialogMemo(scope, memo) {
 }
 
 /**
+ * 弹窗宿主抽象：小 Cc 在 ST 主文档里用 ST Popup（保持原生样式）；
+ * 番外等 iframe 宿主传 hostDoc，改用 IframeDialog（与阅读器同一套 iframe 样式）。
+ * @param {Document} [hostDoc] 宿主的 document；缺省 = ST 主文档
+ */
+function createDialogHost(hostDoc) {
+    const doc = hostDoc || document;
+    return { doc, win: doc.defaultView || window, isIframe: doc !== document };
+}
+
+/**
+ * 按宿主打开「确定 / 取消」弹窗，返回是否点了确定。
+ * @param {{doc:Document, isIframe:boolean}} host
+ * @param {jQuery} $body 弹窗正文（jQuery 节点，iframe 宿主会被 adopt 进去）
+ * @param {string} title
+ * @param {string} okText
+ * @returns {Promise<boolean>}
+ */
+function openHostConfirm(host, $body, title, okText) {
+    if (!host.isIframe) {
+        return new Popup($body, POPUP_TYPE.CONFIRM, title, { okButton: okText, cancelButton: '取消' })
+            .show()
+            .then(result => result === POPUP_RESULT.AFFIRMATIVE);
+    }
+    return new Promise((resolve) => {
+        const dlg = new IframeDialog(host.doc);
+        let settled = false;
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+        dlg.open({
+            title,
+            content: '',
+            onClose: () => finish(false),
+            buttons: [
+                { text: '取消', className: 'btn-secondary', onClick: () => { finish(false); dlg.close(); } },
+                { text: okText, className: 'btn-primary', onClick: () => { finish(true); dlg.close(); } },
+            ],
+        });
+        // 提示词弹窗内容较长（标签/搜索/多行输入），比默认宽度放宽一些
+        const contentEl = dlg.dialogElement?.querySelector('.iframe-dialog-content');
+        if (contentEl) contentEl.style.width = 'min(92%, 700px)';
+        // 节点从主文档 adopt 进 iframe：事件监听随节点保留
+        const bodyEl = dlg.dialogElement?.querySelector('.iframe-dialog-body');
+        if (bodyEl && $body[0]) bodyEl.appendChild($body[0]);
+    });
+}
+
+/**
  * 生成前弹窗让用户临时修改「追加指令」提示词（ST Popup + textarea，样式保持一致）。
  * 确认后返回修改后的提示词；取消/关闭/失败返回 null（调用方应中止本次生成）。
  * 留空时提示并回退默认（pipeline 模式必须要有生成指令，空值无法组装）。
@@ -949,9 +1001,13 @@ function _writePromptDialogMemo(scope, memo) {
  * @param {{prefix?:string, suffix?:string}} [affixes] 选中组后与前后置提示词组合再填入
  * @param {{mesId?:number, title?:string}} [meta] 弹窗顶部元信息（楼层号 / 生成内容名）
  * @param {'current'|'prev'} [defaultAnchor] 楼层记忆默认项：模块必须用 'prev'（=原逻辑，目标层前一楼），生成内容用 'current'
+ * @param {Document} [hostDoc] 弹窗宿主的 document（iframe 内调用时传入，改用 IframeDialog）
  * @returns {Promise<{prompt:string, role:string|null}|null>} 确认返回 {prompt, role}；取消/关闭返回 null
  */
-async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null, meta = null, defaultAnchor = 'current') {
+async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowNone = false, affixes = null, meta = null, defaultAnchor = 'current', hostDoc = null) {
+    const host = createDialogHost(hostDoc);
+    /** 弹窗内小按钮的宿主样式类：ST Popup 用 menu_button，iframe 内用 btn-secondary */
+    const btnClass = host.isIframe ? 'btn-secondary' : 'menu_button';
     const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
     // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
     const groupItems = groups.filter(g => !g.compose);
@@ -975,6 +1031,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             minWidth: '0',
             maxWidth: '100%',
             boxSizing: 'border-box',
+            margin: '0',
             // 压缩原生下拉的行高，避免条目多时展开超出可视窗口
             fontSize: '12px',
             lineHeight: '1.2',
@@ -982,25 +1039,49 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             height: '28px',
         });
 
-    // 标签筛选：仅内容提示词带 tags；勾选后只显示命中项，并隐藏「提示词组」（它们没有标签）
-    const allTags = [...new Set(promptItems.flatMap(g => (Array.isArray(g.tags) ? g.tags : [])))].filter(Boolean);
-    // 恢复该场景上次勾选的标签（已不存在的标签忽略）
+    // 标签筛选：仅内容提示词带 tags；单选（与编辑器一致）：''=全部 / '__untagged__'=未打标签 / 具体标签名
+    // 设了标签筛选时隐藏「提示词组」（它们没有标签）；搜索词与标签是 AND 关系
+    const allTags = collectPromptTags(promptItems);
+    const hasUntagged = hasUntaggedPrompt(promptItems);
+    // 恢复该场景上次的标签筛选（已不存在的标签忽略；兼容旧版 { tags: [...] } 多选记忆）
     const memoScope = meta?.genName || 'modules';
     const memo = _readPromptDialogMemo(memoScope);
-    const selectedTags = new Set(
-        Array.isArray(memo?.tags) ? memo.tags.filter(t => allTags.includes(t)) : []
-    );
+    const memoTag = typeof memo?.tag === 'string'
+        ? memo.tag
+        : (Array.isArray(memo?.tags) && memo.tags.length === 1 ? memo.tags[0] : '');
+    let activeTag = memoTag === PROMPT_FILTER_UNTAGGED
+        ? (hasUntagged ? memoTag : '')
+        : (allTags.includes(memoTag) ? memoTag : '');
+    let keyword = '';
+
+    /** 提示词条目可搜索字段：与编辑器一致（label/source/content/tags，弹窗里对应 name/source/prompt/tags） */
+    const PROMPT_ITEM_SEARCH_FIELDS = ['name', 'source', 'prompt', 'tags'];
+    const matchesItem = (g) => matchesPromptTag(g, activeTag)
+        && matchesPromptKeyword(g, keyword, PROMPT_ITEM_SEARCH_FIELDS);
+    // 搜索结果列表的渲染函数（定义在下方，由 rebuildGroupSelect 调用）
+    let refreshMatchList = () => {};
+    // 左列（搜索框 + 标签池）引用：结果池据此锁高度
+    let leftColRef = null;
+    /** 结果池高度锁定为左列高度（内容超出时内部滚动），保证右侧不超出左列 */
+    const syncResultHeight = () => {
+        // 未显示，或左列只有搜索框（高度太矮）时，交给内容自然高度 + 上限
+        if (!leftColRef || $matchBox.css('display') === 'none' || leftColRef.children().length < 2) {
+            $matchBox.css({ height: '', maxHeight: '132px' });
+            return;
+        }
+        const h = leftColRef.outerHeight();
+        // 同时覆盖 max-height：iframe 里 .cc-tag-pool 的 132px 上限会压过内联 height
+        if (h > 0) $matchBox.css({ height: `${h}px`, maxHeight: `${h}px` });
+        else $matchBox.css({ height: '', maxHeight: '132px' });
+    };
 
     const rebuildGroupSelect = () => {
         const prev = String($groupSelect.val() ?? '');
         $groupSelect.empty();
-        $groupSelect.append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词组 —'));
+        $groupSelect.append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词 —'));
 
-        const filterOn = selectedTags.size > 0;
-        const visiblePromptItems = filterOn
-            ? promptItems.filter(g => (Array.isArray(g.tags) ? g.tags : []).some(t => selectedTags.has(t)))
-            : promptItems;
-        const visibleGroupItems = filterOn ? [] : groupItems;
+        const visiblePromptItems = promptItems.filter(matchesItem);
+        const visibleGroupItems = activeTag ? [] : groupItems.filter(matchesItem);
 
         if (visibleGroupItems.length && visiblePromptItems.length) {
             const $g1 = $('<optgroup>').attr('label', '提示词组');
@@ -1017,16 +1098,22 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         // 原选择仍可见则保留；被筛掉则回到占位（不动 textarea，避免丢失用户改动）
         const stillVisible = $groupSelect.find('option')
             .filter((_, el) => String(el.value) === prev && !el.disabled).length > 0;
+        // 选择被筛掉 → 不再记来源（否则会记录一条界面上已不存在的条目）
+        if (!(stillVisible && prev)) pickedPromptId = null;
         $groupSelect.val(stillVisible && prev ? prev : '');
+        // 搜索/标签筛选生效时，把匹配结果直接列出来（下拉框是收起的，不列出就看不到搜索结果）
+        refreshMatchList(visibleGroupItems, visiblePromptItems);
     };
     rebuildGroupSelect();
 
-    // 标签 chips（多选 = 或关系）；「全部」清空筛选。仅当存在标签时显示
-    let $tagBar = null;
-    if (allTags.length) {
-        $tagBar = $('<div>')
-            .css({ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '8px', alignItems: 'center' });
-        const styleChip = ($chip, active) => $chip.css({
+    // 小胶囊样式：iframe 内复用 editor-shell 的标签池样式（.cc-tag-pool-chip）；
+    // ST Popup 内没有这套 CSS，退回内联样式
+    const applyChipStyle = ($chip, active) => {
+        if (host.isIframe) {
+            $chip.addClass('cc-tag-pool-chip').toggleClass('selected', active);
+            return;
+        }
+        $chip.css({
             padding: '2px 8px',
             fontSize: '11px',
             lineHeight: '1.4',
@@ -1037,35 +1124,106 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             background: active ? 'var(--SmartThemeQuoteColor, rgba(128,128,128,0.35))' : 'transparent',
             color: 'inherit',
         });
-        const $allChip = $('<span>').text('全部').on('click', () => {
-            selectedTags.clear();
+    };
+
+    // 标签 chips（单选 = 精确匹配）；「全部」清空筛选。仅当存在标签时显示
+    let $tagBar = null;
+    if (allTags.length) {
+        // 细框把标签筛选圈起来，避免和下方的搜索结果混淆
+        $tagBar = $('<div>');
+        if (host.isIframe) {
+            // 复用 editor-shell 的标签池（细边框 + 内边距 + 背景 + 高度上限）
+            $tagBar.addClass('cc-tag-pool');
+        } else {
+            $tagBar.css({
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '4px',
+                alignItems: 'center',
+                alignContent: 'flex-start',
+                padding: '6px',
+                maxHeight: '132px',
+                overflowY: 'auto',
+                border: '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
+                borderRadius: '6px',
+            });
+        }
+        // 全部 / 未打标签 / 各标签（与编辑器同一顺序）
+        const chipDefs = [{ value: '', text: '全部' }];
+        if (hasUntagged) chipDefs.push({ value: PROMPT_FILTER_UNTAGGED, text: '未打标签' });
+        allTags.forEach(t => chipDefs.push({ value: t, text: t }));
+        const $chips = chipDefs.map(def => $('<span>').text(def.text).attr('title', def.text).on('click', () => {
+            activeTag = def.value;
             syncChips();
             rebuildGroupSelect();
-        });
-        $tagBar.append(
-            $('<span>').text('标签').css({ fontSize: '12px', marginRight: '2px' }),
-            $allChip,
-        );
-        const chipMap = new Map();
-        for (const tag of allTags) {
-            const $chip = $('<span>').text(tag).attr('title', tag).on('click', () => {
-                if (selectedTags.has(tag)) selectedTags.delete(tag);
-                else selectedTags.add(tag);
-                syncChips();
-                rebuildGroupSelect();
-            });
-            chipMap.set(tag, $chip);
-            $tagBar.append($chip);
-        }
-        const syncChips = () => {
-            styleChip($allChip, selectedTags.size === 0);
-            chipMap.forEach(($chip, tag) => styleChip($chip, selectedTags.has(tag)));
-        };
+        }));
+        const syncChips = () => $chips.forEach(($chip, i) => applyChipStyle($chip, chipDefs[i].value === activeTag));
+        $tagBar.append($('<span>').text('标签').css({ fontSize: '12px', marginRight: '2px' }), ...$chips);
         syncChips();
     }
 
+    // 搜索框：按条目名/正文/标签过滤（与标签筛选 AND；与编辑器同一口径）
+    const $searchInput = $('<input type="search">')
+        .addClass('text_pole')
+        .attr({ placeholder: '搜索提示词…', spellcheck: 'false' })
+        .css({ width: '100%', height: '28px', margin: '0', boxSizing: 'border-box', fontSize: '12px' })
+        .on('input', () => {
+            keyword = String($searchInput.val() || '');
+            rebuildGroupSelect();
+        });
+
+    // 搜索结果池：与标签池同款细框，前面带「结果」标签；仅在有搜索词或标签筛选时显示
+    const $matchLabel = $('<span>').text('结果').css({ fontSize: '12px', marginRight: '2px' });
+    const $matchBox = $('<div>').css({ display: 'none', flex: '1 1 0', minWidth: '0', boxSizing: 'border-box' });
+    if (host.isIframe) {
+        // 复用 editor-shell 的池样式（细边框 + 内边距 + 背景 + 高度上限）
+        $matchBox.addClass('cc-tag-pool');
+    } else {
+        $matchBox.css({
+            flexWrap: 'wrap',
+            gap: '4px',
+            alignItems: 'center',
+            alignContent: 'flex-start',
+            padding: '6px',
+            maxHeight: '132px',
+            overflowY: 'auto',
+            border: '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
+            borderRadius: '6px',
+        });
+    }
+    $matchBox.append($matchLabel);
+    refreshMatchList = (groupMatches, promptMatches) => {
+        const filtering = !!(keyword.trim() || activeTag);
+        // 只清结果，保留「结果」标签
+        $matchBox.children().not($matchLabel).remove();
+        $matchBox.css('display', filtering ? 'flex' : 'none');
+        syncResultHeight();
+        if (!filtering) return;
+        const all = [...groupMatches, ...promptMatches];
+        if (!all.length) {
+            $matchBox.append($('<span>').text('无匹配条目').css({ fontSize: '11px', opacity: 0.7 }));
+            syncResultHeight();
+            return;
+        }
+        all.forEach((g) => {
+            const current = String(g.id) === String($groupSelect.val());
+            const $chip = $('<span>')
+                .attr('title', g.name)
+                .text(g.name)
+                .css({ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })
+                .on('click', () => {
+                    $groupSelect.val(String(g.id)).trigger('change');
+                    rebuildGroupSelect();
+                });
+            applyChipStyle($chip, current);
+            $matchBox.append($chip);
+        });
+        syncResultHeight();
+    };
+    rebuildGroupSelect();
+
     const $roleSelect = $('<select>')
-        .css({ flex: '0 0 110px', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .css({ flex: '0 0 110px', margin: '0', boxSizing: 'border-box', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
         .append('<option value="user">user</option>')
         .append('<option value="assistant">assistant</option>')
         .append('<option value="system">system</option>')
@@ -1082,6 +1240,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 flex: '1 1 auto',
                 minWidth: '0',
                 boxSizing: 'border-box',
+                margin: '0',
                 fontSize: '12px',
                 lineHeight: '1.2',
                 padding: '3px 6px',
@@ -1115,21 +1274,21 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             );
     }
 
-    // 第一行：提示词组（占满）+ 消息角色下拉（不显示标题）；第二行：char名 + 楼层记忆 + 重置
+    // 第一行：提示词下拉（占满）+ 消息角色下拉（不显示标题）；第二行：char名 + 楼层记忆 + 重置
     const fieldLabelCss = { fontSize: '12px', whiteSpace: 'nowrap', flex: '0 0 auto' };
     const $groupRow = $('<div>')
-        .css({ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' })
-        .append($('<span>').text('提示词组').css(fieldLabelCss), $groupSelect, $roleSelect);
+        .css({ display: 'flex', alignItems: 'center', gap: '6px', margin: '0', width: '100%', boxSizing: 'border-box' })
+        .append($('<span>').text('提示词').css(fieldLabelCss), $groupSelect, $roleSelect);
 
     const $fieldRow = $('<div>')
-        .css({ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', marginBottom: '8px', width: '100%', boxSizing: 'border-box' });
+        .css({ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', margin: '0', width: '100%', boxSizing: 'border-box' });
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
     // 默认=按原逻辑（生成期截断到目标层前一楼）；当前=含目标层自身；最新楼层/指定楼层用于「回忆视角」。
     const maxFloor = Math.max(0, (chat?.length || 1) - 1);
     const $anchorSelect = $('<select>')
-        .css({ flex: '1 1 auto', minWidth: '0', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .css({ flex: '1 1 auto', minWidth: '0', margin: '0', boxSizing: 'border-box', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
         .append($('<option>').val('prev').text('默认'))
         .append($('<option>').val('current').text('当前'))
         .append($('<option>').val('latest').text('最新楼层'))
@@ -1139,7 +1298,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .addClass('text_pole')
         .attr({ min: 0, max: maxFloor, step: 1 })
         .val(String(maxFloor))
-        .css({ flex: '0 0 58px', fontSize: '12px', height: '28px', boxSizing: 'border-box' })
+        .css({ flex: '0 0 58px', margin: '0', fontSize: '12px', height: '28px', boxSizing: 'border-box' })
         .hide();
     $anchorSelect.on('change', () => {
         if ($anchorSelect.val() === 'custom') $anchorInput.show();
@@ -1170,10 +1329,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             fontSize: '13px',
         });
 
-    // 选中内容提示词时显示来源与标签；编辑区右上角「重置」只重置正文
-    const $sourceLine = $('<div>')
-        .css({ fontSize: '11px', opacity: 0.75, margin: '4px 0 0' })
-        .hide();
+    // 选中内容提示词时直接填入正文；编辑区右上角「重置」只重置正文
 
     // 引用：生成内容始终显示（模块除外）。默认随机；点「选择引用」可跨楼层/swipe 多选具体版本
     let refsModeOn = false;
@@ -1189,17 +1345,18 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     });
     const $refsBtn = $('<button>')
         .attr('type', 'button')
-        .addClass('menu_button')
+        .addClass(btnClass)
         .text('选择引用')
-        .css({ fontSize: '11px', padding: '2px 8px', height: '28px', width: 'auto', minWidth: 'max-content', whiteSpace: 'nowrap' });
+        .css({ fontSize: '11px', padding: '2px 8px', height: '28px', margin: '0', width: 'auto', minWidth: 'max-content', whiteSpace: 'nowrap' });
     const $refsControl = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0', overflow: 'hidden' })
         .append($('<span>').text('引用').css(fieldLabelCss), $refsBtn, $refsSummary);
     // 生成弹窗里的引用状态：默认「当前」；选了版本显示总数「x版」（保持两个字）
     const updateRefsSummary = () => {
-        if (genRefSelections.length) $refsSummary.text(`${genRefSelections.length}版`);
-        else if (refsModeOn) $refsSummary.text('当前');
-        else $refsSummary.text('');
+        const text = genRefSelections.length ? `${genRefSelections.length}版` : (refsModeOn ? '当前' : '');
+        // 文本为空时隐藏，不占宽度；引用组收缩到内容宽，同一行其他控件自动补满空出来的空间
+        $refsSummary.text(text).toggle(!!text);
+        $refsControl.css('flex', text ? '1 1 0' : '0 0 auto');
     };
     const openRefsPicker = async () => {
         const targetFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
@@ -1247,7 +1404,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             // 多选下拉：点一下即切换选中，不需要 Ctrl/⌘
             // 面板挂到 body + position:fixed，避免被弹窗容器的 overflow 截断
             const $verBox = $('<div>').css({ position: 'relative', flex: '1 1 90px', minWidth: '0' });
-            const $verBtn = $('<button type="button" class="menu_button">')
+            const $verBtn = $('<button type="button">')
+                .addClass(btnClass)
                 .text('选择版本')
                 .css({ fontSize: '12px', height: '28px', width: '100%', minWidth: '0', padding: '0 8px' });
             const $verPanel = $('<div>')
@@ -1268,7 +1426,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                     boxShadow: '0 6px 18px rgba(0, 0, 0, 0.18)',
                 });
             $verBox.append($verBtn);
-            const $del = $('<button type="button" class="menu_button">')
+            const $del = $('<button type="button">')
+                .addClass(btnClass)
                 .text('✕')
                 .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', padding: '0 8px', marginLeft: 'auto' });
 
@@ -1332,17 +1491,20 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 const willOpen = !$verPanel.is(':visible');
                 rowStates.forEach(st => st.closePanel?.());
                 if (!willOpen) return;
-                // ST 弹窗是原生 <dialog>（最高层），面板必须放进弹窗内部才能显示在弹窗之上
-                const host = $verBtn[0].closest('dialog.popup, .popup') || document.body;
-                if ($verPanel.parent()[0] !== host) $verPanel.appendTo(host);
+                // ST 弹窗是原生 <dialog>（最高层），面板必须放进弹窗内部才能显示在弹窗之上；
+                // iframe 宿主放进 IframeDialog 的内容容器
+                const panelHost = $verBtn[0].closest('dialog.popup, .popup')
+                    || (host.isIframe ? $verBtn[0].closest('.iframe-dialog-content') : null)
+                    || host.doc.body;
+                if ($verPanel.parent()[0] !== panelHost) $verPanel.appendTo(panelHost);
                 // 先量高度再定位，底部空间不足时向上展开
                 $verPanel.css({ display: 'flex', visibility: 'hidden', top: '0px', left: '0px' });
                 const r = $verBtn[0].getBoundingClientRect();
                 const ph = $verPanel.outerHeight();
                 const pw = $verPanel.outerWidth();
-                const openUp = r.bottom + 4 + ph > window.innerHeight && r.top - 4 - ph > 0;
+                const openUp = r.bottom + 4 + ph > host.win.innerHeight && r.top - 4 - ph > 0;
                 const top = openUp ? r.top - 4 - ph : r.bottom + 4;
-                const left = Math.min(r.left, window.innerWidth - pw - 8);
+                const left = Math.min(r.left, host.win.innerWidth - pw - 8);
                 $verPanel.css({
                     top: `${Math.max(4, top)}px`,
                     left: `${Math.max(4, left)}px`,
@@ -1381,7 +1543,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() });
         }
 
-        const $add = $('<button type="button" class="menu_button">')
+        const $add = $('<button type="button">')
+            .addClass(btnClass)
             .text('+ 添加引用来源')
             .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', marginTop: '6px' })
             .on('click', () => addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() }));
@@ -1400,15 +1563,12 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 st.closePanel?.();
             });
         };
-        $(document).on('click.ccoreRefPicker', onDocClick);
-        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '选择引用的番外', {
-            okButton: '确定',
-            cancelButton: '取消',
-        }).show();
-        $(document).off('click.ccoreRefPicker', onDocClick);
+        $(host.doc).on('click.ccoreRefPicker', onDocClick);
+        const result = await openHostConfirm(host, $body, '选择引用的番外', '确定');
+        $(host.doc).off('click.ccoreRefPicker', onDocClick);
         // 面板不在弹窗 DOM 内，关闭时手动清理
         rowStates.forEach((st) => { st.panelEl?.remove(); });
-        if (result === POPUP_RESULT.AFFIRMATIVE) {
+        if (result) {
             rowStates.forEach(st => st.read?.());
             const picked = [];
             const seen = new Set();
@@ -1457,12 +1617,13 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
 
     const $restoreBtn = $('<button>')
         .attr('type', 'button')
-        .addClass('menu_button')
+        .addClass(btnClass)
         .text('重置')
         .css({
             fontSize: '11px',
             padding: '2px 8px',
             height: '28px',
+            margin: '0',
             boxSizing: 'border-box',
             flex: '0 0 auto',
             width: 'auto',
@@ -1498,11 +1659,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
                     .filter(s => typeof s === 'string' && s.trim());
                 $textarea.val(parts.join('\n\n'));
-                const tagText = (Array.isArray(g.tags) ? g.tags : []).map(t => `〔${t}〕`).join(' ');
-                $sourceLine.text(`来源：${g.name}${tagText ? ` ${tagText}` : ''}`).show();
             } else {
                 $textarea.val(g.prompt || '');
-                $sourceLine.hide();
             }
             if (g.role) $roleSelect.val(g.role);
             // 该提示词的楼层记忆模式 → 弹窗下拉同步（当前/最新楼层/指定楼层）
@@ -1520,7 +1678,6 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             }
             syncRefsControl(g);
         } else {
-            $sourceLine.hide();
             syncRefsControl(null);
             if (allowNone) $textarea.val(defaultPrompt || '');
         }
@@ -1545,22 +1702,35 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
     }
 
-    const $body = $('<div>');
+    // 弹窗内容统一用 flex gap 控制行距：不再依赖各行的 margin，避免被控件自带 margin 干扰
+    const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '0' });
+    // iframe 宿主：用阅读器里的表单样式（layout.css 的 .extras-gen-dialog）
+    if (host.isIframe) $body.addClass('extras-gen-dialog');
     if (meta && meta.mesId !== undefined && meta.mesId !== null) {
         const metaText = `#${meta.mesId}${meta.title ? ` · ${meta.title}` : ''}`;
-        $body.append($('<p>').text(metaText).css({ margin: '0 0 8px 0', fontSize: '11px', opacity: 0.7 }));
+        $body.append($('<p>').text(metaText).css({ margin: '0', fontSize: '11px', opacity: 0.7 }));
     }
-    if ($tagBar) $body.append($tagBar);
-    $body.append($groupRow, $fieldRow, $textarea, $sourceLine);
+    // 左列：搜索框 + 标签池；右列：结果池（高度与左列对齐）
+    const $leftCol = $('<div>')
+        // alignSelf:flex-start 避免左列被结果池撑高，量到的才是「搜索框+标签池」的真实高度
+        .css({ display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 0', minWidth: '0', alignSelf: 'flex-start' });
+    leftColRef = $leftCol;
+    if (groups.length) $leftCol.append($searchInput);
+    if ($tagBar) $leftCol.append($tagBar);
+    const $layoutRow = $('<div>').css({ display: 'flex', gap: '8px', alignItems: 'stretch', margin: '0' });
+    if ($leftCol.children().length) $layoutRow.append($leftCol);
+    // 结果未出现时隐藏，左列自动占满整行
+    if (groups.length) $layoutRow.append($matchBox);
+    if ($layoutRow.children().length) $body.append($layoutRow);
+    $body.append($groupRow, $fieldRow, $textarea);
+    // 弹窗挂载后（能量到真实高度）再对齐一次结果池高度
+    setTimeout(syncResultHeight, 60);
     try {
-        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '生成提示词', {
-            okButton: '生成',
-            cancelButton: '取消',
-        }).show();
-        if (result !== POPUP_RESULT.AFFIRMATIVE) return null;
+        const ok = await openHostConfirm(host, $body, '生成提示词', '生成');
+        if (!ok) return null;
         // 记住本次标签筛选与所选提示词（下次打开同场景弹窗自动恢复）
         _writePromptDialogMemo(memoScope, {
-            tags: [...selectedTags],
+            tag: activeTag,
             group: String($groupSelect.val() || ''),
         });
         // 角色宏选择持久化到当前聊天（只改当前场景：模块或该 generator）
@@ -1694,6 +1864,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             id: `genprompt:${p.id || i}`,
             promptId: p.id || null,
             name: p.label || `#${i + 1}`,
+            // 与编辑器搜索字段对齐：label(→name) / source / content(→prompt) / tags
+            source: typeof p.source === 'string' ? p.source : '',
             prompt: p.content || '',
             role: null,
             tags: Array.isArray(p.tags) ? p.tags : [],
@@ -1711,6 +1883,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName), genName: generatorName },
             // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容：默认「当前」
             isModule ? 'prev' : 'current',
+            // iframe 宿主（番外等）传自己的 document：弹窗改用 IframeDialog 渲染
+            opts.hostDoc || null,
         );
         if (edited === null) {
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
@@ -1767,6 +1941,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
  * @param {string} generatorName 生成内容名（'modules' 或 generator.name）
  * @param {Object} [opts]
  * @param {number} [opts.sourceInnerSwipeId] 指定 {{ccore_msg_gen}} 宏读取的来源版本（番外当前版本）
+ * @param {Document} [opts.hostDoc] 弹窗宿主的 document（iframe 内调用时传入，弹窗改用 IframeDialog 样式）
  */
 export async function generateWithPromptDialog(mesId, generatorName = 'modules', opts = {}) {
     return onRegenerate(null, mesId, generatorName, {
@@ -1775,6 +1950,7 @@ export async function generateWithPromptDialog(mesId, generatorName = 'modules',
         // 番外等外部入口打开弹窗时传 notify：确认后弹「正在生成」提示（完成/失败由生成流程自己提示）
         notify: opts.notify === true,
         sourceInnerSwipeId: opts.sourceInnerSwipeId,
+        hostDoc: opts.hostDoc || null,
     });
 }
 

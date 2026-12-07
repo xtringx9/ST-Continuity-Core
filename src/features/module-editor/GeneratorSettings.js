@@ -12,6 +12,7 @@ import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { mountTagEditor } from '../../shared/TagPicker.js';
+import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../../shared/promptFilter.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
 
@@ -22,7 +23,6 @@ let savedGeneratorsJson = ''; // 保存后的 JSON 字符串（用于 hasChanges
 let genSearchTerm = ''; // 左侧列表搜索关键词（仅过滤列表显示，不影响数据）
 // 提示词列表的标签筛选（空 = 全部；UNTAGGED = 只看未打标签）
 let promptTagFilter = '';
-const PROMPT_FILTER_UNTAGGED = '__untagged__';
 // 提示词列表分页：每页条数按可见高度计算（不再固定 20 条）+ 当前页（0 起）；切 generator 时回到第一页。
 let promptPage = 0;
 /** 提示词列表搜索词（按条目名/正文/标签过滤） */
@@ -572,12 +572,8 @@ function renderPrompts(gen) {
     const kw = promptSearchTerm.trim().toLowerCase();
     let rows = prompts
         .map((prompt, index) => ({ prompt, index }))
-        .filter(({ prompt }) => matchesPromptTagFilter(prompt))
-        .filter(({ prompt }) => !kw
-            || String(prompt.label || '').toLowerCase().includes(kw)
-            || String(prompt.source || '').toLowerCase().includes(kw)
-            || String(prompt.content || '').toLowerCase().includes(kw)
-            || (prompt.tags || []).some(t => String(t).toLowerCase().includes(kw)));
+        .filter(({ prompt }) => matchesPromptTag(prompt, promptTagFilter))
+        .filter(({ prompt }) => matchesPromptKeyword(prompt, kw));
     rows = sortPromptRows(rows);
     if (rows.length === 0) {
         container.innerHTML = `<div class="empty-hint">${escapeHtml(translate(kw ? 'ccore_gen_prompt_search_empty' : 'ccore_gen_prompt_filter_empty'))}</div>`;
@@ -715,14 +711,6 @@ function renderPrompts(gen) {
     });
 }
 
-/** 当前标签筛选是否命中该提示词 */
-function matchesPromptTagFilter(prompt) {
-    if (!promptTagFilter) return true;
-    const tags = Array.isArray(prompt?.tags) ? prompt.tags : [];
-    if (promptTagFilter === PROMPT_FILTER_UNTAGGED) return tags.length === 0;
-    return tags.includes(promptTagFilter);
-}
-
 /**
  * 渲染标签筛选条（全部 / 未打标签 / 各标签）。
  * 没有任何标签时不占位；筛选的标签被全部删掉后自动回到「全部」。
@@ -731,8 +719,8 @@ function renderPromptTagFilter(gen) {
     const el = doc.getElementById('prompts-tag-filter');
     if (!el) return;
     const prompts = Array.isArray(gen.prompts) ? gen.prompts : [];
-    const tags = [...new Set(prompts.flatMap(p => (Array.isArray(p.tags) ? p.tags : [])))];
-    const hasUntagged = prompts.some(p => !(p.tags || []).length);
+    const tags = collectPromptTags(prompts);
+    const hasUntagged = hasUntaggedPrompt(prompts);
     if (promptTagFilter && promptTagFilter !== PROMPT_FILTER_UNTAGGED && !tags.includes(promptTagFilter)) {
         promptTagFilter = '';
     }

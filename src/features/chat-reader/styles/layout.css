@@ -1405,6 +1405,30 @@
     line-height: 1.4;
 }
 
+/* 生成提示词弹窗（番外在 iframe 内走 IframeDialog，复用 ST 弹窗的内容结构）：
+ * ST 的 .text_pole / .menu_button 在 iframe 里没有样式，这里按阅读器主题补齐表单控件 */
+.extras-gen-dialog input[type="text"],
+.extras-gen-dialog input[type="search"],
+.extras-gen-dialog input[type="number"],
+.extras-gen-dialog select,
+.extras-gen-dialog textarea {
+    padding: 3px 8px;
+    background: var(--bg-input, var(--bg-app, #fff));
+    color: var(--text-input, var(--text-primary, #111827));
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-family: inherit;
+}
+
+.extras-gen-dialog input[type="text"]:focus,
+.extras-gen-dialog input[type="search"]:focus,
+.extras-gen-dialog input[type="number"]:focus,
+.extras-gen-dialog select:focus,
+.extras-gen-dialog textarea:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+}
+
 /* 提示词卡片复用 editor-shell 的 .prompt-item / .prompt-grid（与配置里提示词列表同款） */
 .extras-src-list {
     max-height: 340px;
