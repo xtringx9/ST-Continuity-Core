@@ -1149,6 +1149,13 @@ function computeRenameMigrations(original, current) {
 }
 
 function saveAll() {
+    // 只有模块定义 / 全局设置会改变模块数据与正文样式，才需要清缓存 + 全量重刷；
+    // 仅改异步配置（全局异步 / 模块异步，含独立 API 配置）不影响渲染，跳过重刷，
+    // 避免 resetModuleStylePool 后已渲染楼层不再注入 CSS 导致正文丢样式。
+    const renderAffectingChanges =
+        JSON.stringify(originalModules) !== JSON.stringify(currentModules) ||
+        JSON.stringify(originalGlobalSettings) !== JSON.stringify(currentGlobalSettings);
+
     configManager.setModules(currentModules);
     configManager.setGlobalSettings(currentGlobalSettings);
     configManager.setGlobalAsyncConfig(currentGlobalAsyncConfig);
@@ -1164,10 +1171,12 @@ function saveAll() {
 
     // ⚠️ 模块配置变化（全局）：清全部数据缓存 + 全量刷新渲染（消息底部 + 正文内）。
     // 提前到保存完成后立即执行 + try-catch，避免后续 UI 操作（改名迁移/重渲列表）异常中断导致不刷新
-    try {
-        refreshOnModuleConfigChange();
-    } catch (err) {
-        errorLog('[ModuleEditor] 配置变化刷新失败:', err);
+    if (renderAffectingChanges) {
+        try {
+            refreshOnModuleConfigChange();
+        } catch (err) {
+            errorLog('[ModuleEditor] 配置变化刷新失败:', err);
+        }
     }
 
     // 模块异步开关变化：刷新每条消息小 Cc 按钮显隐
