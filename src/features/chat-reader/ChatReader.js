@@ -43,10 +43,13 @@ import { extension_settings } from '../../../../../../extensions.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
 import { initChatManager, setChatManagerDoc, refreshChatManager } from './ChatManager.js';
-import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen } from './GeneratorExtras.js';
+import { initGeneratorExtras, activateExtrasView, refreshExtrasOnOpen, openExtrasAtFloor } from './GeneratorExtras.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridge.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
+import configManager from '../../singleton/configManager.js';
+import { generateWithPromptDialog } from '../../ui/messageAiButton.js';
+import { listGeneratorsAtFloor } from '../../core/floorModuleStore.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
 import { showToast } from '../../shared/Toast.js';
@@ -183,6 +186,9 @@ export function initChatReader(iframeDoc) {
     // 翻页
     prevPageBtn.addEventListener('click', () => gotoPage(currentPage - 1));
     nextPageBtn.addEventListener('click', () => gotoPage(currentPage + 1));
+
+    // 点击空白处关闭「生成番外」的生成内容选择菜单
+    doc.addEventListener('click', closeGenMenu);
 
     // 页码跳转（底部翻页栏）
     const pageGoBtn = doc.getElementById('reader-page-go');
@@ -1251,6 +1257,8 @@ function renderPage() {
     }
     bodyEl.innerHTML = '';
     bodyEl.appendChild(frag);
+    // 重渲后旧菜单节点已被移除，清掉引用
+    genMenuEl = null;
 
     // 翻页后回到页首，并恢复被沉浸阅读收起的顶栏/底栏
     bodyEl.scrollTop = 0;
@@ -1689,6 +1697,15 @@ function renderMessage(index) {
     meta.textContent = `#${index}`;
 
     header.append(avatar, name, meta);
+
+    // 生成番外 / 查看番外按钮：仅当前聊天可用（历史聊天是只读聊天文件，与番外视图的禁用规则一致）
+    if (activeChatKey.startsWith('current:')) {
+        const outerSwipe = Number(mes?.swipe_id ?? 0) || 0;
+        // 该层已有番外 → 提供跳转入口（先于生成按钮，生成按钮保持在最右）
+        if (listGeneratorsAtFloor(index, outerSwipe).length) header.appendChild(createExtrasButton(index));
+        const generators = getEnabledGenerators();
+        if (generators.length) header.appendChild(createGenButton(index, generators));
+    }
     card.appendChild(header);
 
     // ---- 正文 ----
@@ -1726,9 +1743,118 @@ function renderMessage(index) {
     return card;
 }
 
+/* =====================================================
+ * 正文内「生成番外」（作用层 = 该条消息的 mesId，与 Cc 按钮一致）
+ * ===================================================== */
+
+/** 当前展开的生成内容选择菜单（同屏只允许一个） */
+let genMenuEl = null;
+
+/** 启用的生成内容列表（按配置顺序，排除模块） */
+function getEnabledGenerators() {
+    const cfg = configManager.getGeneratorConfig?.();
+    const list = Array.isArray(cfg?.generators) ? cfg.generators : [];
+    return list.filter(g => g && g.enabled !== false && g.name && g.name !== 'modules');
+}
+
+function closeGenMenu() {
+    if (!genMenuEl) return;
+    genMenuEl.remove();
+    genMenuEl = null;
+}
+
 /**
- * 统一的正文渲染管线（当前聊天 / 历史聊天共用，与番外正文同源）。
- * 步骤：自己算 placement/depth → 自己组装并应用正则（全局 + 阅读角色 SCOPED + 当前预设）
+ * 该层已有番外时的「番外」跳转按钮：切到番外视图并选中该层条目。
+ * @param {number} mesId 楼层
+ * @returns {HTMLButtonElement}
+ */
+function createExtrasButton(mesId) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reader-msg-gen';
+    btn.textContent = '番外';
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeGenMenu();
+        if (!openExtrasAtFloor(mesId)) showToast.info?.('未找到该楼层的番外');
+    });
+    return btn;
+}
+
+/**
+ * 消息头右上角的「生成」按钮。
+ * @param {number} mesId 楼层
+ * @param {Array} generators 启用的生成内容
+ * @returns {HTMLButtonElement}
+ */
+function createGenButton(mesId, generators) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reader-msg-gen';
+    btn.textContent = '生成';
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        // 只有一个生成内容时直接弹提示词弹窗；多个则先选生成内容
+        if (generators.length === 1) {
+            runPromptGenerate(mesId, generators[0], btn);
+            return;
+        }
+        toggleGenMenu(btn, mesId, generators);
+    });
+    return btn;
+}
+
+/**
+ * 展开生成内容选择菜单（定位在该条消息右上角）。
+ */
+function toggleGenMenu(anchor, mesId, generators) {
+    if (genMenuEl && genMenuEl._anchor === anchor) {
+        closeGenMenu();
+        return;
+    }
+    closeGenMenu();
+    const card = anchor.closest('.reader-message');
+    if (!card) return;
+
+    const menu = doc.createElement('div');
+    menu.className = 'reader-gen-menu';
+    menu._anchor = anchor;
+    generators.forEach((gen) => {
+        const item = doc.createElement('button');
+        item.type = 'button';
+        item.textContent = gen.displayName || gen.name;
+        item.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeGenMenu();
+            runPromptGenerate(mesId, gen, anchor);
+        });
+        menu.appendChild(item);
+    });
+    card.appendChild(menu);
+    // 定位：右缘对齐按钮右缘，顶边贴按钮底部（相对消息卡片）
+    const cardRect = card.getBoundingClientRect();
+    const btnRect = anchor.getBoundingClientRect();
+    menu.style.top = `${Math.round(btnRect.bottom - cardRect.top + 4)}px`;
+    menu.style.right = `${Math.round(Math.max(0, cardRect.right - btnRect.right))}px`;
+    genMenuEl = menu;
+}
+
+/**
+ * 打开提示词弹窗并生成（与 Cc「弹窗生成」同一逻辑，iframe 宿主用阅读器样式）。
+ */
+async function runPromptGenerate(mesId, generator, btn) {
+    try {
+        btn.disabled = true;
+        await generateWithPromptDialog(mesId, generator.name, { hostDoc: doc, notify: true });
+    } catch (err) {
+        errorLog(LOG_TAG, `楼层 ${mesId} 生成 ${generator.name} 失败:`, err);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+/**
+ * 统一的正文渲染管线（当前聊天 / 历史聊天共用，与番外正文同源）。 * 步骤：自己算 placement/depth → 自己组装并应用正则（全局 + 阅读角色 SCOPED + 当前预设）
  * → 若为整页 HTML 则走沙盒 iframe；否则引号包裹 + markdown + 消毒（renderContent）。
  * ⚠️ 零 ST 全局状态修改（不替换 chat）；正则集含「正在阅读的角色」的角色正则，
  *    而非当前打开角色（getRegexedString 的 getRegexScripts 用 this_chid 会拿错角色）。
