@@ -324,6 +324,35 @@ export function activateExtrasView() {
     if (isCurrentChat) refreshCurrentChatEntries();
 }
 
+/**
+ * 从正文阅读跳到番外：切到番外视图并选中指定楼层的条目。
+ * @param {number} mesId 楼层
+ * @param {string} [genName] 指定生成内容；缺省用该层第一条
+ * @returns {boolean} 是否找到并选中
+ */
+export function openExtrasAtFloor(mesId, genName = '') {
+    if (!doc) return false;
+    activateExtrasView();
+    // 番外当前停在历史聊天时，先切回「当前聊天」，保证条目来自内存 chat
+    if (!isCurrentChat) {
+        const cur = getCurrentChatDetails();
+        const idx = cur?.characterName
+            ? characters.findIndex(c => c && c.name === cur.characterName)
+            : -1;
+        if (idx >= 0 && idx !== activeCharIdx) selectCharacter(idx);
+        const curOpt = chatSelectEl?.querySelector('option[value="__current__"]');
+        if (curOpt) {
+            chatSelectEl.value = '__current__';
+            onChatChange();
+        }
+    }
+    const entry = entries.find(e => e.mesId === mesId && (!genName || e.genName === genName))
+        || entries.find(e => e.mesId === mesId);
+    if (!entry) return false;
+    selectEntry(entry.key);
+    return true;
+}
+
 /** 当前聊天标识（角色::会话）；拿不到时返回空串 */
 function getCurrentSignature() {
     const cur = getCurrentChatDetails();
@@ -1080,11 +1109,16 @@ function renderToc() {
         const sumText = src && !src.missing
             ? `${src.text} · ${getVersionSummary(e, e.index)}`
             : getVersionSummary(e, e.index);
-        btn.innerHTML = `<span class="extras-toc-floor">#${e.mesId}</span>`
+        // 楼层号用 span（父级是 button，不能嵌套 button），点击跳到阅读对应楼层
+        btn.innerHTML = `<span class="extras-toc-floor extras-floor-link" title="在阅读中打开该楼层">#${e.mesId}</span>`
             + `<span class="extras-toc-name">${escapeHtml(e.displayName)}</span>`
             + (src?.missing ? `<span class="extras-toc-src unmapped" title="点击重映射提示词来源">${escapeHtml(src.text)}</span>` : '')
             + (e.versions.length > 1 ? `<span class="extras-toc-count">${e.versions.length}</span>` : '')
             + `<span class="extras-toc-sum">${escapeHtml(sumText)}</span>`;
+        btn.querySelector('.extras-floor-link')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            ctx?.jumpToMesId?.(e.mesId);
+        });
         btn.querySelector('.extras-toc-src.unmapped')?.addEventListener('click', (ev) => {
             ev.stopPropagation();
             openSourceRemap(e, e.versions[e.index]);
@@ -1329,7 +1363,17 @@ function renderReader(entry) {
 
     if (headEl) headEl.hidden = false;
     if (genEl) genEl.textContent = entry.displayName;
-    if (metaEl) metaEl.textContent = `#${entry.mesId}`;
+    if (metaEl) {
+        // 楼层号可点击：跳回「阅读」视图的对应楼层
+        metaEl.textContent = '';
+        const floorBtn = doc.createElement('button');
+        floorBtn.type = 'button';
+        floorBtn.className = 'extras-floor-link';
+        floorBtn.textContent = `#${entry.mesId}`;
+        floorBtn.title = '在阅读中打开该楼层';
+        floorBtn.addEventListener('click', () => ctx?.jumpToMesId?.(entry.mesId));
+        metaEl.appendChild(floorBtn);
+    }
     renderReaderSourceLabel(entry);
     renderReaderRefsLabel(entry);
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
