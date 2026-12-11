@@ -2,6 +2,7 @@ import { translate } from '../../../../../../i18n.js';
 import { debugLog, infoLog, warnLog, errorLog } from '../../utils/logger.js';
 import { showToast } from '../../shared/Toast.js';
 import { withProgress } from '../../shared/progressOverlay.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
 import configManager from '../../singleton/configManager.js';
 import { getContext } from '../../../../../../extensions.js';
@@ -83,75 +84,15 @@ export function renderToolbox(doc, currentModules) {
         return;
     }
     listContainer.innerHTML = '';
-    // 设置响应式网格布局
-    listContainer.style.display = 'grid';
-    listContainer.style.gridTemplateColumns = 'repeat(auto-fill, minmax(120px, 1fr))';
-    listContainer.style.gap = '5px';
-
-    currentModules.forEach(mod => {
-        const label = doc.createElement('label');
-        label.className = 'toolbox-item';
-        label.style.display = 'flex'; // 确保内部对齐
-        label.style.alignItems = 'center';
-
-        const displayLabel = mod.displayName ? `${mod.displayName} (${mod.name})` : mod.name;
-
-        label.innerHTML = `
-            <input type="checkbox" value="${mod.name}" data-enabled="${mod.enabled}" class="toolbox-checkbox">
-            <span>${displayLabel}</span>
-        `;
-
-        listContainer.appendChild(label);
-    });
-
-    // === 注入/更新工具栏 ===
-    // 优先查找现有的 toolbox-actions 容器 (通常位于标题行右侧)
-    let btnGroup = doc.querySelector('#view-tools .toolbox-actions');
-
-    if (btnGroup) {
-        // 如果找到了 toolbox-actions，清空它以便重新渲染
-        btnGroup.innerHTML = '';
-        // 强制设置右对齐样式
-        btnGroup.style.display = 'flex';
-        btnGroup.style.justifyContent = 'flex-end';
-        btnGroup.style.alignItems = 'center';
-    }
-
-    // 辅助函数：创建或获取按钮并绑定事件
-    const setupButton = (id, textKey, onClick) => {
-        if (!btnGroup) return null;
-
-        let btn = doc.getElementById(id);
-        if (!btn) {
-            btn = doc.createElement('button');
-            btn.id = id;
-            btn.className = 'btn-secondary';
-            btn.style.padding = '2px 6px';
-            btn.style.fontSize = '12px';
-            btn.style.marginLeft = '5px';
-        }
-        // 确保按钮在分组内
-        if (btn.parentNode !== btnGroup) {
-            btnGroup.appendChild(btn);
-        }
-        btn.textContent = translate(`ccore_${textKey}`);
-        btn.onclick = onClick; // 直接覆盖点击事件
-        return btn;
-    };
-
-    // 按指定顺序创建按钮：全选 -> 仅启用 -> 清空
-    setupButton('btn-tool-select-all', 'btn_select_all', () => {
-        listContainer.querySelectorAll('.toolbox-checkbox').forEach(cb => cb.checked = true);
-    });
-
-    setupButton('btn-tool-select-enabled', 'btn_select_enabled', () => {
-        listContainer.querySelectorAll('.toolbox-checkbox').forEach(cb => {
-            cb.checked = (cb.dataset.enabled === 'true');
-        });
-    });
-
-    setupButton('btn-tool-select-none', 'btn_select_none', () => {
-        listContainer.querySelectorAll('.toolbox-checkbox').forEach(cb => cb.checked = false);
+    // 共享模块选择列表（按钮行 + 状态底边线；工具箱是整页视图，列表高度放宽）
+    mountModulePickList(doc, listContainer, {
+        search: true,
+        items: currentModules.map(mod => ({
+            name: mod.name,
+            displayName: mod.displayName,
+            enabled: mod.enabled !== false,
+        })),
+        maxHeight: '50vh',
     });
 
     // 绑定提取按钮组
@@ -987,7 +928,7 @@ async function handleExtract(doc, type) {
     }
 
     // 获取选中的模块
-    const selectedModuleNames = Array.from(listContainer.querySelectorAll('.toolbox-checkbox:checked')).map(cb => cb.value);
+    const selectedModuleNames = Array.from(listContainer.querySelectorAll('.cc-mod-pick-check:checked')).map(cb => cb.dataset.name);
 
     // 构建过滤器 (参考 ExtractModuleController 逻辑)
     const modulesData = configManager.getModules() || [];

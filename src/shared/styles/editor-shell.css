@@ -754,7 +754,8 @@ button:disabled,
 }
 
 /* === 工具箱（通用面板，module / nai 等编辑器共用）===
- * 仅抽「容器 + 按钮行 + 复选列表」三件套；调试专属样式（.debug-*）仍留各编辑器私有 css。 */
+ * 仅抽「容器 + 按钮行」两件套；复选列表统一走 ModulePickList（.cc-mod-pick-*），
+ * 调试专属样式（.debug-*）仍留各编辑器私有 css。 */
 .toolbox-container {
     max-width: 800px;
     margin: 0 auto;
@@ -768,24 +769,89 @@ button:disabled,
     flex-wrap: wrap;
 }
 
-.toolbox-list {
+/* === 模块多选列表（ModulePickList 组件，编辑壳共用）===
+ * 复用于导出/导入配置、角色绑定添加模块、复制变量、工具箱模块选择。
+ * 条目底边线＝模块启用状态：启用用主题强调色，关闭用灰线且整条变淡。 */
+.cc-mod-pick-bar {
     display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 10px;
-    background: var(--bg-card, #fff);
-    border-radius: 4px;
 }
 
-.toolbox-item {
+.cc-mod-pick-title {
+    font-weight: bold;
+    white-space: nowrap;
+}
+
+/* 搜索框 + 批量按钮：整体靠右，搜索框吃掉剩余宽度 */
+.cc-mod-pick-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.cc-mod-pick-tools .btn-secondary {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    font-size: 12px;
+}
+
+.cc-mod-pick-search {
+    flex: 1 1 auto;
+    min-width: 120px;
+    padding: 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+    color: var(--text-input);
+}
+
+.cc-mod-pick-list {
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    padding: 8px;
+    border-radius: 4px;
+    background: var(--bg-input);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 4px;
+}
+
+.cc-mod-pick-item {
     display: flex;
     align-items: center;
     gap: 8px;
     cursor: pointer;
+    padding-bottom: 2px;
+    border-bottom: 2px solid var(--border-color);
+    opacity: 0.65;
 }
 
-.toolbox-checkbox {
-    transform: scale(1.1);
+.cc-mod-pick-item.is-on {
+    border-bottom-color: var(--accent-color, #2563eb);
+    opacity: 1;
+}
+
+.cc-mod-pick-name {
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.cc-mod-pick-id {
+    opacity: 0.5;
+    font-size: 0.9em;
+}
+
+.cc-mod-pick-empty {
+    grid-column: 1 / -1;
+    padding: 6px;
+    color: var(--text-muted);
 }
 
 /* === Iframe Dialog（通用弹窗壳，IframeDialog.js 依赖）===
