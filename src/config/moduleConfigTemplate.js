@@ -251,6 +251,11 @@ export const MODULE_CONFIG_TEMPLATE = {
                 default: -1,
                 description: '保留层数（-1表示不限制）'
             },
+            retainGroupBy: {
+                type: 'string',
+                default: '',
+                description: '保留分组变量名（单变量）：retainMode=variable 时按该变量值分组，各组独立保留 retainCount 条（如 sender 按角色分组）。空=不分组'
+            },
             isExternalDisplay: {
                 type: 'boolean',
                 default: false,
@@ -450,13 +455,17 @@ export function validateConfig(config) {
                 warnings.push(`${modulePrefix}: retainLayers字段应为数字`);
             }
 
-            const validRetainModes = ['floor', 'count'];
+            const validRetainModes = ['floor', 'count', 'variable'];
             if (module.retainMode && !validRetainModes.includes(module.retainMode)) {
                 warnings.push(`${modulePrefix}: retainMode应为 ${validRetainModes.join(', ')} 之一`);
             }
 
             if (module.retainCount !== undefined && typeof module.retainCount !== 'number') {
                 warnings.push(`${modulePrefix}: retainCount字段应为数字`);
+            }
+
+            if (module.retainGroupBy !== undefined && typeof module.retainGroupBy !== 'string') {
+                warnings.push(`${modulePrefix}: retainGroupBy字段应为字符串`);
             }
 
             if (module.summaryMode !== undefined && typeof module.summaryMode !== 'boolean') {
@@ -594,6 +603,7 @@ export function normalizeConfig(config, extension_config = null) {
             retainLayers: module.retainLayers !== undefined ? Number(module.retainLayers) : -1,
             retainMode: module.retainMode || 'floor', // 'floor' 按层数裁剪 | 'count' 按去重后条目数裁剪
             retainCount: module.retainCount !== undefined ? Number(module.retainCount) : -1,
+            retainGroupBy: module.retainGroupBy || '', // 保留分组变量名（单变量），仅 retainMode=variable 时生效
             rangeMode: module.rangeMode || 'specified',
             itemMin: typeof module.itemMin === 'number' ? module.itemMin : 0,
             itemMax: typeof module.itemMax === 'number' ? module.itemMax : 1,
