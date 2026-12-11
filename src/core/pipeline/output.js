@@ -542,7 +542,29 @@ export function processFullModules(modules) {
         debugLog(`模块messageIndex列表：${allModulesOfName.map(m => m.messageIndex).join(', ')}`);
         const maxMessageIndex = Math.max(...allModulesOfName.map(m => m.messageIndex));
         debugLog(`最大messageIndex：${maxMessageIndex}`);
-        if (retainMode === 'count') {
+
+        if (retainMode === 'variable') {
+            // 按变量保留：按 retainGroupBy 指定的单个变量值分组，各组独立保留最近 retainCount 条。
+            // 变量为空的条目归入空 key 组（不丢弃）。0=全隐藏；负=全保留。
+            const retainCount = moduleConfig.retainCount === undefined ? -1 : parseInt(moduleConfig.retainCount, 10);
+            const retainGroupBy = (moduleConfig.retainGroupBy || '').trim();
+            if (retainCount === 0) {
+                filteredModules.forEach(m => { m.shouldHide = true; });
+            } else if (retainCount > 0) {
+                const groups = new Map();
+                filteredModules.forEach(m => {
+                    const key = retainGroupBy ? String(m.variables?.[retainGroupBy] ?? '') : '__all__';
+                    if (!groups.has(key)) groups.set(key, []);
+                    groups.get(key).push(m);
+                });
+                groups.forEach(list => {
+                    const sorted = [...list].sort((a, b) => b.messageIndex - a.messageIndex);
+                    sorted.forEach((m, i) => { m.shouldHide = i >= retainCount; });
+                });
+            } else {
+                filteredModules.forEach(m => { m.shouldHide = false; });
+            }
+        } else if (retainMode === 'count') {
             // 按「去重后条目数」裁剪：按 messageIndex 降序保留最近 retainCount 条；0=全隐藏；负=全保留
             const retainCount = moduleConfig.retainCount === undefined ? -1 : parseInt(moduleConfig.retainCount, 10);
             if (retainCount === 0) {
