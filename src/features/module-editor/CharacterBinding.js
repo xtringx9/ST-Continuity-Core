@@ -1213,14 +1213,24 @@ function openAddModuleDialog() {
     dialog.open({
         title: translate('ccore_binding_add_module_title'),
         content: `
-            <input type="text" id="binding-add-search" placeholder="${translate('ccore_binding_search_module')}"
-                style="width:100%;padding:6px;margin-bottom:8px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
+            <div class="binding-add-tools">
+                <input type="text" id="binding-add-search" placeholder="${translate('ccore_binding_search_module')}"
+                    style="padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
+                <button id="binding-add-all" class="btn-secondary">${translate('ccore_btn_select_all')}</button>
+                <button id="binding-add-enabled" class="btn-secondary">${translate('ccore_btn_select_enabled')}</button>
+                <button id="binding-add-none" class="btn-secondary">${translate('ccore_btn_select_none')}</button>
+            </div>
             <div id="binding-add-list" class="pick-list">
                 ${addable.length
-                    ? addable.map(m => `<label class="pick-item binding-add-item" for="binding-add-${escapeAttr(m.name)}">
-                        <input type="checkbox" id="binding-add-${escapeAttr(m.name)}" class="binding-add-checkbox" value="${escapeAttr(m.name)}">
+                    ? addable.map(m => {
+                        // 当前节点下的有效启用状态（含角色级继承），用条目底部线条颜色表示，不占额外空间
+                        const on = resolveModuleState(m.name).effectiveEnabled;
+                        const stateTitle = on ? translate('ccore_binding_module_on_title') : translate('ccore_binding_module_off_title');
+                        return `<label class="pick-item binding-add-item${on ? ' is-on' : ''}" for="binding-add-${escapeAttr(m.name)}" title="${escapeAttr(stateTitle)}">
+                        <input type="checkbox" id="binding-add-${escapeAttr(m.name)}" class="binding-add-checkbox" value="${escapeAttr(m.name)}" data-on="${on ? '1' : '0'}">
                         <span class="pick-name">${m.displayName || m.name} <span class="pick-id">(${m.name})</span></span>
-                    </label>`).join('')
+                    </label>`;
+                    }).join('')
                     : `<div style="color:var(--text-muted);padding:6px;">${translate('ccore_binding_no_module')}</div>`}
             </div>
         `,
@@ -1266,6 +1276,16 @@ function openAddModuleDialog() {
             });
         });
     }
+
+    // 批量勾选：全选 / 仅启用（= 当前节点有效启用）/ 清空（对齐导入导出配置弹窗）
+    const setAllChecked = (predicate) => {
+        doc.querySelectorAll('#binding-add-list .binding-add-checkbox').forEach(cb => {
+            cb.checked = predicate(cb);
+        });
+    };
+    doc.getElementById('binding-add-all')?.addEventListener('click', () => setAllChecked(() => true));
+    doc.getElementById('binding-add-enabled')?.addEventListener('click', () => setAllChecked(cb => cb.dataset.on === '1'));
+    doc.getElementById('binding-add-none')?.addEventListener('click', () => setAllChecked(() => false));
 }
 
 function escapeAttr(s) {

@@ -327,6 +327,8 @@
     "ccore_binding_search_module": "搜索模块...",
     "ccore_binding_confirm_add": "添加选中",
     "ccore_binding_no_module": "暂无可添加模块",
+    "ccore_binding_module_on_title": "该模块在此节点当前已启用",
+    "ccore_binding_module_off_title": "该模块在此节点当前已关闭",
     "ccore_binding_no_var": "该模块无变量",
     "ccore_binding_reset": "重置绑定",
     "ccore_binding_reset_confirm": "确定重置？将清空此节点（角色/聊天）的模块覆盖，恢复为继承默认。",

@@ -327,6 +327,8 @@
     "ccore_binding_search_module": "Search modules...",
     "ccore_binding_confirm_add": "Add Selected",
     "ccore_binding_no_module": "No modules to add",
+    "ccore_binding_module_on_title": "This module is currently enabled at this node",
+    "ccore_binding_module_off_title": "This module is currently disabled at this node",
     "ccore_binding_no_var": "This module has no variables",
     "ccore_binding_reset": "Reset Binding",
     "ccore_binding_reset_confirm": "Reset? This clears the module overrides for this node (character/chat) and reverts to inherited defaults.",
