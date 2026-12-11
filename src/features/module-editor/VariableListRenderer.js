@@ -7,6 +7,7 @@ import { translate } from '../../../../../../i18n.js';
 import { errorLog } from '../../utils/logger.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { IframeDialog } from '../../shared/IframeDialog.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
 
 /**
  * 生成在给定名称集合内唯一的变量名
@@ -61,19 +62,13 @@ function showCopyToDialog(variable, sourceModule, allModules, doc, checkForChang
         return;
     }
 
-    const listHtml = targets.map((mod, i) => `
-        <label class="pick-item copy-var-item" for="copy-var-${i}">
-            <input type="checkbox" id="copy-var-${i}" class="copy-var-target" data-module-index="${allModules.indexOf(mod)}">
-            <span class="pick-name">${mod.displayName || mod.name} <span class="pick-id">(${mod.name})</span></span>
-        </label>
-    `).join('');
-
     const content = `
         <div style="margin-bottom: 8px; color: var(--text-secondary); font-size: 13px;">${translate('ccore_label_copy_var_targets')}</div>
-        <div class="pick-list">${listHtml}</div>
+        <div id="copy-var-picker"></div>
         <div class="copy-var-result" style="display: none; margin-top: 8px; font-size: 12px; color: var(--text-secondary);"></div>
     `;
 
+    let copyPicker = null;
     dialog.open({
         title: translate('ccore_title_copy_var_dialog'),
         content,
@@ -83,10 +78,10 @@ function showCopyToDialog(variable, sourceModule, allModules, doc, checkForChang
                 text: translate('ccore_btn_copy_var_confirm'),
                 className: 'btn-primary',
                 onClick: (d) => {
-                    const checked = Array.from(d.dialogElement.querySelectorAll('.copy-var-target:checked'));
+                    const pickedNames = copyPicker ? copyPicker.getSelected() : [];
                     const resultDiv = d.dialogElement.querySelector('.copy-var-result');
 
-                    if (checked.length === 0) {
+                    if (pickedNames.length === 0) {
                         if (resultDiv) {
                             resultDiv.textContent = translate('ccore_msg_copy_var_select_none');
                             resultDiv.style.display = 'block';
@@ -95,9 +90,8 @@ function showCopyToDialog(variable, sourceModule, allModules, doc, checkForChang
                     }
 
                     const copiedNames = [];
-                    checked.forEach(cb => {
-                        const modIndex = parseInt(cb.dataset.moduleIndex, 10);
-                        const targetModule = allModules[modIndex];
+                    pickedNames.forEach(name => {
+                        const targetModule = targets.find(m => m.name === name);
                         if (!targetModule) return;
                         if (!Array.isArray(targetModule.variables)) targetModule.variables = [];
 
@@ -120,6 +114,15 @@ function showCopyToDialog(variable, sourceModule, allModules, doc, checkForChang
                 },
             },
         ],
+    });
+
+    copyPicker = mountModulePickList(doc, doc.getElementById('copy-var-picker'), {
+        search: true,
+        items: targets.map(mod => ({
+            name: mod.name,
+            displayName: mod.displayName,
+            enabled: mod.enabled !== false,
+        })),
     });
 }
 

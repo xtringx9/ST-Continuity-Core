@@ -16,6 +16,7 @@ import configManager from '../../singleton/configManager.js';
 import { refreshOnModuleConfigChange } from '../../core/contextBottomUI.js';
 import { IframeDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
 // 直接 import SillyTavern 的 getContext（同目录 Toolbox.js 已验证可用：iframe 内可经此拿到实时角色/聊天上下文）
 // ⚠️ getContext() 返回对象含 chat 数组（st-context.js:96）——iframe 内不要 import script.js（404），
 // 一律走 getContext().chat 拿实时聊天数组。
@@ -1210,36 +1211,16 @@ function openAddModuleDialog() {
 
     const dialog = new IframeDialog(doc);
     const d = dialog;
+    let picker = null;
     dialog.open({
         title: translate('ccore_binding_add_module_title'),
-        content: `
-            <div class="binding-add-tools">
-                <input type="text" id="binding-add-search" placeholder="${translate('ccore_binding_search_module')}"
-                    style="padding:6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
-                <button id="binding-add-all" class="btn-secondary">${translate('ccore_btn_select_all')}</button>
-                <button id="binding-add-enabled" class="btn-secondary">${translate('ccore_btn_select_enabled')}</button>
-                <button id="binding-add-none" class="btn-secondary">${translate('ccore_btn_select_none')}</button>
-            </div>
-            <div id="binding-add-list" class="pick-list">
-                ${addable.length
-                    ? addable.map(m => {
-                        // 当前节点下的有效启用状态（含角色级继承），用条目底部线条颜色表示，不占额外空间
-                        const on = resolveModuleState(m.name).effectiveEnabled;
-                        const stateTitle = on ? translate('ccore_binding_module_on_title') : translate('ccore_binding_module_off_title');
-                        return `<label class="pick-item binding-add-item${on ? ' is-on' : ''}" for="binding-add-${escapeAttr(m.name)}" title="${escapeAttr(stateTitle)}">
-                        <input type="checkbox" id="binding-add-${escapeAttr(m.name)}" class="binding-add-checkbox" value="${escapeAttr(m.name)}" data-on="${on ? '1' : '0'}">
-                        <span class="pick-name">${m.displayName || m.name} <span class="pick-id">(${m.name})</span></span>
-                    </label>`;
-                    }).join('')
-                    : `<div style="color:var(--text-muted);padding:6px;">${translate('ccore_binding_no_module')}</div>`}
-            </div>
-        `,
+        content: `<div id="binding-add-list"></div>`,
         buttons: [
             {
                 text: translate('ccore_binding_confirm_add'),
                 className: 'btn-primary',
                 onClick: () => {
-                    const checked = [...doc.querySelectorAll('#binding-add-list input:checked')].map(i => i.value);
+                    const checked = picker ? picker.getSelected() : [];
                     if (!checked.length) { d.close(); return; }
                     const nb = getNodeBinding();
                     checked.forEach(name => {
@@ -1266,26 +1247,19 @@ function openAddModuleDialog() {
         ]
     });
 
-    const search = doc.getElementById('binding-add-search');
-    if (search) {
-        search.addEventListener('input', e => {
-            const t = e.target.value.trim().toLowerCase();
-            doc.querySelectorAll('#binding-add-list .binding-add-item').forEach(l => {
-                const n = (l.textContent || '').toLowerCase();
-                l.style.display = (!t || n.includes(t)) ? 'flex' : 'none';
-            });
-        });
-    }
-
-    // 批量勾选：全选 / 仅启用（= 当前节点有效启用）/ 清空（对齐导入导出配置弹窗）
-    const setAllChecked = (predicate) => {
-        doc.querySelectorAll('#binding-add-list .binding-add-checkbox').forEach(cb => {
-            cb.checked = predicate(cb);
-        });
-    };
-    doc.getElementById('binding-add-all')?.addEventListener('click', () => setAllChecked(() => true));
-    doc.getElementById('binding-add-enabled')?.addEventListener('click', () => setAllChecked(cb => cb.dataset.on === '1'));
-    doc.getElementById('binding-add-none')?.addEventListener('click', () => setAllChecked(() => false));
+    // 共享模块选择列表：搜索框 + 全选/仅启用/清空 + 状态底边线
+    picker = mountModulePickList(doc, doc.getElementById('binding-add-list'), {
+        items: addable.map(m => ({
+            name: m.name,
+            displayName: m.displayName,
+            // 当前节点下的有效启用状态（含角色级继承）
+            enabled: resolveModuleState(m.name).effectiveEnabled,
+        })),
+        search: true,
+        onTitle: translate('ccore_binding_module_on_title'),
+        offTitle: translate('ccore_binding_module_off_title'),
+        emptyText: translate('ccore_binding_no_module'),
+    });
 }
 
 function escapeAttr(s) {

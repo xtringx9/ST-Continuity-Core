@@ -1,4 +1,5 @@
 import { IframeDialog } from '../../shared/IframeDialog.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
 import { showToast } from '../../shared/Toast.js';
 import { translate } from '../../../../../../i18n.js';
 import { normalizeConfig, validateConfig } from '../../config/moduleConfigTemplate.js';
@@ -23,16 +24,6 @@ export function handleExport(doc) {
     const defaultAuthor = extConfig.module?.config?.author || '';
     const defaultVersion = extConfig.module?.config?.version || '';
 
-    // 生成模块选择列表 HTML
-    const modulesHtml = currentModules.map(mod => `
-        <div style="display: flex; align-items: center; margin-bottom: 4px;">
-            <input type="checkbox" id="export-mod-${mod.name}" value="${mod.name}" data-enabled="${mod.enabled}" class="module-checkbox" checked style="margin-right: 8px;">
-            <label for="export-mod-${mod.name}" style="font-size: 13px; cursor: pointer;">
-                ${mod.displayName || mod.name} <span style="opacity: 0.5; font-size: 0.9em;">(${mod.name})</span>
-            </label>
-        </div>
-    `).join('');
-
     const content = `
         <div class="form-group" style="display: block; margin-bottom: 8px;">
             <div style="margin-bottom: 5px; font-weight: bold;">${translate('ccore_label_export_content')}</div>
@@ -47,17 +38,7 @@ export function handleExport(doc) {
         </div>
         
         <div id="export-modules-list-container">
-            <div style="margin-bottom: 5px; font-weight: bold; display: flex; justify-content: space-between; align-items: center;">
-                <span>${translate('ccore_label_export_select')}</span>
-                <div>
-                    <button id="btn-export-all" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_all')}</button>
-                    <button id="btn-export-enabled" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_enabled')}</button>
-                    <button id="btn-export-none" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_none')}</button>
-                </div>
-            </div>
-            <div style="max-height: 23vh; overflow-y: auto; border: 1px solid var(--border-color); padding: 8px; border-radius: 4px; background: var(--bg-input); display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px;">
-                ${modulesHtml || `<div style="color: var(--text-secondary); text-align: center;">${translate('ccore_msg_no_modules')}</div>`}
-            </div>
+            <div id="export-modules-pick"></div>
         </div>
 
         <div class="form-grid" style="margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
@@ -103,9 +84,7 @@ export function handleExport(doc) {
                     configManager.setExtensionConfig(newExtConfig);
 
                     // 1. 构造导出选项
-                    const selectedIds = exportModules
-                        ? Array.from(doc.querySelectorAll('#export-modules-list-container .module-checkbox:checked')).map(cb => cb.value)
-                        : [];
+                    const selectedIds = exportModules ? exportPicker.getSelected() : [];
 
                     const exportOptions = {
                         exportSettings: exportSettings,
@@ -121,6 +100,17 @@ export function handleExport(doc) {
         ]
     });
 
+    const exportPicker = mountModulePickList(doc, doc.getElementById('export-modules-pick'), {
+        title: translate('ccore_label_select_modules'),
+        search: true,
+        items: currentModules.map(mod => ({
+            name: mod.name,
+            displayName: mod.displayName,
+            enabled: mod.enabled !== false,
+            checked: true,
+        })),
+    });
+
     // 绑定交互事件
     const toggleModulesList = () => {
         const isChecked = doc.getElementById('export-modules').checked;
@@ -128,16 +118,6 @@ export function handleExport(doc) {
         if (container) container.style.display = isChecked ? 'block' : 'none';
     };
     doc.getElementById('export-modules').addEventListener('change', toggleModulesList);
-
-    doc.getElementById('btn-export-all').addEventListener('click', () => {
-        doc.querySelectorAll('#export-modules-list-container .module-checkbox').forEach(cb => cb.checked = true);
-    });
-    doc.getElementById('btn-export-enabled').addEventListener('click', () => {
-        doc.querySelectorAll('#export-modules-list-container .module-checkbox').forEach(cb => cb.checked = (cb.dataset.enabled === 'true'));
-    });
-    doc.getElementById('btn-export-none').addEventListener('click', () => {
-        doc.querySelectorAll('#export-modules-list-container .module-checkbox').forEach(cb => cb.checked = false);
-    });
 }
 
 /**
@@ -205,16 +185,6 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
     const modules = importedConfig.modules || [];
     const metadata = importedConfig.metadata || {};
 
-    // 生成模块选择列表 HTML
-    const modulesHtml = modules.map(mod => `
-        <div style="display: flex; align-items: center; margin-bottom: 4px;">
-            <input type="checkbox" id="import-mod-${mod.name}" value="${mod.name}" data-enabled="${mod.enabled}" class="module-checkbox" checked style="margin-right: 8px;">
-            <label for="import-mod-${mod.name}" style="font-size: 13px; cursor: pointer;">
-                ${mod.displayName || mod.name} <span style="opacity: 0.5; font-size: 0.9em;">(${mod.name})</span>
-            </label>
-        </div>
-    `).join('');
-
     // 构建元数据信息面板
     const metaHtml = (metadata.author || metadata.authorConfigVersion || metadata.version) ? `
         <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; font-size: 12px;">
@@ -244,17 +214,7 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
 
         ${modules.length > 0 ? `
         <div id="import-modules-list-container">
-            <div style="margin-bottom: 5px; font-weight: bold; display: flex; justify-content: space-between; align-items: center;">
-                <span>${translate('ccore_label_import_select')}</span>
-                <div>
-                    <button id="btn-import-all" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_all')}</button>
-                    <button id="btn-import-enabled" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_enabled')}</button>
-                    <button id="btn-import-none" class="btn-secondary" style="padding: 2px 6px; font-size: 12px;">${translate('ccore_btn_select_none')}</button>
-                </div>
-            </div>
-            <div style="max-height: 23vh; overflow-y: auto; border: 1px solid var(--border-color); padding: 8px; border-radius: 4px; background: var(--bg-input); display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px;">
-                ${modulesHtml}
-            </div>
+            <div id="import-modules-pick"></div>
             <div style="margin-top: 8px;">
                 <label style="display: flex; align-items: center; cursor: pointer; font-size: 13px;">
                     <input type="checkbox" id="import-override" checked style="margin-right: 5px;"> 
@@ -271,6 +231,7 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
         </div>
     `;
 
+    let importPicker = null;
     dialog.open({
         title: translate('ccore_title_import_config'),
         content: content,
@@ -291,7 +252,7 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
                     }
 
                     if (modules.length > 0 && doc.getElementById('import-modules').checked) {
-                        const selectedIds = Array.from(doc.querySelectorAll('#import-modules-list-container .module-checkbox:checked')).map(cb => cb.value);
+                        const selectedIds = importPicker ? importPicker.getSelected() : [];
                         result.modules = modules.filter(m => selectedIds.includes(m.name));
                         result.overrideEnabled = doc.getElementById('import-override').checked;
                     }
@@ -305,21 +266,22 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
 
     // 绑定交互事件
     if (modules.length > 0) {
+        importPicker = mountModulePickList(doc, doc.getElementById('import-modules-pick'), {
+            title: translate('ccore_label_select_modules'),
+            search: true,
+            items: modules.map(mod => ({
+                name: mod.name,
+                displayName: mod.displayName,
+                enabled: mod.enabled !== false,
+                checked: true,
+            })),
+        });
+
         const toggleModulesList = () => {
             const isChecked = doc.getElementById('import-modules').checked;
             const container = doc.getElementById('import-modules-list-container');
             if (container) container.style.display = isChecked ? 'block' : 'none';
         };
         doc.getElementById('import-modules').addEventListener('change', toggleModulesList);
-
-        doc.getElementById('btn-import-all').addEventListener('click', () => {
-            doc.querySelectorAll('#import-modules-list-container .module-checkbox').forEach(cb => cb.checked = true);
-        });
-        doc.getElementById('btn-import-enabled').addEventListener('click', () => {
-            doc.querySelectorAll('#import-modules-list-container .module-checkbox').forEach(cb => cb.checked = (cb.dataset.enabled === 'true'));
-        });
-        doc.getElementById('btn-import-none').addEventListener('click', () => {
-            doc.querySelectorAll('#import-modules-list-container .module-checkbox').forEach(cb => cb.checked = false);
-        });
     }
 }

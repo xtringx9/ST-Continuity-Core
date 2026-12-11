@@ -73,8 +73,11 @@ src/features/generation-records/  # 生成记录面板（2026-08-18 重构，替
 src/shared/               # 可复用 UI 组件
   IframeDialog.js
   IframeModal.js               # 通用 iframe 模态窗口（多实例 + srcdoc 模式）
+  ModulePickList.js            # 模块多选列表（搜索 + 全选/仅启用/清空 + 启用状态底边线），
+                               #   复用：导出/导入配置、角色绑定添加模块、复制变量、工具箱
   styles/
     themes.css                 # 共享主题变量（module-editor/generator-editor/debug 面板共用）
+    editor-shell.css           # 编辑壳共享样式（含 .cc-mod-pick-* 模块多选列表）
 locales/                  # 翻译资源（ST 标准 i18n）
   zh-cn.json              #   中文（默认）
   en.json                  #   英文
