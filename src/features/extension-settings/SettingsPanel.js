@@ -25,6 +25,7 @@ import {
     onMemoToggle,
     onSmartFoldToggle,
     onSmartFoldOtherDetailsToggle,
+    onTabGroupToggle,
     onApiManagerToggle,
     onIncludeHiddenMessagesToggle,
     onSendHijackToggle,
@@ -117,6 +118,7 @@ export class SettingsPanel {
         $('#continuity_memo').on('input', onMemoToggle);
         $('#continuity_smart_fold').on('input', onSmartFoldToggle);
         $('#continuity_smart_fold_all').on('input', onSmartFoldOtherDetailsToggle);
+        $('#continuity_tab_group').on('input', onTabGroupToggle);
         $('#continuity_api_manager').on('input', onApiManagerToggle);
         $('#continuity_include_hidden_messages').on('input', onIncludeHiddenMessagesToggle);
         $('#continuity_send_hijack').on('input', onSendHijackToggle);

@@ -5,6 +5,7 @@ import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import { infoLog, errorLog, debugLog, DEBUG_GROUPS } from "../utils/logger.js";
 import { removeUIfromContextBottom } from "../core/contextBottomUI.js";
 import { setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/smartFold.js";
+import { setTabGroupEnabled } from "../core/context-ui/tabGroup.js";
 import { addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
 import {
     addWorldBookToGlobalSettings,
@@ -75,6 +76,7 @@ export function loadSettingsToUI() {
     $("#continuity_memo").prop("checked", configManager.isMemoEnabled());
     $("#continuity_smart_fold").prop("checked", configManager.isSmartFoldEnabled());
     $("#continuity_smart_fold_all").prop("checked", configManager.isSmartFoldOtherDetailsEnabled());
+    $("#continuity_tab_group").prop("checked", configManager.isTabGroupEnabled());
     $("#continuity_include_hidden_messages").prop("checked", extensionConfig.module?.includeHiddenMessages?.enabled !== false);
     $("#continuity_api_manager").prop("checked", configManager.isApiManagerEnabled());
 
@@ -575,6 +577,24 @@ export function onSmartFoldOtherDetailsToggle(event) {
     configManager.setExtensionConfig(extensionConfig);
     setSmartFoldAllDetails(enabled);
     infoLog(`[智能折叠] 正文内其它折叠块: ${enabled ? '接管' : '不接管'}`);
+}
+
+/**
+ * 页签运行时总开关：关闭时带 data-cc-tabs 的容器退化为普通卡片列表。
+ * 已注入的 iframe 会立即收到通知并重建/销毁页签栏。
+ * @param {Event} event
+ */
+export function onTabGroupToggle(event) {
+    const enabled = Boolean($(event.target).prop("checked"));
+    const extensionConfig = configManager.getExtensionConfig();
+    extensionConfig.stFeatureEnhance ||= {};
+    extensionConfig.stFeatureEnhance.tabGroup = {
+        ...(extensionConfig.stFeatureEnhance.tabGroup || {}),
+        enabled,
+    };
+    configManager.setExtensionConfig(extensionConfig);
+    setTabGroupEnabled(enabled);
+    infoLog(`[页签] ${enabled ? '已开启' : '已关闭'}`);
 }
 
 /**

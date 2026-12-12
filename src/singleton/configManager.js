@@ -67,6 +67,9 @@ export const DEFAULT_EXTENSION_CONFIG = {
             enabled: true,
             includeOtherDetails: false, // 是否同时接管正文内其它未标记的 <details>（仅主文档）
         },
+        tabGroup: { // 模块卡片页签公共运行时（模板只保留 data-cc-tabs 标记，不再自带页签脚本）
+            enabled: true,
+        },
         apiManager: { // API 连接管理：多套「自定义端点 URL + 对应密钥」一键填入 ST（见 features/api-manager）
             enabled: false,
             profiles: [], // [{ id, name, apiurl, secretId }]，secretId 指向 api_key_custom 下某条 secret
@@ -509,6 +512,10 @@ class ConfigManager {
                             ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.smartFold,
                             ...(migrated.stFeatureEnhance?.smartFold || {}),
                         },
+                        tabGroup: {
+                            ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.tabGroup,
+                            ...(migrated.stFeatureEnhance?.tabGroup || {}),
+                        },
                     },
                 };
                 // 检查是否需要将迁移后的新结构写回落盘
@@ -684,6 +691,14 @@ class ConfigManager {
      */
     isSmartFoldOtherDetailsEnabled() {
         return this.getStFeatureEnhanceConfig()?.smartFold?.includeOtherDetails === true;
+    }
+
+    /**
+     * 模块卡片页签运行时是否开启（读 stFeatureEnhance.tabGroup.enabled，默认开启）
+     * @returns {boolean}
+     */
+    isTabGroupEnabled() {
+        return this.getStFeatureEnhanceConfig()?.tabGroup?.enabled !== false;
     }
 
     /**
@@ -1069,6 +1084,10 @@ class ConfigManager {
                 smartFold: {
                     ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.smartFold,
                     ...(migrated.stFeatureEnhance?.smartFold || {}),
+                },
+                tabGroup: {
+                    ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.tabGroup,
+                    ...(migrated.stFeatureEnhance?.tabGroup || {}),
                 },
             };
 

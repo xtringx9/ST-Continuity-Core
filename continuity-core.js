@@ -15,6 +15,8 @@ import { EventHandler } from "./src/core/eventHandler.js";
 
 // 模块卡片智能折叠（公共运行时：模板不再自带折叠脚本）
 import { initSmartFold } from "./src/core/context-ui/smartFold.js";
+// 模块卡片页签（公共运行时：模板只留 data-cc-tabs 标记）
+import { initTabGroup } from "./src/core/context-ui/tabGroup.js";
 
 // 导入消息 AI 生成按钮
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
@@ -93,6 +95,9 @@ jQuery(async function () {
 
     // 智能折叠：正文内联渲染的 <script> 不会执行，改由主文档事件委托统一接管
     initSmartFold();
+
+    // 页签：主文档写入开关初值（iframe 由运行时回溯父窗口读取）
+    initTabGroup();
 
     // 总是加载设置面板（即使插件禁用，也需要让用户能重新启用）
     await new SettingsPanel().load();

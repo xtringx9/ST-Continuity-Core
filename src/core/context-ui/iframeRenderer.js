@@ -1,6 +1,7 @@
 import { syncStThemeToIframe } from '../../shared/iframeThemeSync.js';
 import { mergeStyleTags } from './stylePool.js';
 import { SMART_FOLD_SCRIPT } from './smartFold.js';
+import { TAB_GROUP_SCRIPT } from './tabGroup.js';
 
 /**
  * Renders Continuity custom HTML inside an isolated iframe.
@@ -158,7 +159,8 @@ function ensureBaseScripts(iframe) {
     if (typeof win.toggleVariableDisplay === 'function'
         && typeof win.updateHeight === 'function'
         && typeof win.ccoreLazyMountAll === 'function'
-        && win.__ccSmartFold) {
+        && win.__ccSmartFold
+        && win.__ccTabs) {
         win.__ccBaseReady = true;
         return;
     }
@@ -172,6 +174,8 @@ function ensureBaseScripts(iframe) {
     run(lazyMountScript);
     // 智能折叠运行时：内容模板不再自带折叠脚本，统一由这里注入（幂等）
     run(SMART_FOLD_SCRIPT);
+    // 页签运行时：带 data-cc-tabs 的模块容器由它接管（模板不再自带页签脚本）
+    run(TAB_GROUP_SCRIPT);
     win.__ccBaseReady = true;
 }
 
@@ -227,6 +231,12 @@ export function injectHtmlToIframe(container, htmlString) {
         contentRoot.innerHTML = mergedHtml;
         rerunContentScripts(contentRoot);
         ensureBaseScripts(iframe);
+        // 新内容里的页签容器需要重新登记（运行时已安装时不会重复注入脚本）
+        try {
+            iframe.contentWindow?.ccoreTabsScan?.(contentRoot);
+        } catch (e) {
+            // 跨域等异常忽略：页签保持未初始化，不影响其它内容
+        }
         // 新注入的整页占位要重新登记（折叠态只登记观察、不挂载）
         try {
             iframe.contentWindow?.ccoreLazyMountAll?.(contentRoot);
@@ -248,7 +258,7 @@ export function injectHtmlToIframe(container, htmlString) {
 <!DOCTYPE html>
 <html>
 <head><link rel="stylesheet" href="./scripts/extensions/third-party/ST-Continuity-Core/assets/css/context-bottom-ui.css"></head>
-<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${mergedHtml}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script><script>${SMART_FOLD_SCRIPT}</script></body>
+<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${mergedHtml}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script><script>${SMART_FOLD_SCRIPT}</script><script>${TAB_GROUP_SCRIPT}</script></body>
 </html>`;
 
     iframe.__ccoreHtmlSig = signature;

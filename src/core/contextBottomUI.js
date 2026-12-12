@@ -31,6 +31,7 @@ import {
 } from './context-ui/containerManager.js';
 import { injectHtmlToIframe } from './context-ui/iframeRenderer.js';
 import { SMART_FOLD_SCRIPT, markFoldableDetails } from './context-ui/smartFold.js';
+import { TAB_GROUP_SCRIPT } from './context-ui/tabGroup.js';
 import { buildModuleExternalStyles } from '../modules/styleCombiner.js';
 import {
     getContextBottomUIFilteredModuleConfigs,
@@ -986,6 +987,8 @@ function buildSummaryShell(bodyContent) {
 
     // 智能折叠运行时：汇总卡片同样不再自带折叠脚本（内容分片插入靠事件委托生效）
     const smartFoldScript = `<script>${SMART_FOLD_SCRIPT}</script>`;
+    // 页签运行时：汇总里若出现 data-cc-tabs 容器同样交给它处理
+    const tabGroupScript = `<script>${TAB_GROUP_SCRIPT}</script>`;
 
     return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1000,6 +1003,7 @@ body { margin: 0; padding: 8px; background: transparent; }
 ${bodyContent}
 ${interactionScript}
 ${smartFoldScript}
+${tabGroupScript}
 </body>
 </html>`;
 }

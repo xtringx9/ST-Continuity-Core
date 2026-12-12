@@ -627,6 +627,8 @@
     "ccore_settings_smart_fold": "智能折叠",
     "ccore_settings_smart_fold_hint": "点击模块卡片空白处收起卡片：由扩展统一提供（消息底部、汇总弹窗、正文内联均生效），模块样式里不必再写折叠脚本；旧脚本仍兼容，不会重复折叠。",
     "ccore_settings_smart_fold_all": "同时接管正文内其它折叠块",
+    "ccore_settings_tab_group": "页签运行时",
+    "ccore_settings_tab_group_hint": "多条条目折叠为页签栏（模板只需给外层容器加 data-cc-tabs）；关闭后带标记的容器退化为普通列表。",
     "ccore_memo_tab_chat": "当前聊天",
     "ccore_memo_tab_global": "全局",
     "ccore_memo_placeholder": "随手记点什么…（自动保存）",

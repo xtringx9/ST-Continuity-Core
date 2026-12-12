@@ -627,6 +627,8 @@
     "ccore_settings_smart_fold": "Smart Fold",
     "ccore_settings_smart_fold_hint": "Click blank space inside a module card to collapse it. Provided by the extension for message-bottom, summary modal and inline rendering; templates no longer need their own fold script. Legacy scripts keep working without double-folding.",
     "ccore_settings_smart_fold_all": "Also handle other collapse blocks in message text",
+    "ccore_settings_tab_group": "Tab Group Runtime",
+    "ccore_settings_tab_group_hint": "Collapse multiple entries into a tab bar (templates only need data-cc-tabs on the wrapper). Disabling degrades marked containers to a plain list.",
     "ccore_memo_tab_chat": "This chat",
     "ccore_memo_tab_global": "Global",
     "ccore_memo_placeholder": "Jot something down… (auto-saved)",
