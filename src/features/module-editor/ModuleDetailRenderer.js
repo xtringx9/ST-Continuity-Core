@@ -121,6 +121,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                         </div>
                     </div>
 
+                    <!-- 提示词保留 -->
+                    <div class="form-section-title" id="retain-settings-title">${translate('ccore_title_retain_settings')}</div>
+
                     <div class="form-group">
                         <label>${translate('ccore_label_retain_mode')}</label>
                         <div style="display: flex; gap: 10px;">
@@ -264,6 +267,8 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
         // retain 相关（mode/layers/count/group-by）只在 full 模式显示；隐藏时无需再切 layers/count
         const modeGroup = retainModeSelect.closest('.form-group');
         if (modeGroup) modeGroup.style.display = mode === 'full' ? '' : 'none';
+        const retainTitle = doc.getElementById('retain-settings-title');
+        if (retainTitle) retainTitle.style.display = mode === 'full' ? '' : 'none';
         if (mode !== 'full') {
             const groupByGroup = doc.getElementById('retain-group-by-group');
             if (groupByGroup) groupByGroup.style.display = 'none';
