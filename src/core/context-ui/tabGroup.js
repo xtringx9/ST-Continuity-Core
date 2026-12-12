@@ -100,6 +100,7 @@ export function installTabGroup(win) {
         var buttons = [];
         var groups = [];
         var activeIdx = 0;
+        var activeKey = null;
         var isExpanded = defaultExpanded;
         var settleTimer = null;
         var observer = null;
@@ -139,9 +140,12 @@ export function installTabGroup(win) {
                     var custom = hooks.groupBy(cards.slice());
                     if (Array.isArray(custom) && custom.length) {
                         return custom.map(function (g, i) {
+                            var list = Array.isArray(g.cards) ? g.cards : [];
                             return {
+                                key: g.key || ('group:' + i),
                                 label: normalizeText(g.label) || '分组 ' + (i + 1),
-                                cards: Array.isArray(g.cards) ? g.cards : [],
+                                count: typeof g.count === 'number' ? g.count : list.length,
+                                cards: list,
                             };
                         });
                     }
@@ -150,7 +154,7 @@ export function installTabGroup(win) {
                 }
             }
             return cards.map(function (card, i) {
-                return { label: labelOf(card, i), cards: [card] };
+                return { key: 'card:' + i, label: labelOf(card, i), count: 1, cards: [card] };
             });
         }
 
@@ -348,6 +352,7 @@ export function installTabGroup(win) {
             if (idx >= gs.length) idx = gs.length - 1;
             if (idx < 0) idx = 0;
             activeIdx = idx;
+            if (gs[idx]) activeKey = gs[idx].key;
 
             var visible = new Set(gs[idx].cards);
             var all = cardsOf();
@@ -389,6 +394,12 @@ export function installTabGroup(win) {
                     })(i);
                 }
                 buttons[i].textContent = gs[i].label;
+                if (attrBool(wrapper, 'data-cc-tabs-tab-count', false)) {
+                    var cnt = doc.createElement('span');
+                    cnt.className = prefix + '-tab-btn-cnt';
+                    cnt.textContent = String(gs[i].count == null ? gs[i].cards.length : gs[i].count);
+                    buttons[i].appendChild(cnt);
+                }
             }
             if (buttons.length > gs.length) {
                 buttons.splice(gs.length).forEach(function (b) {
@@ -427,7 +438,13 @@ export function installTabGroup(win) {
             var cntEl = bar.querySelector('.' + prefix + '-tabs-count');
             if (cntEl) cntEl.textContent = showCount ? '(' + cards.length + ')' : '';
 
-            apply(activeIdx, groups);
+            var target = 0;
+            if (activeKey) {
+                for (var gi = 0; gi < groups.length; gi++) {
+                    if (groups[gi].key === activeKey) { target = gi; break; }
+                }
+            }
+            apply(target, groups);
             setExpanded(isExpanded);
 
             if (groups.length === 0) {
