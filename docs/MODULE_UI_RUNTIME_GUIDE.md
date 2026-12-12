@@ -141,7 +141,7 @@
 
 两种方式任选：
 
-1. **共享基础样式**：容器加 `data-cc-tabs-shared`，运行时给元素挂 `cc-tabs-*` 类（`cc-tabs-bar`、`cc-tabs-btn`、`cc-tabs-nav`、`cc-tabs-arrow`、`cc-tabs-toggle`、`cc-tabs-count`、`cc-tabs-btn-cnt` 等），基础样式由扩展提供，可在模块 CSS 里覆盖；
+1. **共享基础样式**：容器加 `data-cc-tabs-shared`，运行时给元素挂 `cc-tabs-*` 类（`cc-tabs-bar`、`cc-tabs-btn`、`cc-tabs-nav`、`cc-tabs-arrow`、`cc-tabs-toggle`、`cc-tabs-count`、`cc-tabs-btn-cnt` 等），基础样式由扩展提供（视觉参数与 state/item 页签栏一致），可在模块 CSS 里覆盖；
 2. **完全自定义**：不加 `data-cc-tabs-shared`，按推断出的前缀写自己的 CSS（`file-tabs-bar`、`file-tab-btn`…）。
 
 运行时会自动处理：
