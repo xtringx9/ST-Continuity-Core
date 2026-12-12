@@ -205,7 +205,7 @@
 
 其中 `combat` / `task` / `pact` / `seed` 的页签按角色分组：从卡片的 `.xxx-char` 文本解析人名（支持 `/`、`、`、`,`、`;`、`&`、`|` 分隔，多人卡片会出现在每个相关页签下）；`bond` 同时按 `src` 与 `dest` 分组，点任意一方的页签都能看到对应的羁绊。
 
-`pact` / `seed` / `task` / `bond` / `file` 还会把状态为 `archived` 的卡片收进末尾的「已归档」页签：`pact` / `seed` / `task` 读卡片上的 `data-status`，`bond` 读卡片上的 `data-bond-status`，`file` 读隐藏数据舱里的 `.file-val-status`（兼容渲染出的 `.is-archived`）。归档卡片不再出现在角色/文件页签里，「全部」仍包含它们；没有归档卡片时不显示这个页签。
+`pact` / `seed` / `task` / `bond` / `file` 还会把状态为 `archived` 的卡片收进紧跟在「全部」后面的「已归档」页签：`pact` / `seed` / `task` 读卡片上的 `data-status`，`bond` 读卡片上的 `data-bond-status`，`file` 读隐藏数据舱里的 `.file-val-status`（兼容渲染出的 `.is-archived`）。归档卡片不再出现在角色/文件页签里，「全部」仍包含它们；没有归档卡片时不显示这个页签。
 
 ### 3.7 限制
 
