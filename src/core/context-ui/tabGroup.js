@@ -95,15 +95,6 @@ export function installTabGroup(win) {
         var defaultExpanded = attrBool(wrapper, 'data-cc-tabs-expanded', false);
         var openTitle = wrapper.getAttribute('data-cc-tabs-open-title') || '展开卡片';
         var closeTitle = wrapper.getAttribute('data-cc-tabs-close-title') || '收起卡片';
-        // 新模块可选共享基础样式：运行时额外挂 cc-tabs-* 类，旧模板不加则完全沿用各自 CSS
-        var sharedStyle = attrBool(wrapper, 'data-cc-tabs-shared', false);
-        if (sharedStyle) {
-            wrapper.classList.add('cc-tabs-wrapper');
-            content.classList.add('cc-tabs-content');
-        }
-        function cname(base, sharedBase) {
-            return prefix + '-' + base + (sharedStyle && sharedBase ? ' cc-tabs-' + sharedBase : '');
-        }
 
         var bar = null, navBox = null, nav = null, leftArrow = null, rightArrow = null, toggleBtn = null;
         var buttons = [];
@@ -199,7 +190,7 @@ export function installTabGroup(win) {
         function createArrow(side, isLeft, label) {
             var b = doc.createElement('button');
             b.type = 'button';
-            b.className = cname('tabs-arrow', 'arrow') + ' ' + side;
+            b.className = prefix + '-tabs-arrow ' + side;
             b.setAttribute('aria-label', label);
             b.innerHTML = isLeft
                 ? '<svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>'
@@ -219,16 +210,16 @@ export function installTabGroup(win) {
         function ensureBar() {
             if (bar) return;
             bar = doc.createElement('div');
-            bar.className = cname('tabs-bar', 'bar');
+            bar.className = prefix + '-tabs-bar';
 
             var titleWrap = doc.createElement('div');
-            titleWrap.className = cname('tabs-header-title', 'header');
+            titleWrap.className = prefix + '-tabs-header-title';
             titleWrap.setAttribute('title', '点击展开/收起');
             var nameEl = doc.createElement('span');
-            nameEl.className = cname('tabs-name', 'name');
+            nameEl.className = prefix + '-tabs-name';
             nameEl.textContent = title;
             var countEl = doc.createElement('span');
-            countEl.className = cname('tabs-count', 'count');
+            countEl.className = prefix + '-tabs-count';
             titleWrap.appendChild(nameEl);
             titleWrap.appendChild(countEl);
             titleWrap.addEventListener('click', function (e) {
@@ -239,13 +230,13 @@ export function installTabGroup(win) {
             bar.appendChild(titleWrap);
 
             var divider = doc.createElement('div');
-            divider.className = cname('tabs-divider', 'divider');
+            divider.className = prefix + '-tabs-divider';
             bar.appendChild(divider);
 
             navBox = doc.createElement('div');
-            navBox.className = cname('tabs-nav-box', 'nav-box');
+            navBox.className = prefix + '-tabs-nav-box';
             nav = doc.createElement('div');
-            nav.className = cname('tabs-nav', 'nav');
+            nav.className = prefix + '-tabs-nav';
             leftArrow = createArrow('left', true, '向左滑动');
             rightArrow = createArrow('right', false, '向右滑动');
             navBox.appendChild(nav);
@@ -255,7 +246,7 @@ export function installTabGroup(win) {
 
             toggleBtn = doc.createElement('button');
             toggleBtn.type = 'button';
-            toggleBtn.className = cname('tabs-toggle', 'toggle');
+            toggleBtn.className = prefix + '-tabs-toggle';
             toggleBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
             toggleBtn.addEventListener('click', function (e) {
                 e.preventDefault();
@@ -386,7 +377,7 @@ export function installTabGroup(win) {
                     (function (index) {
                         var btn = doc.createElement('button');
                         btn.type = 'button';
-                        btn.className = cname('tab-btn', 'btn');
+                        btn.className = prefix + '-tab-btn';
                         btn.addEventListener('click', function (e) {
                             e.preventDefault();
                             e.stopPropagation();
@@ -405,7 +396,7 @@ export function installTabGroup(win) {
                 buttons[i].textContent = gs[i].label;
                 if (attrBool(wrapper, 'data-cc-tabs-tab-count', false)) {
                     var cnt = doc.createElement('span');
-                    cnt.className = cname('tab-btn-cnt', 'btn-cnt');
+                    cnt.className = prefix + '-tab-btn-cnt';
                     cnt.textContent = String(gs[i].count == null ? gs[i].cards.length : gs[i].count);
                     buttons[i].appendChild(cnt);
                 }

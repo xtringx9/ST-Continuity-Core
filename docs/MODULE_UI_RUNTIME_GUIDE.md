@@ -105,7 +105,6 @@
 | `data-cc-tabs-count` | `true` | 栏标题显示总条数 `(N)` |
 | `data-cc-tabs-tab-count` | `false` | 每个页签按钮内显示分组条数 |
 | `data-cc-tabs-maxname` | `10` | 页签名截断长度 |
-| `data-cc-tabs-shared` | 关 | 使用扩展内置的 `cc-tabs-*` 基础样式（不写则完全用模板自己的 CSS） |
 | `data-cc-tabs-prefix` | 自动推断 | 显式指定类名前缀 |
 
 ### 3.4 分组 / 自定义命名（可选）
@@ -137,17 +136,45 @@
 - 返回空数组时运行时按「一卡一页签」回退；
 - 钩子脚本必须早于运行时扫描执行（放在 externalStyles 内即可）。
 
-### 3.5 样式
+### 3.5 样式（完全由模板提供）
 
-两种方式任选：
+运行时不带任何外观样式，只负责**结构、类名和交互逻辑**；页签栏样式写在模块自己的 `externalStyles` 里，和 state/item 的做法一致。
 
-1. **共享基础样式**：容器加 `data-cc-tabs-shared`，运行时给元素挂 `cc-tabs-*` 类（`cc-tabs-bar`、`cc-tabs-btn`、`cc-tabs-nav`、`cc-tabs-arrow`、`cc-tabs-toggle`、`cc-tabs-count`、`cc-tabs-btn-cnt` 等），基础样式由扩展提供（视觉参数与 state/item 页签栏一致），可在模块 CSS 里覆盖；
-2. **完全自定义**：不加 `data-cc-tabs-shared`，按推断出的前缀写自己的 CSS（`file-tabs-bar`、`file-tab-btn`…）。
+运行时按前缀生成这些类名（以 `file` 为例）：
+
+| 元素 | 类名 |
+|---|---|
+| 栏 | `file-tabs-bar` |
+| 标题区 / 名称 / 计数 | `file-tabs-header-title` / `file-tabs-name` / `file-tabs-count` |
+| 分隔线 | `file-tabs-divider` |
+| 页签容器 / 按钮 / 按钮计数 | `file-tabs-nav-box` / `file-tab-btn` / `file-tab-btn-cnt` |
+| 左右箭头 / 折叠按钮 | `file-tabs-arrow left|right` / `file-tabs-toggle` |
+
+插件最少需要这几条规则（其余按需美化）：
+
+```css
+.file-tabs-wrapper.is-collapsed .file-tabs-content {
+    display: none;
+}
+.file-tabs-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.file-tabs-nav {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+}
+.file-tab-btn.active {
+    font-weight: bold;
+}
+```
 
 运行时会自动处理：
 
-- 收起整栏时给容器加 `is-collapsed`；共享样式下自动隐藏内容区；
-- 页签溢出时显示左右箭头、支持鼠标拖拽平移与滚轮横向滚动；
+- 收起整栏时给容器加 `is-collapsed`（内容区是否隐藏由上面的 CSS 决定）；
+- 页签溢出时给 `nav-box` 加 `has-overflow` 并显示左右箭头，支持鼠标拖拽平移与滚轮横向滚动；
 - 内容刷新后重新收集卡片，并按分组的 `key` 恢复当前页签。
 
 ### 3.6 已接入示例
@@ -198,7 +225,7 @@
 2. 容器加 `data-cc-tabs`、`data-cc-tabs-title="${displayName}"`；
 3. 卡片是 `<details>` 可省略选择器；否则加 `data-cc-tab-card`；
 4. 名称取不到时加 `data-cc-tabs-name`；
-5. 需要默认外观就加 `data-cc-tabs-shared`，否则自己写 `.xxx-tabs-*` CSS；
+5. 自己在 `externalStyles` 里写 `.xxx-tabs-*` 样式（运行时只提供结构、类名和逻辑）；
 6. 需要分组时加一小段 `__ccTabsHooks.groupBy`；
 7. 不要重复实现折叠/收栏逻辑；空白点击语义用 `data-cc-tabs-blank` 表达。
 
