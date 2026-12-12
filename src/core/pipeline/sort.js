@@ -24,89 +24,212 @@ export function isNumeric(str) {
  * @param {Array} modulesData - 所有模块配置数组
  * @returns {Object} 包含identifierValue、isTimeIdentifier和hasValidIdentifier的对象
  */
-export function getModuleIdentifierInfo(module, modulesData) {
-    let identifierValue = '';
-    let isTimeIdentifier = false;
-    let hasValidIdentifier = false;
+/**
+ * 解析排序上下文：按 moduleName 预解析配置与标识符变量描述，避免在比较器里反复 find/filter/toLowerCase。
+ * 返回一个带 get(moduleName) 的上下文对象；同一组内 moduleName 恒定，O(1) 命中，也兼容混合模块数组。
+ */
+function resolveSortContext(modulesData) {
+    const configIndex = new Map();
+    modulesData.forEach(config => configIndex.set(config.name, config));
 
-    const moduleConfig = modulesData.find(config => config.name === module.moduleName);
-
-    if (moduleConfig) {
-        const primaryIdentifiers = moduleConfig.variables
-            .filter(variable => variable.isMainIdentifier || variable.isIdentifier);
-
-        if (primaryIdentifiers.length > 0) {
-            const primaryValues = primaryIdentifiers.map(variable => {
-                if (variable.name.toLowerCase().includes('time')) {
-                    isTimeIdentifier = true;
-                }
-                let value = module.variables[variable.name] || '';
-
-                if (variable.name.toLowerCase() === 'id' && typeof value === 'string' && value.trim()) {
-                    value = convertAlphaNumericId(value);
-                }
-
-                return value;
-            });
-
-            if (primaryValues.some(val => val)) {
-                identifierValue = primaryValues.join('__');
-                hasValidIdentifier = true;
-            } else {
-                const backupResult = getBackupIdentifierInfo(module, moduleConfig, identifierValue, isTimeIdentifier, hasValidIdentifier);
-                identifierValue = backupResult.identifierValue;
-                isTimeIdentifier = backupResult.isTimeIdentifier;
-                hasValidIdentifier = backupResult.hasValidIdentifier;
-            }
-        } else {
-            const backupResult = getBackupIdentifierInfo(module, moduleConfig, identifierValue, isTimeIdentifier, hasValidIdentifier);
-            identifierValue = backupResult.identifierValue;
-            isTimeIdentifier = backupResult.isTimeIdentifier;
-            hasValidIdentifier = backupResult.hasValidIdentifier;
-        }
-    }
-
+    const ctxCache = new Map();
     return {
-        identifierValue,
-        isTimeIdentifier,
-        hasValidIdentifier
+        get(moduleName) {
+            if (ctxCache.has(moduleName)) return ctxCache.get(moduleName);
+
+            const config = configIndex.get(moduleName);
+            let ctx = null;
+            if (config && Array.isArray(config.variables)) {
+                const primary = config.variables
+                    .filter(variable => variable.isMainIdentifier || variable.isIdentifier)
+                    .map(variable => ({ name: variable.name, isTime: variable.name.toLowerCase().includes('time') }));
+                const backup = config.variables
+                    .filter(variable => variable.isBackupIdentifier)
+                    .map(variable => ({ name: variable.name, isTime: variable.name.toLowerCase().includes('time') }));
+                ctx = { primary, backup, priority: config.sortPriority || 'auto' };
+            }
+
+            ctxCache.set(moduleName, ctx);
+            return ctx;
+        },
     };
 }
 
 /**
- * 获取模块的备用标识符信息
+ * 读取单个标识符变量的原始值（id 变量做字母数字转换）
  */
-function getBackupIdentifierInfo(module, moduleConfig, currentIdentifierValue, currentIsTimeIdentifier, currentHasValidIdentifier) {
-    const result = {
-        identifierValue: currentIdentifierValue,
-        isTimeIdentifier: currentIsTimeIdentifier,
-        hasValidIdentifier: currentHasValidIdentifier
+function readIdentifierValue(module, name) {
+    let value = module.variables?.[name] || '';
+    if (name.toLowerCase() === 'id' && typeof value === 'string' && value.trim()) {
+        value = convertAlphaNumericId(value);
+    }
+    return value;
+}
+
+/**
+ * 计算模块的标识符信息（纯函数，上下文由外部预解析）
+ */
+function computeIdentifierInfo(module, ctx) {
+    let identifierValue = '';
+    let isTimeIdentifier = false;
+    let hasValidIdentifier = false;
+
+    if (!ctx) {
+        return { identifierValue, isTimeIdentifier, hasValidIdentifier };
+    }
+
+    const computeBackup = () => {
+        if (ctx.backup.length === 0) return;
+        const backupValues = ctx.backup.map(variable => {
+            if (variable.isTime) isTimeIdentifier = true;
+            return readIdentifierValue(module, variable.name);
+        });
+        if (backupValues.some(val => val)) {
+            identifierValue = backupValues.join('__');
+            hasValidIdentifier = true;
+        }
     };
 
-    const backupIdentifiers = moduleConfig.variables
-        .filter(variable => variable.isBackupIdentifier);
-
-    if (backupIdentifiers.length > 0) {
-        const backupValues = backupIdentifiers.map(variable => {
-            if (variable.name.toLowerCase().includes('time')) {
-                result.isTimeIdentifier = true;
-            }
-            let value = module.variables[variable.name] || '';
-
-            if (variable.name.toLowerCase() === 'id' && typeof value === 'string' && value.trim()) {
-                value = convertAlphaNumericId(value);
-            }
-
-            return value;
+    if (ctx.primary.length > 0) {
+        const primaryValues = ctx.primary.map(variable => {
+            if (variable.isTime) isTimeIdentifier = true;
+            return readIdentifierValue(module, variable.name);
         });
 
-        if (backupValues.some(val => val)) {
-            result.identifierValue = backupValues.join('__');
-            result.hasValidIdentifier = true;
+        if (primaryValues.some(val => val)) {
+            identifierValue = primaryValues.join('__');
+            hasValidIdentifier = true;
+        } else {
+            computeBackup();
+        }
+    } else {
+        computeBackup();
+    }
+
+    return { identifierValue, isTimeIdentifier, hasValidIdentifier };
+}
+
+/**
+ * 取模块的可排序时间戳（用于时间型标识符比较），无效返回 undefined
+ */
+function getTimeSortValue(module) {
+    const timeData = module.timeData;
+    if (!timeData || !timeData.isValid) return undefined;
+    const usable = (timeData.isComplete || (!timeData.isComplete && timeData.startTime?.hasDate))
+        && timeData.startTime?.timestamp !== undefined;
+    if (!usable) return undefined;
+
+    if (timeData.isRange && timeData.endTime?.timestamp !== undefined) {
+        return (timeData.startTime.timestamp + timeData.endTime.timestamp) / 2;
+    }
+    return timeData.startTime.timestamp;
+}
+
+/**
+ * 计算单个模块的排序键（decorate）。重活只做一次，比较器只读字段。
+ */
+function computeSortKey(module, ctx) {
+    const info = computeIdentifierInfo(module, ctx);
+    const key = {
+        moduleName: module.moduleName,
+        messageIndex: module.messageIndex,
+        hasValidIdentifier: info.hasValidIdentifier,
+        isTimeIdentifier: info.isTimeIdentifier,
+        identifierValue: info.identifierValue,
+        numericValue: undefined,
+        timeValue: undefined,
+        priority: ctx?.priority || 'auto',
+    };
+
+    if (key.hasValidIdentifier && !key.isTimeIdentifier) {
+        const range = parseIdRange(key.identifierValue);
+        if (range) {
+            key.numericValue = (parseFloat(range.start) + parseFloat(range.end)) / 2;
+        } else if (isNumeric(key.identifierValue)) {
+            key.numericValue = parseFloat(key.identifierValue);
         }
     }
 
-    return result;
+    if (key.isTimeIdentifier) {
+        key.timeValue = getTimeSortValue(module);
+    }
+
+    return key;
+}
+
+/**
+ * 纯比较器：只读排序键，不访问配置。
+ * priority：auto=现状混合逻辑；identifier=强制主/副键优先；floor=强制按楼层。
+ */
+function compareSortKeys(a, b) {
+    // 按层优先：直接楼层序
+    if (a.priority === 'floor' || b.priority === 'floor') {
+        return a.messageIndex - b.messageIndex;
+    }
+
+    // 主/副键优先：有标识符的在前，再按 时间 > 数值 > 字符串 比较，楼层兜底
+    if (a.priority === 'identifier' || b.priority === 'identifier') {
+        if (a.hasValidIdentifier && !b.hasValidIdentifier) return -1;
+        if (!a.hasValidIdentifier && b.hasValidIdentifier) return 1;
+        if (!a.hasValidIdentifier && !b.hasValidIdentifier) return a.messageIndex - b.messageIndex;
+
+        if (a.isTimeIdentifier && b.isTimeIdentifier && a.timeValue !== undefined && b.timeValue !== undefined) {
+            const timeDiff = a.timeValue - b.timeValue;
+            if (timeDiff !== 0) return timeDiff;
+            return a.messageIndex - b.messageIndex;
+        }
+        if (a.numericValue !== undefined && b.numericValue !== undefined) {
+            const numDiff = a.numericValue - b.numericValue;
+            if (numDiff !== 0) return numDiff;
+            return a.messageIndex - b.messageIndex;
+        }
+        const compareResult = a.identifierValue.localeCompare(b.identifierValue);
+        return compareResult !== 0 ? compareResult : a.messageIndex - b.messageIndex;
+    }
+
+    // auto：保持原有混合语义
+    if (a.hasValidIdentifier && b.hasValidIdentifier &&
+        !a.isTimeIdentifier && !b.isTimeIdentifier &&
+        !isNumeric(a.identifierValue) && !isNumeric(b.identifierValue)) {
+        return a.messageIndex - b.messageIndex;
+    }
+
+    if (a.isTimeIdentifier && b.isTimeIdentifier && a.moduleName === b.moduleName) {
+        if (a.timeValue !== undefined && b.timeValue !== undefined) {
+            const timeDiff = a.timeValue - b.timeValue;
+            return timeDiff !== 0 ? timeDiff : a.messageIndex - b.messageIndex;
+        }
+    }
+
+    if (a.hasValidIdentifier && b.hasValidIdentifier &&
+        !a.isTimeIdentifier && !b.isTimeIdentifier) {
+        if (a.numericValue !== undefined && b.numericValue !== undefined) {
+            const numDiff = a.numericValue - b.numericValue;
+            return numDiff !== 0 ? numDiff : a.messageIndex - b.messageIndex;
+        }
+    }
+
+    if (a.hasValidIdentifier && b.hasValidIdentifier) {
+        const compareResult = a.identifierValue.localeCompare(b.identifierValue);
+        return compareResult !== 0 ? compareResult : a.messageIndex - b.messageIndex;
+    }
+
+    if (a.hasValidIdentifier && !b.hasValidIdentifier) {
+        return -1;
+    }
+    if (!a.hasValidIdentifier && b.hasValidIdentifier) {
+        return 1;
+    }
+
+    return a.messageIndex - b.messageIndex;
+}
+
+/**
+ * 兼容导出：计算模块的标识符信息（内部已改用预解析上下文）
+ */
+export function getModuleIdentifierInfo(module, modulesData) {
+    const ctx = resolveSortContext(modulesData).get(module.moduleName);
+    return computeIdentifierInfo(module, ctx);
 }
 
 /**
@@ -132,85 +255,27 @@ function parseIdRange(idValue) {
  * @returns {Array} 排序后的模块数组
  */
 export function sortModules(modules) {
-    // 提升到比较器外，避免每次比较都深拷贝全部模块 + 解析绑定（O(n log n) 次，导致卡顿）
+    if (!Array.isArray(modules) || modules.length <= 1) {
+        return modules;
+    }
+
+    // 排序上下文与每项排序键只在调用内计算一次（decorate），比较器退化为读字段。
+    // ⚠️ 不跨调用缓存：completeIdVariables 会在排序后就地改 variables.id，缓存会过期。
     const modulesData = configManager.getModules() || [];
-    return modules.sort((a, b) => {
-        const aInfo = getModuleIdentifierInfo(a, modulesData);
-        const bInfo = getModuleIdentifierInfo(b, modulesData);
+    const ctx = resolveSortContext(modulesData);
 
-        // 如果双方都有标识符，但都不能数值化（时间除外），则按messageIndex排序
-        if (aInfo.hasValidIdentifier && bInfo.hasValidIdentifier &&
-            !aInfo.isTimeIdentifier && !bInfo.isTimeIdentifier &&
-            !isNumeric(aInfo.identifierValue) && !isNumeric(bInfo.identifierValue)) {
-            return a.messageIndex - b.messageIndex;
-        }
+    const decorated = modules.map(module => ({
+        module,
+        key: computeSortKey(module, ctx.get(module.moduleName)),
+    }));
 
-        // 处理时间类型的标识符 - 只在同模块内进行时间排序
-        if (aInfo.isTimeIdentifier && bInfo.isTimeIdentifier && a.moduleName === b.moduleName) {
-            const canUseATimeData = a.timeData && a.timeData.isValid && (a.timeData.isComplete || !a.timeData.isComplete && a.timeData.startTime?.hasDate) && a.timeData.startTime?.timestamp !== undefined;
-            const canUseBTimeData = b.timeData && b.timeData.isValid && (b.timeData.isComplete || !b.timeData.isComplete && b.timeData.startTime?.hasDate) && b.timeData.startTime?.timestamp !== undefined;
+    decorated.sort((a, b) => compareSortKeys(a.key, b.key));
 
-            if (canUseATimeData && canUseBTimeData) {
-                let aTime;
-                let bTime;
-
-                if (a.timeData.isRange) {
-                    aTime = (a.timeData.startTime.timestamp + a.timeData.endTime.timestamp) / 2;
-                } else {
-                    aTime = a.timeData.startTime.timestamp;
-                }
-
-                if (b.timeData.isRange) {
-                    bTime = (b.timeData.startTime.timestamp + b.timeData.endTime.timestamp) / 2;
-                } else {
-                    bTime = b.timeData.startTime.timestamp;
-                }
-
-                const timeDiff = aTime - bTime;
-                return timeDiff !== 0 ? timeDiff : a.messageIndex - b.messageIndex;
-            }
-        }
-
-        // 处理数值类型和范围类型的标识符
-        if (aInfo.hasValidIdentifier && bInfo.hasValidIdentifier &&
-            !aInfo.isTimeIdentifier && !bInfo.isTimeIdentifier) {
-            let aNum;
-            const aRange = parseIdRange(aInfo.identifierValue);
-            if (aRange) {
-                aNum = (parseFloat(aRange.start) + parseFloat(aRange.end)) / 2;
-            } else if (isNumeric(aInfo.identifierValue)) {
-                aNum = parseFloat(aInfo.identifierValue);
-            }
-
-            let bNum;
-            const bRange = parseIdRange(bInfo.identifierValue);
-            if (bRange) {
-                bNum = (parseFloat(bRange.start) + parseFloat(bRange.end)) / 2;
-            } else if (isNumeric(bInfo.identifierValue)) {
-                bNum = parseFloat(bInfo.identifierValue);
-            }
-
-            if (aNum !== undefined && bNum !== undefined) {
-                const numDiff = aNum - bNum;
-                return numDiff !== 0 ? numDiff : a.messageIndex - b.messageIndex;
-            }
-        }
-
-        // 处理普通标识符
-        if (aInfo.hasValidIdentifier && bInfo.hasValidIdentifier) {
-            const compareResult = aInfo.identifierValue.localeCompare(bInfo.identifierValue);
-            return compareResult !== 0 ? compareResult : a.messageIndex - b.messageIndex;
-        }
-
-        if (aInfo.hasValidIdentifier && !bInfo.hasValidIdentifier) {
-            return -1;
-        }
-        if (!aInfo.hasValidIdentifier && bInfo.hasValidIdentifier) {
-            return 1;
-        }
-
-        return a.messageIndex - b.messageIndex;
-    });
+    // 保持「就地排序并返回原数组」的既有语义
+    for (let i = 0; i < decorated.length; i++) {
+        modules[i] = decorated[i].module;
+    }
+    return modules;
 }
 
 /**

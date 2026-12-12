@@ -308,7 +308,7 @@ export function runModulePipeline(opts = {}) {
                         : null;
                     displayTitle = '自动处理模块结果(快照)';
                 } else {
-                    resultContent = processAutoModules(rawModules, selectedModuleNames);
+                    resultContent = processAutoModules(rawModules, selectedModuleNames, { chatMaxMessageIndex: chat.length - 1 });
                     displayTitle = '自动处理模块结果';
                 }
                 break;

@@ -349,6 +349,8 @@ const moduleKeyToI18nKey = {
     'retainMode': 'label_retain_mode',
     'retainCount': 'label_retain_count',
     'retainGroupBy': 'label_retain_group_by',
+    'retainLayerBasis': 'label_retain_layer_basis',
+    'sortPriority': 'label_sort_priority',
     'timeReferenceStandard': 'label_time_ref',
     'summaryMode': 'label_summary_mode',
     'isExternalDisplay': 'label_external',

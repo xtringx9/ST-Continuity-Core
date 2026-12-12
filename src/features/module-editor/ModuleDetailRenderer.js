@@ -145,6 +145,25 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                         </select>
                     </div>
 
+                    <div class="form-group" id="retain-layer-basis-group">
+                        <label>${translate('ccore_label_retain_layer_basis')}</label>
+                        <select id="edit-retain-layer-basis" style="padding: 8px; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-input); border-radius: 4px;">
+                            <option value="chat" ${module.retainLayerBasis !== 'module' && module.retainLayerBasis !== 'module-appearance' ? 'selected' : ''}>${translate('ccore_option_retain_basis_chat')}</option>
+                            <option value="module" ${module.retainLayerBasis === 'module' ? 'selected' : ''}>${translate('ccore_option_retain_basis_module')}</option>
+                            <option value="module-appearance" ${module.retainLayerBasis === 'module-appearance' ? 'selected' : ''}>${translate('ccore_option_retain_basis_appearance')}</option>
+                        </select>
+                    </div>
+
+                    <!-- 排序（属于提示词保留的一部分） -->
+                    <div class="form-group">
+                        <label>${translate('ccore_label_sort_priority')}</label>
+                        <select id="edit-sort-priority" style="padding: 8px; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-input); border-radius: 4px;">
+                            <option value="auto" ${module.sortPriority !== 'identifier' && module.sortPriority !== 'floor' ? 'selected' : ''}>${translate('ccore_option_sort_auto')}</option>
+                            <option value="identifier" ${module.sortPriority === 'identifier' ? 'selected' : ''}>${translate('ccore_option_sort_identifier')}</option>
+                            <option value="floor" ${module.sortPriority === 'floor' ? 'selected' : ''}>${translate('ccore_option_sort_floor')}</option>
+                        </select>
+                    </div>
+
                     <!-- 提示词设置 -->
                     <div class="form-section-title" style="display:flex;align-items:center;gap:6px;">
                         <span>${translate('ccore_title_prompt_config')}</span>
@@ -257,21 +276,25 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
         // 层数输入仅 floor 用；条数输入 count / variable 都用（variable 是每组的保留条数）
         retainLayersInput.style.display = mode === 'floor' ? 'block' : 'none';
         retainCountInput.style.display = (mode === 'count' || mode === 'variable') ? 'block' : 'none';
-        // 分组变量只在「按变量」时显示
+        // 分组变量只在「按变量」时显示；层数基准只在「按层数」时显示
         const groupByGroup = doc.getElementById('retain-group-by-group');
         if (groupByGroup) groupByGroup.style.display = mode === 'variable' ? '' : 'none';
+        const basisGroup = doc.getElementById('retain-layer-basis-group');
+        if (basisGroup) basisGroup.style.display = mode === 'floor' ? '' : 'none';
     };
 
     const updateOutputModeInputs = () => {
         const mode = outputModeSelect.value;
-        // retain 相关（mode/layers/count/group-by）只在 full 模式显示；隐藏时无需再切 layers/count
+        // retain 相关（mode/layers/count/group-by/basis）只在 full 模式显示
         const modeGroup = retainModeSelect.closest('.form-group');
         if (modeGroup) modeGroup.style.display = mode === 'full' ? '' : 'none';
         const retainTitle = doc.getElementById('retain-settings-title');
         if (retainTitle) retainTitle.style.display = mode === 'full' ? '' : 'none';
         if (mode !== 'full') {
-            const groupByGroup = doc.getElementById('retain-group-by-group');
-            if (groupByGroup) groupByGroup.style.display = 'none';
+            ['retain-group-by-group', 'retain-layer-basis-group'].forEach(id => {
+                const el = doc.getElementById(id);
+                if (el) el.style.display = 'none';
+            });
             return;
         }
         updateRetainModeInputs();
@@ -303,6 +326,8 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
         const retainCount = parseInt(doc.getElementById('edit-retain-count').value);
         module.retainCount = Number.isNaN(retainCount) ? -1 : retainCount;
         module.retainGroupBy = doc.getElementById('edit-retain-group-by').value;
+        module.retainLayerBasis = doc.getElementById('edit-retain-layer-basis').value;
+        module.sortPriority = doc.getElementById('edit-sort-priority').value;
 
         module.isExternalDisplay = doc.getElementById('btn-edit-external').classList.contains('active');
         module.timeReferenceStandard = doc.getElementById('btn-edit-time-reference-standard').classList.contains('active');

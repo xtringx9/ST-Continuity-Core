@@ -513,7 +513,7 @@ export function processIncrementalModules(modules, moduleConfig) {
 /**
  * 处理全量更新模块
  */
-export function processFullModules(modules) {
+export function processFullModules(modules, options = {}) {
     const modulesByModuleName = {};
     modules.forEach(module => {
         const moduleName = module.moduleName;
@@ -576,17 +576,36 @@ export function processFullModules(modules) {
                 filteredModules.forEach(m => { m.shouldHide = false; });
             }
         } else {
-            filteredModules.forEach(module => {
-                module.shouldHide = false;
-                if (retainLayers === 0) {
-                    module.shouldHide = true;
-                } else if (retainLayers > 0) {
-                    module.shouldHide = module.messageIndex < maxMessageIndex - retainLayers;
+            // 按层数裁剪：retainLayerBasis 决定「层」的锚点口径
+            const retainBasis = moduleConfig.retainLayerBasis || 'chat';
+            if (retainLayers === 0) {
+                filteredModules.forEach(module => { module.shouldHide = true; });
+            } else if (retainLayers > 0) {
+                if (retainBasis === 'module-appearance') {
+                    // 最近 N 个「该模块出现过的不同楼层」
+                    const distinctFloors = [...new Set(filteredModules.map(m => m.messageIndex))].sort((a, b) => b - a);
+                    const keptFloors = new Set(distinctFloors.slice(0, retainLayers));
+                    filteredModules.forEach(module => {
+                        module.shouldHide = !keptFloors.has(module.messageIndex);
+                    });
+                } else {
+                    // chat：锚点=聊天最新楼层（缺省回退到本模块最大楼层）；module：锚点=本模块最大楼层
+                    const anchor = retainBasis === 'chat' && Number.isFinite(options.chatMaxMessageIndex)
+                        ? options.chatMaxMessageIndex
+                        : maxMessageIndex;
+                    filteredModules.forEach(module => {
+                        module.shouldHide = module.messageIndex < anchor - retainLayers;
+                    });
                 }
-            });
+            } else {
+                filteredModules.forEach(module => { module.shouldHide = false; });
+            }
         }
 
-        const moduleGroups = groupModulesByIdentifier(filteredModules);
+        // sortPriority=floor：跳过分组，条目按楼层真正交错输出；其余按标识符聚块。
+        const moduleGroups = moduleConfig.sortPriority === 'floor'
+            ? { [`__MODULE_GROUP__${moduleName}__IDENTIFIER__default__`]: filteredModules }
+            : groupModulesByIdentifier(filteredModules);
 
         for (const [moduleKey, moduleList] of Object.entries(moduleGroups)) {
             const match = moduleKey.match(/^__MODULE_GROUP__(.*?)__IDENTIFIER__(.*?)__$/);
@@ -632,7 +651,7 @@ export function processFullModules(modules) {
 /**
  * 自动根据模块配置判断处理方式
  */
-export function processAutoModules(rawModules, selectedModuleNames) {
+export function processAutoModules(rawModules, selectedModuleNames, options = {}) {
     debugLog('开始自动处理模块');
 
     const moduleGroups = normalizeModules(rawModules, selectedModuleNames);
@@ -656,7 +675,7 @@ export function processAutoModules(rawModules, selectedModuleNames) {
             if (outputMode === 'incremental') {
                 resultData = processIncrementalModules(moduleGroup, moduleConfig);
             } else {
-                resultData = processFullModules(moduleGroup);
+                resultData = processFullModules(moduleGroup, options);
             }
 
             let maxId = null;

@@ -256,6 +256,16 @@ export const MODULE_CONFIG_TEMPLATE = {
                 default: '',
                 description: '保留分组变量名（单变量）：retainMode=variable 时按该变量值分组，各组独立保留 retainCount 条（如 sender 按角色分组）。空=不分组'
             },
+            retainLayerBasis: {
+                type: 'string',
+                default: 'chat',
+                description: '保留层数的「层」口径（retainMode=floor 时生效）：chat=聊天最新楼层；module=本模块最大楼层；module-appearance=本模块最近 N 个出现楼层'
+            },
+            sortPriority: {
+                type: 'string',
+                default: 'auto',
+                description: '排序优先级：auto=现状混合；identifier=主/副键优先；floor=楼层优先'
+            },
             isExternalDisplay: {
                 type: 'boolean',
                 default: false,
@@ -468,6 +478,16 @@ export function validateConfig(config) {
                 warnings.push(`${modulePrefix}: retainGroupBy字段应为字符串`);
             }
 
+            const validRetainLayerBasis = ['chat', 'module', 'module-appearance'];
+            if (module.retainLayerBasis && !validRetainLayerBasis.includes(module.retainLayerBasis)) {
+                warnings.push(`${modulePrefix}: retainLayerBasis应为 ${validRetainLayerBasis.join(', ')} 之一`);
+            }
+
+            const validSortPriorities = ['auto', 'identifier', 'floor'];
+            if (module.sortPriority && !validSortPriorities.includes(module.sortPriority)) {
+                warnings.push(`${modulePrefix}: sortPriority应为 ${validSortPriorities.join(', ')} 之一`);
+            }
+
             if (module.summaryMode !== undefined && typeof module.summaryMode !== 'boolean') {
                 warnings.push(`${modulePrefix}: summaryMode字段应为布尔值`);
             }
@@ -604,6 +624,8 @@ export function normalizeConfig(config, extension_config = null) {
             retainMode: module.retainMode || 'floor', // 'floor' 按层数裁剪 | 'count' 按去重后条目数裁剪
             retainCount: module.retainCount !== undefined ? Number(module.retainCount) : -1,
             retainGroupBy: module.retainGroupBy || '', // 保留分组变量名（单变量），仅 retainMode=variable 时生效
+            retainLayerBasis: module.retainLayerBasis || 'chat', // 保留层数口径，仅 retainMode=floor 时生效
+            sortPriority: module.sortPriority || 'auto', // 排序优先级：auto | identifier | floor
             rangeMode: module.rangeMode || 'specified',
             itemMin: typeof module.itemMin === 'number' ? module.itemMin : 0,
             itemMax: typeof module.itemMax === 'number' ? module.itemMax : 1,

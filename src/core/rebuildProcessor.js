@@ -197,6 +197,8 @@ function processFloor(state, floor, chatKey, perf) {
  */
 export function buildStructuredResult(groupModules, modulesData, selectedModuleNames, chatKey, touchedNames) {
     const structuredResult = {};
+    // 保留层数 chat 口径需要聊天最新楼层（与主路径一致：chat.length - 1）
+    const chatMaxMessageIndex = (getContext().chat?.length ?? 0) - 1;
     // 增量判断：仅当请求了增量（chatKey+touchedNames）且未做 selected 过滤时才可复用（过滤会改变结果集）
     const incremental = chatKey && touchedNames && (!selectedModuleNames || selectedModuleNames.length === 0);
     const cacheMap = incremental ? (_buildCache.get(chatKey) ?? new Map()) : null;
@@ -233,7 +235,7 @@ export function buildStructuredResult(groupModules, modulesData, selectedModuleN
         if (processType === 'incremental') {
             resultData = processIncrementalModules(prepared, moduleConfig);
         } else {
-            resultData = processFullModules(prepared);
+            resultData = processFullModules(prepared, { chatMaxMessageIndex });
         }
         let moduleCount = 0;
         if (Array.isArray(resultData)) {
