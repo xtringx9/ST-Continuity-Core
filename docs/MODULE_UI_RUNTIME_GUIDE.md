@@ -105,9 +105,13 @@
 | `data-cc-tabs-expanded` | `false` | 初始是否展开整栏 |
 | `data-cc-tabs-open-cards` | `true` | 内部 `<details>` 是否默认展开 |
 | `data-cc-tabs-count` | `true` | 栏标题显示总条数 `(N)` |
-| `data-cc-tabs-tab-count` | `false` | 每个页签按钮内显示分组条数 |
+| `data-cc-tabs-tab-count` | `true` | 每个页签按钮内显示该分组条数（`.xxx-tab-btn-cnt`） |
+| `data-cc-tabs-all` | `true` | 是否在最前面追加「全部」页签并默认选中；`false` 关闭 |
+| `data-cc-tabs-all-label` | `全部` | 「全部」页签的文字，同样按 `data-cc-tabs-maxname` 截断 |
 | `data-cc-tabs-maxname` | `10` | 页签名截断长度 |
 | `data-cc-tabs-prefix` | 自动推断 | 显式指定类名前缀 |
+
+「全部」页签由运行时统一追加，所以模板和钩子都不需要自己拼；`groupBy` 里已经返回 `key` 以 `__all` 开头的分组时不会重复追加（item 就是这样：它要把「已归档」也算进全部）。条数默认取分组实际命中的卡片数，钩子给了 `count` 就以钩子为准（同名分组可共用一张卡片，此时分组条数之和会大于总条数）。
 
 ### 3.4 分组 / 自定义命名（可选）
 
@@ -195,7 +199,7 @@
 | 角色信息 | `char` | `details` | `.char-cap-name` |
 | 地点信息 | `loc` | `details` | `.loc-cap-name` |
 
-以上模块的 `externalStyles`（消息底部）与 `containerStyles`（汇总弹窗）都带有页签外壳，样式各自维护。
+以上模块的 `externalStyles`（消息底部）与 `containerStyles`（汇总弹窗）都带有页签外壳，样式各自维护。页签栏统一以「全部」开头（默认选中），每个页签按钮后面跟该分组的条数（`.xxx-tab-btn-cnt`），与物品原先的呈现一致。
 
 其中 `combat` / `task` / `pact` / `seed` 的页签按角色分组：从卡片的 `.xxx-char` 文本解析人名（支持 `/`、`、`、`,`、`;`、`&`、`|` 分隔，多人卡片会出现在每个相关页签下）；`bond` 同时按 `src` 与 `dest` 分组，点任意一方的页签都能看到对应的羁绊。
 
