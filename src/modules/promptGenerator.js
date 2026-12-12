@@ -274,6 +274,7 @@ export function generateUsageGuide(mode) {
 
         // 按「当前模块数据」筛有数据的模块（与 MODULE_DATA 同源提取）——动态控制提示词长度：
         // 只对 count>0（正文/floor 里实际存在数据）且配置了 usage 提示词的模块提供指导；
+        // 例外：正文内输出且未勾选「进汇总数据」的模块不进 MODULE_DATA，无 count 可判，无条件输出；
         // sync 与 async-body 内容统一（变量级 usagePrompt 一并给出），不按三态 mode 分模块。
         const processResult = extractModuleDataForPrompt();
         const structuredModules = processResult?.content;
@@ -283,11 +284,15 @@ export function generateUsageGuide(mode) {
             return "";
         }
 
-        const modulesWithUsage = modulesData.filter(module =>
-            module.enabled !== false &&
-            structuredModules[module.name]?.moduleCount > 0 &&
-            (module.contentPrompt?.trim() || module.variables?.some(v => v.usagePrompt?.trim()))
-        );
+        const modulesWithUsage = modulesData.filter(module => {
+            if (module.enabled === false) return false;
+            if (!(module.contentPrompt?.trim() || module.variables?.some(v => v.usagePrompt?.trim()))) return false;
+            // 正文内模块 + 不进汇总：数据只内联在正文里，MODULE_DATA 里没有任何条目可判，
+            // 因此不做 count 判断，直接输出使用指导（否则这类模块的 usage 永远进不来）。
+            const isInlinePosition = module.outputPosition === 'embedded' || BODY_POSITIONS.includes(module.outputPosition);
+            if (isInlinePosition && module.includeInModuleData === false) return true;
+            return structuredModules[module.name]?.moduleCount > 0;
+        });
 
         if (modulesWithUsage.length === 0) {
             debugLog("[Macro]宏管理器: 没有「存在数据且配置使用提示词」的模块，返回空提示词");
