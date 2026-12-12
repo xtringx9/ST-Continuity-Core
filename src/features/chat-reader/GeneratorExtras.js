@@ -973,6 +973,32 @@ function buildVersionDetailHtml(entry, index) {
 }
 
 /**
+ * 头部「#楼层」标签：番外所在楼层 + 本版楼层记忆（meta.floorAnchorFloor），都可点击跳回阅读视图。
+ * 楼层记忆没记录（老版本）时不显示，保持头部干净。
+ * @param {Object|null} entry
+ */
+function renderReaderMetaLabel(entry) {
+    if (!metaEl) return;
+    metaEl.textContent = '';
+    const appendFloorLink = (mesId, text, title) => {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'extras-floor-link';
+        btn.textContent = text;
+        btn.title = title;
+        btn.addEventListener('click', () => ctx?.jumpToMesId?.(mesId));
+        metaEl.appendChild(btn);
+    };
+    appendFloorLink(entry.mesId, `#${entry.mesId}`, '在阅读中打开该楼层');
+    const memFloor = entry?.versions?.[entry.index]?.meta?.floorAnchorFloor;
+    if (typeof memFloor === 'number' && Number.isFinite(memFloor)) {
+        const floor = Math.trunc(memFloor);
+        metaEl.append(doc.createTextNode(' · '));
+        appendFloorLink(floor, `记忆 #${floor}`, `本版生成时使用的楼层记忆，在阅读中打开第 ${floor} 层`);
+    }
+}
+
+/**
  * 只刷新头部「标题右侧」的本版来源标签（不重渲正文）。
  * 用于来源重映射后 meta 变了、但正文没变（refreshCurrentChatEntries 会提前返回）的场景。
  * @param {Object|null} entry
@@ -1363,17 +1389,7 @@ function renderReader(entry) {
 
     if (headEl) headEl.hidden = false;
     if (genEl) genEl.textContent = entry.displayName;
-    if (metaEl) {
-        // 楼层号可点击：跳回「阅读」视图的对应楼层
-        metaEl.textContent = '';
-        const floorBtn = doc.createElement('button');
-        floorBtn.type = 'button';
-        floorBtn.className = 'extras-floor-link';
-        floorBtn.textContent = `#${entry.mesId}`;
-        floorBtn.title = '在阅读中打开该楼层';
-        floorBtn.addEventListener('click', () => ctx?.jumpToMesId?.(entry.mesId));
-        metaEl.appendChild(floorBtn);
-    }
+    renderReaderMetaLabel(entry);
     renderReaderSourceLabel(entry);
     renderReaderRefsLabel(entry);
     if (verLabelEl) verLabelEl.textContent = `${entry.index + 1}/${entry.versions.length}`;
@@ -1819,6 +1835,7 @@ function openVersionMetaEdit() {
                         dlg.close();
                         showToast('已更新楼层记录', 'success');
                         refreshCurrentChatEntries({ rerenderBody: false });
+                        renderReaderMetaLabel(getCurrentEntry());
                         renderReaderSourceLabel(getCurrentEntry());
                         renderReaderRefsLabel(getCurrentEntry());
                         return;
