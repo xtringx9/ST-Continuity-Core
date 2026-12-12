@@ -141,9 +141,11 @@ export function installTabGroup(win) {
                     if (Array.isArray(custom) && custom.length) {
                         return custom.map(function (g, i) {
                             var list = Array.isArray(g.cards) ? g.cards : [];
+                            var label = normalizeText(g.label) || '分组 ' + (i + 1);
+                            if (label.length > maxName) label = label.slice(0, maxName) + '…';
                             return {
                                 key: g.key || ('group:' + i),
-                                label: normalizeText(g.label) || '分组 ' + (i + 1),
+                                label: label,
                                 count: typeof g.count === 'number' ? g.count : list.length,
                                 cards: list,
                             };

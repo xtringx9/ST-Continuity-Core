@@ -187,15 +187,17 @@
 | 物品 | `item` | `.item-capsule` | 拥有者/归档分组钩子 |
 | 文件 | `file` | `.file-wrapper-v7` | `.file-val-name` |
 | 账号 | `acc` | `details` | `.acc-name-text` |
-| 实力档案 | `combat` | `details` | `.combat-cap-hdr-left` |
-| 行程 | `task` | `.task-ribbon-container` | `.task-desc` |
-| 约定 | `pact` | `.pact-ribbon-container` | `.pact-desc` |
-| 伏笔 | `seed` | `.seed-ribbon-container` | `.seed-core` |
-| 羁绊 | `bond` | `.rel-ribbon-container` | `.rel-title` |
+| 实力档案 | `combat` | `details` | `.combat-cap-char` |
+| 行程 | `task` | `.task-ribbon-container` | `.task-char` |
+| 约定 | `pact` | `.pact-ribbon-container` | `.pact-char` |
+| 伏笔 | `seed` | `.seed-ribbon-container` | `.seed-char` |
+| 羁绊 | `bond` | `.rel-ribbon-container` | `src` + `dest` 双分组 |
 | 角色信息 | `char` | `details` | `.char-cap-name` |
 | 地点信息 | `loc` | `details` | `.loc-cap-name` |
 
 以上模块的 `externalStyles`（消息底部）与 `containerStyles`（汇总弹窗）都带有页签外壳，样式各自维护。
+
+其中 `combat` / `task` / `pact` / `seed` 的页签按角色分组：从卡片的 `.xxx-char` 文本解析人名（支持 `/`、`、`、`,`、`;`、`&`、`|` 分隔，多人卡片会出现在每个相关页签下）；`bond` 同时按 `src` 与 `dest` 分组，点任意一方的页签都能看到对应的羁绊。
 
 ### 3.7 限制
 
