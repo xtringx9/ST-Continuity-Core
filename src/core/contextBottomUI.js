@@ -1045,6 +1045,12 @@ function insertSummaryChunk(holderEl, html) {
         script.textContent = oldScript.textContent;
         oldScript.replaceWith(script);
     }
+    // 分片是运行时安装之后才插入的：补一次扫描，containerStyles 里带 data-cc-tabs 的模块才会建页签
+    try {
+        doc.defaultView?.ccoreTabsScan?.(holderEl.parentNode || doc.body);
+    } catch (e) {
+        // 运行时未注入或跨域时忽略
+    }
 }
 
 /**

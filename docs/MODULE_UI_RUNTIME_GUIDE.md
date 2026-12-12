@@ -191,7 +191,7 @@
 
 - 页签依赖**模块级分组渲染**，只在「消息底部」这类由 `externalStyles` 包裹的场景生效；
 - 正文内联是逐卡片插入的，没有模块级容器，**没有页签**；
-- 汇总弹窗走的是 `containerStyles`，默认没有页签；需要时可在 `containerStyles` 里加同样标记的容器；
+- 汇总弹窗走的是 `containerStyles`，默认没有页签；把同样的 `data-cc-tabs` 外壳写进 `containerStyles` 即可显示页签（运行时会在分片插入后重新扫描）。样式可以放在 `containerStyles` 或 `customStyles` 里（后者在消息底部和汇总都会带上）；
 - 页签运行时不会替模块执行卡片内部脚本：卡片自己的渲染/交互脚本照常运行。
 
 ---
