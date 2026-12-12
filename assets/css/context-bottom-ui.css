@@ -152,8 +152,9 @@ details.bottom-summary[open]>.summary-title::before {
     scrollbar-color: #c1c1c1 #f0f0f0;
 }
 
-/* 模块数据summary样式 */
-.module-data summary {
+/* 模块数据summary样式：只作用于外壳自己的 summary，避免把 ${customStyles} 里
+   卡片/触发条的 summary 一起改粗改小（正文总结的触发栏就是被这条命中的） */
+.module-data > summary {
     display: list-item;
     padding: 1px 0;
     line-height: 1.2;
