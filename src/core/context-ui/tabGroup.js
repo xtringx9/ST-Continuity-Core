@@ -133,13 +133,25 @@ export function installTabGroup(win) {
             return t.length > maxName ? t.slice(0, maxName) + '…' : t;
         }
 
+        /** 统一在最前面加一个「全部」页签（默认选中）；可用 data-cc-tabs-all="false" 关闭 */
+        function withAllGroup(list, cards) {
+            var allAttr = wrapper.getAttribute('data-cc-tabs-all');
+            if (allAttr === 'false' || allAttr === '0' || allAttr === 'off') return list;
+            for (var i = 0; i < list.length; i++) {
+                if (String(list[i].key || '').indexOf('__all') === 0) return list;
+            }
+            var label = wrapper.getAttribute('data-cc-tabs-all-label') || '全部';
+            if (label.length > maxName) label = label.slice(0, maxName) + '…';
+            return [{ key: '__all__', label: label, count: cards.length, cards: cards.slice() }].concat(list);
+        }
+
         function groupsOf(cards) {
             var hooks = wrapper.__ccTabsHooks;
             if (hooks && typeof hooks.groupBy === 'function') {
                 try {
                     var custom = hooks.groupBy(cards.slice());
                     if (Array.isArray(custom) && custom.length) {
-                        return custom.map(function (g, i) {
+                        return withAllGroup(custom.map(function (g, i) {
                             var list = Array.isArray(g.cards) ? g.cards : [];
                             var label = normalizeText(g.label) || '分组 ' + (i + 1);
                             if (label.length > maxName) label = label.slice(0, maxName) + '…';
@@ -149,15 +161,15 @@ export function installTabGroup(win) {
                                 count: typeof g.count === 'number' ? g.count : list.length,
                                 cards: list,
                             };
-                        });
+                        }), cards);
                     }
                 } catch (e) {
                     // 钩子异常时按单卡分组
                 }
             }
-            return cards.map(function (card, i) {
+            return withAllGroup(cards.map(function (card, i) {
                 return { key: 'card:' + i, label: labelOf(card, i), count: 1, cards: [card] };
-            });
+            }), cards);
         }
 
         function prepareCards(cards) {
@@ -396,7 +408,7 @@ export function installTabGroup(win) {
                     })(i);
                 }
                 buttons[i].textContent = gs[i].label;
-                if (attrBool(wrapper, 'data-cc-tabs-tab-count', false)) {
+                if (attrBool(wrapper, 'data-cc-tabs-tab-count', true)) {
                     var cnt = doc.createElement('span');
                     cnt.className = prefix + '-tab-btn-cnt';
                     cnt.textContent = String(gs[i].count == null ? gs[i].cards.length : gs[i].count);
