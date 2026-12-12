@@ -13,6 +13,8 @@
 | 智能折叠 | 点卡片空白处收起最近一层 `<details>`；summary 触摸滑动/双击防误触 | **什么都不用写**（自动生效） | 扩展设置 → 模块行为 → 智能折叠 |
 | 页签 | 同一模块的多条条目折叠成页签栏，切换显示 | 在外层容器加 `data-cc-tabs` 及少量属性 | 扩展设置 → 模块行为 → 页签运行时 |
 
+页签可用于两处：消息底部（`externalStyles`）和汇总弹窗（`containerStyles`）。目前已有 12 个模块同时接入了这两处。
+
 两套运行时都是「**有标记才接管**」：
 
 - 折叠：渲染模块样式时自动给 `<details>` 打 `data-cc-fold="auto"`，不需要模板参与；
@@ -186,12 +188,20 @@
 | 文件 | `file` | `.file-wrapper-v7` | `.file-val-name` |
 | 账号 | `acc` | `details` | `.acc-name-text` |
 | 实力档案 | `combat` | `details` | `.combat-cap-hdr-left` |
+| 行程 | `task` | `.task-ribbon-container` | `.task-desc` |
+| 约定 | `pact` | `.pact-ribbon-container` | `.pact-desc` |
+| 伏笔 | `seed` | `.seed-ribbon-container` | `.seed-core` |
+| 羁绊 | `bond` | `.rel-ribbon-container` | `.rel-title` |
+| 角色信息 | `char` | `details` | `.char-cap-name` |
+| 地点信息 | `loc` | `details` | `.loc-cap-name` |
+
+以上模块的 `externalStyles`（消息底部）与 `containerStyles`（汇总弹窗）都带有页签外壳，样式各自维护。
 
 ### 3.7 限制
 
-- 页签依赖**模块级分组渲染**，只在「消息底部」这类由 `externalStyles` 包裹的场景生效；
-- 正文内联是逐卡片插入的，没有模块级容器，**没有页签**；
-- 汇总弹窗走的是 `containerStyles`，默认没有页签；把同样的 `data-cc-tabs` 外壳写进 `containerStyles` 即可显示页签（运行时会在分片插入后重新扫描）。样式可以放在 `containerStyles` 或 `customStyles` 里（后者在消息底部和汇总都会带上）；
+- 页签依赖**模块级分组渲染**：消息底部走 `externalStyles`，汇总弹窗走 `containerStyles`；正文内联是逐卡片插入的，没有模块级容器，**没有页签**；
+- 汇总弹窗的条目范围是**整段聊天历史**（不是单条消息），所以汇总里的页签数量可能很多；需要「只看最新/本条」时不要依赖汇总页签；
+- `containerStyles` 的页签容器默认不带 `is-collapsed`：页签运行时可正常收起展开；运行未注入的场景（如手机模式）会退化为平铺卡片，不会把内容隐藏；
 - 页签运行时不会替模块执行卡片内部脚本：卡片自己的渲染/交互脚本照常运行。
 
 ---
@@ -209,7 +219,7 @@
 
 | 现象 | 排查 |
 |---|---|
-| 页签栏没出现 | 容器是否有 `data-cc-tabs`；是否在消息底部（externalStyles）；页签开关是否开启 |
+| 页签栏没出现 | 容器是否有 `data-cc-tabs`；消息底部看 `externalStyles`、汇总看 `containerStyles`；页签开关是否开启 |
 | 有栏但页签为空 | `data-cc-tab-card` 选择器是否匹配到卡片；卡片是否在 `.xxx-tabs-content` 内 |
 | 页签名都是「条目 N」 | 卡片没有 `summary` 或 `data-cc-tabs-name` 选择器未命中 |
 | 点卡片空白把整栏收了 | 这是 `data-cc-tabs-blank="panel"` 的默认行为；改为 `none` 则交给折叠收卡片 |
