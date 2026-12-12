@@ -75,6 +75,7 @@ src/shared/               # 可复用 UI 组件
   IframeModal.js               # 通用 iframe 模态窗口（多实例 + srcdoc 模式）
   ModulePickList.js            # 模块多选列表（搜索 + 全选/仅启用/清空 + 启用状态底边线），
                                #   复用：导出/导入配置、角色绑定添加模块、复制变量、工具箱
+  searchClear.js               # 给任意搜索输入框就地补「有内容才显示」的清空 ×（样式 .cc-search-*）
   styles/
     themes.css                 # 共享主题变量（module-editor/generator-editor/debug 面板共用）
     editor-shell.css           # 编辑壳共享样式（含 .cc-mod-pick-* 模块多选列表）

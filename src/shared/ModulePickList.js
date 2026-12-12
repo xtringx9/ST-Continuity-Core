@@ -51,7 +51,10 @@ export function mountModulePickList(doc, container, {
         <div class="cc-mod-pick-bar">
             ${title ? `<span class="cc-mod-pick-title">${esc(title)}</span>` : ''}
             <div class="cc-mod-pick-tools">
-                ${search ? `<input type="text" class="cc-mod-pick-search" placeholder="${esc(translate('ccore_pick_module_search'))}">` : ''}
+                ${search ? `<div class="cc-prompt-search-wrap cc-mod-pick-search-wrap">
+                    <input type="text" class="cc-mod-pick-search" placeholder="${esc(translate('ccore_pick_module_search'))}">
+                    <button type="button" class="cc-prompt-search-clear cc-mod-pick-search-clear" title="${esc(translate('ccore_search_clear'))}" hidden>×</button>
+                </div>` : ''}
                 <button type="button" class="btn-secondary" data-act="all">${esc(translate('ccore_btn_select_all'))}</button>
                 <button type="button" class="btn-secondary" data-act="enabled">${esc(translate('ccore_btn_select_enabled'))}</button>
                 <button type="button" class="btn-secondary" data-act="none">${esc(translate('ccore_btn_select_none'))}</button>
@@ -73,12 +76,26 @@ export function mountModulePickList(doc, container, {
 
     const searchEl = container.querySelector('.cc-mod-pick-search');
     if (searchEl) {
-        searchEl.addEventListener('input', () => {
+        const clearEl = container.querySelector('.cc-mod-pick-search-clear');
+        const applyFilter = () => {
             const kw = (searchEl.value || '').trim().toLowerCase();
             listEl.querySelectorAll('.cc-mod-pick-item').forEach((row) => {
                 const hit = !kw || (row.textContent || '').toLowerCase().includes(kw);
                 row.style.display = hit ? '' : 'none';
             });
+        };
+
+        searchEl.addEventListener('input', () => {
+            clearEl.hidden = !searchEl.value;
+            applyFilter();
+        });
+
+        // 有内容时显示 ×，点击一键清空并恢复完整列表
+        clearEl.addEventListener('click', () => {
+            searchEl.value = '';
+            clearEl.hidden = true;
+            applyFilter();
+            searchEl.focus();
         });
     }
 

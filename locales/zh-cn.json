@@ -332,7 +332,7 @@
     "ccore_binding_add_module": "添加模块",
     "ccore_binding_add_module_title": "添加模块",
     "ccore_pick_module_search": "搜索模块...",
-    "ccore_pick_module_search_clear": "清空搜索",
+    "ccore_search_clear": "清空搜索",
     "ccore_pick_module_on_title": "该模块已启用",
     "ccore_pick_module_off_title": "该模块已禁用",
     "ccore_binding_confirm_add": "添加选中",

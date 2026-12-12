@@ -23,6 +23,7 @@ import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, hand
 import { persistScroll, restoreScroll } from '../../shared/scrollPersistence.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { applyVersionText, formatVersion } from '../../shared/version.js';
+import { attachSearchClear } from '../../shared/searchClear.js';
 
 // === 状态管理 ===
 let originalModules = []; // 保存时用于比较的原始模块列表
@@ -187,6 +188,11 @@ export function initModuleEditor(iframeDocument) {
 
     // 绑定侧边栏事件 (搜索和添加)
     bindSidebarEvents();
+
+    // 左栏搜索框统一补清空 ×（有内容才显示）
+    attachSearchClear(doc.querySelector('#view-modules .list-toolbar input'));
+    attachSearchClear(doc.getElementById('gen-search'));
+    attachSearchClear(doc.getElementById('binding-tree-search'));
 
     // ---- 设置初始活动页面（分组折叠导航：还原分组展开态后再激活视图） ----
     restoreNavState();

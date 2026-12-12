@@ -802,10 +802,15 @@ button:disabled,
     font-size: 12px;
 }
 
-.cc-mod-pick-search {
-    flex: 1 1 auto;
+/* 搜索框外包一层（复用 .cc-prompt-search-wrap/-clear 的绝对定位清空按钮） */
+.cc-mod-pick-tools .cc-mod-pick-search-wrap {
     min-width: 120px;
-    padding: 6px;
+}
+
+.cc-mod-pick-search {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 26px 6px 6px;
     border-radius: 4px;
     border: 1px solid var(--border-color);
     background: var(--bg-input);
@@ -1990,19 +1995,23 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     border-radius: 6px;
 }
 
-/* 搜索框 + 清空按钮（按钮绝对定位在输入框右内侧） */
-.cc-prompt-search-wrap {
+/* 搜索框 + 清空按钮（按钮绝对定位在输入框右内侧）
+ * .cc-search-* 为通用版（searchClear.js 就地包装任意搜索框），.cc-prompt-search-* 为提示词搜索专用 */
+.cc-prompt-search-wrap,
+.cc-search-wrap {
     position: relative;
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.cc-prompt-search-wrap .cc-prompt-search {
+.cc-prompt-search-wrap .cc-prompt-search,
+.cc-search-wrap .cc-search-input {
     padding-right: 26px;
 }
 
-.cc-prompt-search-clear {
+.cc-prompt-search-clear,
+.cc-search-clear {
     position: absolute;
     right: 4px;
     top: 50%;
@@ -2019,9 +2028,26 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     cursor: pointer;
 }
 
-.cc-prompt-search-clear:hover {
+.cc-prompt-search-clear:hover,
+.cc-search-clear:hover {
     color: var(--text-primary);
     background: rgba(128, 128, 128, 0.22);
+}
+
+/* 左栏工具条内的清空按钮：压掉 .list-toolbar button 的方形添加按钮样式 */
+.list-toolbar .cc-search-clear {
+    width: 18px;
+    height: 18px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+.list-toolbar .cc-search-clear:hover {
+    border: none;
+    background: rgba(128, 128, 128, 0.22);
+    color: var(--text-primary);
 }
 
 .cc-prompt-sort {

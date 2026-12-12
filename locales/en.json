@@ -332,7 +332,7 @@
     "ccore_binding_add_module": "Add Module",
     "ccore_binding_add_module_title": "Add Module",
     "ccore_pick_module_search": "Search modules...",
-    "ccore_pick_module_search_clear": "Clear search",
+    "ccore_search_clear": "Clear search",
     "ccore_pick_module_on_title": "Module enabled",
     "ccore_pick_module_off_title": "Module disabled",
     "ccore_binding_confirm_add": "Add Selected",

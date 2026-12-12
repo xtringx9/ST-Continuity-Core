@@ -7,6 +7,7 @@
 //   const tags = tagEditor.getSelected();
 
 import { translate } from '../../../../../i18n.js';
+import { attachSearchClear } from './searchClear.js';
 
 /** HTML 转义（属性 + 文本共用） */
 function esc(text) {
@@ -52,6 +53,7 @@ export function mountTagEditor(doc, container, { allTags = [], selected = [] } =
 
     const selectedEl = container.querySelector('.cc-tag-selected');
     const searchEl = container.querySelector('.cc-tag-search');
+    attachSearchClear(searchEl);
     const poolEl = container.querySelector('.cc-tag-pool');
     const countEl = container.querySelector('.cc-tag-pool-count');
     const addInputEl = container.querySelector('.cc-tag-add-input');
