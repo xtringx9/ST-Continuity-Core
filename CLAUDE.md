@@ -99,7 +99,7 @@ continuity-core.js        # 打包后的输出文件（ST 实际加载的文件 
 3. **处理** — `moduleProcessor` 入口调用 `pipeline/` 子模块：`normalize`（变量名映射 + 兼容名处理）→ `deduplicate`（去重）→ `time`（时间数据附加与补全）→ `sort`（标识符/时间/ID 排序 + 层级压缩 + ID补全）→ `output`（增量/全量处理 + retainLayers + 字符串构建）
 4. **注入** — `macroManager` 注册 `{{CONTINUITY_PROMPT}}`、`{{CONTINUITY_ORDER}}`、`{{CONTINUITY_USAGE_GUIDE}}`、`{{CONTINUITY_MODULE_DATA}}`、逐消息 `{{CONTINUITY_MSG_MODULE_N}}` 宏；`promptInjector` 监听 `CHAT_COMPLETION_PROMPT_READY` 事件
 5. **UI** — `contextBottomUI` 渲染 3 种目标：上下文底部汇总、.mes_text 后的消息块、.mes_text 内的行内替换
-6. **折叠** — 模块卡片「点击空白收起」由 `context-ui/smartFold.js` 统一提供（事件委托，主文档+iframe 同一份实现）。模块模板**不需要**自带折叠 `<script>`；渲染时 `markFoldableDetails()` 会给注入的模块 `<details>` 打 `data-cc-fold="auto"`，运行时只接管标记过的卡片，因此不影响正文其它折叠块和生成内容。需要退出接管时给 `<details>` 加 `data-cc-fold="off"`，需要追加白名单时加 `data-cc-fold-lock=".sel"`。开关在扩展设置「模块行为 → 智能折叠」（`stFeatureEnhance.smartFold.enabled`，默认开启；`includeOtherDetails` 默认关闭＝不接管正文内其它 `<details>`）。
+6. **折叠** — 模块卡片「点击空白收起」由 `context-ui/smartFold.js` 统一提供（事件委托，主文档+iframe 同一份实现）。模块模板**不需要**自带折叠 `<script>`；渲染时 `markFoldableDetails()` 会给注入的模块 `<details>` 打 `data-cc-fold="auto"`，运行时只接管标记过的卡片，因此不影响正文其它折叠块和生成内容。顶部 summary 的「触摸滑动不切换 / 300ms 双击只切一次」守卫也由同一运行时统一代理。需要退出接管时给 `<details>` 加 `data-cc-fold="off"`，需要追加白名单时加 `data-cc-fold-lock=".sel"`。开关在扩展设置「模块行为 → 智能折叠」（`stFeatureEnhance.smartFold.enabled`，默认开启；`includeOtherDetails` 默认关闭＝不接管正文内其它 `<details>`）。
 
 ### 取数入口（processModuleData 调用方）
 所有取数最终汇聚到 `moduleProcessor.processModuleData()`，只有两条数据来源：①`moduleCacheManager` 缓存命中（仅 `auto` 类型且当前范围已有缓存时）；②未命中 → `extractModulesFromChat()`（`moduleExtractor.js`）从 `chat[]` 每条 `mes` 正则解析 `[模块名|k:v]`（嵌套栈解析）+ 世界书条目（`getCurrentCharBooksModuleEntries`，source:'worldbook'）。

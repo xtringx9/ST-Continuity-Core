@@ -81,6 +81,64 @@ export function installSmartFold(win) {
         }
     }
 
+    /** 取「本运行时接管的卡片」的 summary（用于顶部触发条的触摸/双击防误触）。 */
+    function summaryOf(target) {
+        if (!target || target.nodeType !== 1 || typeof target.closest !== 'function') return null;
+        var summary = target.closest('summary');
+        if (!summary) return null;
+        var d = summary.closest('details');
+        if (!d) return null;
+        var scope = win.__ccSmartFoldScope;
+        if (scope && !summary.closest(scope)) return null;
+        var attr = d.getAttribute('data-cc-fold');
+        if (attr === 'off') return null;
+        var allowAll = false;
+        try {
+            allowAll = win.__ccSmartFoldAllDetails === true;
+        } catch (e) {
+            // 读不到标记时按「仅模块卡片」处理
+        }
+        if (!attr && !allowAll) return null;
+        return summary;
+    }
+
+    // 顶部触发条防误触：触摸滑动后不切换、300ms 内双击只切换一次。
+    // 原先每张卡片各自绑定一份，这里统一为文档级代理，卡模板不再需要脚本。
+    function onTouchStart(ev) {
+        if (!foldEnabled()) return;
+        var summary = summaryOf(ev.target);
+        var t = ev.touches && ev.touches[0];
+        if (!summary || !t) return;
+        win.__ccFoldTouch = { summary: summary, x: t.clientX, y: t.clientY, scrolling: false };
+    }
+
+    function onTouchMove(ev) {
+        var st = win.__ccFoldTouch;
+        var t = ev.touches && ev.touches[0];
+        if (!st || !t) return;
+        if (Math.abs(t.clientX - st.x) > 10 || Math.abs(t.clientY - st.y) > 10) st.scrolling = true;
+    }
+
+    function onMouseDown(ev) {
+        var st = win.__ccFoldTouch;
+        if (st) st.scrolling = false;
+    }
+
+    function onSummaryClickCapture(ev) {
+        if (!foldEnabled()) return;
+        var summary = summaryOf(ev.target);
+        if (!summary) return;
+        var st = win.__ccFoldTouch;
+        var now = Date.now();
+        var last = summary.__ccFoldLastToggle || 0;
+        if ((st && st.scrolling && st.summary === summary) || (now - last < 300)) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            return;
+        }
+        summary.__ccFoldLastToggle = now;
+    }
+
     function onDocumentClick(ev) {
         if (ev.defaultPrevented) return;
         if (typeof ev.button === 'number' && ev.button !== 0) return;
@@ -154,6 +212,11 @@ export function installSmartFold(win) {
         }
     }
 
+    doc.addEventListener('touchstart', onTouchStart, { passive: true });
+    doc.addEventListener('touchmove', onTouchMove, { passive: true });
+    doc.addEventListener('mousedown', onMouseDown, true);
+    // 捕获阶段先于原生 toggle 生效：滑动/双击时不切换 summary
+    doc.addEventListener('click', onSummaryClickCapture, true);
     doc.addEventListener('click', onDocumentClick, false);
     win.__ccSmartFold = { handler: onDocumentClick };
     return win.__ccSmartFold;
