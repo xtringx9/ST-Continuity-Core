@@ -20,6 +20,7 @@
 
 import { debugLog } from '../../utils/logger.js';
 import { getCombinedCustomStyles } from '../../modules/styleCombiner.js';
+import { markFoldableDetails } from './smartFold.js';
 
 /** 内嵌模块片段正则：`[模块名|...]`（含 |，不含嵌套 [ ]） */
 const FRAG_RE = /\[([^\[\]]*\|[^\[\]]*)\]/g;
@@ -183,7 +184,7 @@ export function replaceNestedAnchorInDom(loc, index) {
         const range = buildRangeForOffset(segments, r.start, r.end);
         if (!range) continue;
         try {
-            const fragment = range.createContextualFragment(r.cs);
+            const fragment = range.createContextualFragment(markFoldableDetails(r.cs));
             range.deleteContents();
             range.insertNode(fragment);
             count++;
@@ -393,7 +394,7 @@ export function replaceNestedInDomLazy(root, index) {
         for (const r of matches) {
             if (r.start > cursor) frag.appendChild(doc.createTextNode(text.slice(cursor, r.start)));
             const holder = doc.createElement('div');
-            holder.innerHTML = r.style;
+            holder.innerHTML = markFoldableDetails(r.style);
             insertedScripts.push(...Array.from(holder.querySelectorAll('script')));
             while (holder.firstChild) frag.appendChild(holder.firstChild);
             cursor = r.end;

@@ -30,6 +30,7 @@ import {
     removeContextUIContainers,
 } from './context-ui/containerManager.js';
 import { injectHtmlToIframe } from './context-ui/iframeRenderer.js';
+import { SMART_FOLD_SCRIPT, markFoldableDetails } from './context-ui/smartFold.js';
 import { buildModuleExternalStyles } from '../modules/styleCombiner.js';
 import {
     getContextBottomUIFilteredModuleConfigs,
@@ -388,6 +389,8 @@ export async function updateUItoMsgBottom(targetMesIds = null) {
             // 嵌套子模块二次替换：父模块 customStyles 内嵌的 [file|...] 原文 → 子模块样式
             // （精确优先，锚点兜底；只在真的出现片段时才计算子条目样式）
             finalString = replaceNestedLazy(finalString, nestedIndex);
+            // 折叠标记：模块部分（含容器模板）打标记；随后追加的生成内容不标记 → 不参与折叠
+            finalString = markFoldableDetails(finalString);
             // 追加普通 generator 内容（无则空串，不影响模块注入）。
             // 开关：globalSettings.showGeneratorInMessages 默认关闭，关闭时不内联展示，
             // 生成内容改由「生成内容总览」面板集中查看（模块展示不受影响）。
@@ -638,6 +641,8 @@ export async function updateUItoContextBottom() {
         finalString = replaceNestedRawWithStyles(finalString, collectStyledEntriesForNestedReplace(processResult));
         // 内容锚点兜底：全文匹配失败时按「模块名+主键」解析内嵌片段替换（增量 file 变化也能命中）
         finalString = replaceNestedByAnchors(finalString, buildNestedAnchorIndex(processResult));
+        // 折叠标记：只标记注入的模块样式，运行时不会接管其它界面/生成内容的 <details>
+        finalString = markFoldableDetails(finalString);
         // container.innerHTML = finalString;
         injectHtmlToIframe(container, finalString);
 
@@ -979,6 +984,9 @@ function buildSummaryShell(bodyContent) {
         };
     </script>`;
 
+    // 智能折叠运行时：汇总卡片同样不再自带折叠脚本（内容分片插入靠事件委托生效）
+    const smartFoldScript = `<script>${SMART_FOLD_SCRIPT}</script>`;
+
     return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -991,6 +999,7 @@ body { margin: 0; padding: 8px; background: transparent; }
 <body>
 ${bodyContent}
 ${interactionScript}
+${smartFoldScript}
 </body>
 </html>`;
 }
@@ -1019,7 +1028,8 @@ function waitIframeReady(iframe) {
 function insertSummaryChunk(holderEl, html) {
     const doc = holderEl.ownerDocument;
     const template = doc.createElement('template');
-    template.innerHTML = html;
+    // 折叠标记：汇总块全部是模块样式，运行时据此接管（不标记则不会折叠）
+    template.innerHTML = markFoldableDetails(html);
     const scripts = Array.from(template.content.querySelectorAll('script'));
     holderEl.parentNode.insertBefore(template.content, holderEl);
     // 逐个重建并按原顺序执行；document.currentScript 在重建后的节点上可用

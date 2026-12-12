@@ -1,5 +1,6 @@
 import { syncStThemeToIframe } from '../../shared/iframeThemeSync.js';
 import { mergeStyleTags } from './stylePool.js';
+import { SMART_FOLD_SCRIPT } from './smartFold.js';
 
 /**
  * Renders Continuity custom HTML inside an isolated iframe.
@@ -156,7 +157,8 @@ function ensureBaseScripts(iframe) {
     if (!doc || !doc.body) return;
     if (typeof win.toggleVariableDisplay === 'function'
         && typeof win.updateHeight === 'function'
-        && typeof win.ccoreLazyMountAll === 'function') {
+        && typeof win.ccoreLazyMountAll === 'function'
+        && win.__ccSmartFold) {
         win.__ccBaseReady = true;
         return;
     }
@@ -168,6 +170,8 @@ function ensureBaseScripts(iframe) {
     run(interactionScript);
     run(resizeScript);
     run(lazyMountScript);
+    // 智能折叠运行时：内容模板不再自带折叠脚本，统一由这里注入（幂等）
+    run(SMART_FOLD_SCRIPT);
     win.__ccBaseReady = true;
 }
 
@@ -244,7 +248,7 @@ export function injectHtmlToIframe(container, htmlString) {
 <!DOCTYPE html>
 <html>
 <head><link rel="stylesheet" href="./scripts/extensions/third-party/ST-Continuity-Core/assets/css/context-bottom-ui.css"></head>
-<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${mergedHtml}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script></body>
+<body style="margin:0;padding:0;background:transparent;"><div id="${CONTENT_ROOT_ID}">${mergedHtml}</div><script>${interactionScript}</script><script>${resizeScript}</script><script>${lazyMountScript}</script><script>${SMART_FOLD_SCRIPT}</script></body>
 </html>`;
 
     iframe.__ccoreHtmlSig = signature;

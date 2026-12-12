@@ -4,6 +4,7 @@ import configManager, { extensionFolderPath } from "../singleton/configManager.j
 import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import { infoLog, errorLog, debugLog, DEBUG_GROUPS } from "../utils/logger.js";
 import { removeUIfromContextBottom } from "../core/contextBottomUI.js";
+import { setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/smartFold.js";
 import { addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
 import {
     addWorldBookToGlobalSettings,
@@ -72,6 +73,8 @@ export function loadSettingsToUI() {
     $("#continuity_phone_mode").prop("checked", configManager.isPhoneModeEnabled());
     $("#continuity_chat_reader").prop("checked", extensionConfig.stFeatureEnhance?.chatReader !== false);
     $("#continuity_memo").prop("checked", configManager.isMemoEnabled());
+    $("#continuity_smart_fold").prop("checked", configManager.isSmartFoldEnabled());
+    $("#continuity_smart_fold_all").prop("checked", configManager.isSmartFoldOtherDetailsEnabled());
     $("#continuity_include_hidden_messages").prop("checked", extensionConfig.module?.includeHiddenMessages?.enabled !== false);
     $("#continuity_api_manager").prop("checked", configManager.isApiManagerEnabled());
 
@@ -536,6 +539,42 @@ export function onMemoToggle(event) {
     // 即时创建 / 移除悬浮球（initMemoPanel 内部按开关判定，移除前会先刷盘）
     window.ccoreRefreshMemoPanel?.();
     infoLog(`[便利便签] ${enabled ? '已开启' : '已关闭'}`);
+}
+
+/**
+ * 智能折叠开关切换：模块卡片「点击空白处收起」由扩展统一提供。
+ * 已注入的 iframe 读取父窗口标记，开关即时生效，无需重建文档。
+ * @param {Event} event
+ */
+export function onSmartFoldToggle(event) {
+    const enabled = Boolean($(event.target).prop("checked"));
+    const extensionConfig = configManager.getExtensionConfig();
+    extensionConfig.stFeatureEnhance ||= {};
+    extensionConfig.stFeatureEnhance.smartFold = {
+        ...(extensionConfig.stFeatureEnhance.smartFold || {}),
+        enabled,
+    };
+    configManager.setExtensionConfig(extensionConfig);
+    setSmartFoldEnabled(enabled);
+    infoLog(`[智能折叠] ${enabled ? '已开启' : '已关闭'}`);
+}
+
+/**
+ * 「同时接管正文内其它折叠块」开关：默认关闭，运行时只处理注入的模块样式。
+ * 仅影响主文档 .mes_text；iframe 内始终只处理已标记的模块卡片。
+ * @param {Event} event
+ */
+export function onSmartFoldOtherDetailsToggle(event) {
+    const enabled = Boolean($(event.target).prop("checked"));
+    const extensionConfig = configManager.getExtensionConfig();
+    extensionConfig.stFeatureEnhance ||= {};
+    extensionConfig.stFeatureEnhance.smartFold = {
+        ...(extensionConfig.stFeatureEnhance.smartFold || {}),
+        includeOtherDetails: enabled,
+    };
+    configManager.setExtensionConfig(extensionConfig);
+    setSmartFoldAllDetails(enabled);
+    infoLog(`[智能折叠] 正文内其它折叠块: ${enabled ? '接管' : '不接管'}`);
 }
 
 /**

@@ -27,7 +27,7 @@ src/core/                 # 核心逻辑
   macroManager.js         #   注册 {{CONTINUITY_PROMPT}} 等宏到 SillyTavern
   eventHandler.js         #   注册 ST 事件 → UI 更新、缓存刷新、正则初始化、世界书
   contextBottomUI.js      #   UI 协调：上下文底部、消息底部、行内渲染
-  context-ui/             #   子模块：容器管理、iframe 渲染、过滤器、样式
+  context-ui/             #   子模块：容器管理、iframe 渲染、过滤器、样式、智能折叠运行时
 src/modules/              # 模块数据解析和提示词
   moduleParser.js         #   字符串 ↔ 结构化模块数据互转
   promptGenerator.js      #   从配置 + 缓存数据构建正式提示词字符串
@@ -99,6 +99,7 @@ continuity-core.js        # 打包后的输出文件（ST 实际加载的文件 
 3. **处理** — `moduleProcessor` 入口调用 `pipeline/` 子模块：`normalize`（变量名映射 + 兼容名处理）→ `deduplicate`（去重）→ `time`（时间数据附加与补全）→ `sort`（标识符/时间/ID 排序 + 层级压缩 + ID补全）→ `output`（增量/全量处理 + retainLayers + 字符串构建）
 4. **注入** — `macroManager` 注册 `{{CONTINUITY_PROMPT}}`、`{{CONTINUITY_ORDER}}`、`{{CONTINUITY_USAGE_GUIDE}}`、`{{CONTINUITY_MODULE_DATA}}`、逐消息 `{{CONTINUITY_MSG_MODULE_N}}` 宏；`promptInjector` 监听 `CHAT_COMPLETION_PROMPT_READY` 事件
 5. **UI** — `contextBottomUI` 渲染 3 种目标：上下文底部汇总、.mes_text 后的消息块、.mes_text 内的行内替换
+6. **折叠** — 模块卡片「点击空白收起」由 `context-ui/smartFold.js` 统一提供（事件委托，主文档+iframe 同一份实现）。模块模板**不需要**自带折叠 `<script>`；渲染时 `markFoldableDetails()` 会给注入的模块 `<details>` 打 `data-cc-fold="auto"`，运行时只接管标记过的卡片，因此不影响正文其它折叠块和生成内容。需要退出接管时给 `<details>` 加 `data-cc-fold="off"`，需要追加白名单时加 `data-cc-fold-lock=".sel"`。开关在扩展设置「模块行为 → 智能折叠」（`stFeatureEnhance.smartFold.enabled`，默认开启；`includeOtherDetails` 默认关闭＝不接管正文内其它 `<details>`）。
 
 ### 取数入口（processModuleData 调用方）
 所有取数最终汇聚到 `moduleProcessor.processModuleData()`，只有两条数据来源：①`moduleCacheManager` 缓存命中（仅 `auto` 类型且当前范围已有缓存时）；②未命中 → `extractModulesFromChat()`（`moduleExtractor.js`）从 `chat[]` 每条 `mes` 正则解析 `[模块名|k:v]`（嵌套栈解析）+ 世界书条目（`getCurrentCharBooksModuleEntries`，source:'worldbook'）。

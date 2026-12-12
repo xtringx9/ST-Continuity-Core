@@ -23,6 +23,8 @@ import {
     onPhoneModeToggle,
     onChatReaderToggle,
     onMemoToggle,
+    onSmartFoldToggle,
+    onSmartFoldOtherDetailsToggle,
     onApiManagerToggle,
     onIncludeHiddenMessagesToggle,
     onSendHijackToggle,
@@ -113,6 +115,8 @@ export class SettingsPanel {
         $('#continuity_phone_mode').on('input', onPhoneModeToggle);
         $('#continuity_chat_reader').on('input', onChatReaderToggle);
         $('#continuity_memo').on('input', onMemoToggle);
+        $('#continuity_smart_fold').on('input', onSmartFoldToggle);
+        $('#continuity_smart_fold_all').on('input', onSmartFoldOtherDetailsToggle);
         $('#continuity_api_manager').on('input', onApiManagerToggle);
         $('#continuity_include_hidden_messages').on('input', onIncludeHiddenMessagesToggle);
         $('#continuity_send_hijack').on('input', onSendHijackToggle);

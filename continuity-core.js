@@ -13,6 +13,9 @@ import { default as configManager } from "./src/singleton/configManager.js";
 // 导入事件处理器
 import { EventHandler } from "./src/core/eventHandler.js";
 
+// 模块卡片智能折叠（公共运行时：模板不再自带折叠脚本）
+import { initSmartFold } from "./src/core/context-ui/smartFold.js";
+
 // 导入消息 AI 生成按钮
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
 
@@ -87,6 +90,9 @@ jQuery(async function () {
 
     // 手动加载配置
     configManager.load();
+
+    // 智能折叠：正文内联渲染的 <script> 不会执行，改由主文档事件委托统一接管
+    initSmartFold();
 
     // 总是加载设置面板（即使插件禁用，也需要让用户能重新启用）
     await new SettingsPanel().load();

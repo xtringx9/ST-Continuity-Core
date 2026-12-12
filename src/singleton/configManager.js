@@ -63,6 +63,10 @@ export const DEFAULT_EXTENSION_CONFIG = {
         memo: { // 便利便签（右下角悬浮球：本次聊天 / 全局两份纯文本草稿，见 features/memo）
             enabled: false,
         },
+        smartFold: { // 模块卡片「空白点击智能折叠」公共运行时（模板内不再需要折叠脚本）
+            enabled: true,
+            includeOtherDetails: false, // 是否同时接管正文内其它未标记的 <details>（仅主文档）
+        },
         apiManager: { // API 连接管理：多套「自定义端点 URL + 对应密钥」一键填入 ST（见 features/api-manager）
             enabled: false,
             profiles: [], // [{ id, name, apiurl, secretId }]，secretId 指向 api_key_custom 下某条 secret
@@ -501,6 +505,10 @@ class ConfigManager {
                             ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.memo,
                             ...(migrated.stFeatureEnhance?.memo || {}),
                         },
+                        smartFold: {
+                            ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.smartFold,
+                            ...(migrated.stFeatureEnhance?.smartFold || {}),
+                        },
                     },
                 };
                 // 检查是否需要将迁移后的新结构写回落盘
@@ -660,6 +668,22 @@ class ConfigManager {
      */
     isMemoEnabled() {
         return this.getStFeatureEnhanceConfig()?.memo?.enabled === true;
+    }
+
+    /**
+     * 判断模块卡片「空白点击智能折叠」是否开启（读 stFeatureEnhance.smartFold.enabled，默认开启）
+     * @returns {boolean}
+     */
+    isSmartFoldEnabled() {
+        return this.getStFeatureEnhanceConfig()?.smartFold?.enabled !== false;
+    }
+
+    /**
+     * 智能折叠是否同时接管正文内其它未标记的 <details>（默认关闭，只影响注入的模块样式）
+     * @returns {boolean}
+     */
+    isSmartFoldOtherDetailsEnabled() {
+        return this.getStFeatureEnhanceConfig()?.smartFold?.includeOtherDetails === true;
     }
 
     /**
@@ -1041,6 +1065,10 @@ class ConfigManager {
                 apiManager: {
                     ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.apiManager,
                     ...(migrated.stFeatureEnhance?.apiManager || {}),
+                },
+                smartFold: {
+                    ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.smartFold,
+                    ...(migrated.stFeatureEnhance?.smartFold || {}),
                 },
             };
 

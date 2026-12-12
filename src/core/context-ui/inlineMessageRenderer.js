@@ -6,6 +6,7 @@ import { buildStyledProcessResult } from './processResultBuilder.js';
 import { buildNestedAnchorIndex, replaceNestedAnchorInDom } from './nestedModuleAnchors.js';
 import { chat, messageFormatting } from '../../../../../../../script.js';
 import { stripAndPoolStyles } from './stylePool.js';
+import { markFoldableDetails } from './smartFold.js';
 
 /**
  * 渲染消息正文内的模块样式。
@@ -191,7 +192,8 @@ function replaceRawWithStyles(root, raw, customStylesHtml) {
     if (matches.length === 0) return 0;
 
     // 主文档：同一份 CSS 只注入一次（head 共享池），正文里不再按楼层重复挂 <style>
-    const styledHtml = stripAndPoolStyles(customStylesHtml);
+    // 折叠标记：只标记模块自身注入的 <details>，运行时因此不会影响正文内其它折叠块
+    const styledHtml = markFoldableDetails(stripAndPoolStyles(customStylesHtml));
 
     // 从后往前替换：后部替换不改变前部偏移/节点，DOM 引用保持有效
     for (let k = matches.length - 1; k >= 0; k--) {
