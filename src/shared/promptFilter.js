@@ -57,3 +57,37 @@ export function matchesPromptKeyword(prompt, keyword, fields = ['label', 'source
         return String(prompt?.[field] ?? '').toLowerCase().includes(kw);
     });
 }
+
+/** 提示词排序方式在 localStorage 的键（编辑器与生成弹窗共用，保证顺序一致） */
+export const PROMPT_SORT_KEY = 'ccore_gen_prompts_sort';
+
+/**
+ * 读取当前提示词排序方式（default / default-desc / name / name-desc）。
+ * @returns {string}
+ */
+export function getPromptSortMode() {
+    try {
+        const v = localStorage.getItem(PROMPT_SORT_KEY) || '';
+        return ['default', 'default-desc', 'name', 'name-desc'].includes(v) ? v : 'default';
+    } catch (e) {
+        return 'default';
+    }
+}
+
+/**
+ * 按编辑器当前的排序方式返回新数组（不修改原数组）。
+ * @param {Array} prompts 提示词数组
+ * @param {(p: any) => string} [labelOf] 取名称的函数（默认读 .label）
+ * @returns {Array}
+ */
+export function sortPromptsForDisplay(prompts, labelOf = p => p?.label) {
+    const list = Array.isArray(prompts) ? prompts : [];
+    const mode = getPromptSortMode();
+    const desc = mode.endsWith('-desc');
+    if (mode.startsWith('name')) {
+        const sorted = [...list].sort((a, b) => String(labelOf(a) || '')
+            .localeCompare(String(labelOf(b) || ''), 'zh-Hans-CN', { numeric: true, sensitivity: 'base' }));
+        return desc ? sorted.reverse() : sorted;
+    }
+    return desc ? [...list].reverse() : list;
+}

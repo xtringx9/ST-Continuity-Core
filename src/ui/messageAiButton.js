@@ -13,7 +13,7 @@ import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderC
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
 import { IframeDialog } from '../shared/IframeDialog.js';
-import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
+import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword, sortPromptsForDisplay } from '../shared/promptFilter.js';
 import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
@@ -1020,10 +1020,17 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         const s = String(name || '');
         return s.length > max ? `${s.slice(0, max)}…` : s;
     };
-    const makeOption = (g) => $('<option>')
-        .val(String(g.id))
-        .attr('title', g.name)
-        .text(shortLabel(g.name));
+    // 下拉选项附标签（内容提示词才有 tags），便于在收起状态下区分同名条目
+    // 返回原生元素：候选多时批量塞进 fragment 再一次性挂载，避免逐个触发重排
+    const makeOption = (g) => {
+        const tags = Array.isArray(g.tags) ? g.tags.filter(Boolean) : [];
+        const suffix = tags.length ? ` · ${tags.join(' / ')}` : '';
+        const opt = host.doc.createElement('option');
+        opt.value = String(g.id);
+        opt.title = tags.length ? `${g.name}（${tags.join('、')}）` : g.name;
+        opt.textContent = `${shortLabel(g.name)}${suffix}`;
+        return opt;
+    };
 
     const $groupSelect = $('<select>')
         .css({
@@ -1075,24 +1082,42 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         else $matchBox.css({ height: '', maxHeight: '132px' });
     };
 
+    // 选项只在筛选条件变化时重建（仅切换选中项时只刷新结果池，省掉整份下拉重建）
+    let lastOptionsKey = null;
     const rebuildGroupSelect = () => {
         const prev = String($groupSelect.val() ?? '');
-        $groupSelect.empty();
-        $groupSelect.append($('<option>').val('').text(allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词 —'));
-
         const visiblePromptItems = promptItems.filter(matchesItem);
         const visibleGroupItems = activeTag ? [] : groupItems.filter(matchesItem);
+        const optionsKey = `${keyword}\u0000${activeTag}`;
 
-        if (visibleGroupItems.length && visiblePromptItems.length) {
-            const $g1 = $('<optgroup>').attr('label', '提示词组');
-            visibleGroupItems.forEach(g => $g1.append(makeOption(g)));
-            const $g2 = $('<optgroup>').attr('label', '内容提示词');
-            visiblePromptItems.forEach(g => $g2.append(makeOption(g)));
-            $groupSelect.append($g1, $g2);
-        } else if (visibleGroupItems.length || visiblePromptItems.length) {
-            [...visibleGroupItems, ...visiblePromptItems].forEach(g => $groupSelect.append(makeOption(g)));
-        } else {
-            $groupSelect.append($('<option>').val('').prop('disabled', true).text('无匹配条目'));
+        if (optionsKey !== lastOptionsKey) {
+            const frag = host.doc.createDocumentFragment();
+            const placeholder = host.doc.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词 —';
+            frag.appendChild(placeholder);
+
+            if (visibleGroupItems.length && visiblePromptItems.length) {
+                // 内容提示词在前（与结果池/编辑器顺序一致），提示词组在后
+                const g2 = host.doc.createElement('optgroup');
+                g2.label = '内容提示词';
+                visiblePromptItems.forEach(g => g2.appendChild(makeOption(g)));
+                const g1 = host.doc.createElement('optgroup');
+                g1.label = '提示词组';
+                visibleGroupItems.forEach(g => g1.appendChild(makeOption(g)));
+                frag.append(g2, g1);
+            } else if (visiblePromptItems.length || visibleGroupItems.length) {
+                [...visiblePromptItems, ...visibleGroupItems].forEach(g => frag.appendChild(makeOption(g)));
+            } else {
+                const none = host.doc.createElement('option');
+                none.value = '';
+                none.disabled = true;
+                none.textContent = '无匹配条目';
+                frag.appendChild(none);
+            }
+
+            $groupSelect[0].replaceChildren(frag);
+            lastOptionsKey = optionsKey;
         }
 
         // 原选择仍可见则保留；被筛掉则回到占位（不动 textarea，避免丢失用户改动）
@@ -1101,30 +1126,37 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         // 选择被筛掉 → 不再记来源（否则会记录一条界面上已不存在的条目）
         if (!(stillVisible && prev)) pickedPromptId = null;
         $groupSelect.val(stillVisible && prev ? prev : '');
-        // 搜索/标签筛选生效时，把匹配结果直接列出来（下拉框是收起的，不列出就看不到搜索结果）
+        // 把候选直接列出来（下拉框是收起的，不列出就看不到筛选结果）
         refreshMatchList(visibleGroupItems, visiblePromptItems);
     };
     rebuildGroupSelect();
 
     // 小胶囊样式：iframe 内复用 editor-shell 的标签池样式（.cc-tag-pool-chip）；
-    // ST Popup 内没有这套 CSS，退回内联样式
-    const applyChipStyle = ($chip, active) => {
+    // ST Popup 内没有这套 CSS，退回内联样式。
+    // 用原生元素版本：结果池可能有上百条，逐条建 jQuery 对象 + 逐条挂载会明显变慢
+    const applyChipStyleEl = (el, active) => {
+        if (!el) return;
         if (host.isIframe) {
-            $chip.addClass('cc-tag-pool-chip').toggleClass('selected', active);
+            el.classList.add('cc-tag-pool-chip');
+            el.classList.toggle('selected', active);
             return;
         }
-        $chip.css({
+        Object.assign(el.style, {
             padding: '2px 8px',
             fontSize: '11px',
             lineHeight: '1.4',
             borderRadius: '999px',
             cursor: 'pointer',
             userSelect: 'none',
-            border: '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
+            border: active
+                ? '1px solid var(--SmartThemeEmColor, rgba(128,128,128,0.9))'
+                : '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
             background: active ? 'var(--SmartThemeQuoteColor, rgba(128,128,128,0.35))' : 'transparent',
             color: 'inherit',
+            fontWeight: active ? '600' : '400',
         });
     };
+    const applyChipStyle = ($chip, active) => applyChipStyleEl($chip?.[0], active);
 
     // 标签 chips（单选 = 精确匹配）；「全部」清空筛选。仅当存在标签时显示
     let $tagBar = null;
@@ -1172,7 +1204,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             rebuildGroupSelect();
         });
 
-    // 搜索结果池：与标签池同款细框，前面带「结果」标签；仅在有搜索词或标签筛选时显示
+    // 结果池：与标签池同款细框，前面带「结果」标签；常显（无筛选时按编辑器顺序列出全部）
     const $matchLabel = $('<span>').text('结果').css({ fontSize: '12px', marginRight: '2px' });
     const $matchBox = $('<div>').css({ display: 'none', flex: '1 1 0', minWidth: '0', boxSizing: 'border-box' });
     if (host.isIframe) {
@@ -1192,32 +1224,74 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         });
     }
     $matchBox.append($matchLabel);
+    // 条目点击走事件委托：候选多时不必为每条 chip 单独绑定处理器
+    $matchBox.on('click', '[data-prompt-id]', (e) => {
+        const id = e.currentTarget.getAttribute('data-prompt-id');
+        if (id === null) return;
+        // change 处理器内部会刷新结果池的选中底色
+        $groupSelect.val(id).trigger('change');
+    });
     refreshMatchList = (groupMatches, promptMatches) => {
         const filtering = !!(keyword.trim() || activeTag);
+        const box = $matchBox[0];
         // 只清结果，保留「结果」标签
-        $matchBox.children().not($matchLabel).remove();
-        $matchBox.css('display', filtering ? 'flex' : 'none');
-        syncResultHeight();
-        if (!filtering) return;
-        const all = [...groupMatches, ...promptMatches];
+        box.replaceChildren($matchLabel[0]);
+        // 结果池常显：按编辑器列表顺序（内容提示词 → 提示词组）列出全部
+        $matchBox.css('display', 'flex');
+        const all = [...promptMatches, ...groupMatches];
         if (!all.length) {
-            $matchBox.append($('<span>').text('无匹配条目').css({ fontSize: '11px', opacity: 0.7 }));
+            // 一条候选都没有（如模块且未配置提示词组）时仍隐藏，避免空池干扰
+            $matchBox.css('display', 'none');
+            syncResultHeight();
+            if (!filtering) return;
+            $matchBox.css('display', 'flex');
+            const empty = host.doc.createElement('span');
+            empty.textContent = '无匹配条目';
+            empty.style.fontSize = '11px';
+            empty.style.opacity = '0.7';
+            box.appendChild(empty);
             syncResultHeight();
             return;
         }
+        // 先全部建在 fragment 里（脱离文档），最后一次性挂载，只触发一次布局
+        const selectedVal = String($groupSelect.val() ?? '');
+        const frag = host.doc.createDocumentFragment();
         all.forEach((g) => {
-            const current = String(g.id) === String($groupSelect.val());
-            const $chip = $('<span>')
-                .attr('title', g.name)
-                .text(g.name)
-                .css({ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })
-                .on('click', () => {
-                    $groupSelect.val(String(g.id)).trigger('change');
-                    rebuildGroupSelect();
+            const chip = host.doc.createElement('span');
+            const tags = Array.isArray(g.tags) ? g.tags.filter(Boolean) : [];
+            chip.title = tags.length ? `${g.name}（${tags.join('、')}）` : g.name;
+            chip.setAttribute('data-prompt-id', String(g.id));
+            Object.assign(chip.style, {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                maxWidth: '100%',
+                overflow: 'hidden',
+            });
+            // 名称（超长省略）
+            const nameEl = host.doc.createElement('span');
+            nameEl.textContent = g.name;
+            Object.assign(nameEl.style, {
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+            });
+            chip.appendChild(nameEl);
+            // 该条目的全部标签（不受当前过滤标签限制），弱化显示在名称右侧
+            if (tags.length) {
+                const tagEl = host.doc.createElement('span');
+                tagEl.textContent = tags.join(' / ');
+                Object.assign(tagEl.style, {
+                    flex: '0 0 auto',
+                    fontSize: '10px',
+                    opacity: '0.7',
                 });
-            applyChipStyle($chip, current);
-            $matchBox.append($chip);
+                chip.appendChild(tagEl);
+            }
+            applyChipStyleEl(chip, String(g.id) === selectedVal);
+            frag.appendChild(chip);
         });
+        box.appendChild(frag);
         syncResultHeight();
     };
     rebuildGroupSelect();
@@ -1681,6 +1755,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             syncRefsControl(null);
             if (allowNone) $textarea.val(defaultPrompt || '');
         }
+        // 下拉选择后同步结果池的选中底色
+        rebuildGroupSelect();
     });
 
     // 默认选中「设为默认」的提示词组；生成内容（allowNone）保持「不使用」占位，避免默认覆盖自身 prompts
@@ -1689,6 +1765,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         $groupSelect.val(String(defaultGroup.id));
         $textarea.val(defaultGroup.prompt || '');
         if (defaultGroup.role) $roleSelect.val(defaultGroup.role);
+        // 默认项也显示选中底色
+        rebuildGroupSelect();
     }
 
     // 恢复该场景上次选中的提示词（条目已删除/被标签筛掉则忽略，保留默认）
@@ -1861,7 +1939,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
         const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
         // 生成内容弹窗额外列出它自己的 prompts，方便临时挑一条，不用先在配置页改「当前条目」
-        const generatorPrompts = isModule ? [] : (generator?.prompts || []).map((p, i) => ({
+        // 顺序与编辑器提示词列表一致（同一份排序方式记忆）
+        const generatorPrompts = isModule ? [] : sortPromptsForDisplay(generator?.prompts || [], p => p.label).map((p, i) => ({
             id: `genprompt:${p.id || i}`,
             promptId: p.id || null,
             name: p.label || `#${i + 1}`,
