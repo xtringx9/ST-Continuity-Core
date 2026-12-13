@@ -596,9 +596,14 @@ export const aiCaller = {
         // 包装 onStream：统计本次是否收到过流式数据（供“结束情况”诊断）。纯扩展，不改变现有回调语义。
         const userOnStream = options.onStream;
         let streamed = false;
-        if (typeof userOnStream === 'function') {
-            options.onStream = (t) => { streamed = true; userOnStream(t); };
-        }
+        // 最近一次流式累计文本：调用抛错（中止/断流）时 result 仍为空字符串，
+        // 用它在 debugInfo.response 兜底，避免「已收到的几个字」在失败记录里被清空。
+        let lastStreamText = '';
+        options.onStream = (t) => {
+            streamed = true;
+            if (typeof t === 'string') lastStreamText = t;
+            userOnStream?.(t);
+        };
         let result = '';
         // apiUsed 由发送期的拦截器写入（见 sendWithSettingsInterceptor）
         const capture = { prompt: '', apiUsed: {} };
@@ -621,7 +626,8 @@ export const aiCaller = {
 
         const debugInfo = {
             prompt: capture.prompt,
-            response: result,
+            // 失败/中止时用已收到的流式文本兜底（result 为空），否则失败记录会丢掉半成品内容
+            response: result || lastStreamText,
             apiUsed: capture.apiUsed || {},
             error: callError?.message || null,
             // 结束外围信息（方案A：纯扩展，不依赖 ST 透传）。status: 'success'|'error'；
