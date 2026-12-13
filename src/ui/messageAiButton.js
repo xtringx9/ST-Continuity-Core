@@ -1259,7 +1259,11 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         all.forEach((g) => {
             const chip = host.doc.createElement('span');
             const tags = Array.isArray(g.tags) ? g.tags.filter(Boolean) : [];
-            chip.title = tags.length ? `${g.name}（${tags.join('、')}）` : g.name;
+            // 按具体标签筛选时不重复显示该标签，只显示其余标签；「全部」时全部显示
+            const shownTags = (activeTag && activeTag !== PROMPT_FILTER_UNTAGGED)
+                ? tags.filter(t => t !== activeTag)
+                : tags;
+            chip.title = shownTags.length ? `${g.name}（${shownTags.join('、')}）` : g.name;
             chip.setAttribute('data-prompt-id', String(g.id));
             Object.assign(chip.style, {
                 display: 'inline-flex',
@@ -1277,10 +1281,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 whiteSpace: 'nowrap',
             });
             chip.appendChild(nameEl);
-            // 该条目的全部标签（不受当前过滤标签限制），弱化显示在名称右侧
-            if (tags.length) {
+            // 该条目的其余标签（筛选中的标签不重复显示），弱化显示在名称右侧
+            if (shownTags.length) {
                 const tagEl = host.doc.createElement('span');
-                tagEl.textContent = tags.join(' / ');
+                tagEl.textContent = shownTags.join(' / ');
                 Object.assign(tagEl.style, {
                     flex: '0 0 auto',
                     fontSize: '10px',
