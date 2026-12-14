@@ -300,26 +300,21 @@
                                 <input type="search" class="extras-toc-search" id="extras-toc-search" placeholder="搜索番外…" />
                                 <div class="extras-toc-list" id="extras-toc"></div>
                             </aside>
-                            <!-- 阅读区：头部版本切换 + 正文（仅此处继承 ST 主题变量） -->
+                            <!-- 阅读区：头部信息 + 正文（仅此处继承 ST 主题变量） -->
                             <section class="extras-reader">
                                 <div class="extras-reader-head" id="extras-reader-head" hidden>
                                     <span class="extras-reader-gen" id="extras-reader-gen"></span>
                                     <span class="extras-reader-meta" id="extras-reader-meta"></span>
                                     <span class="extras-reader-src" id="extras-reader-src" hidden></span>
-                                    <span class="extras-reader-refs" id="extras-reader-refs" hidden></span>
                                     <div class="extras-reader-tools">
-                                        <div class="extras-ver">
-                                            <button type="button" id="extras-ver-prev" title="上一版">‹</button>
-                                            <span class="extras-ver-label" id="extras-ver-label"></span>
-                                            <button type="button" id="extras-ver-next" title="下一版">›</button>
-                                        </div>
+                                        <span class="extras-reader-refs" id="extras-reader-refs" hidden></span>
                                         <button type="button" class="btn-secondary" id="extras-gen-btn" title="弹窗生成（选择提示词后生成，与消息底部 Cc 的弹窗生成一致）">生成</button>
-                                        <button type="button" class="btn-secondary" id="extras-continue-btn" title="续写当前版本（与消息底部 Cc 的继续一致，结果覆盖该版本）">续写</button>
                                         <button type="button" class="btn-secondary" id="extras-edit-btn" title="编辑当前版本">编辑</button>
-                                        <button type="button" class="btn-secondary" id="extras-new-btn" title="新增版本（点保存后才真正写入）">新增</button>
                                         <details class="extras-more">
                                             <summary class="btn-secondary" title="更多操作">⋯</summary>
                                             <div class="extras-more-menu">
+                                                <button type="button" class="btn-secondary" id="extras-new-btn" title="新增版本（点保存后才真正写入）">新增</button>
+                                                <button type="button" class="btn-secondary" id="extras-continue-btn" title="续写当前版本（与消息底部 Cc 的继续一致，结果覆盖该版本）">续写</button>
                                                 <button type="button" class="btn-secondary" id="extras-src-btn" title="设置/重映射提示词来源">来源</button>
                                                 <button type="button" class="btn-secondary" id="extras-meta-btn" title="补录/修改该版本的楼层记忆记录（floorAnchor / 解析楼层）">楼层</button>
                                                 <button type="button" class="btn-secondary" id="extras-refs-btn" title="补录/修改该版本引用的番外（套娃番外指向）">指向</button>

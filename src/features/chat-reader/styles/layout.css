@@ -1567,11 +1567,19 @@
 .extras-reader-gen {
     font-weight: 600;
     color: var(--text-primary, #111827);
+    /* 标题过长只截断，不换行把头部撑成两行；宽度按可用空间自适应（不写死上限） */
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .extras-reader-meta {
+    flex: 0 0 auto;
     color: var(--text-muted, #9ca3af);
     font-size: 12px;
+    white-space: nowrap;
 }
 
 /* 头部标题右侧：本版来源提示词标题 */
@@ -1592,14 +1600,20 @@
     display: none;
 }
 
-/* 头部标题右侧：本版引用的番外（套娃番外「指向」） */
+/* 头部按钮区左侧：本版引用的番外（套娃番外「指向」），随按钮组靠右 */
 .extras-reader-refs {
+    flex: 0 1 auto;
+    min-width: 0;
     color: var(--text-muted, #9ca3af);
     font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 220px;
+}
+
+.extras-reader-refs[hidden] {
+    display: none;
 }
 
 /* 多条引用折叠成下拉：容器让出溢出，菜单才能浮在头部下方 */
@@ -1670,9 +1684,12 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    /* 可收缩（由内部「来自」标签让位），按钮本身不缩 */
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
-/* 更多操作：折叠菜单（来源/背景/正则/删除） */
+/* 更多操作：折叠菜单（新增/续写/来源/背景/正则/删除） */
 .extras-more {
     position: relative;
 }
@@ -1710,38 +1727,10 @@
     white-space: nowrap;
 }
 
-.extras-ver {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.extras-ver button {
-    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
-    background: var(--bg-input, #fff);
-    color: var(--text-secondary, #4b5563);
-    border-radius: 4px;
-    cursor: pointer;
-    padding: 0 6px;
-    line-height: 20px;
-}
-
 #extras-gen-btn:disabled,
 #extras-continue-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
-}
-
-.extras-ver button:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
-.extras-ver-label {
-    font-size: 12px;
-    color: var(--text-muted, #9ca3af);
-    min-width: 34px;
-    text-align: center;
 }
 
 .extras-remap {
@@ -2039,8 +2028,17 @@
 
 .extras-edit-actions {
     display: flex;
+    justify-content: flex-end;
     gap: 8px;
     margin-top: 10px;
+}
+
+/* 与 IframeDialog 底部按钮同规格：共用 editor-shell 的 .btn-primary/.btn-secondary，
+   再统一内边距与字号，避免「保存」尺寸明显大于「取消」 */
+.extras-edit-actions .btn-primary,
+.extras-edit-actions .btn-secondary {
+    padding: 6px 12px;
+    font-size: 13px;
 }
 
 /* 编辑态：textarea 撑满正文区高度（随窗口自适应） */

@@ -1542,8 +1542,8 @@ function startVersionEdit() {
     bodyEl.classList.add('extras-editing');
     bodyEl.innerHTML = '<textarea class="extras-edit-text" spellcheck="false"></textarea>'
         + '<div class="extras-edit-actions">'
-        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
         + '<button type="button" class="btn-secondary" data-act="cancel">取消</button>'
+        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
         + '</div>';
     const ta = bodyEl.querySelector('.extras-edit-text');
     if (!ta) return;
@@ -2246,8 +2246,8 @@ function startNewVersionDraft() {
     bodyEl.classList.add('extras-editing');
     bodyEl.innerHTML = '<textarea class="extras-edit-text" spellcheck="false"></textarea>'
         + '<div class="extras-edit-actions">'
-        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
         + '<button type="button" class="btn-secondary" data-act="cancel">取消</button>'
+        + '<button type="button" class="btn-primary" data-act="save">保存</button>'
         + '</div>';
     const ta = bodyEl.querySelector('.extras-edit-text');
     if (!ta) return;

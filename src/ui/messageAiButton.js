@@ -1453,7 +1453,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         fontSize: '11px',
         opacity: 0.75,
         whiteSpace: 'nowrap',
-        flex: '1 1 auto',
+        // 宽度跟随文本（不撑满剩余空间）
+        flex: '0 0 auto',
         minWidth: '0',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
@@ -1464,14 +1465,13 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .text('选择引用')
         .css({ fontSize: '11px', padding: '2px 8px', height: '28px', margin: '0', width: 'auto', minWidth: 'max-content', whiteSpace: 'nowrap' });
     const $refsControl = $('<div>')
-        .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 0', minWidth: '0', overflow: 'hidden' })
+        .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', minWidth: '0' })
         .append($('<span>').text('引用').css(fieldLabelCss), $refsBtn, $refsSummary);
     // 生成弹窗里的引用状态：默认「当前」；选了版本显示总数「x版」（保持两个字）
     const updateRefsSummary = () => {
         const text = genRefSelections.length ? `${genRefSelections.length}版` : (refsModeOn ? '当前' : '');
-        // 文本为空时隐藏，不占宽度；引用组收缩到内容宽，同一行其他控件自动补满空出来的空间
+        // 文本为空时隐藏；非空时按文本长度占宽，剩余空间交回同一行其它控件
         $refsSummary.text(text).toggle(!!text);
-        $refsControl.css('flex', text ? '1 1 0' : '0 0 auto');
     };
     const openRefsPicker = async () => {
         const targetFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
