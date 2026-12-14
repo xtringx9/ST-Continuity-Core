@@ -1108,6 +1108,23 @@ function renderReaderRefsLabel(entry) {
     readerRefsEl.append(details);
 }
 
+/**
+ * 目录搜索命中的版本序号：正文或来源标题命中的版本才列出。
+ * 返回 null 表示「楼层级命中」（生成内容名 / 楼层号 / 全部版本都命中），按原样列出全部版本。
+ * @param {Object} entry
+ * @param {string} kw 小写关键词
+ * @returns {number[]|null}
+ */
+function matchedVersionIndexes(entry, kw) {
+    const hit = [];
+    entry.versions.forEach((v, i) => {
+        const src = getVersionSource(entry, v);
+        if (String(v.text || '').toLowerCase().includes(kw)
+            || String(src?.text || '').toLowerCase().includes(kw)) hit.push(i);
+    });
+    return hit.length && hit.length < entry.versions.length ? hit : null;
+}
+
 function renderToc() {
     if (!tocEl) return;
     tocEl.innerHTML = '';
@@ -1161,10 +1178,13 @@ function renderToc() {
         group.appendChild(btn);
 
         // 版本列表：单版本也渲染，保持「楼层按钮 + 版本按钮」的统一层级
-        if (!collapsedKeys.has(e.key)) {
+        // 搜索命中具体版本时只列命中的版本（并忽略折叠）；楼层级命中仍列全部
+        const hitVersions = kw ? matchedVersionIndexes(e, kw) : null;
+        if (hitVersions || !collapsedKeys.has(e.key)) {
             const wrap = doc.createElement('div');
             wrap.className = 'extras-toc-versions';
-            e.versions.forEach((v, i) => {
+            (hitVersions || e.versions.map((_, i) => i)).forEach((i) => {
+                const v = e.versions[i];
                 const vb = doc.createElement('button');
                 vb.type = 'button';
                 // 选中楼层：当前版本用强调色；未选中楼层：仅用弱高亮标出「指针所在版本」
