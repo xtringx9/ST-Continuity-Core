@@ -2184,6 +2184,72 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     align-content: start;
 }
 
+/* === 多行文本框「展开编辑」角标（textareaExpander.js 就地包装任意 textarea）===
+ * 包装器用 span + display:block：不吃 `.form-group > div { flex: 1 }` 等既有布局规则，
+ * 同时保留 textarea 在 flex / grid 表单里的原宽度。点击弹窗见 IframeDialog。
+ */
+.cc-ta-wrap {
+    position: relative;
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+}
+
+.cc-ta-wrap>textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    /* 给右上角角标留出宽度，避免遮挡首行末尾文字 */
+    padding-right: 26px;
+}
+
+/* 角标放右上角：右下角留给浏览器自带的 resize 手柄，两者不重叠 */
+.cc-ta-expand {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.45;
+    transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.cc-ta-wrap:hover .cc-ta-expand,
+.cc-ta-expand:focus-visible {
+    opacity: 1;
+}
+
+.cc-ta-expand:hover {
+    color: var(--text-primary);
+    background: rgba(128, 128, 128, 0.22);
+}
+
+/* 弹窗内的大号编辑框 */
+.iframe-dialog-body .cc-ta-expand-area {
+    width: 100%;
+    height: 56vh;
+    min-height: 220px;
+    box-sizing: border-box;
+    padding: 8px;
+    resize: vertical;
+    background: var(--bg-input);
+    color: var(--text-input);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-family: var(--font-mono, monospace);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
 .prompt-grid .prompt-item {
     margin-bottom: 0;
     min-width: 0;

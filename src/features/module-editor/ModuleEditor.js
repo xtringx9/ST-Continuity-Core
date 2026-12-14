@@ -24,6 +24,7 @@ import { persistScroll, restoreScroll } from '../../shared/scrollPersistence.js'
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import { applyVersionText, formatVersion } from '../../shared/version.js';
 import { attachSearchClear } from '../../shared/searchClear.js';
+import { initTextareaExpander } from '../../shared/textareaExpander.js';
 
 // === 状态管理 ===
 let originalModules = []; // 保存时用于比较的原始模块列表
@@ -197,6 +198,9 @@ export function initModuleEditor(iframeDocument) {
     // ---- 设置初始活动页面（分组折叠导航：还原分组展开态后再激活视图） ----
     restoreNavState();
     activateView(activeViewSectionId, { persist: false });
+
+    // 多行文本框统一补「展开编辑」角标（弹窗内大号编辑，写回原框）
+    initTextareaExpander(doc);
 
     // 初始化保存按钮状态
     checkForChanges();
