@@ -1567,8 +1567,8 @@
 .extras-reader-gen {
     font-weight: 600;
     color: var(--text-primary, #111827);
-    /* 标题过长只截断，不换行把头部撑成两行；宽度按可用空间自适应（不写死上限） */
-    flex: 0 1 auto;
+    /* 标题优先显示：空间不足时先压缩「来源/来自」，标题最后才截断；不换行以免撑成两行 */
+    flex: 0 0.25 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1589,7 +1589,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 260px;
+    /* 挤不下时先让来源标签截断，标题保持完整；不设固定宽度上限，空间够就显示全 */
+    flex: 0 3 auto;
+    min-width: 0;
 }
 
 .extras-reader-src.unmapped {
@@ -1602,14 +1604,13 @@
 
 /* 头部按钮区左侧：本版引用的番外（套娃番外「指向」），随按钮组靠右 */
 .extras-reader-refs {
-    flex: 0 1 auto;
+    flex: 0 3 auto;
     min-width: 0;
     color: var(--text-muted, #9ca3af);
     font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 220px;
 }
 
 .extras-reader-refs[hidden] {
@@ -1619,7 +1620,6 @@
 /* 多条引用折叠成下拉：容器让出溢出，菜单才能浮在头部下方 */
 .extras-reader-refs.has-menu {
     overflow: visible;
-    max-width: none;
 }
 
 .extras-refs-menu {
