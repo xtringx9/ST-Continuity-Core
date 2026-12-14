@@ -248,7 +248,11 @@ function renderGeneratorDetail() {
                         <option value="name-desc" ${promptSortMode === 'name-desc' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_name_desc'))}</option>
                     </select>
                     <button type="button" class="btn-secondary" id="btn-manage-tags">${escapeHtml(translate('ccore_gen_tag_manage_btn'))}</button>
-                    <button type="button" class="btn-secondary" id="btn-add-prompt">+ ${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</button>
+                    <div class="cc-prompt-import-bar">
+                        <textarea id="prompts-import-input" rows="1" placeholder="${escapeHtml(translate('ccore_gen_prompt_import_ph'))}"></textarea>
+                        ${canReadClipboard() ? `<button type="button" class="btn-secondary cc-prompt-parse-btn" id="prompts-import-paste" title="${escapeHtml(translate('ccore_gen_prompt_paste_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_paste'))}</button>` : ''}
+                        <button type="button" class="btn-secondary" id="btn-add-prompt">+ ${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</button>
+                    </div>
                 </h3>
                 <div class="prompt-tag-filter" id="prompts-tag-filter" hidden></div>
                 <!-- 工具条：搜索固定左侧，分页固定靠右 -->
@@ -323,6 +327,8 @@ function renderGeneratorDetail() {
 
     // 绑定详情区输入事件 → checkForChanges
     detailEl.querySelectorAll('input, select, textarea').forEach(el => {
+        // 导入框只是粘贴中转，不属于配置数据，不打脏标记
+        if (el.id === 'prompts-import-input') return;
         el.addEventListener('input', checkForChanges);
         el.addEventListener('change', checkForChanges);
     });
@@ -330,6 +336,12 @@ function renderGeneratorDetail() {
     const addPromptBtn = doc.getElementById('btn-add-prompt');
     if (addPromptBtn) {
         addPromptBtn.addEventListener('click', addPrompt);
+    }
+
+    // 列表导入框：粘贴按钮（解析在点「添加提示词」时触发）
+    const importPasteBtn = doc.getElementById('prompts-import-paste');
+    if (importPasteBtn) {
+        importPasteBtn.addEventListener('click', () => pasteIntoTextarea(doc.getElementById('prompts-import-input')));
     }
 
     const manageTagsBtn = doc.getElementById('btn-manage-tags');
@@ -985,13 +997,204 @@ async function deleteGenerator(genId) {
 
 /**
  * 新增 prompt（弹窗填写标签名 + 标签 + 正文）
+ * 列表左上角的导入框有内容时，先解析再把结果带进弹窗（解析失败按空白新建），解析成功后清空导入框。
  */
 function addPrompt() {
     collectCurrentDetail();
 
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
-    openPromptDialog(gen, -1, { label: '', content: '', tags: [] });
+    const importInputEl = doc.getElementById('prompts-import-input');
+    const parsed = parsePromptImportText(importInputEl?.value || '');
+    if (parsed && importInputEl) importInputEl.value = '';
+    openPromptDialog(gen, -1, parsed || { label: '', content: '', tags: [] });
+}
+
+/**
+ * 当前环境能否读剪贴板：非安全上下文（HTTP 局域网）下浏览器不提供 clipboard-read，
+ * 粘贴按钮没有意义 → 直接不渲染（换 https / localhost 打开后自动出现）。
+ */
+function canReadClipboard() {
+    return !!(window.isSecureContext && navigator.clipboard?.readText);
+}
+
+/**
+ * 把剪贴板文本写进目标 textarea。
+ * 编辑器在 iframe 里，clipboard-read 常被权限策略 / 非安全上下文拦下：
+ * 先试当前文档，再回退同源父窗口（ST 主文档）；都失败则聚焦输入框并提示手动 Ctrl+V。
+ */
+async function pasteIntoTextarea(textarea) {
+    if (!textarea) return;
+    const readers = [
+        () => navigator.clipboard,
+        () => window.parent?.navigator?.clipboard,
+    ];
+    let lastError = '';
+    for (const getClipboard of readers) {
+        try {
+            const clipboard = getClipboard();
+            if (!clipboard?.readText) continue;
+            const text = await clipboard.readText();
+            if (!text || !text.trim()) {
+                showToast(translate('ccore_gen_prompt_clipboard_empty'), 'warning');
+                return;
+            }
+            textarea.value = text;
+            return;
+        } catch (e) {
+            lastError = e?.name || 'Error';
+            errorLog('粘贴：读取剪贴板失败', e);
+        }
+    }
+    // 失败原因带进 toast，方便用户判断是权限 / 焦点 / 非安全上下文
+    showToast(`${translate('ccore_gen_prompt_paste_failed')}${lastError ? `（${lastError}）` : ''}`, 'warning');
+    textarea.focus();
+    textarea.select();
+}
+
+/** 解析组：头部键名 → 提示词字段（键名做大小写 / 空格 / 下划线 / 连字符归一后比对） */
+const PROMPT_IMPORT_KEYS = {
+    '标题': 'label', '名称': 'label', 'title': 'label', 'name': 'label',
+    '来源': 'source', '出处': 'source', '作者': 'source', 'source': 'source', 'author': 'source',
+    '来源url': 'sourceUrl', '来源链接': 'sourceUrl', '链接': 'sourceUrl', 'url': 'sourceUrl', 'link': 'sourceUrl',
+    '标签': 'tags', 'tags': 'tags',
+};
+
+/** 键名归一：去首尾空白 + 小写 + 去掉空格/下划线/连字符 */
+function normalizePromptImportKey(key) {
+    return String(key ?? '').trim().toLowerCase().replace(/[\s_-]/g, '');
+}
+
+/** 标签串拆分：优先按逗号类分隔；只有一个分段时按空白拆 */
+function splitPromptImportTags(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return [];
+    const parts = text.split(/[,，、;；]/);
+    const list = parts.length > 1 ? parts : text.split(/\s+/);
+    return [...new Set(list.map(t => t.trim().replace(/^#/, '')).filter(Boolean))];
+}
+
+/** 正文若被 ``` 围栏整体包住，剥掉围栏与语言标记 */
+function stripPromptImportFence(text) {
+    const matched = String(text ?? '').match(/^```[^\n]*\n([\s\S]*?)\n?```$/);
+    return (matched ? matched[1] : String(text ?? '')).trim();
+}
+
+/** 标题兜底：取正文第一行，去掉行首 markdown 标记后截断 40 字 */
+function promptLabelFromContent(content) {
+    const first = String(content ?? '').split('\n').map(line => line.trim()).find(Boolean) || '';
+    return first.replace(/^[#>*\-•\s]+/, '').slice(0, 40).trim();
+}
+
+/** 从 URL 取站点名（去 www.） */
+function promptSourceFromUrl(url) {
+    try {
+        return new URL(url).hostname.replace(/^www\./i, '');
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * 解析粘贴文本 → { label, source, sourceUrl, content, tags }。
+ * 支持两种输入：
+ *   1) 「头部键值 + 分隔线 + 正文」纯文本（分隔线 = 单独一行的 ≥3 个 - 或 =）
+ *   2) 一体 JSON：{ title|label|name, source|author, sourceUrl|url|link, content|prompt|body, tags }
+ * 解析不到已知字段时按兜底规则处理（整段链接 / 仅正文 / 无内容）。
+ * @param {string} raw 粘贴文本
+ * @returns {{label:string, source:string, sourceUrl:string, content:string, tags:string[]}|null} null = 无可解析内容
+ */
+function parsePromptImportText(raw) {
+    const text = String(raw ?? '').replace(/\r\n?/g, '\n');
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+
+    // ── 一体 JSON ──
+    if (trimmed.startsWith('{')) {
+        try {
+            const data = JSON.parse(trimmed);
+            if (data && typeof data === 'object' && !Array.isArray(data)) {
+                const pick = (...keys) => {
+                    for (const key of keys) {
+                        const value = data[key];
+                        if (typeof value === 'string' && value.trim()) return value.trim();
+                    }
+                    return '';
+                };
+                const parsed = {
+                    label: pick('title', 'label', 'name'),
+                    source: pick('source', 'author'),
+                    sourceUrl: pick('sourceUrl', 'source_url', 'url', 'link'),
+                    content: stripPromptImportFence(pick('content', 'prompt', 'body', 'text')),
+                    tags: Array.isArray(data.tags)
+                        ? [...new Set(data.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
+                        : splitPromptImportTags(pick('tags')),
+                };
+                if (!parsed.label && parsed.content) parsed.label = promptLabelFromContent(parsed.content);
+                return (parsed.label || parsed.content || parsed.sourceUrl) ? parsed : null;
+            }
+        } catch {
+            // 不是合法 JSON → 落回文本格式
+        }
+    }
+
+    // ── 头部键值 + 分隔线 + 正文 ──
+    const result = { label: '', source: '', sourceUrl: '', content: '', tags: [] };
+    const lines = text.split('\n');
+    const sepIndex = lines.findIndex(line => /^\s*(?:-{3,}|={3,})\s*$/.test(line));
+    const sepHeader = sepIndex >= 0 ? lines.slice(0, sepIndex) : [];
+    // 分隔线只在它前面确实有已知键时才算数（否则可能是正文里的 markdown 分割线，不能切）
+    const sepHeaderHasKey = sepHeader.some(line => {
+        const matched = line.match(/^\s*([^:：]+)[:：]([\s\S]*)$/);
+        return !!matched && !!PROMPT_IMPORT_KEYS[normalizePromptImportKey(matched[1])];
+    });
+    let headerLines;
+    let bodyLines;
+
+    if (sepIndex >= 0 && sepHeaderHasKey) {
+        headerLines = sepHeader;
+        bodyLines = lines.slice(sepIndex + 1);
+    } else {
+        // 无分隔线：从开头吃连续的已知键值行（跳过前导空行）
+        const header = [];
+        let cursor = 0;
+        for (; cursor < lines.length; cursor++) {
+            const line = lines[cursor];
+            if (!line.trim()) {
+                if (header.length) break;
+                continue;
+            }
+            const matched = line.match(/^\s*([^:：]+)[:：]([\s\S]*)$/);
+            if (!matched || !PROMPT_IMPORT_KEYS[normalizePromptImportKey(matched[1])]) break;
+            header.push(line);
+        }
+        if (!header.length) {
+            // 整段只有一个链接 → 只填来源URL + 站点名
+            if (/^https?:\/\/\S+$/i.test(trimmed)) {
+                result.sourceUrl = trimmed;
+                result.source = promptSourceFromUrl(trimmed);
+                return result;
+            }
+            bodyLines = lines;
+        } else {
+            headerLines = header;
+            bodyLines = lines.slice(cursor);
+        }
+    }
+
+    (headerLines || []).forEach(line => {
+        const matched = line.match(/^\s*([^:：]+)[:：]([\s\S]*)$/);
+        if (!matched) return;
+        const field = PROMPT_IMPORT_KEYS[normalizePromptImportKey(matched[1])];
+        if (!field) return;
+        const value = matched[2].trim();
+        if (field === 'tags') result.tags = splitPromptImportTags(value);
+        else result[field] = value;
+    });
+
+    result.content = stripPromptImportFence((bodyLines || []).join('\n').trim());
+    if (!result.label && result.content) result.label = promptLabelFromContent(result.content);
+    return (result.label || result.content || result.sourceUrl) ? result : null;
 }
 
 /**
@@ -999,7 +1202,7 @@ function addPrompt() {
  * 标签编辑内嵌在弹窗里（参考 NAI 预设编辑）：搜索 / 全选 / 清空 / 标签云 / 新建并选中。
  * @param {object} gen 当前生成内容
  * @param {number} index 编辑时的数组下标；新增传 -1
- * @param {{label:string, source?:string, content:string, tags:string[]}} prompt 初始值
+ * @param {{label:string, source?:string, sourceUrl?:string, content:string, tags:string[]}} prompt 初始值
  */
 function openPromptDialog(gen, index, prompt) {
     const isEdit = index >= 0;
@@ -1040,6 +1243,9 @@ function openPromptDialog(gen, index, prompt) {
                     <input type="text" id="dlg-prompt-source" value="${escapeHtml(prompt.source || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_source_placeholder'))}"
                         title="${escapeHtml(translate('ccore_gen_prompt_source_title'))}"
                         style="flex:2 1 0;min-width:0;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
+                    <input type="text" id="dlg-prompt-source-url" value="${escapeHtml(prompt.sourceUrl || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_source_url_placeholder'))}"
+                        title="${escapeHtml(translate('ccore_gen_prompt_source_url_title'))}"
+                        style="flex:3 1 0;min-width:0;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;">
                 </div>
                 <div class="cc-prompt-split">
                     <div class="cc-prompt-split-main">
@@ -1088,6 +1294,14 @@ function openPromptDialog(gen, index, prompt) {
                             </div>
                         </div>
                         <div class="cc-prompt-side-group cc-prompt-side-bottom">
+                            <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_parse'))}</div>
+                            <div class="cc-prompt-parse-row">
+                                <textarea id="dlg-prompt-parse-input" rows="1" placeholder="${escapeHtml(translate('ccore_gen_prompt_parse_ph'))}"></textarea>
+                                ${canReadClipboard() ? `<button type="button" class="btn-secondary cc-prompt-parse-btn" id="dlg-prompt-paste-btn" title="${escapeHtml(translate('ccore_gen_prompt_paste_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_paste'))}</button>` : ''}
+                                <button type="button" class="btn-secondary cc-prompt-parse-btn" id="dlg-prompt-parse-btn" title="${escapeHtml(translate('ccore_gen_prompt_parse_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_parse'))}</button>
+                            </div>
+                        </div>
+                        <div class="cc-prompt-side-group">
                             <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_actions'))}</div>
                             <div class="cc-prompt-actions">
                                 ${isEdit && otherGenerators.length > 0 ? `
@@ -1137,10 +1351,12 @@ function openPromptDialog(gen, index, prompt) {
                 onClick: () => {
                     const labelEl = dlg.dialogElement?.querySelector('#dlg-prompt-label');
                     const sourceEl = dlg.dialogElement?.querySelector('#dlg-prompt-source');
+                    const sourceUrlEl = dlg.dialogElement?.querySelector('#dlg-prompt-source-url');
                     const contentEl = dlg.dialogElement?.querySelector('#dlg-prompt-content');
                     const floorModeEl = dlg.dialogElement?.querySelector('#dlg-prompt-floor-mode');
                     const label = (labelEl?.value || '').trim();
                     const source = (sourceEl?.value || '').trim();
+                    const sourceUrl = (sourceUrlEl?.value || '').trim();
                     const content = (contentEl?.value || '').trim();
                     const modeVal = floorModeEl?.value;
                     const floorMode = modeVal === 'latest' ? 'latest' : (modeVal === 'range' ? 'range' : 'current');
@@ -1174,6 +1390,7 @@ function openPromptDialog(gen, index, prompt) {
                         }
                         gen.prompts[index].label = label;
                         gen.prompts[index].source = source;
+                        gen.prompts[index].sourceUrl = sourceUrl;
                         gen.prompts[index].content = content;
                         gen.prompts[index].tags = tags;
                         gen.prompts[index].floorMode = floorMode;
@@ -1188,7 +1405,7 @@ function openPromptDialog(gen, index, prompt) {
                     }
                     gen.prompts = gen.prompts || [];
                     const newId = createPromptId();
-                    gen.prompts.push({ id: newId, label, source, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix });
+                    gen.prompts.push({ id: newId, label, source, sourceUrl, content, tags, floorMode, floorRange, refsMode, refsPrefix, refsSuffix });
                     // 没有「当前条目」时用第一条兜底（指定条目模式才用得到）
                     if (!gen.activePromptId) gen.activePromptId = newId;
                     // 排序模式可变，新条目位置不固定 → 只清掉标签筛选，不跳页/不滚动
@@ -1226,6 +1443,39 @@ function openPromptDialog(gen, index, prompt) {
         tagEditor = mountTagEditor(doc, tagEditorEl, { allTags: collectAllTags(), selected: [...selectedTags] });
     }
 
+    // 解析组：同一行（textarea + 粘贴 + 解析）；解析成功即清空 textarea
+    const parseInputEl = dlg.dialogElement?.querySelector('#dlg-prompt-parse-input');
+    const pasteBtn = dlg.dialogElement?.querySelector('#dlg-prompt-paste-btn');
+    const parseBtn = dlg.dialogElement?.querySelector('#dlg-prompt-parse-btn');
+    if (pasteBtn && parseInputEl) {
+        pasteBtn.addEventListener('click', () => pasteIntoTextarea(parseInputEl));
+    }
+    if (parseBtn && parseInputEl) {
+        parseBtn.addEventListener('click', () => {
+            const parsed = parsePromptImportText(parseInputEl.value);
+            if (!parsed) {
+                showToast(translate('ccore_gen_prompt_parse_empty'), 'warning');
+                return;
+            }
+            // 解析到的字段覆盖，解析不到的保留原值（空正文不动正文）
+            const fill = (selector, value) => {
+                const el = dlg.dialogElement?.querySelector(selector);
+                if (el && value) el.value = value;
+            };
+            fill('#dlg-prompt-label', parsed.label);
+            fill('#dlg-prompt-source', parsed.source);
+            fill('#dlg-prompt-source-url', parsed.sourceUrl);
+            fill('#dlg-prompt-content', parsed.content);
+            // 标签：与已选合并后重挂标签编辑区（解析不到标签则不动）
+            if (parsed.tags.length && tagEditorEl) {
+                const merged = [...new Set([...(tagEditor ? tagEditor.getSelected() : []), ...parsed.tags])];
+                tagEditor = mountTagEditor(doc, tagEditorEl, { allTags: collectAllTags(), selected: merged });
+            }
+            parseInputEl.value = '';
+            showToast(translate('ccore_gen_prompt_parse_done'), 'info');
+        });
+    }
+
     // 转移提示词到其他生成内容：先应用弹窗内的未保存修改，再移动
     const transferBtn = dlg.dialogElement?.querySelector('#dlg-prompt-transfer-btn');
     if (transferBtn) {
@@ -1236,6 +1486,7 @@ function openPromptDialog(gen, index, prompt) {
             if (!target || !current) return;
             current.label = (dlg.dialogElement?.querySelector('#dlg-prompt-label')?.value || '').trim();
             current.source = (dlg.dialogElement?.querySelector('#dlg-prompt-source')?.value || '').trim();
+            current.sourceUrl = (dlg.dialogElement?.querySelector('#dlg-prompt-source-url')?.value || '').trim();
             current.content = (dlg.dialogElement?.querySelector('#dlg-prompt-content')?.value || '').trim();
             current.tags = tagEditor ? tagEditor.getSelected() : [...selectedTags];
             const refsFields = readRefsFields();

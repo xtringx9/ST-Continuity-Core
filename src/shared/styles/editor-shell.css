@@ -1925,6 +1925,38 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     gap: 6px;
 }
 
+/* 解析组：textarea + 粘贴 / 解析 两个按钮，整组固定单行高、不可拖动
+   高度靠 align-items: stretch 统一（以 .btn-secondary 自然高为基准，不写死 px） */
+.cc-prompt-parse-row {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.cc-prompt-parse-row textarea {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: auto;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-family: inherit;
+    line-height: 1.3;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    resize: none;
+}
+
+.cc-prompt-parse-row .cc-prompt-parse-btn,
+.cc-prompt-import-bar .cc-prompt-parse-btn {
+    flex: 0 0 auto;
+    padding: 0 10px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
 /* 「操作」分组内容：纵向排列（复制正文 / 转移），触屏也能直接点 */
 .cc-prompt-actions {
     display: flex;

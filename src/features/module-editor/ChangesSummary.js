@@ -579,6 +579,9 @@ function describePromptDiff(o, n) {
     if ((o?.source || '') !== (n?.source || '')) {
         parts.push(`${translate('ccore_gen_prompt_field_source')} "${o?.source || ''}"→"${n?.source || ''}"`);
     }
+    if ((o?.sourceUrl || '') !== (n?.sourceUrl || '')) {
+        parts.push(`${translate('ccore_gen_prompt_field_source_url')} "${o?.sourceUrl || ''}"→"${n?.sourceUrl || ''}"`);
+    }
     const oc = String(o?.content || '');
     const nc = String(n?.content || '');
     if (oc !== nc) {

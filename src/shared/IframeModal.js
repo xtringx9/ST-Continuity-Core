@@ -55,6 +55,8 @@ export class IframeModal {
         const iframe = document.createElement('iframe');
         iframe.id = this.iframeId;
         iframe.title = title;
+        // 允许 iframe 内读剪贴板（编辑器「粘贴」按钮依赖；不显式声明时被 Permissions Policy 拦）
+        iframe.setAttribute('allow', 'clipboard-read; clipboard-write');
 
         // srcdoc 模式：注入 HTML 字符串；否则加载 url
         if (options.srcdoc) {
