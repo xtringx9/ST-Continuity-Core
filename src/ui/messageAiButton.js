@@ -1060,6 +1060,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         ? (hasUntagged ? memoTag : '')
         : (allTags.includes(memoTag) ? memoTag : '');
     let keyword = '';
+    // 结果池当前展示的候选（受搜索/标签筛选影响），供「随机」按钮取池
+    let visibleCandidates = [];
 
     /** 提示词条目可搜索字段：与编辑器一致（label/source/content/tags，弹窗里对应 name/source/prompt/tags） */
     const PROMPT_ITEM_SEARCH_FIELDS = ['name', 'source', 'prompt', 'tags'];
@@ -1089,6 +1091,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         const visiblePromptItems = promptItems.filter(matchesItem);
         const visibleGroupItems = activeTag ? [] : groupItems.filter(matchesItem);
         const optionsKey = `${keyword}\u0000${activeTag}`;
+        // 结果池顺序与 refreshMatchList 一致（内容提示词 → 提示词组）
+        visibleCandidates = [...visiblePromptItems, ...visibleGroupItems];
 
         if (optionsKey !== lastOptionsKey) {
             const frag = host.doc.createDocumentFragment();
@@ -1307,6 +1311,37 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .append('<option value="system">system</option>')
         .val('user');
 
+    // 随机：从「结果池」当前展示的候选里随机挑一条并应用（等同点击该 chip）
+    const $randomBtn = $('<button>')
+        .attr('type', 'button')
+        .addClass(btnClass)
+        .text('随机')
+        .attr('title', '从当前结果池随机选一条提示词')
+        .css({
+            fontSize: '11px',
+            padding: '2px 8px',
+            height: '28px',
+            margin: '0',
+            boxSizing: 'border-box',
+            flex: '0 0 auto',
+            width: 'auto',
+            minWidth: 'max-content',
+            whiteSpace: 'nowrap',
+        })
+        .on('click', () => {
+            if (!visibleCandidates.length) {
+                showToast.info?.('当前没有可随机的提示词');
+                return;
+            }
+            // 候选多于一条时排除当前已选项，避免连点随机反复选中同一条
+            const cur = String($groupSelect.val() ?? '');
+            const pool = visibleCandidates.length > 1
+                ? visibleCandidates.filter(g => String(g.id) !== cur)
+                : visibleCandidates;
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            $groupSelect.val(String(pick.id)).trigger('change');
+        });
+
     // 角色宏选择：配置了选项时出现，选择本次生成使用的 {{char}} 替代文本（含原生角色名）
     // 模块按 modules、每个生成内容按 generator 名各自独立记忆所选条目
     let $charMacroGroup = null;
@@ -1357,6 +1392,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $groupRow = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '6px', margin: '0', width: '100%', boxSizing: 'border-box' })
         .append($('<span>').text('提示词').css(fieldLabelCss), $groupSelect, $roleSelect);
+    // 没有任何候选时不显示随机按钮（点了也只会提示空池）
+    if (groups.length) $groupRow.append($randomBtn);
 
     const $fieldRow = $('<div>')
         .css({ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', margin: '0', width: '100%', boxSizing: 'border-box' });
