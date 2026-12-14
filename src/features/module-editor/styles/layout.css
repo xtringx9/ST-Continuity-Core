@@ -855,7 +855,9 @@ section.module-detail-panel {
 }
 
 /* === 三态提示词分组（全局设置） === */
+/* 卡片自带 .form-group（display:flex），必须改回块级，否则标题与折叠体被排成左右两栏 */
 .tristate-prompt-card {
+    display: block;
     border: 1px solid var(--border-light);
     border-radius: 6px;
     margin-bottom: 10px;
