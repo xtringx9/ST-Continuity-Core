@@ -960,6 +960,11 @@ section.module-detail-panel {
     border-bottom: none;
 }
 
+/* 世界书宏模式下整块逐宏配置隐藏（.mi-list 自带 display:flex，需显式压掉 hidden） */
+.mi-list[hidden] {
+    display: none;
+}
+
 .mi-item-main {
     display: flex;
     align-items: center;

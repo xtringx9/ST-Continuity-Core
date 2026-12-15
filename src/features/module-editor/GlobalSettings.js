@@ -87,7 +87,7 @@ function renderMacroInjectSection(inject) {
                 <option value="extension"${cfg.injectMode === 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_auto') || '自动注入'}</option>
             </select>
         </div>
-        <div class="mi-list">${rows}</div>
+        <div class="mi-list" id="global-mi-list"${cfg.injectMode === 'extension' ? '' : ' hidden'}>${rows}</div>
     `;
 }
 
@@ -298,6 +298,9 @@ export function renderGlobalSettings(doc, settings, onChange, inject) {
     const saveMacroInject = () => {
         const modeSelect = container.querySelector('#global-mi-inject-mode');
         if (modeSelect) inject.injectMode = modeSelect.value === 'extension' ? 'extension' : 'macro';
+        // 逐宏配置只在「自动注入」下有意义，世界书宏模式直接收起来
+        const listEl = container.querySelector('#global-mi-list');
+        if (listEl) listEl.hidden = inject.injectMode !== 'extension';
         Object.keys(DEFAULT_MACRO_INJECT_ENTRIES).forEach(key => {
             const field = name => container.querySelector(`[data-entry="${key}"][data-field="${name}"]`);
             const prev = inject.entries[key] || DEFAULT_MACRO_INJECT_ENTRIES[key];
