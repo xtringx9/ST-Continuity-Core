@@ -1368,6 +1368,51 @@
     color: var(--text-muted, #6b7280);
 }
 
+/* 头部标题 / 来源标签：可点击查看本版所用提示词 */
+.extras-clickable {
+    cursor: pointer;
+}
+
+.extras-clickable:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+/* 提示词查看弹窗（IframeDialog 内容）：小字元信息 + 可滚动的提示词全文 */
+.extras-prompt-view {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    max-height: 60vh;
+    overflow: auto;
+}
+
+.extras-prompt-hint {
+    font-size: 12px;
+    color: var(--text-muted, #6b7280);
+}
+
+.extras-prompt-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary, #111827);
+}
+
+.extras-prompt-text {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 6px;
+    background: var(--bg-secondary, rgba(0, 0, 0, 0.04));
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 /* 「⋯ → 楼层」补录弹窗：表单行 */
 .extras-meta-dialog {
     display: flex;

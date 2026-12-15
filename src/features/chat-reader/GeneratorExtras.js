@@ -253,6 +253,8 @@ function bindDom() {
     genBtn?.addEventListener('click', onGenerateClick);
     continueBtn?.addEventListener('click', onContinueClick);
     srcBtn?.addEventListener('click', openSourceRemapForCurrent);
+    genEl?.addEventListener('click', openCurrentPromptViewer);
+    readerSrcEl?.addEventListener('click', openCurrentPromptViewer);
     metaBtn?.addEventListener('click', openVersionMetaEdit);
     refsBtn?.addEventListener('click', openVersionRefsEdit);
     delBtn?.addEventListener('click', deleteCurrentVersion);
@@ -991,7 +993,8 @@ function renderReaderMetaLabel(entry) {
     };
     appendFloorLink(entry.mesId, `#${entry.mesId}`, '在阅读中打开该楼层');
     const memFloor = entry?.versions?.[entry.index]?.meta?.floorAnchorFloor;
-    if (typeof memFloor === 'number' && Number.isFinite(memFloor)) {
+    // 记忆楼层与番外所在楼层相同时不重复显示（#1 · 记忆 #1 → #1）
+    if (typeof memFloor === 'number' && Number.isFinite(memFloor) && Math.trunc(memFloor) !== entry.mesId) {
         const floor = Math.trunc(memFloor);
         metaEl.append(doc.createTextNode(' · '));
         appendFloorLink(floor, `记忆 #${floor}`, `本版生成时使用的楼层记忆，在阅读中打开第 ${floor} 层`);
@@ -1010,7 +1013,7 @@ function renderReaderSourceLabel(entry) {
     readerSrcEl.textContent = src ? src.text : '';
     readerSrcEl.hidden = !src;
     readerSrcEl.classList.toggle('unmapped', !!src?.missing);
-    readerSrcEl.title = src ? `本版来源：${src.text}` : '';
+    readerSrcEl.title = src ? `本版来源：${src.text}（点击查看提示词）` : '';
 }
 
 /**
@@ -1627,6 +1630,48 @@ function openSourceRemapForCurrent() {
     const version = entry?.versions?.[entry.index];
     if (!entry || !version) return;
     openSourceRemap(entry, version);
+}
+
+/**
+ * 只读查看提示词：头部标题 / 来源标签点击 → 弹出当前版本所用提示词全文。
+ * 来源只存 meta.promptIds，标题与正文都从当前生成内容配置现算；不写任何数据，历史聊天同样可看。
+ */
+function openPromptViewer(entry, version) {
+    const ids = version?.meta?.promptIds;
+    if (!Array.isArray(ids) || ids.length === 0) {
+        showToast('本版未记录提示词来源', 'warning');
+        return;
+    }
+    const prompts = Array.isArray(entry?.prompts) ? entry.prompts : [];
+    const hits = ids.map((id) => prompts.find((p) => p.id === id)).filter(Boolean);
+    if (hits.length === 0) {
+        showToast('提示词已删除，无法查看', 'warning');
+        return;
+    }
+    const versionNo = entry.versions.findIndex((v) => v.id === version.id) + 1;
+    const tags = [...new Set(hits.flatMap((p) => (Array.isArray(p.tags) ? p.tags : [])))];
+    const hint = `楼层 #${entry.mesId} · ${entry.displayName} · 第 ${versionNo} 版${tags.length ? ` · 标签：${tags.join('、')}` : ''}`;
+    const blocks = hits.map((p) => `
+        ${hits.length > 1 ? `<div class="extras-prompt-name">${escapeHtml(p.label || p.id)}</div>` : ''}
+        <pre class="extras-prompt-text">${escapeHtml(String(p.content ?? ''))}</pre>`).join('');
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: `提示词：${hits[0].label || hits[0].id}`,
+        content: `
+            <div class="extras-prompt-view">
+                <div class="extras-prompt-hint">${escapeHtml(hint)}</div>
+                ${blocks}
+            </div>`,
+        buttons: [{ text: '关闭', className: 'btn-secondary', onClick: () => dlg.close() }],
+    });
+}
+
+/** 头部标题 / 来源标签点击入口：取当前阅读的条目与版本 */
+function openCurrentPromptViewer() {
+    const entry = getCurrentEntry();
+    const version = entry?.versions?.[entry.index];
+    if (!entry || !version) return;
+    openPromptViewer(entry, version);
 }
 
 /**
