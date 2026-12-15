@@ -71,8 +71,9 @@ export const WORLD_BOOK_ENTRIES = {
         },
         {
             key: [],
-            comment: '{{CONTINUITY_PROMPT}}',
-            content: '{{CONTINUITY_PROMPT}}',
+            comment: '模块生成规则',
+            content: '{{ccore_module_prompt}}',
+            legacyContents: ['{{CONTINUITY_PROMPT}}'],
             constant: true,
             order: 1,
             position: 4,
@@ -85,8 +86,9 @@ export const WORLD_BOOK_ENTRIES = {
         },
         {
             key: [],
-            comment: '{{CONTINUITY_ORDER}}',
-            content: '{{CONTINUITY_ORDER}}',
+            comment: '模块输出顺序',
+            content: '{{ccore_module_order}}',
+            legacyContents: ['{{CONTINUITY_ORDER}}'],
             constant: true,
             order: 9999,
             position: 4,
@@ -99,8 +101,9 @@ export const WORLD_BOOK_ENTRIES = {
         },
         {
             key: [],
-            comment: '{{CONTINUITY_USAGE_GUIDE}}',
-            content: '{{CONTINUITY_USAGE_GUIDE}}',
+            comment: '模块使用说明',
+            content: '{{ccore_module_guide}}',
+            legacyContents: ['{{CONTINUITY_USAGE_GUIDE}}'],
             constant: true,
             order: 9998,
             position: 4,
@@ -113,8 +116,9 @@ export const WORLD_BOOK_ENTRIES = {
         },
         {
             key: [],
-            comment: '{{CONTINUITY_MODULE_DATA}}',
-            content: '{{CONTINUITY_MODULE_DATA}}',
+            comment: '模块数据',
+            content: '{{ccore_module_data}}',
+            legacyContents: ['{{CONTINUITY_MODULE_DATA}}'],
             constant: true,
             order: 2,
             position: 4,
@@ -129,6 +133,22 @@ export const WORLD_BOOK_ENTRIES = {
             depth: 9999,
         }
     ]
+}
+
+/**
+ * 逐层条目的 content / legacy content 解析（新旧宏名都认）。
+ * 第 N 楼 = ccore_module_data_diff_recent_N（旧名 CONTINUITY_MSG_MODULE_N）。
+ */
+const PER_FLOOR_CONTENT_RE = /^\{\{(?:CONTINUITY_MSG_MODULE_|ccore_module_data_diff_recent_)(\d+)\}\}$/;
+
+/** 逐层条目的新 content 文本 */
+export function perFloorEntryContent(index) {
+    return `{{ccore_module_data_diff_recent_${index}}}`;
+}
+
+/** 逐层条目的显示名（自然语言，替代原来直接把宏名当条目名） */
+export function perFloorEntryComment(index) {
+    return `第 ${index} 楼模块变更`;
 }
 
 
@@ -205,6 +225,24 @@ export function removeWorldBookFromGlobalSettings(worldBookName, saveNow = false
 }
 
 /**
+ * 应用「世界书摘除」开关：开启时把 [CCore] 从全局世界书列表移除，关闭时加回。
+ * 只在开关变化/启动时调用；不额外记录状态，判据就是当前全局列表里有没有。
+ * @param {boolean} detach 是否摘除
+ */
+export function applyWorldBookDetach(detach) {
+    const worldBookName = WORLD_BOOK_CONSTANTS.worldBookName;
+    if (!Array.isArray(selected_world_info)) return;
+    const inGlobal = selected_world_info.includes(worldBookName);
+    if (detach && inGlobal) {
+        removeWorldBookFromGlobalSettings(worldBookName, true);
+        infoLog('[WORLD BOOK]已从全局世界书摘除（宏注入方式已接管提示词）');
+    } else if (!detach && !inGlobal && configManager.isExtensionEnabled()) {
+        addWorldBookToGlobalSettings(worldBookName, true);
+        infoLog('[WORLD BOOK]已加回全局世界书');
+    }
+}
+
+/**
  * 创建世界书和条目
  */
 async function getWorldBook(worldBookName) {
@@ -226,7 +264,7 @@ async function getWorldBook(worldBookName) {
             //     addWorldBookToGlobalSettings(worldBookName);
             // }
         }
-        if (configManager.isExtensionEnabled()) {
+        if (configManager.isExtensionEnabled() && !configManager.getMacroInjectConfig().detachWorldBook) {
             addWorldBookToGlobalSettings(worldBookName);
         }
         else {
@@ -246,18 +284,77 @@ async function getWorldBook(worldBookName) {
 }
 
 /**
- * 检查条目是否存在
+ * 条目的所有可识别 content 文本（新名 + 旧名）。
+ * 2026-12 起条目名改为自然语言，判重改为按 content（宏文本）识别：
+ * 用户改名不会导致重复创建；老条目的 content 是旧宏名，故 legacyContents 一并比较。
  */
-function entryExists(worldBookData, entryConfig) {
-    if (!worldBookData || !worldBookData.entries) {
-        return false;
-    }
+function entryContents(entryConfig) {
+    return [entryConfig.content, ...(entryConfig.legacyContents || [])]
+        .filter(Boolean)
+        .map(text => String(text).trim());
+}
 
-    // 将entries对象转换为数组
+/**
+ * 按 content 查找已有条目（content 不是稳定值时退回按 comment 查找）。
+ * 宏条目的 content 是稳定宏文本 → 用户改条目名也不会重复创建；
+ * 「版本信息」这类 content 每次加载都变，必须按 comment 识别。
+ * @returns {Object|null}
+ */
+function findEntryByContent(worldBookData, entryConfig) {
+    if (!worldBookData || !worldBookData.entries) return null;
     const entriesArray = Object.keys(worldBookData.entries).map(key => worldBookData.entries[key]);
 
-    // 检查是否存在相同名称的条目
-    return entriesArray.some(entry => entry.comment && entry.comment === entryConfig.comment);
+    const wanted = entryContents(entryConfig);
+    if (wanted.length) {
+        const byContent = entriesArray.find(entry => entry && wanted.includes(String(entry.content || '').trim()));
+        if (byContent) return byContent;
+    }
+
+    const wantedComments = [entryConfig.comment, ...(entryConfig.legacyComments || [])]
+        .filter(Boolean)
+        .map(text => String(text).trim());
+    if (wantedComments.length) {
+        return entriesArray.find(entry => entry && wantedComments.includes(String(entry.comment || '').trim())) || null;
+    }
+    return null;
+}
+
+/**
+ * 老条目就地迁移：
+ *  - comment 改成自然语言名（不再把宏名当条目名）；
+ *  - content 里的旧宏名换成新宏名（旧名仍注册为别名，功能不变，只是避免两套名字长期混用）。
+ * @returns {boolean} 是否发生了修改
+ */
+function migrateEntryComment(foundEntry, entryConfig) {
+    if (!foundEntry) return false;
+    let changed = false;
+
+    const nextComment = entryConfig.comment;
+    if (nextComment && foundEntry.comment !== nextComment) {
+        foundEntry.comment = nextComment;
+        changed = true;
+    }
+
+    const currentContent = String(foundEntry.content || '').trim();
+    const legacyContents = (entryConfig.legacyContents || []).map(text => String(text).trim());
+    if (entryConfig.content && legacyContents.includes(currentContent) && foundEntry.content !== entryConfig.content) {
+        foundEntry.content = entryConfig.content;
+        changed = true;
+    }
+
+    return changed;
+}
+
+/**
+ * 解析逐层条目编号（content 优先，旧数据兜底看 comment）。
+ * @returns {number} 编号；非逐层条目返回 NaN
+ */
+function parsePerFloorNumber(entry) {
+    const fromContent = String(entry?.content || '').trim().match(PER_FLOOR_CONTENT_RE);
+    if (fromContent) return parseInt(fromContent[1], 10);
+    const fromComment = String(entry?.comment || '').trim().match(PER_FLOOR_CONTENT_RE);
+    if (fromComment) return parseInt(fromComment[1], 10);
+    return NaN;
 }
 
 /**
@@ -275,16 +372,10 @@ function getMaxExistingEntryNumber(worldBookData) {
 
     let maxNumber = 0;
 
-    // 遍历所有条目，查找以"MSG_MODULE_"开头的comment
     entriesArray.forEach(entry => {
-        if (entry.comment && entry.comment.startsWith('{{CONTINUITY_MSG_MODULE_')) {
-            // 提取数字部分
-            const numberStr = entry.comment.replace('{{CONTINUITY_MSG_MODULE_', '').replace('}}', '');
-            const number = parseInt(numberStr, 10);
-
-            if (!isNaN(number) && number > maxNumber) {
-                maxNumber = number;
-            }
+        const number = parsePerFloorNumber(entry);
+        if (!isNaN(number) && number > maxNumber) {
+            maxNumber = number;
         }
     });
 
@@ -300,9 +391,14 @@ async function createEntry(worldBookName, worldBookData) {
 
         // 遍历所有定义的条目并创建
         for (const entryConfig of WORLD_BOOK_ENTRIES.entries) {
-            // 检查条目是否已存在
-            if (entryExists(worldBookData, entryConfig)) {
-                debugLog(`[WORLD BOOK]默认条目"${entryConfig.comment}"已存在，跳过创建`);
+            // 检查条目是否已存在（按 content 识别，改名不会重复创建）
+            const existingEntry = findEntryByContent(worldBookData, entryConfig);
+            if (existingEntry) {
+                if (migrateEntryComment(existingEntry, entryConfig)) {
+                    debugLog(`[WORLD BOOK]老条目已就地迁移（改名/换新宏名）："${entryConfig.comment}"`);
+                } else {
+                    debugLog(`[WORLD BOOK]默认条目"${entryConfig.comment}"已存在，跳过创建`);
+                }
                 continue;
             }
 
@@ -371,10 +467,18 @@ export async function createConfigEntry(worldBookName, worldBookData) {
         for (let i = 0; i < entryCount; i++) {
             // 只在奇数索引时判断条目是否存在
             if (i % 2 === 1) {
-                let tempEntry = { comment: `{{CONTINUITY_MSG_MODULE_${i}}}` };
-                if (entryExists(worldBookData, tempEntry)) {
-                    debugLog(`[WORLD BOOK]配置条目"${tempEntry.comment}"已存在，跳过创建`);
-                    // todo 后续需要判断是否需要更新
+                const entryConfig = {
+                    comment: perFloorEntryComment(i),
+                    content: perFloorEntryContent(i),
+                    legacyContents: [`{{CONTINUITY_MSG_MODULE_${i}}}`],
+                };
+                const existingEntry = findEntryByContent(worldBookData, entryConfig);
+                if (existingEntry) {
+                    if (migrateEntryComment(existingEntry, entryConfig)) {
+                        debugLog(`[WORLD BOOK]逐层老条目已就地迁移（改名/换新宏名）："${entryConfig.comment}"`);
+                    } else {
+                        debugLog(`[WORLD BOOK]配置条目"${entryConfig.comment}"已存在，跳过创建`);
+                    }
                     continue;
                 }
                 else {
@@ -382,8 +486,8 @@ export async function createConfigEntry(worldBookName, worldBookData) {
                     Object.assign(entry, {
                         key: [], // 键值必须是数组
                         keysecondary: [], // 次要键值数组
-                        comment: tempEntry.comment,
-                        content: `{{CONTINUITY_MSG_MODULE_${i}}}`,
+                        comment: entryConfig.comment,
+                        content: entryConfig.content,
                         constant: true, // 蓝灯
                         selective: false,
                         selectiveLogic: 0,
@@ -423,21 +527,12 @@ export async function createConfigEntry(worldBookName, worldBookData) {
 
             let disabledCount = 0;
             entriesArray.forEach(entry => {
-                if (entry.comment && entry.comment.startsWith('{{CONTINUITY_MSG_MODULE_')) {
-                    // 提取数字部分
-                    const numberStr = entry.comment.replace('{{CONTINUITY_MSG_MODULE_', '').replace('}}', '');
-                    const number = parseInt(numberStr, 10);
-
-                    if (!isNaN(number) && number >= entryCount) {
-                        // 超出当前entryCount的条目，设置为disabled
-                        entry.disable = true;
-                        disabledCount++;
-                        debugLog(`[WORLD BOOK]已禁用条目: ${entry.comment}`);
-                    }
-                    // else {
-                    //     // 正常条目，保持disable: false
-                    //     entry.disable = false;
-                    // }
+                const number = parsePerFloorNumber(entry);
+                if (!isNaN(number) && number >= entryCount) {
+                    // 超出当前entryCount的条目，设置为disabled
+                    entry.disable = true;
+                    disabledCount++;
+                    debugLog(`[WORLD BOOK]已禁用条目: ${entry.comment || number}`);
                 }
             });
 

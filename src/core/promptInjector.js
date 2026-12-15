@@ -1,298 +1,121 @@
-// 提示词注入管理器
-import { extension_settings } from "../../../../../extensions.js";
-import { extensionName } from '../singleton/configManager.js';
-import configManager from '../singleton/configManager.js';
-import generatedContentCache from '../singleton/generatedContentCache.js';
-import { chat } from '../../../../../../script.js';
-import { debugLog, errorLog, infoLog } from "../utils/logger.js";
-import { generateFormalPrompt } from "../modules/promptGenerator.js";
+/**
+ * 提示词注入器（setExtensionPrompt 通道）
+ *
+ * 与「世界书 + 宏」是两条并行通道，逐宏二选一（extension_config.module.macroInject）：
+ *  - mode='macro'     ：不在这里做任何事，交给世界书/预设里的 {{ccore_module_*}} 展开（默认）；
+ *  - mode='extension' ：把同样的宏文本作为值写进 ST 的 extension_prompts，
+ *                       由 ST 在组装提示词时展开（getExtensionPrompt 内部会走 substituteParams）。
+ *
+ * 值写的是「宏文本」而不是现算好的内容 → 不需要跟着聊天/楼层刷新，只在配置变更时同步一次；
+ * 展开时机与位置由 ST 决定，天然与聊天记录同步。
+ *
+ * ⚠️ ST 1.18 的 setExtensionPrompt(key, value, position, depth, scan, role, filter) 没有 order 参数：
+ *    extension_prompts 在取用时按 key 字母序排序（Object.keys().sort()），因此 order 只能编码进 key。
+ *    本模块统一用 `ccore_mi_{order 零填充4位}_{条目名}[_{楼层}]` 作为 key。
+ */
+
+import { getContext } from '../../../../../extensions.js';
+import configManager, { DEFAULT_MACRO_INJECT_ENTRIES } from '../singleton/configManager.js';
+import { debugLog, errorLog, infoLog } from '../utils/logger.js';
+import { applyWorldBookDetach } from '../utils/worldBookUtils.js';
+import { getRegisteredRecentFloors } from './macro/registry.js';
+
+/** 注入点 key 前缀（只用于识别/清理本扩展写入的项） */
+const KEY_PREFIX = 'ccore_mi_';
+
+/** 配置变更事件（configManager.setMacroInjectConfig 广播） */
+const CHANGE_EVENT = 'ccore-macro-inject-changed';
 
 /**
- * 提示词注入管理器类
+ * 每个条目对应的宏名。
+ * perFloor 会展开成多个注入点（每个出现在偶数/奇数楼层族的倒数楼层各一条），depth 由楼层索引决定。
  */
-export class PromptInjector {
-    constructor() {
-        this.injectionEnabled = false;
-        this.injectionDepth = 1;
-        this.injectionRole = 'system';
-        this.isInitialized = false;
-        // 不在构造函数中自动初始化
-    }
+const ENTRY_MACROS = {
+    prompt: () => [{ macro: '{{ccore_module_prompt}}' }],
+    order: () => [{ macro: '{{ccore_module_order}}' }],
+    guide: () => [{ macro: '{{ccore_module_guide}}' }],
+    data: () => [{ macro: '{{ccore_module_data}}' }],
+    perFloor: () => {
+        // 只按本次启动实际注册过的编号生成，避免指向不存在的宏（宏原文会漏进提示词）
+        return getRegisteredRecentFloors()
+            .map(i => ({ macro: `{{ccore_module_data_diff_recent_${i}}}`, depth: i }));
+    },
+};
 
-    /**
-     * 初始化注入管理器
-     */
-    initialize() {
-        try {
-            if (this.isInitialized) {
-                debugLog('提示词注入管理器已经初始化');
-                return;
-            }
-
-            // 从扩展设置获取注入配置
-            const settings = extension_settings[extensionName];
-            if (settings) {
-                // 不再缓存enabled状态，每次都从设置中获取
-                // 从UI控件获取深度和角色设置
-                this.loadUIControls();
-            }
-
-            this.isInitialized = true;
-            debugLog('提示词注入管理器初始化完成');
-        } catch (error) {
-            errorLog('提示词注入管理器初始化失败:', error);
-        }
-    }
-
-    /**
-     * 从UI控件加载注入设置
-     */
-    loadUIControls() {
-        try {
-            // 获取插入深度设置
-            const depthInput = document.getElementById('insertion-depth');
-            if (depthInput) {
-                this.injectionDepth = parseInt(depthInput.value) || 1;
-            }
-
-            // 获取插入角色设置
-            const roleSelect = document.getElementById('insertion-role');
-            if (roleSelect) {
-                this.injectionRole = roleSelect.value || 'system';
-            }
-
-            debugLog(`加载UI控件设置: 深度=${this.injectionDepth}, 角色=${this.injectionRole}`);
-        } catch (error) {
-            errorLog('加载UI控件设置失败:', error);
-        }
-    }
-
-    /**
-     * 检查是否应该注入提示词
-     * @returns {boolean} 是否应该注入
-     */
-    shouldInject() {
-        // 获取当前设置（每次都重新获取，确保使用最新设置）
-        const autoInject = configManager.getModuleDomainConfig().autoInject !== false; // 默认为true
-        const enabled = configManager.getExtensionConfig()?.enabled !== false; // 顶层总开关，默认为true
-
-        return enabled && this.injectionDepth >= 0 && autoInject;
-    }
-
-    /**
-     * 生成要注入的提示词对象
-     * 模块提示词 + 生成内容（小剧场、角色心理等）
-     * @returns {Object} 提示词对象
-     */
-    generateInjectionPrompt() {
-        try {
-            const modulePrompt = generateFormalPrompt();
-            const generatedContentPrompt = generateGeneratedContentPrompt();
-
-            // 合并模块提示词和生成内容
-            let content = modulePrompt;
-            if (generatedContentPrompt) {
-                content = content ? `${content}\n\n${generatedContentPrompt}` : generatedContentPrompt;
-            }
-
-            return {
-                depth: this.injectionDepth,
-                role: this.injectionRole,
-                content: content
-            };
-        } catch (error) {
-            errorLog('生成注入提示词失败:', error);
-            return null;
-        }
-    }
-
-    /**
-     * 根据深度将提示词注入到聊天数组中
-     * @param {Array} chatArray 聊天数组
-     * @param {Object} promptObject 提示词对象
-     * @returns {Array} 注入后的聊天数组
-     */
-    injectPromptToChat(chatArray, promptObject) {
-        try {
-            if (!chatArray || !promptObject) {
-                return chatArray;
-            }
-
-            const { depth, role, content } = promptObject;
-            const injectionMessage = {
-                role: role,
-                content: content
-            };
-
-            // 创建聊天数组的副本以避免修改原始引用
-            const chatCopy = [...chatArray];
-
-            // 根据注入深度将提示词插入到聊天数组中
-            if (depth === 0) {
-                // 深度0：插入到最后一条消息之后
-                chatCopy.push(injectionMessage);
-            } else {
-                // 深度>0：插入到指定位置
-                const insertIndex = Math.max(0, chatCopy.length - depth);
-                chatCopy.splice(insertIndex, 0, injectionMessage);
-            }
-
-            debugLog(`提示词注入成功: 深度=${depth}, 角色=${role}, 位置=${depth === 0 ? '最后' : `倒数第${depth}条之前`}`);
-            return chatCopy;
-        } catch (error) {
-            errorLog('提示词注入失败:', error);
-            return chatArray;
-        }
-    }
-
-    /**
-     * 处理聊天完成前的提示词注入
-     * @param {Object} eventData 事件数据
-     * @returns {Object} 处理后的事件数据
-     */
-    onChatCompletionPromptReady(eventData) {
-        try {
-            debugLog('收到CHAT_COMPLETION_PROMPT_READY事件，开始处理提示词注入');
-            // debugLog('原始事件数据:', eventData);
-
-            // 检查是否应该注入
-            if (!this.shouldInject()) {
-                debugLog('提示词注入已禁用，跳过注入');
-                return eventData; // 返回原始数据
-            }
-
-            // 重新加载UI控件设置（确保使用最新设置）
-            this.loadUIControls();
-
-            // 生成要注入的提示词
-            const promptObject = this.generateInjectionPrompt();
-            if (!promptObject) {
-                errorLog('无法生成提示词对象，跳过注入');
-                return eventData; // 返回原始数据
-            }
-
-            debugLog('生成的提示词对象:', promptObject);
-
-            // 检查聊天数组是否存在
-            if (!eventData.chat || !Array.isArray(eventData.chat)) {
-                errorLog('聊天数组不存在或格式错误，跳过注入');
-                return eventData; // 返回原始数据
-            }
-
-            debugLog('原始聊天数组长度:', eventData.chat.length);
-            debugLog('原始聊天数组内容:', eventData.chat);
-
-            // 直接修改eventData.chat数组
-            const { depth, role, content } = promptObject;
-            const injectionMessage = {
-                role: role,
-                content: content
-            };
-
-            // 直接修改eventData.chat数组（不创建副本）
-            if (depth === 0) {
-                // 深度0：插入到最后一条消息之后
-                eventData.chat.push(injectionMessage);
-            } else {
-                // 深度>0：插入到指定位置
-                const insertIndex = Math.max(0, eventData.chat.length - depth);
-                eventData.chat.splice(insertIndex, 0, injectionMessage);
-            }
-
-            debugLog('注入后的聊天数组长度:', eventData.chat.length);
-            debugLog('注入后的聊天数组内容:', eventData.chat);
-
-            infoLog(`提示词注入完成: 深度=${promptObject.depth}, 角色=${promptObject.role}, 聊天数组长度=${eventData.chat.length}`);
-
-            // 关键修复：返回修改后的事件数据
-            return eventData;
-        } catch (error) {
-            errorLog('处理聊天完成前提示词注入失败:', error);
-            // 出错时返回原始数据
-            return eventData;
-        }
-    }
-
-    /**
-     * 更新注入设置
-     * @param {boolean} enabled 是否启用
-     * @param {number} depth 注入深度
-     * @param {string} role 注入角色
-     */
-    updateSettings(enabled, depth, role) {
-        this.injectionEnabled = enabled;
-        this.injectionDepth = depth;
-        this.injectionRole = role;
-
-        debugLog(`注入设置已更新: 启用=${enabled}, 深度=${depth}, 角色=${role}`);
-    }
-
-    /**
-     * 重置注入状态（用于新的请求）
-     */
-    resetInjectionState() {
-        this.hasInjectedForCurrentRequest = false;
-        debugLog('提示词注入状态已重置，可以接受新的注入请求');
-    }
-
-    /**
-     * 停止注入管理器功能
-     * 不销毁实例，只停止功能，事件监听器仍然存在
-     */
-    destroy() {
-        try {
-            this.injectionEnabled = false;
-            this.hasInjectedForCurrentRequest = false;
-            debugLog('提示词注入管理器功能已停止（实例仍存在）');
-        } catch (error) {
-            errorLog('停止提示词注入管理器功能失败:', error);
-        }
+/** 清掉本扩展上次写入的所有注入点 */
+function clearInjection(context) {
+    const prompts = context?.extensionPrompts;
+    if (!prompts) return;
+    for (const key of Object.keys(prompts)) {
+        if (key.startsWith(KEY_PREFIX)) delete prompts[key];
     }
 }
 
 /**
- * 生成生成内容提示词（小剧场、角色心理等）
- * 从 generatedContentCache 读取最近 N 条消息的生成内容，按 generator 分组构建
- * 空内容不注入
- * @returns {string} 生成内容提示词，无内容时返回空字符串
+ * 按当前配置同步注入点（幂等：先清自己的 key 再按需重建）。
+ * @returns {number} 实际写入的注入点数量
  */
-function generateGeneratedContentPrompt() {
+export function syncMacroInjection() {
     try {
-        // 获取启用的 generators
-        const generators = configManager.getGenerators();
-        if (generators.length === 0) return '';
-
-        // 从缓存读取最近 5 条消息的生成内容
-        const recentContents = generatedContentCache.getRecent(5);
-        if (recentContents.length === 0) return '';
-
-        // 按 generator name 分组
-        const grouped = new Map(); // name -> [{mesId, text}]
-        for (const item of recentContents) {
-            if (!grouped.has(item.name)) grouped.set(item.name, []);
-            grouped.get(item.name).push(item);
+        const context = getContext();
+        if (!context?.extensionPrompts || typeof context.setExtensionPrompt !== 'function') {
+            debugLog('提示词注入器: 当前 ST 版本不提供 setExtensionPrompt，跳过');
+            return 0;
         }
 
-        // 按 generators 配置顺序构建文本
-        const sections = [];
-        for (const gen of generators) {
-            const items = grouped.get(gen.name);
-            if (!items || items.length === 0) continue;
+        clearInjection(context);
 
-            const lines = [`--- ${gen.displayName} ---`];
-            for (const item of items) {
-                lines.push(`[楼层${item.mesId}]`);
-                lines.push(item.text);
+        if (!configManager.isExtensionEnabled()) {
+            debugLog('提示词注入器: 扩展未启用，已清空注入点');
+            return 0;
+        }
+
+        const cfg = configManager.getMacroInjectConfig();
+        let count = 0;
+        for (const name of Object.keys(DEFAULT_MACRO_INJECT_ENTRIES)) {
+            const entry = cfg.entries?.[name];
+            if (!entry?.enabled || entry.mode !== 'extension') continue;
+
+            for (const item of ENTRY_MACROS[name]()) {
+                const depth = item.depth !== undefined ? item.depth : entry.depth;
+                const key = `${KEY_PREFIX}${String(entry.order).padStart(4, '0')}_${name}`
+                    + (item.depth !== undefined ? `_${item.depth}` : '');
+                context.setExtensionPrompt(key, item.macro, entry.position, depth, entry.scan, entry.role);
+                count++;
             }
-            sections.push(lines.join('\n'));
         }
 
-        if (sections.length === 0) return '';
-        return `=== 生成内容 ===\n\n${sections.join('\n\n')}`;
+        infoLog(`提示词注入器: 已同步 ${count} 个注入点`);
+        return count;
     } catch (error) {
-        errorLog('生成生成内容提示词失败:', error);
-        return '';
+        errorLog('提示词注入器: 同步注入点失败', error);
+        return 0;
     }
 }
 
+/**
+ * 应用整份宏注入配置：注入点同步 + 世界书摘除。
+ * @returns {number} 实际写入的注入点数量
+ */
+export function applyMacroInjectConfig() {
+    const count = syncMacroInjection();
+    try {
+        applyWorldBookDetach(configManager.getMacroInjectConfig().detachWorldBook);
+    } catch (error) {
+        errorLog('提示词注入器: 应用世界书摘除开关失败', error);
+    }
+    return count;
+}
 
+/**
+ * 初始化注入器：首次同步 + 监听配置变更。
+ */
+export function initPromptInjector() {
+    try {
+        document.addEventListener(CHANGE_EVENT, () => applyMacroInjectConfig());
+        applyMacroInjectConfig();
+        debugLog('提示词注入器: 初始化完成');
+    } catch (error) {
+        errorLog('提示词注入器: 初始化失败', error);
+    }
+}

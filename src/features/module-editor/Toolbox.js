@@ -168,7 +168,7 @@ function getPreviewModes() {
         if (i % 2 === 1) {
             modes.push({
                 value: `chat_module_${i}`,
-                label: `{{CONTINUITY_MSG_MODULE_${i}}} ${translate('ccore_label_macro')}`
+                label: `{{ccore_module_data_diff_recent_${i}}} ${translate('ccore_label_macro')}`
             });
         }
     }
@@ -268,13 +268,13 @@ function bindPreviewEvents(doc) {
         let macroText = '';
         if (mode.startsWith('chat_module_')) {
             const index = parseInt(mode.split('_').pop());
-            macroText = `{{CONTINUITY_MSG_MODULE_${index}}}`;
+            macroText = `{{ccore_module_data_diff_recent_${index}}}`;
         } else {
             switch (mode) {
-                case 'prompt': macroText = '{{CONTINUITY_PROMPT}}'; break;
-                case 'order': macroText = '{{CONTINUITY_ORDER}}'; break;
-                case 'usage': macroText = '{{CONTINUITY_USAGE_GUIDE}}'; break;
-                case 'data': macroText = '{{CONTINUITY_MODULE_DATA}}'; break;
+                case 'prompt': macroText = '{{ccore_module_prompt}}'; break;
+                case 'order': macroText = '{{ccore_module_order}}'; break;
+                case 'usage': macroText = '{{ccore_module_guide}}'; break;
+                case 'data': macroText = '{{ccore_module_data}}'; break;
             }
         }
 

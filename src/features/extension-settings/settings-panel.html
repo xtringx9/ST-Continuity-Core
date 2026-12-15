@@ -23,6 +23,7 @@
                 
                 <div class="continuity-tabs">
                     <button class="continuity-tab-btn active" data-tab="module-behavior" data-i18n="ccore_settings_tab_module_behavior">模块行为</button>
+                    <button class="continuity-tab-btn" data-tab="macro-inject" data-i18n="ccore_settings_tab_macro_inject">宏注入</button>
                     <button class="continuity-tab-btn" data-tab="feature-enhance" data-i18n="ccore_settings_tab_feature_enhance">功能增强</button>
                     <button class="continuity-tab-btn" data-tab="backend" data-i18n="ccore_settings_tab_backend">后端配置</button>
                     <button class="continuity-tab-btn" data-tab="debug" data-i18n="ccore_settings_tab_debug">调试设置</button>
@@ -84,6 +85,25 @@
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <div class="continuity-tab-content" id="tab-macro-inject">
+                    <div class="continuity-setting-card">
+                        <div class="continuity-section-label" data-i18n="ccore_macro_inject_group">宏注入</div>
+                        <div class="setting-main">
+                            <div class="setting-text">
+                                <span class="setting-hint" data-i18n="ccore_macro_inject_hint">每条宏可单独选择「世界书宏」或「扩展直注」。世界书宏＝由世界书/预设里的 {{ccore_module_*}} 展开（默认，行为不变）；扩展直注＝本扩展通过 setExtensionPrompt 直接写入提示词，不再依赖世界书。顺序用于同一位置内的排列（数值小在前）。</span>
+                            </div>
+                        </div>
+                        <div class="setting-subs">
+                            <label class="sub-row" for="ccore_macro_inject_detach">
+                                <input id="ccore_macro_inject_detach" type="checkbox" />
+                                <span data-i18n="ccore_macro_inject_detach">从全局世界书摘除 [CCore]</span>
+                            </label>
+                            <span class="setting-hint" data-i18n="ccore_macro_inject_detach_hint">开启后把 [CCore] 从全局世界书列表移除（条目仍保留在世界书里，随时可切回）。</span>
+                        </div>
+                    </div>
+                    <div id="ccore_macro_inject_list"></div>
                 </div>
 
                 <div class="continuity-tab-content" id="tab-feature-enhance">

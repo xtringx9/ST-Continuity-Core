@@ -44,6 +44,34 @@ export function setModuleDataAtResolver(fn) {
     moduleDataAtResolver = fn;
 }
 
+// 命名空间宏 {{ccore_module::...}} / {{ccore_generator::...}}：解析逻辑在 core/macro/namespace.js
+// （namespace → promptGenerator，variableReplacer 不能反向依赖），此处只做预展开转发。
+let namespaceMacroResolver = null;
+/**
+ * 注册命名空间宏解析器（namespace.js 自注册）。
+ * @param {(ns:'module'|'generator', args:string[], ctx:Object)=>string} fn
+ */
+export function setNamespaceMacroResolver(fn) {
+    namespaceMacroResolver = fn;
+}
+
+/** 取 {{ccore_msg_gen}} 的值（供宏引擎的 ccore_generator 处理器复用已注入解析器） */
+export function resolveMsgGen(mesId, genName, opts = {}) {
+    return msgGenResolver ? (msgGenResolver(mesId, genName, opts) || '') : '';
+}
+
+// {{ccore_generator::<name>::refs}}：取指定坐标版本「记录的引用正文」，由 moduleAiGenerator 注入。
+let genRefsResolver = null;
+/** @param {(mesId:number, genName:string, opts:Object)=>string} fn */
+export function setGenRefsResolver(fn) {
+    genRefsResolver = fn;
+}
+
+/** 取 {{ccore_generator::<name>::refs}} 的值 */
+export function resolveGenRefs(mesId, genName, opts = {}) {
+    return genRefsResolver ? (genRefsResolver(mesId, genName, opts) || '') : '';
+}
+
 // 导入SillyTavern的getContext函数
 let getContext;
 try {
@@ -244,6 +272,8 @@ export function replaceVariables(prompt) {
  *   {{ccore_msg_module}}       → 指定楼层 mesId 的模块数据（经注入的解析器现算）
  *   {{ccore_msg_gen}}          → 当前正在生成的 generator 在该楼层已存的正文
  *   {{ccore_msg_gen::名称}}    → 指定 generator 在该楼层已存的正文
+ *   {{ccore_module::...}}      → 模块命名空间宏（prompt/order/guide/data，支持锚点/diff/recent）
+ *   {{ccore_generator::...}}   → 生成内容命名空间宏（content/refs + 楼层/swipe/version 坐标）
  * 自定义角色文本（per-chat，存 chat_metadata.ccore.charMacros，可多选项，模块与生成内容各自记住当前生效项）：
  *   选了某个选项后 {{char}} / <char> / <BOT> 先在这里被替换，ST 不再展开成角色名；未选择则原样交给 ST。
  * 未注入解析器时回退为空（保持兼容）。
@@ -305,6 +335,38 @@ export function expandPrompts(text, mesId, options = {}) {
             debugLog("变量替换器: {{ccore_msg_gen}} 展开失败", e);
         }
     }
+    // 命名空间宏：{{ccore_module::...}} / {{ccore_generator::...}}
+    // 老宏引擎不支持带参宏，故这里统一预展开（新引擎也有同名宏处理器，先到先得）。
+    // ⚠️ 捕获组只取 `module` / `generator`（前缀 ccore_ 写在正则字面里），
+    //    resolveNamespaceMacro 认的是这一层名字，别再传成 ccore_generator。
+    if (out.includes('{{ccore_module::') || out.includes('{{ccore_generator::')) {
+        try {
+            out = out.replace(/\{\{ccore_(module|generator)::([^}]*)\}\}/g, (_match, ns, rawArgs) => {
+                if (!namespaceMacroResolver) {
+                    debugLog('变量替换器: 命名空间宏解析器未注入，清空该宏');
+                    return '';
+                }
+                const args = String(rawArgs).split('::').map(s => s.trim()).filter(s => s !== '');
+                const value = namespaceMacroResolver(ns, args, {
+                    mesId,
+                    genName: options.genName || '',
+                    sourceInnerSwipeId: options.sourceInnerSwipeId,
+                    isContinueMode: options.isContinueMode === true,
+                    // 本次弹窗里手动选的引用坐标（{{ccore_generator::current::refs}} 优先用它）
+                    genRefSelections: options.genRefSelections,
+                    // 引用包裹文本（本次生效的提示词条目）
+                    refsPrefix: options.refsPrefix,
+                    refsSuffix: options.refsSuffix,
+                }) || '';
+                debugLog(`变量替换器: {{ccore_${ns}::${args.join('::')}}} → ${value.length} 字符`);
+                return value;
+            });
+            // 兜底：写法不合法时不要把宏原文喂给模型
+            out = out.replace(/\{\{(?:ccore_module|ccore_generator)::[^}]*\}\}/g, () => '');
+        } catch (e) {
+            debugLog("变量替换器: 命名空间宏展开失败", e);
+        }
+    }
     // {{CONTINUITY_MODULE_DATA::楼层}} / ::latest：带参写法才预展开（指定楼层取模块数据）；
     // 无参写法不碰，保持原样交给 ST 的 {{CONTINUITY_MODULE_DATA}} 宏。
     if (out.includes('{{CONTINUITY_MODULE_DATA::')) {
@@ -352,6 +414,9 @@ export function expandPrompts(text, mesId, options = {}) {
         debugLog("变量替换器: 自定义 {{char}} 展开失败", e);
     }
     // 3. ST 全套宏
+    // skipStMacros=true：调用方后面还会把文本交给 ST 自己展开一次（如 generateRaw），
+    // 这里跳过可避免同一批 ST 宏被展开两遍。
+    if (options.skipStMacros) return out;
     try {
         return substituteParams(out);
     } catch (e) {

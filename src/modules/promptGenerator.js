@@ -892,6 +892,33 @@ export function generateModuleDataPromptAt(anchorFloor, mode) {
     return buildModuleDataPrompt(mode, anchor);
 }
 
+/**
+ * 倒数层定位：与 CONTINUITY_MSG_MODULE_N 完全同口径（N 从 1 起，1 = 最近一个完整回合）。
+ * @param {number} n 倒数序号（1 起）
+ * @returns {number|null} 绝对楼层；越界返回 null
+ */
+function getRecentFloor(n) {
+    if (!chat || chat.length < 1) return null;
+    const idx = Math.trunc(Number(n));
+    if (!Number.isFinite(idx) || idx < 1) return null;
+    const isUserMessage = chat[chat.length - 1].is_user || chat[chat.length - 1].role === 'user';
+    const curIndex = chat.length - 1 - (isUserMessage ? idx : idx + 1);
+    return curIndex >= 0 ? curIndex : null;
+}
+
+/**
+ * {{ccore_module::data::recent::N}}：倒数第 N 个完整回合的「累积模块数据」。
+ * 输出格式与 generateModuleDataPrompt 一致，仅取数楼层换成倒数锚点。
+ * @param {number} n 倒数序号（1 起）
+ * @param {string} [mode] 三态模式；缺省按 getPromptMode 推导
+ * @returns {string}
+ */
+export function generateModuleDataPromptRecent(n, mode) {
+    const anchorFloor = getRecentFloor(n);
+    if (anchorFloor === null) return '';
+    return buildModuleDataPrompt(mode, anchorFloor);
+}
+
 /** 生成期三态口径（与无参宏在 dryRun 组装时一致）：异步开启=async-alone，否则 sync */
 function _generationPromptMode() {
     return configManager.getModuleAsyncConfig().enabled ? 'async-alone' : 'sync';

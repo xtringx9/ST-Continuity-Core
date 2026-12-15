@@ -1,11 +1,12 @@
 // src/ui/extensionSettingsManager.js
 
-import configManager, { extensionFolderPath } from "../singleton/configManager.js";
+import configManager, { extensionFolderPath, DEFAULT_MACRO_INJECT_ENTRIES } from "../singleton/configManager.js";
 import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import { infoLog, errorLog, debugLog, DEBUG_GROUPS } from "../utils/logger.js";
 import { removeUIfromContextBottom } from "../core/contextBottomUI.js";
 import { setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/smartFold.js";
 import { setTabGroupEnabled } from "../core/context-ui/tabGroup.js";
+import { applyMacroInjectConfig } from "../core/promptInjector.js";
 import { addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
 import {
     addWorldBookToGlobalSettings,
@@ -77,6 +78,8 @@ export function loadSettingsToUI() {
     $("#continuity_smart_fold").prop("checked", configManager.isSmartFoldEnabled());
     $("#continuity_smart_fold_all").prop("checked", configManager.isSmartFoldOtherDetailsEnabled());
     $("#continuity_tab_group").prop("checked", configManager.isTabGroupEnabled());
+    $("#ccore_macro_inject_detach").prop("checked", configManager.getMacroInjectConfig().detachWorldBook);
+    renderMacroInjectRows();
     $("#continuity_include_hidden_messages").prop("checked", extensionConfig.module?.includeHiddenMessages?.enabled !== false);
     $("#continuity_api_manager").prop("checked", configManager.isApiManagerEnabled());
 
@@ -106,6 +109,8 @@ export function onEnabledToggle(event) {
     } else {
         disableContinuityCore();
     }
+    // 启用/禁用后重算宏注入点（禁用时清空，避免宏原文漏进提示词）
+    applyMacroInjectConfig();
 }
 
 /**
@@ -597,11 +602,131 @@ export function onTabGroupToggle(event) {
     infoLog(`[页签] ${enabled ? '已开启' : '已关闭'}`);
 }
 
+/** 宏注入条目的显示名（data-i18n key + 中文兜底） */
+const MACRO_INJECT_LABELS = {
+    prompt: ['ccore_macro_inject_prompt', '模块生成规则'],
+    order: ['ccore_macro_inject_order', '模块输出顺序'],
+    guide: ['ccore_macro_inject_guide', '模块使用说明'],
+    data: ['ccore_macro_inject_data', '模块数据'],
+    perFloor: ['ccore_macro_inject_per_floor', '逐层模块变更'],
+};
+
+const MACRO_INJECT_POSITIONS = [
+    [0, 'ccore_macro_inject_pos_in_prompt', '提示词内'],
+    [1, 'ccore_macro_inject_pos_in_chat', '聊天内'],
+    [2, 'ccore_macro_inject_pos_before', '提示词前'],
+];
+
+const MACRO_INJECT_ROLES = [
+    [0, 'ccore_macro_inject_role_system', 'system'],
+    [1, 'ccore_macro_inject_role_user', 'user'],
+    [2, 'ccore_macro_inject_role_assistant', 'assistant'],
+];
+
+/**
+ * 渲染「宏注入」逐宏配置行（数据源 configManager.getMacroInjectConfig()）。
+ */
+export function renderMacroInjectRows() {
+    const container = $('#ccore_macro_inject_list');
+    if (!container.length) return;
+
+    const cfg = configManager.getMacroInjectConfig();
+    const optionHtml = (list, selected) => list
+        .map(([value, key, fallback]) => `<option value="${value}" ${Number(selected) === value ? 'selected' : ''} data-i18n="${key}">${fallback}</option>`)
+        .join('');
+
+    const rows = Object.keys(DEFAULT_MACRO_INJECT_ENTRIES).map(key => {
+        const entry = cfg.entries[key];
+        const [labelKey, labelFallback] = MACRO_INJECT_LABELS[key] || [`ccore_macro_inject_${key}`, key];
+        return `
+            <div class="continuity-setting-card ccore-mi-row" data-entry="${key}">
+                <div class="setting-main">
+                    <input type="checkbox" data-field="enabled" ${entry.enabled ? 'checked' : ''} />
+                    <div class="setting-text">
+                        <label data-i18n="${labelKey}">${labelFallback}</label>
+                    </div>
+                </div>
+                <div class="setting-subs">
+                    <div class="sub-row">
+                        <label data-i18n="ccore_macro_inject_mode">注入方式</label>
+                        <select class="continuity-form-input" data-field="mode">
+                            <option value="macro" ${entry.mode === 'macro' ? 'selected' : ''} data-i18n="ccore_macro_inject_mode_macro">世界书宏</option>
+                            <option value="extension" ${entry.mode === 'extension' ? 'selected' : ''} data-i18n="ccore_macro_inject_mode_extension">扩展直注</option>
+                        </select>
+                    </div>
+                    <div class="sub-row">
+                        <label data-i18n="ccore_macro_inject_position">位置</label>
+                        <select class="continuity-form-input" data-field="position">${optionHtml(MACRO_INJECT_POSITIONS, entry.position)}</select>
+                    </div>
+                    <div class="sub-row">
+                        <label data-i18n="ccore_macro_inject_depth">深度</label>
+                        <input class="continuity-form-input" type="number" min="0" step="1" data-field="depth" value="${entry.depth}" />
+                    </div>
+                    <div class="sub-row">
+                        <label data-i18n="ccore_macro_inject_role">角色</label>
+                        <select class="continuity-form-input" data-field="role">${optionHtml(MACRO_INJECT_ROLES, entry.role)}</select>
+                    </div>
+                    <div class="sub-row">
+                        <label data-i18n="ccore_macro_inject_order_label">顺序</label>
+                        <input class="continuity-form-input" type="number" step="1" data-field="order" value="${entry.order}" />
+                    </div>
+                    <label class="sub-row" for="ccore_macro_inject_scan_${key}">
+                        <input id="ccore_macro_inject_scan_${key}" type="checkbox" data-field="scan" ${entry.scan ? 'checked' : ''} />
+                        <span data-i18n="ccore_macro_inject_scan">允许世界书扫描</span>
+                    </label>
+                </div>
+            </div>`;
+    });
+
+    container.html(rows.join(''));
+}
+
+/**
+ * 逐宏配置变更：从行内控件读回整条配置并落盘（触发注入点重新同步）。
+ * @param {Event} event
+ */
+export function onMacroInjectChange(event) {
+    const row = event.target?.closest?.('.ccore-mi-row');
+    const entryKey = row?.dataset?.entry;
+    if (!entryKey) return;
+
+    const cfg = configManager.getMacroInjectConfig();
+    const current = cfg.entries[entryKey];
+    if (!current) return;
+
+    const readValue = (field) => row.querySelector(`[data-field="${field}"]`)?.value;
+    const readChecked = (field) => row.querySelector(`[data-field="${field}"]`)?.checked;
+
+    cfg.entries[entryKey] = {
+        ...current,
+        enabled: readChecked('enabled') ?? current.enabled,
+        mode: readValue('mode') ?? current.mode,
+        order: Number(readValue('order')),
+        position: Number(readValue('position')),
+        depth: Number(readValue('depth')),
+        role: Number(readValue('role')),
+        scan: readChecked('scan') ?? current.scan,
+    };
+    configManager.setMacroInjectConfig(cfg);
+    infoLog(`[宏注入] ${entryKey} 已更新`);
+}
+
+/**
+ * 「从全局世界书摘除 [CCore]」开关：切换后立即把 [CCore] 移出/加回全局世界书列表。
+ * @param {Event} event
+ */
+export function onMacroInjectDetachToggle(event) {
+    const enabled = Boolean($(event.target).prop('checked'));
+    const cfg = configManager.getMacroInjectConfig();
+    cfg.detachWorldBook = enabled;
+    configManager.setMacroInjectConfig(cfg);
+    infoLog(`[宏注入] 世界书摘除: ${enabled ? '已摘除' : '已加回'}`);
+}
+
 /**
  * API 连接管理开关切换：开启时向 ST 原生「API 连接」抽屉注入管理面板，关闭则移除。
  * @param {Event} event
- */
-export function onApiManagerToggle(event) {
+ */export function onApiManagerToggle(event) {
     const enabled = Boolean($(event.target).prop("checked"));
     const extensionConfig = configManager.getExtensionConfig();
     extensionConfig.stFeatureEnhance ||= {};

@@ -19,7 +19,7 @@ export const DEBUG_GROUPS = [
         'moduleExtractor.js', 'moduleCacheManager.js', 'generatedContentCache.js',
     ] },
     { id: 'event', label: '事件/生命周期', files: [
-        'eventHandler.js', 'macroManager.js', 'taskRegistry.js', 'generationContext.js', 'promptInjector.js',
+        'eventHandler.js', 'registry.js', 'namespace.js', 'resolvers.js', 'references.js', 'taskRegistry.js', 'generationContext.js', 'promptInjector.js',
     ] },
     { id: 'render', label: '渲染/UI', files: [
         'contextBottomUI.js', 'inlineMessageRenderer.js', 'iframeRenderer.js', 'containerManager.js',

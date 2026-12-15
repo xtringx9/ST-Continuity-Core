@@ -23,8 +23,12 @@ src/core/                 # 核心逻辑
     sort.js               #     排序：标识符排序、层级压缩、ID补全
     normalize.js          #     标准化：变量名映射、兼容名处理、管线编排
     output.js             #     输出：增量/全量/提取/自动处理、字符串构建
-  promptInjector.js       #   ⚠️ 僵尸代码：定义了但从未实例化，主聊天注入实际靠宏+世界书（见 docs/PROMPT_INJECTION_ANALYSIS.md 问题1）
-  macroManager.js         #   注册 {{CONTINUITY_PROMPT}} 等宏到 SillyTavern
+  promptInjector.js       #   setExtensionPrompt 注入通道：按 macroInject 配置把选中的宏写进 extension_prompts（与世界书宏二选一），并应用「世界书摘除」开关
+  macro/                  #   宏层（职责四分：注册 / 语法 / 取数 / 引用注入；宏清单见 docs/MACROS.md）
+    registry.js           #     扁平宏取值 + 双轨注册（ccore_module_prompt/_order/_guide/_data、ccore_module_data_diff_recent_N；旧名 CONTINUITY_* 全保留为别名）
+    namespace.js          #     带参命名空间宏语法解析（ccore_module::… / ccore_generator::…），并自注册给 variableReplacer 做老引擎预展开
+    resolvers.js          #     取数解析器实现（楼层模块数据 / 生成内容正文 / 番外 refs / module_data 锚点），导入即注入 variableReplacer
+    references.js         #     提示词里的引用占位宏 {{ccore_gen_refs}} → 实际番外正文（按提示词 refsPrefix/refsSuffix 包裹，记版本「指向」）
   eventHandler.js         #   注册 ST 事件 → UI 更新、缓存刷新、正则初始化、世界书
   contextBottomUI.js      #   UI 协调：上下文底部、消息底部、行内渲染
   context-ui/             #   子模块：容器管理、iframe 渲染、过滤器、样式、智能折叠/页签运行时
@@ -98,7 +102,7 @@ continuity-core.js        # 打包后的输出文件（ST 实际加载的文件 
 1. **提取** — `moduleExtractor` 从聊天消息与世界书条目中解析 `[模块名|键:值|...]` 格式，支持嵌套模块
 2. **缓存** — `moduleCacheManager` 将处理结果存入按聊天分组的嵌套 Map（`chatIdHash → rangeKey → data`）
 3. **处理** — `moduleProcessor` 入口调用 `pipeline/` 子模块：`normalize`（变量名映射 + 兼容名处理）→ `deduplicate`（去重）→ `time`（时间数据附加与补全）→ `sort`（标识符/时间/ID 排序 + 层级压缩 + ID补全）→ `output`（增量/全量处理 + retainLayers + 字符串构建）
-4. **注入** — `macroManager` 注册 `{{CONTINUITY_PROMPT}}`、`{{CONTINUITY_ORDER}}`、`{{CONTINUITY_USAGE_GUIDE}}`、`{{CONTINUITY_MODULE_DATA}}`、逐消息 `{{CONTINUITY_MSG_MODULE_N}}` 宏；`promptInjector` 监听 `CHAT_COMPLETION_PROMPT_READY` 事件
+4. **注入** — 两条并行通道，逐宏二选一（`extension_config.module.macroInject.entries`，默认全部走世界书宏）：①**世界书宏**：`core/macro/registry.js` 注册的扁平宏 `{{ccore_module_prompt}}`、`{{ccore_module_order}}`、`{{ccore_module_guide}}`、`{{ccore_module_data}}`、逐层 `{{ccore_module_data_diff_recent_N}}`（旧名 `CONTINUITY_*` 全部保留为别名，老配置文件不用改）；②**扩展直注**：`promptInjector` 把同样的宏文本作为值写进 `setExtensionPrompt`（`ccore_mi_{order4}_{条目}` 作 key，order 只能编码进 key 因为 ST 按 key 字母序取用），由 ST 在组装时展开。带参的命名空间宏 `{{ccore_module::…}}` / `{{ccore_generator::…}}` 在 `core/macro/namespace.js`：老宏引擎下由 `variableReplacer.expandPrompts` 预展开，新宏引擎下由 `ctx.macros.register`（`list:{min:0,max:null}` 收路径式参数）直接处理；取值实现全在 `core/macro/resolvers.js`。
 5. **UI** — `contextBottomUI` 渲染 3 种目标：上下文底部汇总、.mes_text 后的消息块、.mes_text 内的行内替换
 6. **折叠** — 模块卡片「点击空白收起」由 `context-ui/smartFold.js` 统一提供（事件委托，主文档+iframe 同一份实现）。模块模板**不需要**自带折叠 `<script>`；渲染时 `markFoldableDetails()` 会给注入的模块 `<details>` 打 `data-cc-fold="auto"`，运行时只接管标记过的卡片，因此不影响正文其它折叠块和生成内容。顶部 summary 的「触摸滑动不切换 / 300ms 双击只切一次」守卫也由同一运行时统一代理。需要退出接管时给 `<details>` 加 `data-cc-fold="off"`，需要追加白名单时加 `data-cc-fold-lock=".sel"`。开关在扩展设置「模块行为 → 智能折叠」（`stFeatureEnhance.smartFold.enabled`，默认开启；`includeOtherDetails` 默认关闭＝不接管正文内其它 `<details>`）。
 7. **页签** — 多条条目折叠为页签栏由 `context-ui/tabGroup.js` 统一提供。模板只保留 HTML/CSS，并给外层容器加 `data-cc-tabs`（可选 `data-cc-tabs-title`/`data-cc-tabs-blank`/`data-cc-tab-card`/`data-cc-tabs-tab-count`/`data-cc-tabs-shared` 等）；运行时按 `xxx-tabs-wrapper` 推断前缀，生成同名 `${prefix}-tabs-bar`/`${prefix}-tab-btn` 等结构，原有 CSS 不变。模块特有分组/命名通过 `wrapper.__ccTabsHooks = { groupBy, labelOf }` 扩展（`groupBy` 返回 `{ key, label, count, cards }`，运行时按 `key` 记住当前分组）。开关在扩展设置「模块行为 → 页签运行时」（`stFeatureEnhance.tabGroup.enabled`，默认开启）。用户说明见 `docs/MODULE_UI_RUNTIME_GUIDE.md`。
@@ -473,7 +477,7 @@ output.js → normalize.js → deduplicate.js
 - `moduleProcessor.js`（入口）只导入 `output.js`，不直接导入其他管线子模块
 - `output.js` 导入 `normalize.js`；`normalize.js` 导入 `deduplicate.js`、`time.js`、`sort.js`
 - `sort.js`、`time.js`、`deduplicate.js` 之间互不依赖
-- 外部模块（如 `promptGenerator.js`、`macroManager.js`）只从 `moduleProcessor.js` 导入，不直接导入 `pipeline/` 子模块
+- 外部模块（如 `promptGenerator.js`、`core/macro/*`）只从 `moduleProcessor.js` 导入，不直接导入 `pipeline/` 子模块
 
 ### 新增模块时
 

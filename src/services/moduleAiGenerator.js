@@ -11,62 +11,20 @@ import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
-import { expandPrompts, setMsgModuleResolver, setMsgGenResolver, setModuleDataAtResolver } from '../utils/variableReplacer.js';
+import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, readGeneratorMeta, getActiveGeneratorSwipe, getGeneratorVersionIds } from '../core/floorModuleStore.js';
-import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, addGenerationContextExtraRef, getGenerationContextExtraRefs } from '../core/generationContext.js';
+import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
+import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
-import { generateChatModuleDataForFloor, generateModuleDataPromptAt, generateModuleDataPromptAtCurrent, generateModuleDataPromptAtDefault } from '../modules/promptGenerator.js';
-import { applyFilters, getFiltersFor } from '../shared/generatorContentRender.js';
 
-// 注册 {{ccore_msg_module}} 自有宏的解析器 → generateChatModuleDataForFloor（管线现算，与 CONTINUITY_MSG_MODULE_X 同源）。
-// 固定传 async-alone：该宏用于取「当前楼层正文后(after_body)模块数据」注入提示词。
-// ⚠️ expandPrompts 在 pipeline 里、生成上下文 mode 置为 async-alone 之前即展开，
-//    此刻 getPromptMode() 可能返回 async-body → 触发空返回且过滤掉 after_body，故显式指定。
-setMsgModuleResolver(mesId => generateChatModuleDataForFloor(mesId, 'async-alone'));
-
-// 注册 {{ccore_msg_gen}} 自有宏的解析器：读目标楼层上该 generator 已存的正文
-// （默认当前激活的内层版本；续写/番外生成时可用 sourceInnerSwipeId 指定来源版本）。
-// 文本会应用该 generator 中「用途=过滤」的正则（mode!=='style'），样式正则不影响宏取值。
-setMsgGenResolver((mesId, genName, opts = {}) => {
-    if (!genName) return '';
-    const outerSwipeId = chat?.[mesId]?.swipe_id ?? 0;
-    const sameGen = !opts.currentGenName || opts.currentGenName === genName;
-    const innerSwipeId = (sameGen && typeof opts.sourceInnerSwipeId === 'number')
-        ? opts.sourceInnerSwipeId
-        : getActiveGeneratorSwipe(mesId, genName, outerSwipeId);
-    const raw = readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) || '';
-    // 套娃番外：记录本次引用的番外坐标（生成内容 + 楼层 + 实际版本），供版本 meta 展示「指向」。
-    // 只跳过「续写覆盖自身」（结果写回同一版本，记了会自指）；番外阅读器里生成新版本属于有效引用，照记。
-    const isSelfOverwrite = sameGen && opts.isContinueMode === true && typeof opts.sourceInnerSwipeId === 'number';
-    if (!isSelfOverwrite && raw) {
-        // 「第几版」快照（仅用于目标版本被删后的孤儿展示；定位始终按 versionId）
-        const ids = getGeneratorVersionIds(mesId, genName, outerSwipeId);
-        const versionIndex = ids.indexOf(Number(innerSwipeId)) + 1 || undefined;
-        addGenerationContextExtraRef({ generatorName: genName, mesId, outerSwipeId, versionId: innerSwipeId, versionIndex });
-        debugLog(LOG_TAG, `记录番外引用：${genName} 楼层 ${mesId} 版本 ${innerSwipeId}`);
-    } else if (!raw) {
-        debugLog(LOG_TAG, `{{ccore_msg_gen}}(${genName}) 楼层 ${mesId} 无内容，不记录引用`);
-    }
-    const filters = getFiltersFor(genName);
-    const filtered = applyFilters(raw, filters, 'filter');
-    if (filtered !== raw) {
-        debugLog(LOG_TAG, `{{ccore_msg_gen}} 过滤生效（${genName} 楼层 ${mesId} 版本 ${innerSwipeId}：${raw.length}→${filtered.length} 字符）`);
-    }
-    return filtered;
-});
+// 宏取数解析器（模块数据 / 生成内容正文 / 番外引用 / module_data 锚点）已迁到 core/macro/resolvers.js，
+// 导入即完成对 variableReplacer 的注册（副作用），本文件不再持有宏层逻辑。
+import '../core/macro/resolvers.js';
+// 提示词里的引用占位宏（{{ccore_gen_refs}}）替换逻辑在 core/macro/references.js
+import { applyGenRefsToText } from '../core/macro/references.js';
 
 const LOG_TAG = 'ModuleAiGenerator';
-
-// 注册 {{CONTINUITY_MODULE_DATA::...}} 宏的解析器：带参写法由我们预展开
-// （楼层数字 / latest / current=含当前楼层 / default=同无参宏原有逻辑）；
-// 无参写法不在 expandPrompts 处理，仍由 ST 的 {{CONTINUITY_MODULE_DATA}} 宏按原逻辑展开。
-setModuleDataAtResolver((anchor, ctx = {}) => {
-    if (anchor === 'current') return generateModuleDataPromptAtCurrent(ctx.mesId);
-    if (anchor === 'default') return generateModuleDataPromptAtDefault(ctx.mesId);
-    return generateModuleDataPromptAt(anchor);
-});
 
 // ⚠️ 2026-08-25 生成期上下文所有权管理（async-alone 窗口收窄 + 并发防误清 + 异常兜底）。
 //   背景：async-alone 用于「异步单独生成窗口内宏按 after_body 分流」，但仅组装期（宏展开）
@@ -140,133 +98,15 @@ function _extractTopLevelModules(text) {
  * @param {string} [genName=''] 当前生成的 generator 名（{{ccore_msg_gen}} 不带参数时用它；模块传空）
  * @param {number} [sourceInnerSwipeId] 宏取值的来源内层版本（续写/番外指定版本时使用）
  * @param {boolean} [isContinueMode] 是否续写覆盖（续写时自身引用不记入番外指向）
+ * @param {boolean} [skipStMacros] 只展开自家宏，ST 宏交给调用方（raw 模式的 generateRaw 会再展开）
+ * @param {Object} [extra] 透传给 expandPrompts 的附加选项
+ * @param {Array} [extra.genRefSelections] 本次弹窗选的引用坐标（::refs 优先用它）
+ * @param {string} [extra.refsPrefix] 引用前置文本（取自本次生效的提示词条目）
+ * @param {string} [extra.refsSuffix] 引用后置文本
  * @returns {string}
  */
-function _expandPromptMacros(text, mesId, genName = '', sourceInnerSwipeId, isContinueMode = false) {
-    return expandPrompts(text, mesId, { genName, sourceInnerSwipeId, isContinueMode });
-}
-
-/** 引用占位宏：{{ccore_gen_refs}}，兼容旧写法 {{ccore_msg_refs}} */
-function _hasGenRefsMacro(text) {
-    return typeof text === 'string'
-        && (text.includes('{{ccore_gen_refs}}') || text.includes('{{ccore_msg_refs}}'));
-}
-
-/** 把文本里的引用占位宏全部替换为 replacement */
-function _replaceGenRefsMacro(text, replacement) {
-    return String(text)
-        .split('{{ccore_gen_refs}}').join(replacement)
-        .split('{{ccore_msg_refs}}').join(replacement);
-}
-
-/**
- * 解析本次要注入的引用正文列表：
- * - 弹窗手动选了条目（selections 数组）→ 逐条按坐标取；
- * - versionId 为 null → 生成时取该坐标的激活版本；若同时是当前生成内容且传了来源版本（番外/续写），用来源版本（同 {{ccore_msg_gen}}）；
- * - 没有 selection → 取当前生成内容在目标楼层的版本（有来源版本则用来源，否则激活版本）；
- * - 没有可用内容时返回空数组（占位宏被清空，不注入）。
- * 实际使用的坐标会记录到生成期 extraRefs（版本 meta 的「指向」，支持多条）。
- * @param {number} targetMesId
- * @param {string} currentGenName 当前正在生成的 generator（默认取它的版本）
- * @param {Array<{generatorName:string, mesId?:number, outerSwipeId?:number, versionId?:number|null}>|null} selections
- * @param {number} [sourceInnerSwipeId] 来源版本（番外阅读器/续写指定）
- * @returns {string[]}
- */
-function _resolveGenRefTexts(targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
-    const outerSwipeId = chat?.[targetMesId]?.swipe_id ?? 0;
-    const picks = [];
-    const hasVersionId = v => v !== null && v !== undefined && Number.isFinite(Number(v));
-    const resolveDefaultVersion = (pick) => {
-        const useSource = pick.generatorName === currentGenName
-            && pick.mesId === targetMesId
-            && typeof sourceInnerSwipeId === 'number';
-        return useSource ? sourceInnerSwipeId : getActiveGeneratorSwipe(pick.mesId, pick.generatorName, pick.outerSwipeId);
-    };
-    if (Array.isArray(selections) && selections.length > 0) {
-        for (const s of selections) {
-            if (!s || typeof s !== 'object' || !s.generatorName) continue;
-            picks.push({
-                generatorName: s.generatorName,
-                mesId: Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetMesId,
-                outerSwipeId: Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : outerSwipeId,
-                versionId: hasVersionId(s.versionId) ? Math.trunc(Number(s.versionId)) : null,
-            });
-        }
-    }
-    if (picks.length === 0) {
-        // 默认 = 当前生成内容自己的当前版本（与 {{ccore_msg_gen}} 一致）
-        if (!currentGenName) {
-            debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 无当前生成内容可引用`);
-            return [];
-        }
-        // 续写/番外：优先按「来源版本当初记录的引用」（meta.refs）解析，
-        // 否则会把引用解析成正在被续写的版本自己。
-        if (typeof sourceInnerSwipeId === 'number') {
-            const srcMeta = readGeneratorMeta(targetMesId, currentGenName, outerSwipeId, sourceInnerSwipeId);
-            const metaRefs = Array.isArray(srcMeta?.refs) ? srcMeta.refs : [];
-            for (const r of metaRefs) {
-                if (!r || typeof r !== 'object' || !r.generatorName) continue;
-                picks.push({
-                    generatorName: r.generatorName,
-                    mesId: Number.isFinite(Number(r.mesId)) ? Math.trunc(Number(r.mesId)) : targetMesId,
-                    outerSwipeId: Number.isFinite(Number(r.outerSwipeId)) ? Math.trunc(Number(r.outerSwipeId)) : outerSwipeId,
-                    versionId: hasVersionId(r.versionId) ? Math.trunc(Number(r.versionId)) : null,
-                });
-            }
-            if (picks.length > 0) {
-                debugLog(LOG_TAG, `续写引用：按来源版本 ${sourceInnerSwipeId} 记录的 ${picks.length} 条引用解析`);
-            }
-        }
-        // 来源版本没有记录引用（旧数据/该提示词未开引用）→ 保持原逻辑
-        if (picks.length === 0) {
-            picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
-        }
-    }
-    const texts = [];
-    for (const pick of picks) {
-        if (pick.versionId === null) {
-            pick.versionId = resolveDefaultVersion(pick);
-        }
-        const raw = readGeneratorContent(pick.mesId, pick.generatorName, pick.outerSwipeId, pick.versionId) || '';
-        if (!raw) {
-            warnLog(LOG_TAG, `引用为空：${pick.generatorName} 楼层 ${pick.mesId} 版本 ${pick.versionId}，已跳过`);
-            continue;
-        }
-        const filters = getFiltersFor(pick.generatorName);
-        const text = applyFilters(raw, filters, 'filter');
-        // 「第几版」快照（目标版本被删后用于孤儿展示；定位始终按 versionId）
-        const ids = getGeneratorVersionIds(pick.mesId, pick.generatorName, pick.outerSwipeId);
-        const versionIndex = ids.indexOf(Number(pick.versionId)) + 1 || undefined;
-        addGenerationContextExtraRef({ ...pick, versionIndex });
-        debugLog(LOG_TAG, `引用：${pick.generatorName} 楼层 ${pick.mesId} 分支 ${pick.outerSwipeId} 版本 ${pick.versionId}（${text.length} 字符）`);
-        texts.push(text);
-    }
-    return texts;
-}
-
-/**
- * 把文本里的引用占位宏替换成引用正文；没有占位宏时原样返回。
- * - 提示词 refsMode=custom 或弹窗里手动勾了引用 → 注入
- * - 否则清空占位宏（不注入）
- * 每条引用外套该提示词自己的 refsPrefix/refsSuffix，多条之间空行分隔。
- * @param {string} text
- * @param {Object|null} prompt 提示词条目（refsMode/refsPrefix/refsSuffix）
- * @param {number} targetMesId
- * @param {string} currentGenName
- * @param {Array|null} selections 弹窗手动选的引用坐标（空=当前版本）
- * @param {number} [sourceInnerSwipeId] 来源版本（番外/续写）
- * @returns {string}
- */
-function _applyGenRefsToText(text, prompt, targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
-    if (!_hasGenRefsMacro(text)) return text;
-    const manual = Array.isArray(selections) && selections.length > 0;
-    if (prompt?.refsMode !== 'custom' && !manual) return _replaceGenRefsMacro(text, '');
-    const texts = _resolveGenRefTexts(targetMesId, currentGenName, selections, sourceInnerSwipeId);
-    if (texts.length === 0) return _replaceGenRefsMacro(text, '');
-    const prefix = prompt?.refsPrefix || '';
-    const suffix = prompt?.refsSuffix || '';
-    const joined = texts.map(t => `${prefix}${t}${suffix}`).join('\n\n');
-    return _replaceGenRefsMacro(text, joined);
+function _expandPromptMacros(text, mesId, genName = '', sourceInnerSwipeId, isContinueMode = false, skipStMacros = false, extra = {}) {
+    return expandPrompts(text, mesId, { genName, sourceInnerSwipeId, isContinueMode, skipStMacros, ...extra });
 }
 
 // === 待处理结果状态管理 ===
@@ -952,6 +792,13 @@ export const moduleAiGenerator = {
         /** 本次生成用到的提示词 id（写入番外版本 meta，供「来源」显示与重映射） */
         let promptIds = null;
         let effectivePresetName = presetName || resolvedAsync.presetName || null;
+        /**
+         * 本次生效的「引用提示词条目」（带 refsMode=custom 的那条）。
+         * ⚠️ 必须在 if (!isModule) 之外声明：raw / pipeline 分支在块外也要用它取 refsPrefix/refsSuffix。
+         * 模块生成不会赋值 → 保持 null，宏里的 ::refs 走「无包裹」。
+         * @type {Object|null}
+         */
+        let refPrompt = null;
 
         if (!isModule) {
             // 其他生成内容：从 generator_config 查找提示词
@@ -1025,7 +872,7 @@ export const moduleAiGenerator = {
             const needComposedPrompt = mode === 'raw' || !pipelineModifier;
             const combinedPrompt = needComposedPrompt
                 ? selectedItems
-                    .map(p => _applyGenRefsToText(p.content, p, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId))
+                    .map(p => applyGenRefsToText(p.content, p, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId))
                     .join('\n\n')
                 : '';
 
@@ -1038,17 +885,17 @@ export const moduleAiGenerator = {
                 : '';
 
             // 弹窗里选中的提示词（若有引用开关，用它决定是否注入）
-            const refPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
+            refPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
                 ? (generator.prompts.find(p => selectedPromptIds.includes(p.id) && p?.refsMode === 'custom') || null)
                 : (selectedItems.find(p => p?.refsMode === 'custom') || null);
             if (mode === 'raw') {
-                effectiveRawSystemPrompt = _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
+                effectiveRawSystemPrompt = applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
             } else {
                 // 弹窗编辑的提示词（pipelineModifier 已传）优先于 generator_config 预设；
                 // 它可能含占位宏，按本次选中提示词的引用开关展开
                 effectivePipelineModifier = pipelineModifier
-                    ? _applyGenRefsToText(pipelineModifier, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId)
-                    : _applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
+                    ? applyGenRefsToText(pipelineModifier, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId)
+                    : applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
             }
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
@@ -1073,11 +920,31 @@ export const moduleAiGenerator = {
                     `--- 楼层 ${m.mesId} (${m.is_user ? '用户' : m.name}) ---\n${m.text}`
                 ).join('\n\n');
 
+            // ⚠️ raw 模式完全不经过 ST 管线，自家宏不会有人替我们展开
+            //    （pipeline 模式在第 934 行的 quietPrompt 处统一展开）。
+            //    系统提示词与自定义用户模板都要在这里展开，否则 {{ccore_msg_module}} /
+            //    {{ccore_generator::…}} 这类宏会原样漏进请求。
+            const macroMesId = truncateToMesId;
+            const macroGenName = isModule ? '' : generatorName;
+            const macroSourceSwipe = isModule ? undefined : macroSourceInnerSwipeId;
+            // 引用包裹文本取自本次生效的提示词条目（refPrompt），让 ::refs 与 {{ccore_gen_refs}} 输出一致
+            const macroExtra = {
+                genRefSelections: options.genRefSelections,
+                refsPrefix: refPrompt?.refsPrefix,
+                refsSuffix: refPrompt?.refsSuffix,
+            };
+            const expandedRawSystemPrompt = _expandPromptMacros(
+                effectiveRawSystemPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra);
+            // 默认用户提示词是楼层正文拼接，正文里的宏交给模型原样看待，不在这里展开
+            const expandedRawUserPrompt = rawUserPrompt
+                ? _expandPromptMacros(userPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra)
+                : userPrompt;
+
             callOptions = {
                 mode: 'raw',
                 prompt: [
-                    { role: 'system', content: effectiveRawSystemPrompt },
-                    { role: 'user', content: userPrompt },
+                    { role: 'system', content: expandedRawSystemPrompt },
+                    { role: 'user', content: expandedRawUserPrompt },
                 ],
                 customApi,
                 responseLength,
@@ -1096,7 +963,11 @@ export const moduleAiGenerator = {
 
             // 生成指令作为最后一条 user 消息（先展开简单宏，如 {{ccore_msg_module}} → 该楼层正文现算的模块数据；
             // {{ccore_msg_gen}} 需要知道当前 generator 名，模块场景传空 = 不带参数的 gen 宏解析为空）
-            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName, isModule ? undefined : macroSourceInnerSwipeId, isContinueMode);
+            const quietPrompt = _expandPromptMacros(effectivePipelineModifier, truncateToMesId, isModule ? '' : generatorName, isModule ? undefined : macroSourceInnerSwipeId, isContinueMode, false, {
+                genRefSelections: options.genRefSelections,
+                refsPrefix: refPrompt?.refsPrefix,
+                refsSuffix: refPrompt?.refsSuffix,
+            });
 
             // 开关：true=push 进 chat 作为最后 user 消息（{{lastUserMessage}} 可取）；false=经 quietPrompt（system 角色末尾）
             const pushAsLastUser = !!resolvedAsync.pushUserMessageAsLast;

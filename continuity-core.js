@@ -1,7 +1,8 @@
 // 主模块 - ST-Continuity-Core
 import { SettingsPanel } from "./src/features/extension-settings/SettingsPanel.js";
 import { EntryButton } from "./src/features/entry/EntryButton.js";
-import { registerMacros } from "./src/core/macroManager.js";
+import { registerMacros } from "./src/core/macro/registry.js";
+import { initPromptInjector } from "./src/core/promptInjector.js";
 import { infoLog, debugLog } from "./src/utils/logger.js";
 import { getContext } from "../../../extensions.js";
 import { eventSource, event_types } from "../../../../script.js";
@@ -112,6 +113,10 @@ jQuery(async function () {
     // 总是注册宏到SillyTavern系统（无论插件是否启用）
     // 这样插件重新启用时不会出现重复注册问题
     const macrosRegistered = registerMacros();
+
+    // 宏注入通道：按 extension_config.module.macroInject 把选中的宏写进 setExtensionPrompt
+    // （未启用的条目/走世界书的条目不会写入；配置变更事件会自动重新同步）
+    initPromptInjector();
 
     // ── 界面增强功能（不受全局 enabled 控制，各自有独立开关）──
     // 消息区间视图（注入 #extensionsMenu 菜单项）
