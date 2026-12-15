@@ -99,8 +99,8 @@ export function normalizeMacroInject(raw) {
             scan: e.scan !== undefined ? !!e.scan : def.scan,
         };
     }
-    // 总开关：macro=世界书宏（默认，行为不变）/ extension=自动注入（setExtensionPrompt）
-    const injectMode = src.injectMode === 'extension' ? 'extension' : 'macro';
+    // 总开关：extension=自动注入（默认，扩展经 setExtensionPrompt 直注）/ macro=世界书宏
+    const injectMode = src.injectMode === 'macro' ? 'macro' : 'extension';
     return { injectMode, entries };
 }
 

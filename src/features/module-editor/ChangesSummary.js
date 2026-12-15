@@ -425,8 +425,8 @@ function formatInjectValue(field, value) {
  */
 function compareInjectConfigs(original, current) {
     const changes = [];
-    const oldMode = original?.injectMode || 'macro';
-    const newMode = current?.injectMode || 'macro';
+    const oldMode = original?.injectMode || 'extension';
+    const newMode = current?.injectMode || 'extension';
     if (oldMode !== newMode) {
         const label = translate('ccore_macro_inject_switch');
         changes.push({

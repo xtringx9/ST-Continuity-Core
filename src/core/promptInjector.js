@@ -1,10 +1,10 @@
 /**
  * 提示词注入器（setExtensionPrompt 通道）
  *
- * 与「世界书 + 宏」是两条并行通道，逐宏二选一（extension_config.module.macroInject）：
- *  - mode='macro'     ：不在这里做任何事，交给世界书/预设里的 {{ccore_module_*}} 展开（默认）；
- *  - mode='extension' ：把同样的宏文本作为值写进 ST 的 extension_prompts，
- *                       由 ST 在组装提示词时展开（getExtensionPrompt 内部会走 substituteParams）。
+ * 与「世界书 + 宏」是两条并行通道，逐宏二选一（module_config.inject）：
+ *  - mode='extension' ：把同样的宏文本作为值写进 ST 的 extension_prompts（默认），
+ *                       由 ST 在组装提示词时展开（getExtensionPrompt 内部会走 substituteParams）；
+ *  - mode='macro'     ：不在这里做任何事，交给世界书/预设里的 {{ccore_module_*}} 展开。
  *
  * 值写的是「宏文本」而不是现算好的内容 → 不需要跟着聊天/楼层刷新，只在配置变更时同步一次；
  * 展开时机与位置由 ST 决定，天然与聊天记录同步。

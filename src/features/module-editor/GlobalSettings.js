@@ -83,8 +83,8 @@ function renderMacroInjectSection(inject) {
         <div class="form-group form-full-width">
             <label>${translate('ccore_macro_inject_switch') || '注入方式'}</label>
             <select id="global-mi-inject-mode" data-mi>
-                <option value="macro"${cfg.injectMode !== 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_worldbook') || '世界书宏'}</option>
                 <option value="extension"${cfg.injectMode === 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_auto') || '自动注入'}</option>
+                <option value="macro"${cfg.injectMode !== 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_worldbook') || '世界书宏'}</option>
             </select>
         </div>
         <div class="mi-list" id="global-mi-list"${cfg.injectMode === 'extension' ? '' : ' hidden'}>${rows}</div>

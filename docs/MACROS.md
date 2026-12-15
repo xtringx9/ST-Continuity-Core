@@ -174,7 +174,7 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 
 ```json
 {
-  "injectMode": "macro",
+  "injectMode": "extension",
   "entries": {
     "prompt":   { "enabled": true, "order": 9997, "position": 1, "depth": 2, "role": 0, "scan": false },
     "order":    { "enabled": true, "order": 9999, "position": 1, "depth": 2, "role": 0, "scan": false },
@@ -189,8 +189,8 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 
 | 值 | 行为 |
 |---|---|
-| `macro`（默认） | 什么都不做，交给世界书/预设里的 `{{ccore_module_*}}` 展开；`[CCore]` 保留在全局世界书 |
-| `extension` | `promptInjector` 把宏文本写进 `setExtensionPrompt`，并**自动把 `[CCore]` 从全局世界书摘除**（切回时自动加回） |
+| `extension`（默认） | `promptInjector` 把宏文本写进 `setExtensionPrompt`，并**自动把 `[CCore]` 从全局世界书摘除**（切回时自动加回） |
+| `macro` | 什么都不做，交给世界书/预设里的 `{{ccore_module_*}}` 展开；`[CCore]` 保留在全局世界书 |
 
 `module_config.inject.entries` 是 `extension` 模式下的逐宏参数（`enabled` / `order` / `position` / `depth` / `role` / `scan`），`macro` 模式下不生效。
 
