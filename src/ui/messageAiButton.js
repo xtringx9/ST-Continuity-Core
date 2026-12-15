@@ -1977,6 +1977,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     // 取消/关闭弹窗 → 中止本次生成（不发起请求）
     const shouldAsk = opts.forcePrompt === true
         || (asyncConfig.askPromptBeforeGenerate && (asyncConfig.generationMode || 'pipeline') !== 'raw');
+    // 「正在生成」toast 里带上本次选中的提示词标题（提示词组没有稳定 id，留空）
+    let pickedPromptLabel = '';
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
         const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
         // 生成内容弹窗额外列出它自己的 prompts，方便临时挑一条，不用先在配置页改「当前条目」
@@ -1996,9 +1998,10 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             // 引用开关（custom 时正文含 {{ccore_gen_refs}}，弹窗里可手动选具体番外）
             refsMode: p.refsMode === 'custom' ? 'custom' : 'none',
         }));
+        const promptCandidates = [...resolvePromptGroups(generatorName), ...generatorPrompts];
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
-            [...resolvePromptGroups(generatorName), ...generatorPrompts],
+            promptCandidates,
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName), genName: generatorName },
@@ -2018,6 +2021,10 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
+        // toast 用提示词标题（按弹窗里实际选中的那条解析）
+        if (edited.promptId) {
+            pickedPromptLabel = promptCandidates.find(c => c.promptId === edited.promptId)?.name || '';
+        }
         // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「楼层记忆」再覆盖
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
         // 弹窗里手动勾选的引用（空 = 随机）
@@ -2027,7 +2034,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     // 外部入口（番外等）确认弹窗后给一条「正在生成」提示（静默模式下没有按钮状态反馈）
     if (opts.notify) {
         const label = isModule ? '模块' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName);
-        showToast.info(`正在生成 ${label}…`);
+        showToast.info(`正在生成 ${label}${pickedPromptLabel ? ` · ${pickedPromptLabel}` : ''}`);
     }
 
     if (!opts.silent) setRegenButtonState(button, STATE.LOADING, generatorName);
