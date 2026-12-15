@@ -2,8 +2,11 @@
 import { extension_settings, getContext } from "../../../../../extensions.js";
 import { saveSettings } from "../../../../../../script.js";
 import { infoLog, errorLog, debugLog } from "../utils/logger.js";
-import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt } from '../config/moduleConfigTemplate.js';
+import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt, DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject } from '../config/moduleConfigTemplate.js';
 import { normalizeAsyncConfig, defaultAsyncConfig, normalizeModuleAsync } from '../config/asyncConfigTemplate.js';
+// 宏注入配置（module_config.inject）的 schema 与规范化在 moduleConfigTemplate.js，
+// 此处 re-export，供 promptInjector / 编辑器 UI 按原路径引用。
+export { DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject };
 import { normalizeGeneratorConfig, DEFAULT_GENERATOR_CONFIG_VALUES } from '../config/generatorConfigTemplate.js';
 import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/phoneConfigTemplate.js';
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
@@ -16,43 +19,6 @@ export const extensionFolderPath = `scripts/extensions/third-party/${extensionNa
 
 // 默认设置，包含全局开关
 export const EXTENSION_CONFIG_KEY = 'extension_config';
-
-/**
- * 宏注入条目默认值。
- * key 与宏一一对应：prompt / order / guide / data = 扁平宏 ccore_module_*，perFloor = 倒数楼层变更。
- * mode='macro' 走世界书/预设里的宏展开（默认，保持原行为）；mode='extension' 由 setExtensionPrompt 直注。
- */
-export const DEFAULT_MACRO_INJECT_ENTRIES = {
-    prompt: { enabled: true, mode: 'macro', order: 9997, position: 1, depth: 2, role: 0, scan: false },
-    order: { enabled: true, mode: 'macro', order: 9999, position: 1, depth: 2, role: 0, scan: false },
-    guide: { enabled: true, mode: 'macro', order: 9998, position: 1, depth: 1, role: 0, scan: false },
-    data: { enabled: true, mode: 'macro', order: 9998, position: 1, depth: 2, role: 0, scan: false },
-    perFloor: { enabled: true, mode: 'macro', order: 0, position: 1, depth: 0, role: 2, scan: false },
-};
-
-/**
- * 规范化宏注入配置（字段补全 + 类型/枚举收敛）。
- * @param {Object|null} raw extension_config.module.macroInject
- * @returns {{detachWorldBook:boolean, entries:Object}}
- */
-export function normalizeMacroInject(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const srcEntries = src.entries && typeof src.entries === 'object' ? src.entries : {};
-    const entries = {};
-    for (const [key, def] of Object.entries(DEFAULT_MACRO_INJECT_ENTRIES)) {
-        const e = srcEntries[key] && typeof srcEntries[key] === 'object' ? srcEntries[key] : {};
-        entries[key] = {
-            enabled: e.enabled !== undefined ? !!e.enabled : def.enabled,
-            mode: e.mode === 'extension' ? 'extension' : 'macro',
-            order: Number.isFinite(Number(e.order)) ? Math.trunc(Number(e.order)) : def.order,
-            position: [0, 1, 2].includes(Number(e.position)) ? Math.trunc(Number(e.position)) : def.position,
-            depth: Number.isFinite(Number(e.depth)) ? Math.max(0, Math.trunc(Number(e.depth))) : def.depth,
-            role: [0, 1, 2].includes(Number(e.role)) ? Math.trunc(Number(e.role)) : def.role,
-            scan: e.scan !== undefined ? !!e.scan : def.scan,
-        };
-    }
-    return { detachWorldBook: src.detachWorldBook === true, entries };
-}
 
 export const DEFAULT_EXTENSION_CONFIG = {
     version: "1.0.0",
@@ -130,7 +96,6 @@ export const DEFAULT_EXTENSION_CONFIG = {
             author: "", // 模块配置作者，默认空字符串
             version: "", // 模块配置版本，默认空字符串
         },
-        macroInject: normalizeMacroInject(null), // 宏注入：逐宏选择「世界书宏 / setExtensionPrompt 直注」
     },
 };
 
@@ -237,6 +202,11 @@ class ConfigManager {
         const server = clone.server || {};
         const debug = clone.debug || {};
         const module = clone.module || {};
+        // 旧位置 extension_config.module.macroInject 已废弃（搬到 module_config.inject），这里直接清掉
+        if (module.macroInject !== undefined) {
+            delete module.macroInject;
+            migrated = true;
+        }
         let migrated = false;
 
         // backendUrl → server.url
@@ -515,7 +485,6 @@ class ConfigManager {
                             ...DEFAULT_EXTENSION_CONFIG.module.asyncModule,
                             ...(migrated.module?.asyncModule || {}),
                         },
-                        macroInject: normalizeMacroInject(migrated.module?.macroInject),
                     },
                     stFeatureEnhance: {
                         ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance,
@@ -991,15 +960,15 @@ class ConfigManager {
     }
 
     /**
-     * 获取宏注入配置（extension_config.module.macroInject，字段补全后返回）
-     * @returns {{detachWorldBook:boolean, entries:Object}}
+     * 获取宏注入配置（module_config.inject，字段补全后返回）
+     * @returns {{injectMode:'macro'|'extension', entries:Object}}
      */
     getMacroInjectConfig() {
-        return normalizeMacroInject(this.getModuleDomainConfig()?.macroInject);
+        return normalizeMacroInject(this.getModuleConfig()?.inject);
     }
 
     /**
-     * 写入宏注入配置并落盘，随后广播变更事件（promptInjector 监听后重新同步注入）。
+     * 写入宏注入配置（module_config.inject）并落盘，随后广播变更事件（promptInjector 重新同步注入）。
      * @param {Object} config 完整宏注入配置（可为局部，内部会规范化补全）
      */
     setMacroInjectConfig(config) {
@@ -1008,11 +977,9 @@ class ConfigManager {
             return;
         }
         const next = normalizeMacroInject(config);
-        const current = this.getExtensionConfig();
-        this.setExtensionConfig({
-            ...current,
-            module: { ...(current.module || {}), macroInject: next },
-        });
+        const mc = this.getModuleConfig();
+        mc.inject = next;
+        this.scheduleAutoSave();
         try {
             document.dispatchEvent(new CustomEvent('ccore-macro-inject-changed'));
         } catch (e) {
@@ -1119,7 +1086,6 @@ class ConfigManager {
                     ...DEFAULT_EXTENSION_CONFIG.module.asyncModule,
                     ...(migrated.module?.asyncModule || {}),
                 },
-                macroInject: normalizeMacroInject(migrated.module?.macroInject),
             };
             const stFeatureEnhance = {
                 ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance,

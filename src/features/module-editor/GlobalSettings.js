@@ -1,4 +1,5 @@
 import { translate } from '../../../../../../i18n.js';
+import configManager, { DEFAULT_MACRO_INJECT_ENTRIES } from '../../singleton/configManager.js';
 
 /** 三态模式标签（全局设置 UI 用） */
 const PROMPT_MODE_LABELS = [
@@ -6,6 +7,82 @@ const PROMPT_MODE_LABELS = [
     { key: 'async-body', labelKey: 'ccore_option_async_body' },
     { key: 'async-alone', labelKey: 'ccore_option_async_alone' },
 ];
+
+/** 宏注入条目显示名 */
+const MACRO_INJECT_LABELS = {
+    prompt: 'ccore_macro_inject_prompt',
+    order: 'ccore_macro_inject_order',
+    guide: 'ccore_macro_inject_guide',
+    data: 'ccore_macro_inject_data',
+    perFloor: 'ccore_macro_inject_per_floor',
+};
+
+/**
+ * 渲染「宏注入」配置区（全局提示词配置内）。
+ * 每条宏可选：走世界书宏（默认，行为不变）/ 走 setExtensionPrompt 直注，并配位置/深度/角色/顺序/扫描。
+ * 配置存 extension_config.module.macroInject，与 module_config 无关，故不走 onChange。
+ * @returns {string} HTML
+ */
+function renderMacroInjectSection() {
+    const cfg = configManager.getMacroInjectConfig();
+
+    const options = (list, selected) => list
+        .map(([value, key, fallback]) => `<option value="${value}"${Number(selected) === value ? ' selected' : ''}>${translate(key) || fallback}</option>`)
+        .join('');
+
+    const rows = Object.keys(DEFAULT_MACRO_INJECT_ENTRIES).map(key => {
+        const entry = cfg.entries[key];
+        return `
+            <div data-mi-entry="${key}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;padding:6px 8px;border:1px solid var(--SmartThemeBorderColor);border-radius:6px;">
+                <label style="display:flex;align-items:center;gap:4px;min-width:120px;">
+                    <input type="checkbox" data-mi data-field="enabled"${entry.enabled ? ' checked' : ''} />
+                    <span>${translate(MACRO_INJECT_LABELS[key]) || key}</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;">
+                    <span>${translate('ccore_macro_inject_position') || '位置'}</span>
+                    <select data-mi data-field="position" style="width:auto;">
+                        ${options([[0, 'ccore_macro_inject_pos_in_prompt', '提示词内'], [1, 'ccore_macro_inject_pos_in_chat', '聊天内'], [2, 'ccore_macro_inject_pos_before', '提示词前']], entry.position)}
+                    </select>
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;">
+                    <span>${translate('ccore_macro_inject_depth') || '深度'}</span>
+                    <input type="number" min="0" step="1" data-mi data-field="depth" value="${entry.depth}" style="width:64px;" />
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;">
+                    <span>${translate('ccore_macro_inject_role') || '角色'}</span>
+                    <select data-mi data-field="role" style="width:auto;">
+                        ${options([[0, 'ccore_macro_inject_role_system', 'system'], [1, 'ccore_macro_inject_role_user', 'user'], [2, 'ccore_macro_inject_role_assistant', 'assistant']], entry.role)}
+                    </select>
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;">
+                    <span>${translate('ccore_macro_inject_order_label') || '顺序'}</span>
+                    <input type="number" step="1" data-mi data-field="order" value="${entry.order}" style="width:72px;" />
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;">
+                    <input type="checkbox" data-mi data-field="scan"${entry.scan ? ' checked' : ''} />
+                    <span>${translate('ccore_macro_inject_scan') || '允许世界书扫描'}</span>
+                </label>
+            </div>`;
+    }).join('');
+
+    return `
+        <div class="form-section-title">${translate('ccore_title_macro_inject') || '宏注入方式'}</div>
+        <div class="form-group form-full-width">
+            <label style="display:flex;align-items:center;gap:6px;">
+                <span>${translate('ccore_macro_inject_switch') || '注入方式'}</span>
+                <select id="global-mi-inject-mode" data-mi style="width:auto;">
+                    <option value="macro"${cfg.injectMode !== 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_worldbook') || '世界书宏（默认）'}</option>
+                    <option value="extension"${cfg.injectMode === 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_auto') || '自动注入（摘除 [CCore]）'}</option>
+                </select>
+            </label>
+            <span class="setting-hint" style="opacity:0.8;">${translate('ccore_macro_inject_switch_hint') || '自动注入＝由扩展通过 setExtensionPrompt 写入提示词，并把 [CCore] 从全局世界书摘除；切回世界书宏会自动加回。'}</span>
+        </div>
+        <details style="margin-bottom:12px;">
+            <summary style="cursor:pointer;">${translate('ccore_macro_inject_group') || '逐宏配置'}（${translate('ccore_macro_inject_only_in_auto') || '仅自动注入时生效'}）</summary>
+            ${rows}
+        </details>
+    `;
+}
 
 /**
  * 渲染「三态 × 前置/后置」提示词编辑区（分组卡片）。
@@ -112,6 +189,8 @@ export function renderGlobalSettings(doc, settings, onChange) {
 
                 ${renderTristatePromptEditor('global-module-data-prompt', translate('ccore_label_global_module_data_prompt'), settings.moduleDataPrompt)}
 
+                ${renderMacroInjectSection()}
+
                 <div class="form-section-title">${translate('ccore_title_global_style_config')}</div>
 
                 <div class="form-group form-full-width">
@@ -199,10 +278,36 @@ export function renderGlobalSettings(doc, settings, onChange) {
         if (onChange) onChange();
     };
 
-    // 绑定所有输入框的实时更新
-    container.querySelectorAll('input, textarea').forEach(el => {
+    // 绑定所有输入框的实时更新（宏注入控件单独处理，不触发 module_config 保存）
+    container.querySelectorAll('input:not([data-mi]), textarea:not([data-mi])').forEach(el => {
         el.addEventListener('input', updateGlobalSettings);
         el.addEventListener('change', updateGlobalSettings);
+    });
+
+    // 宏注入配置：存 extension_config.module.macroInject，改完直接落盘并触发注入点重新同步
+    const saveMacroInject = () => {
+        const cfg = configManager.getMacroInjectConfig();
+        // 总开关：世界书宏 / 自动注入（摘除 [CCore] 由它推导，不再单独配置）
+        const modeSelect = container.querySelector('#global-mi-inject-mode');
+        if (modeSelect) cfg.injectMode = modeSelect.value === 'extension' ? 'extension' : 'macro';
+        container.querySelectorAll('[data-mi-entry]').forEach(row => {
+            const key = row.dataset.miEntry;
+            if (!cfg.entries[key]) return;
+            const field = name => row.querySelector(`[data-field="${name}"]`);
+            cfg.entries[key] = {
+                ...cfg.entries[key],
+                enabled: field('enabled')?.checked ?? cfg.entries[key].enabled,
+                position: Number(field('position')?.value),
+                depth: Number(field('depth')?.value),
+                role: Number(field('role')?.value),
+                order: Number(field('order')?.value),
+                scan: field('scan')?.checked ?? cfg.entries[key].scan,
+            };
+        });
+        configManager.setMacroInjectConfig(cfg);
+    };
+    container.querySelectorAll('[data-mi]').forEach(el => {
+        el.addEventListener('change', saveMacroInject);
     });
 
     // 三态提示词分组折叠/展开（点击标题切换）

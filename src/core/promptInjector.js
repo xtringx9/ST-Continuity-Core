@@ -71,10 +71,16 @@ export function syncMacroInjection() {
         }
 
         const cfg = configManager.getMacroInjectConfig();
+        // 总开关：只有「自动注入」模式才写注入点，否则保持世界书宏行为（一个都不写）
+        if (cfg.injectMode !== 'extension') {
+            debugLog('提示词注入器: 当前为世界书宏模式，不写注入点');
+            return 0;
+        }
+
         let count = 0;
         for (const name of Object.keys(DEFAULT_MACRO_INJECT_ENTRIES)) {
             const entry = cfg.entries?.[name];
-            if (!entry?.enabled || entry.mode !== 'extension') continue;
+            if (!entry?.enabled) continue;
 
             for (const item of ENTRY_MACROS[name]()) {
                 const depth = item.depth !== undefined ? item.depth : entry.depth;
@@ -94,13 +100,14 @@ export function syncMacroInjection() {
 }
 
 /**
- * 应用整份宏注入配置：注入点同步 + 世界书摘除。
+ * 应用整份宏注入配置：注入点同步 + 世界书摘除（摘除行为跟随总开关）。
  * @returns {number} 实际写入的注入点数量
  */
 export function applyMacroInjectConfig() {
     const count = syncMacroInjection();
     try {
-        applyWorldBookDetach(configManager.getMacroInjectConfig().detachWorldBook);
+        // 切到自动注入才摘除 [CCore]；切回世界书宏自动加回
+        applyWorldBookDetach(configManager.getMacroInjectConfig().injectMode === 'extension');
     } catch (error) {
         errorLog('提示词注入器: 应用世界书摘除开关失败', error);
     }
@@ -108,12 +115,14 @@ export function applyMacroInjectConfig() {
 }
 
 /**
- * 初始化注入器：首次同步 + 监听配置变更。
+ * 初始化注入器：启动时只同步注入点 + 监听配置变更。
+ * ⚠️ 启动时不碰世界书：摘除/加回只由用户切换「注入方式」时触发，
+ *    否则每次刷新都会去动全局世界书列表。
  */
 export function initPromptInjector() {
     try {
         document.addEventListener(CHANGE_EVENT, () => applyMacroInjectConfig());
-        applyMacroInjectConfig();
+        syncMacroInjection();
         debugLog('提示词注入器: 初始化完成');
     } catch (error) {
         errorLog('提示词注入器: 初始化失败', error);

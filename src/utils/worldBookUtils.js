@@ -264,11 +264,15 @@ async function getWorldBook(worldBookName) {
             //     addWorldBookToGlobalSettings(worldBookName);
             // }
         }
-        if (configManager.isExtensionEnabled() && !configManager.getMacroInjectConfig().detachWorldBook) {
-            addWorldBookToGlobalSettings(worldBookName);
-        }
-        else {
+        // 启动时的世界书加回策略：
+        //  - 扩展禁用 → 移出全局列表；
+        //  - 自动注入模式 → 保持现状（摘除动作已在用户切换开关时执行过，这里不再主动加/删）；
+        //  - 世界书宏模式 → 加回全局列表。
+        if (!configManager.isExtensionEnabled()) {
             removeWorldBookFromGlobalSettings(worldBookName);
+        }
+        else if (configManager.getMacroInjectConfig().injectMode !== 'extension') {
+            addWorldBookToGlobalSettings(worldBookName);
         }
 
         if (result !== true) {

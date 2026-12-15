@@ -108,18 +108,19 @@ setMsgGenResolver((mesId, genName, opts = {}) => {
 });
 
 // {{ccore_generator::<name>::refs}}：取「引用正文」。
-// 两种来源，优先本次选择：
-//  ① 当前生成器 + 本次弹窗选了引用（opts.genRefSelections）→ 与 {{ccore_gen_refs}} 同源，按选择逐条取；
-//  ② 其他情况 → 读该楼层该版本 meta 里记录过的引用（历史「指向」）。
+// 两种来源：
+//  ① 当前生成器 → 完全复用 {{ccore_gen_refs}} 的解析（resolveGenRefTexts）：
+//     有弹窗选择就用选择；没有就按「来源版本 meta 记录的引用」→ 最后回退到当前版本自己，
+//     与小 Cc / 番外生成弹窗里 {{ccore_msg_refs}} 的行为严格一致。
+//  ② 其他生成器 → 读该楼层该版本 meta 里记录过的引用（历史「指向」）。
 // 严格本层：该楼层没有内容就返回空，不做跨楼层回退。
 setGenRefsResolver((mesId, genName, opts = {}) => {
     if (!genName) return '';
 
-    const picks = Array.isArray(opts.genRefSelections) ? opts.genRefSelections : null;
     const isCurrentGen = !!opts.currentGenName && opts.currentGenName === genName;
-    if (isCurrentGen && picks && picks.length > 0) {
+    if (isCurrentGen) {
+        const picks = Array.isArray(opts.genRefSelections) ? opts.genRefSelections : null;
         // resolveGenRefTexts 自带坐标归一与 extraRef 记录（同 sig 会去重，重复调用安全）
-        // 包裹规则与 {{ccore_gen_refs}} 一致：refsPrefix 后换行、refsSuffix 前换行
         const picked = resolveGenRefTexts(mesId, genName, picks, opts.sourceInnerSwipeId);
         return wrapRefTexts(picked, opts.refsPrefix, opts.refsSuffix).join('\n\n');
     }

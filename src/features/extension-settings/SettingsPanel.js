@@ -26,8 +26,6 @@ import {
     onSmartFoldToggle,
     onSmartFoldOtherDetailsToggle,
     onTabGroupToggle,
-    onMacroInjectChange,
-    onMacroInjectDetachToggle,
     onApiManagerToggle,
     onIncludeHiddenMessagesToggle,
     onSendHijackToggle,
@@ -121,9 +119,6 @@ export class SettingsPanel {
         $('#continuity_smart_fold').on('input', onSmartFoldToggle);
         $('#continuity_smart_fold_all').on('input', onSmartFoldOtherDetailsToggle);
         $('#continuity_tab_group').on('input', onTabGroupToggle);
-        $('#ccore_macro_inject_detach').on('input', onMacroInjectDetachToggle);
-        // 宏注入行由 renderMacroInjectRows 动态生成，用委托监听即可
-        $('#ccore_macro_inject_list').on('change', onMacroInjectChange);
         $('#continuity_api_manager').on('input', onApiManagerToggle);
         $('#continuity_include_hidden_messages').on('input', onIncludeHiddenMessagesToggle);
         $('#continuity_send_hijack').on('input', onSendHijackToggle);

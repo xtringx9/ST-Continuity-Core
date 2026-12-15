@@ -168,12 +168,31 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 
 ## 9. 注入通道（与世界书二选一）
 
-`extension_config.module.macroInject.entries` 每条可独立选择：
+入口：**编辑器 → 设置 → 全局提示词配置 → 宏注入方式**（`GlobalSettings.js` 渲染）。
 
-- `mode: 'macro'`（默认）：不做事，交给世界书/预设里的 `{{ccore_module_*}}` 展开；
-- `mode: 'extension'`：`promptInjector` 把同样的宏文本写进 `setExtensionPrompt`，由 ST 在组装时展开。
+存储：`extension_settings[扩展名].module_config.inject`（与模块配置同一个键，schema 在 `moduleConfigTemplate.js`）
 
-`detachWorldBook: true` 时把 `[CCore]` 从全局世界书列表摘除（条目本身保留，随时可切回）。
+```json
+{
+  "injectMode": "macro",
+  "entries": {
+    "prompt":   { "enabled": true, "order": 9997, "position": 1, "depth": 2, "role": 0, "scan": false },
+    "order":    { "enabled": true, "order": 9999, "position": 1, "depth": 2, "role": 0, "scan": false },
+    "guide":    { "enabled": true, "order": 9998, "position": 1, "depth": 1, "role": 0, "scan": false },
+    "data":     { "enabled": true, "order": 9998, "position": 1, "depth": 2, "role": 0, "scan": false },
+    "perFloor": { "enabled": true, "order": 0,    "position": 1, "depth": 0, "role": 2, "scan": false }
+  }
+}
+```
+
+顶层 `injectMode` 一个总开关：
+
+| 值 | 行为 |
+|---|---|
+| `macro`（默认） | 什么都不做，交给世界书/预设里的 `{{ccore_module_*}}` 展开；`[CCore]` 保留在全局世界书 |
+| `extension` | `promptInjector` 把宏文本写进 `setExtensionPrompt`，并**自动把 `[CCore]` 从全局世界书摘除**（切回时自动加回） |
+
+`extension_config.module.macroInject.entries` 是 `extension` 模式下的逐宏参数（`enabled` / `order` / `position` / `depth` / `role` / `scan`），`macro` 模式下不生效。
 
 ---
 

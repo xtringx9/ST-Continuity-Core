@@ -65,6 +65,44 @@ export function emptyTristatePrompt() {
 //   - module_config.async：模块开关 + 跟随全局 + 覆写 + 模块自己的提示词组
 
 /**
+ * 宏注入条目默认值（module_config.inject.entries）。
+ * key 与宏一一对应：prompt / order / guide / data = 扁平宏 ccore_module_*，perFloor = 倒数楼层变更。
+ * 走「世界书宏」还是「自动注入」由顶层 injectMode 决定，条目本身只管启用与位置参数。
+ */
+export const DEFAULT_MACRO_INJECT_ENTRIES = {
+    prompt: { enabled: true, order: 9997, position: 1, depth: 2, role: 0, scan: false },
+    order: { enabled: true, order: 9999, position: 1, depth: 2, role: 0, scan: false },
+    guide: { enabled: true, order: 9998, position: 1, depth: 1, role: 0, scan: false },
+    data: { enabled: true, order: 9998, position: 1, depth: 2, role: 0, scan: false },
+    perFloor: { enabled: true, order: 0, position: 1, depth: 0, role: 2, scan: false },
+};
+
+/**
+ * 规范化宏注入配置（module_config.inject）。
+ * @param {Object|null} raw
+ * @returns {{injectMode:'macro'|'extension', entries:Object}}
+ */
+export function normalizeMacroInject(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const srcEntries = src.entries && typeof src.entries === 'object' ? src.entries : {};
+    const entries = {};
+    for (const [key, def] of Object.entries(DEFAULT_MACRO_INJECT_ENTRIES)) {
+        const e = srcEntries[key] && typeof srcEntries[key] === 'object' ? srcEntries[key] : {};
+        entries[key] = {
+            enabled: e.enabled !== undefined ? !!e.enabled : def.enabled,
+            order: Number.isFinite(Number(e.order)) ? Math.trunc(Number(e.order)) : def.order,
+            position: [0, 1, 2].includes(Number(e.position)) ? Math.trunc(Number(e.position)) : def.position,
+            depth: Number.isFinite(Number(e.depth)) ? Math.max(0, Math.trunc(Number(e.depth))) : def.depth,
+            role: [0, 1, 2].includes(Number(e.role)) ? Math.trunc(Number(e.role)) : def.role,
+            scan: e.scan !== undefined ? !!e.scan : def.scan,
+        };
+    }
+    // 总开关：macro=世界书宏（默认，行为不变）/ extension=自动注入（setExtensionPrompt）
+    const injectMode = src.injectMode === 'extension' ? 'extension' : 'macro';
+    return { injectMode, entries };
+}
+
+/**
  * 模块配置模板对象
  * 定义了完整的模块配置结构，包括模块和变量的所有字段
  */
@@ -415,6 +453,8 @@ export const DEFAULT_CONFIG_VALUES = {
     },
     modules: [],
     async: normalizeModuleAsync(null),
+    // 宏注入：总开关 + 逐宏位置参数（世界书宏 / setExtensionPrompt 自动注入）
+    inject: normalizeMacroInject(null),
 };
 
 
@@ -603,6 +643,7 @@ export function normalizeConfig(config, extension_config = null) {
         },
         modules: [],
         async: normalizeModuleAsync(config.async),
+        inject: normalizeMacroInject(config.inject),
     };
 
     // 规范化每个模块
