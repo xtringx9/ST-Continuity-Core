@@ -2378,7 +2378,7 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
                     <span class="ccore-edit-cancel menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;background-color:var(--crimson70a);" title="取消" tabindex="0" role="button"><i class="fa-solid fa-xmark"></i></span>
                 </div>
             </div>
-            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" style="width:100%;min-height:80px;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
+            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" style="width:100%;min-height:80px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
         </div>
     `);
 
