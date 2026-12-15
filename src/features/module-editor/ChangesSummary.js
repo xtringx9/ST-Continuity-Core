@@ -369,6 +369,92 @@ function getModulePropertyLabel(key) {
     return translate(`ccore_${moduleKeyToI18nKey[key] || key}`);
 }
 
+/* ================= 宏注入配置（module_config.inject）变更摘要 ================= */
+
+/** 宏注入条目 → 展示名 locale key */
+const injectEntryI18n = {
+    prompt: 'ccore_macro_inject_prompt',
+    order: 'ccore_macro_inject_order',
+    guide: 'ccore_macro_inject_guide',
+    data: 'ccore_macro_inject_data',
+    perFloor: 'ccore_macro_inject_per_floor',
+};
+
+/** 宏注入字段 → 展示名 locale key */
+const injectFieldI18n = {
+    enabled: 'ccore_macro_inject_enabled',
+    position: 'ccore_macro_inject_position',
+    depth: 'ccore_macro_inject_depth',
+    role: 'ccore_macro_inject_role',
+    order: 'ccore_macro_inject_order_label',
+    scan: 'ccore_macro_inject_scan',
+};
+
+/** 位置 / 角色枚举 → 展示名 locale key */
+const injectPositionI18n = {
+    0: 'ccore_macro_inject_pos_in_prompt',
+    1: 'ccore_macro_inject_pos_in_chat',
+    2: 'ccore_macro_inject_pos_before',
+};
+const injectRoleI18n = {
+    0: 'ccore_macro_inject_role_system',
+    1: 'ccore_macro_inject_role_user',
+    2: 'ccore_macro_inject_role_assistant',
+};
+
+/**
+ * 宏注入字段值 → 可读文本。
+ * @param {string} field 字段名
+ * @param {*} value 值
+ * @returns {string}
+ */
+function formatInjectValue(field, value) {
+    if (field === 'enabled' || field === 'scan') {
+        return translate(value ? 'ccore_label_on' : 'ccore_label_off');
+    }
+    if (field === 'position') return translate(injectPositionI18n[value]) || String(value);
+    if (field === 'role') return translate(injectRoleI18n[value]) || String(value);
+    return String(value);
+}
+
+/**
+ * 对比宏注入配置：总开关 + 每条宏的各项参数。
+ * @param {Object} original 保存前配置
+ * @param {Object} current 当前草稿
+ * @returns {Array<{label:string, oldValue:string, newValue:string}>}
+ */
+function compareInjectConfigs(original, current) {
+    const changes = [];
+    const oldMode = original?.injectMode || 'macro';
+    const newMode = current?.injectMode || 'macro';
+    if (oldMode !== newMode) {
+        const label = translate('ccore_macro_inject_switch');
+        changes.push({
+            label,
+            oldValue: translate(oldMode === 'extension' ? 'ccore_macro_inject_switch_auto' : 'ccore_macro_inject_switch_worldbook'),
+            newValue: translate(newMode === 'extension' ? 'ccore_macro_inject_switch_auto' : 'ccore_macro_inject_switch_worldbook'),
+        });
+    }
+
+    const oldEntries = original?.entries || {};
+    const newEntries = current?.entries || {};
+    for (const key of Object.keys(newEntries)) {
+        const before = oldEntries[key] || {};
+        const after = newEntries[key] || {};
+        for (const field of Object.keys(injectFieldI18n)) {
+            const oldValue = before[field];
+            const newValue = after[field];
+            if (oldValue === newValue) continue;
+            changes.push({
+                label: `${translate(injectEntryI18n[key] || key)} / ${translate(injectFieldI18n[field])}`,
+                oldValue: formatInjectValue(field, oldValue),
+                newValue: formatInjectValue(field, newValue),
+            });
+        }
+    }
+    return changes;
+}
+
 /**
  * Compares original and current configurations to generate a summary of changes.
  * @param {Array} originalModules
@@ -379,9 +465,13 @@ function getModulePropertyLabel(key) {
  * @param {Object} [currentAsyncConfig]
  * @param {Object} [originalAsyncModule]
  * @param {Object} [currentAsyncModule]
+ * @param {Object} [originalGlobalAsyncConfig]
+ * @param {Object} [currentGlobalAsyncConfig]
+ * @param {Object} [originalInject]
+ * @param {Object} [currentInject]
  * @returns {{html: string, hasChanges: boolean}}
  */
-export function generateChangesSummary(originalModules, currentModules, originalSettings, currentSettings, originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule, originalGlobalAsyncConfig, currentGlobalAsyncConfig) {
+export function generateChangesSummary(originalModules, currentModules, originalSettings, currentSettings, originalAsyncConfig, currentAsyncConfig, originalAsyncModule, currentAsyncModule, originalGlobalAsyncConfig, currentGlobalAsyncConfig, originalInject, currentInject) {
     let html = '';
     let hasChanges = false;
 
@@ -505,6 +595,17 @@ export function generateChangesSummary(originalModules, currentModules, original
                 newValueFormatted = formatChangeValue(change.newValue, 50, change.oldValue);
             }
             html += `<li><strong>${escapeHtml(label)}</strong>: <span class="change-old">${oldValueFormatted}</span> → <span class="change-new">${newValueFormatted}</span></li>`;
+        });
+        html += '</ul>';
+    }
+
+    // 5. Compare Macro Inject Config（module_config.inject）
+    const injectChanges = compareInjectConfigs(originalInject, currentInject);
+    if (injectChanges.length > 0) {
+        hasChanges = true;
+        html += `<h4>${translate('ccore_title_inject_changes')}</h4><ul>`;
+        injectChanges.forEach(change => {
+            html += `<li><strong>${escapeHtml(change.label)}</strong>: <span class="change-old">${escapeHtml(change.oldValue)}</span> → <span class="change-new">${escapeHtml(change.newValue)}</span></li>`;
         });
         html += '</ul>';
     }

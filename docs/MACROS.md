@@ -179,7 +179,7 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
     "prompt":   { "enabled": true, "order": 9997, "position": 1, "depth": 2, "role": 0, "scan": false },
     "order":    { "enabled": true, "order": 9999, "position": 1, "depth": 2, "role": 0, "scan": false },
     "guide":    { "enabled": true, "order": 9998, "position": 1, "depth": 1, "role": 0, "scan": false },
-    "data":     { "enabled": true, "order": 9998, "position": 1, "depth": 2, "role": 0, "scan": false },
+    "data":     { "enabled": true, "order": 2,    "position": 1, "depth": 9998, "role": 0, "scan": false },
     "perFloor": { "enabled": true, "order": 0,    "position": 1, "depth": 0, "role": 2, "scan": false }
   }
 }
@@ -192,7 +192,11 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 | `macro`（默认） | 什么都不做，交给世界书/预设里的 `{{ccore_module_*}}` 展开；`[CCore]` 保留在全局世界书 |
 | `extension` | `promptInjector` 把宏文本写进 `setExtensionPrompt`，并**自动把 `[CCore]` 从全局世界书摘除**（切回时自动加回） |
 
-`extension_config.module.macroInject.entries` 是 `extension` 模式下的逐宏参数（`enabled` / `order` / `position` / `depth` / `role` / `scan`），`macro` 模式下不生效。
+`module_config.inject.entries` 是 `extension` 模式下的逐宏参数（`enabled` / `order` / `position` / `depth` / `role` / `scan`），`macro` 模式下不生效。
+
+⚠️ ST 在新建/切换聊天时会执行 `clearChat()`，其中 `extension_prompts = {}` 会把注入点整体清空。
+因此 `promptInjector` 除了启动时同步，还在 `CHAT_CHANGED` 与 `GENERATION_STARTED`（生成前）各补同步一次（幂等）。
+世界书摘除/加回**只**跟随「注入方式」开关的保存动作，不在这两个事件里做。
 
 ---
 

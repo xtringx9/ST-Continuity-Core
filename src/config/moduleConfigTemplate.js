@@ -73,7 +73,9 @@ export const DEFAULT_MACRO_INJECT_ENTRIES = {
     prompt: { enabled: true, order: 9997, position: 1, depth: 2, role: 0, scan: false },
     order: { enabled: true, order: 9999, position: 1, depth: 2, role: 0, scan: false },
     guide: { enabled: true, order: 9998, position: 1, depth: 1, role: 0, scan: false },
-    data: { enabled: true, order: 9998, position: 1, depth: 2, role: 0, scan: false },
+    // 模块数据对齐世界书里的同一条目（order 2 / 超大 depth）：压到上下文最前，不占「近处」。
+    // 自动注入的 depth 与世界书 @D 同义（0 = 最后一条消息），因此超大 depth = 最顶部。
+    data: { enabled: true, order: 2, position: 1, depth: 9998, role: 0, scan: false },
     perFloor: { enabled: true, order: 0, position: 1, depth: 0, role: 2, scan: false },
 };
 

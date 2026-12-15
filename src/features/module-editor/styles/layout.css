@@ -927,6 +927,105 @@ section.module-detail-panel {
     transition: transform 0.15s;
 }
 
+/* 宏名浅色标注（提示词卡片标题 / 宏注入列表共用） */
+.cc-macro-name {
+    margin-left: 6px;
+    font-family: var(--mono-font, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-muted, #9ca3af);
+}
+
+/* === 宏注入逐宏列表（全局设置内，每条宏一行，不折叠） === */
+.mi-list {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 12px;
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.mi-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    border-bottom: 1px dashed var(--border-light);
+}
+
+.mi-item:last-child {
+    border-bottom: none;
+}
+
+.mi-item-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 200px;
+}
+
+/* 行首的启用滑块：去掉 toggle-switch 默认的左外边距 */
+.mi-item-main .toggle-switch {
+    margin-left: 0;
+}
+
+.mi-item-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.mi-item-fields {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+/* 行内小字段：标签 + 紧凑控件 */
+.mi-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.mi-field select,
+.mi-field input[type="number"] {
+    padding: 2px 6px;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-size: 12px;
+    font-family: inherit;
+}
+
+.mi-field select {
+    min-width: 72px;
+}
+
+.mi-field input[type="number"] {
+    width: 56px;
+}
+
+.mi-field select:focus,
+.mi-field input[type="number"]:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+.mi-field input[type="checkbox"] {
+    margin: 0;
+}
+
 .tristate-prompt-body {
     border-top: 1px solid var(--border-light);
     padding: 6px 12px 2px;

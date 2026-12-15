@@ -2,7 +2,7 @@
 import { SettingsPanel } from "./src/features/extension-settings/SettingsPanel.js";
 import { EntryButton } from "./src/features/entry/EntryButton.js";
 import { registerMacros } from "./src/core/macro/registry.js";
-import { initPromptInjector } from "./src/core/promptInjector.js";
+import { initPromptInjector, syncMacroInjection } from "./src/core/promptInjector.js";
 import { infoLog, debugLog } from "./src/utils/logger.js";
 import { getContext } from "../../../extensions.js";
 import { eventSource, event_types } from "../../../../script.js";
@@ -114,9 +114,14 @@ jQuery(async function () {
     // 这样插件重新启用时不会出现重复注册问题
     const macrosRegistered = registerMacros();
 
-    // 宏注入通道：按 extension_config.module.macroInject 把选中的宏写进 setExtensionPrompt
-    // （未启用的条目/走世界书的条目不会写入；配置变更事件会自动重新同步）
+    // 宏注入通道：按 module_config.inject 把选中的宏写进 setExtensionPrompt
+    // （未启用的条目/非自动注入模式不会写入；配置变更事件会自动重新同步）
     initPromptInjector();
+
+    // ST 在新建/切换聊天时会把 extension_prompts 整体清空（script.js clearChat），
+    // 注入点随之丢失且不会自己回来 → 聊天切换后与每次生成前各补同步一次（幂等）。
+    eventHandler.registerEvent(event_types.CHAT_CHANGED, () => syncMacroInjection());
+    eventHandler.registerEvent(event_types.GENERATION_STARTED, () => syncMacroInjection());
 
     // ── 界面增强功能（不受全局 enabled 控制，各自有独立开关）──
     // 消息区间视图（注入 #extensionsMenu 菜单项）

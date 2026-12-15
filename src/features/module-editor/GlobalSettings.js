@@ -1,5 +1,5 @@
 import { translate } from '../../../../../../i18n.js';
-import configManager, { DEFAULT_MACRO_INJECT_ENTRIES } from '../../singleton/configManager.js';
+import { DEFAULT_MACRO_INJECT_ENTRIES } from '../../singleton/configManager.js';
 
 /** 三态模式标签（全局设置 UI 用） */
 const PROMPT_MODE_LABELS = [
@@ -17,14 +17,25 @@ const MACRO_INJECT_LABELS = {
     perFloor: 'ccore_macro_inject_per_floor',
 };
 
+/** 宏注入各条目对应的宏名（卡片标题右侧提示，只作说明用） */
+const MACRO_INJECT_MACROS = {
+    prompt: '{{ccore_module_prompt}}',
+    order: '{{ccore_module_order}}',
+    guide: '{{ccore_module_guide}}',
+    data: '{{ccore_module_data}}',
+    perFloor: '{{ccore_module_data_diff_recent_N}}',
+};
+
 /**
- * 渲染「宏注入」配置区（全局提示词配置内）。
- * 每条宏可选：走世界书宏（默认，行为不变）/ 走 setExtensionPrompt 直注，并配位置/深度/角色/顺序/扫描。
- * 配置存 extension_config.module.macroInject，与 module_config 无关，故不走 onChange。
+ * 渲染「宏注入」配置区（全局设置内）。
+ * 数据源是编辑器草稿对象（ModuleEditor 的 currentInject），此处只读不写；
+ * 改动由下面的 saveMacroInject 写回草稿，随编辑器「保存」统一落盘。
+ * 每条宏一行（不折叠）：左侧标题 + 启用滑块，右侧位置/深度/角色/顺序/扫描。
+ * @param {{injectMode:'macro'|'extension', entries:Object}} inject 宏注入配置草稿
  * @returns {string} HTML
  */
-function renderMacroInjectSection() {
-    const cfg = configManager.getMacroInjectConfig();
+function renderMacroInjectSection(inject) {
+    const cfg = inject;
 
     const options = (list, selected) => list
         .map(([value, key, fallback]) => `<option value="${value}"${Number(selected) === value ? ' selected' : ''}>${translate(key) || fallback}</option>`)
@@ -32,55 +43,51 @@ function renderMacroInjectSection() {
 
     const rows = Object.keys(DEFAULT_MACRO_INJECT_ENTRIES).map(key => {
         const entry = cfg.entries[key];
+        // 逐层模块变更的深度由楼层号推导（remainLayers 决定注册范围），不开放给用户设置
+        const depthField = key === 'perFloor' ? '' : `
+                    <label class="mi-field">${translate('ccore_macro_inject_depth') || '深度'}
+                        <input type="number" min="0" step="1" data-mi data-entry="${key}" data-field="depth" value="${entry.depth}" />
+                    </label>`;
         return `
-            <div data-mi-entry="${key}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;padding:6px 8px;border:1px solid var(--SmartThemeBorderColor);border-radius:6px;">
-                <label style="display:flex;align-items:center;gap:4px;min-width:120px;">
-                    <input type="checkbox" data-mi data-field="enabled"${entry.enabled ? ' checked' : ''} />
-                    <span>${translate(MACRO_INJECT_LABELS[key]) || key}</span>
-                </label>
-                <label style="display:flex;align-items:center;gap:4px;">
-                    <span>${translate('ccore_macro_inject_position') || '位置'}</span>
-                    <select data-mi data-field="position" style="width:auto;">
-                        ${options([[0, 'ccore_macro_inject_pos_in_prompt', '提示词内'], [1, 'ccore_macro_inject_pos_in_chat', '聊天内'], [2, 'ccore_macro_inject_pos_before', '提示词前']], entry.position)}
-                    </select>
-                </label>
-                <label style="display:flex;align-items:center;gap:4px;">
-                    <span>${translate('ccore_macro_inject_depth') || '深度'}</span>
-                    <input type="number" min="0" step="1" data-mi data-field="depth" value="${entry.depth}" style="width:64px;" />
-                </label>
-                <label style="display:flex;align-items:center;gap:4px;">
-                    <span>${translate('ccore_macro_inject_role') || '角色'}</span>
-                    <select data-mi data-field="role" style="width:auto;">
-                        ${options([[0, 'ccore_macro_inject_role_system', 'system'], [1, 'ccore_macro_inject_role_user', 'user'], [2, 'ccore_macro_inject_role_assistant', 'assistant']], entry.role)}
-                    </select>
-                </label>
-                <label style="display:flex;align-items:center;gap:4px;">
-                    <span>${translate('ccore_macro_inject_order_label') || '顺序'}</span>
-                    <input type="number" step="1" data-mi data-field="order" value="${entry.order}" style="width:72px;" />
-                </label>
-                <label style="display:flex;align-items:center;gap:4px;">
-                    <input type="checkbox" data-mi data-field="scan"${entry.scan ? ' checked' : ''} />
-                    <span>${translate('ccore_macro_inject_scan') || '允许世界书扫描'}</span>
-                </label>
+            <div class="mi-item">
+                <div class="mi-item-main">
+                    <label class="toggle-switch" title="${translate('ccore_macro_inject_enabled') || '启用'}">
+                        <input type="checkbox" data-mi data-entry="${key}" data-field="enabled"${entry.enabled ? ' checked' : ''} />
+                        <span class="slider round"></span>
+                    </label>
+                    <span class="mi-item-title">${translate(MACRO_INJECT_LABELS[key]) || key}<span class="cc-macro-name">${MACRO_INJECT_MACROS[key]}</span></span>
+                </div>
+                <div class="mi-item-fields">
+                    <label class="mi-field">${translate('ccore_macro_inject_position') || '位置'}
+                        <select data-mi data-entry="${key}" data-field="position">
+                            ${options([[0, 'ccore_macro_inject_pos_in_prompt', '提示词内'], [1, 'ccore_macro_inject_pos_in_chat', '聊天内'], [2, 'ccore_macro_inject_pos_before', '提示词前']], entry.position)}
+                        </select>
+                    </label>${depthField}
+                    <label class="mi-field">${translate('ccore_macro_inject_role') || '角色'}
+                        <select data-mi data-entry="${key}" data-field="role">
+                            ${options([[0, 'ccore_macro_inject_role_system', 'system'], [1, 'ccore_macro_inject_role_user', 'user'], [2, 'ccore_macro_inject_role_assistant', 'assistant']], entry.role)}
+                        </select>
+                    </label>
+                    <label class="mi-field">${translate('ccore_macro_inject_order_label') || '顺序'}
+                        <input type="number" step="1" data-mi data-entry="${key}" data-field="order" value="${entry.order}" />
+                    </label>
+                    <label class="mi-field">${translate('ccore_macro_inject_scan') || '允许世界书扫描'}
+                        <input type="checkbox" data-mi data-entry="${key}" data-field="scan"${entry.scan ? ' checked' : ''} />
+                    </label>
+                </div>
             </div>`;
     }).join('');
 
     return `
         <div class="form-section-title">${translate('ccore_title_macro_inject') || '宏注入方式'}</div>
         <div class="form-group form-full-width">
-            <label style="display:flex;align-items:center;gap:6px;">
-                <span>${translate('ccore_macro_inject_switch') || '注入方式'}</span>
-                <select id="global-mi-inject-mode" data-mi style="width:auto;">
-                    <option value="macro"${cfg.injectMode !== 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_worldbook') || '世界书宏（默认）'}</option>
-                    <option value="extension"${cfg.injectMode === 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_auto') || '自动注入（摘除 [CCore]）'}</option>
-                </select>
-            </label>
-            <span class="setting-hint" style="opacity:0.8;">${translate('ccore_macro_inject_switch_hint') || '自动注入＝由扩展通过 setExtensionPrompt 写入提示词，并把 [CCore] 从全局世界书摘除；切回世界书宏会自动加回。'}</span>
+            <label>${translate('ccore_macro_inject_switch') || '注入方式'}</label>
+            <select id="global-mi-inject-mode" data-mi>
+                <option value="macro"${cfg.injectMode !== 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_worldbook') || '世界书宏'}</option>
+                <option value="extension"${cfg.injectMode === 'extension' ? ' selected' : ''}>${translate('ccore_macro_inject_switch_auto') || '自动注入'}</option>
+            </select>
         </div>
-        <details style="margin-bottom:12px;">
-            <summary style="cursor:pointer;">${translate('ccore_macro_inject_group') || '逐宏配置'}（${translate('ccore_macro_inject_only_in_auto') || '仅自动注入时生效'}）</summary>
-            ${rows}
-        </details>
+        <div class="mi-list">${rows}</div>
     `;
 }
 
@@ -89,11 +96,12 @@ function renderMacroInjectSection() {
  * 结构：可点击的组标题（label，点击展开/折叠三态填写区）+ 三态各一组前置/后置 textarea。
  * 默认折叠；组之间分隔线。
  * @param {string} idPrefix 元素 id 前缀（唯一）
- * @param {string} title 提示词标题（已翻译，如「{{CONTINUITY_PROMPT}}提示词」）
+ * @param {string} title 提示词标题（已翻译，如「模块生成规则」）
  * @param {Object} value 三态×前后置对象 { sync:{pre,post}, 'async-body':{pre,post}, 'async-alone':{pre,post} }
+ * @param {string} [macroName] 对应宏名（标题右侧浅色显示，如 {{ccore_module_prompt}}）
  * @returns {string} HTML
  */
-function renderTristatePromptEditor(idPrefix, title, value) {
+function renderTristatePromptEditor(idPrefix, title, value, macroName = '') {
     const groups = PROMPT_MODE_LABELS.map(mode => {
         const part = (value && value[mode.key]) || { pre: '', post: '', tag: '' };
         const preVal = (typeof part === 'string' ? part : part.pre || '');
@@ -119,7 +127,7 @@ function renderTristatePromptEditor(idPrefix, title, value) {
     return `
         <div class="form-group form-full-width tristate-prompt-card">
             <div class="tristate-prompt-header" data-tristate-toggle="${idPrefix}" title="${translate('ccore_title_tristate_prompt')}">
-                <span class="tristate-prompt-title">${title}</span>
+                <span class="tristate-prompt-title">${title}${macroName ? `<span class="cc-macro-name">${macroName}</span>` : ''}</span>
                 <span class="tristate-prompt-caret">▸</span>
             </div>
             <div class="tristate-prompt-body" data-tristate-body="${idPrefix}" style="display:none;">
@@ -134,8 +142,9 @@ function renderTristatePromptEditor(idPrefix, title, value) {
  * @param {Document} doc Iframe文档对象
  * @param {Object} settings 当前全局设置对象 (引用)
  * @param {Function} onChange 设置变更时的回调函数
+ * @param {Object} inject 宏注入配置草稿（module_config.inject 的编辑副本，引用）
  */
-export function renderGlobalSettings(doc, settings, onChange) {
+export function renderGlobalSettings(doc, settings, onChange, inject) {
     const container = doc.getElementById('view-settings');
     if (!container) return;
 
@@ -181,15 +190,15 @@ export function renderGlobalSettings(doc, settings, onChange) {
 
                 <div class="form-section-title">${translate('ccore_title_global_prompt_config')}</div>
 
-                ${renderTristatePromptEditor('global-prompt', translate('ccore_label_global_prompt'), settings.prompt)}
+                ${renderTristatePromptEditor('global-prompt', translate('ccore_label_global_prompt'), settings.prompt, '{{ccore_module_prompt}}')}
 
-                ${renderTristatePromptEditor('global-order-prompt', translate('ccore_label_global_order_prompt'), settings.orderPrompt)}
+                ${renderTristatePromptEditor('global-order-prompt', translate('ccore_label_global_order_prompt'), settings.orderPrompt, '{{ccore_module_order}}')}
 
-                ${renderTristatePromptEditor('global-usage-prompt', translate('ccore_label_global_usage_prompt'), settings.usagePrompt)}
+                ${renderTristatePromptEditor('global-usage-prompt', translate('ccore_label_global_usage_prompt'), settings.usagePrompt, '{{ccore_module_guide}}')}
 
-                ${renderTristatePromptEditor('global-module-data-prompt', translate('ccore_label_global_module_data_prompt'), settings.moduleDataPrompt)}
+                ${renderTristatePromptEditor('global-module-data-prompt', translate('ccore_label_global_module_data_prompt'), settings.moduleDataPrompt, '{{ccore_module_data}}')}
 
-                ${renderMacroInjectSection()}
+                ${renderMacroInjectSection(inject)}
 
                 <div class="form-section-title">${translate('ccore_title_global_style_config')}</div>
 
@@ -284,27 +293,27 @@ export function renderGlobalSettings(doc, settings, onChange) {
         el.addEventListener('change', updateGlobalSettings);
     });
 
-    // 宏注入配置：存 extension_config.module.macroInject，改完直接落盘并触发注入点重新同步
+    // 宏注入配置：只写草稿对象（ModuleEditor 的 currentInject），由编辑器「保存」统一落盘 +
+    // 应用到注入点；变更参与 ChangeSummary 差异确认，不在这里直接保存/广播。
     const saveMacroInject = () => {
-        const cfg = configManager.getMacroInjectConfig();
-        // 总开关：世界书宏 / 自动注入（摘除 [CCore] 由它推导，不再单独配置）
         const modeSelect = container.querySelector('#global-mi-inject-mode');
-        if (modeSelect) cfg.injectMode = modeSelect.value === 'extension' ? 'extension' : 'macro';
-        container.querySelectorAll('[data-mi-entry]').forEach(row => {
-            const key = row.dataset.miEntry;
-            if (!cfg.entries[key]) return;
-            const field = name => row.querySelector(`[data-field="${name}"]`);
-            cfg.entries[key] = {
-                ...cfg.entries[key],
-                enabled: field('enabled')?.checked ?? cfg.entries[key].enabled,
+        if (modeSelect) inject.injectMode = modeSelect.value === 'extension' ? 'extension' : 'macro';
+        Object.keys(DEFAULT_MACRO_INJECT_ENTRIES).forEach(key => {
+            const field = name => container.querySelector(`[data-entry="${key}"][data-field="${name}"]`);
+            const prev = inject.entries[key] || DEFAULT_MACRO_INJECT_ENTRIES[key];
+            // perFloor 无深度输入（深度由楼层号推导），保留原值不动
+            const depthInput = field('depth');
+            inject.entries[key] = {
+                ...prev,
+                enabled: field('enabled')?.checked ?? prev.enabled,
                 position: Number(field('position')?.value),
-                depth: Number(field('depth')?.value),
+                depth: depthInput ? Number(depthInput.value) : prev.depth,
                 role: Number(field('role')?.value),
                 order: Number(field('order')?.value),
-                scan: field('scan')?.checked ?? cfg.entries[key].scan,
+                scan: field('scan')?.checked ?? prev.scan,
             };
         });
-        configManager.setMacroInjectConfig(cfg);
+        if (onChange) onChange();
     };
     container.querySelectorAll('[data-mi]').forEach(el => {
         el.addEventListener('change', saveMacroInject);
