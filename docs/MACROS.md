@@ -192,6 +192,10 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 | `extension`（默认） | `promptInjector` 把宏文本写进 `setExtensionPrompt`，并**自动把 `[CCore]` 从全局世界书摘除**（切回时自动加回） |
 | `macro` | 什么都不做，交给世界书/预设里的 `{{ccore_module_*}}` 展开；`[CCore]` 保留在全局世界书 |
 
+迁移：`inject` 键是后加的，加载时若发现 `module_config` 存在但没有 `inject`（老配置），
+会补成 `macro` —— 那时只有世界书宏一条通道，不补就会变成「没摘除 [CCore] 却同时直注」的双注入。
+只有全新安装（无 `module_config`）才落到默认的 `extension`。
+
 `module_config.inject.entries` 是 `extension` 模式下的逐宏参数（`enabled` / `order` / `position` / `depth` / `role` / `scan`），`macro` 模式下不生效。
 
 ⚠️ ST 在新建/切换聊天时会执行 `clearChat()`，其中 `extension_prompts = {}` 会把注入点整体清空。

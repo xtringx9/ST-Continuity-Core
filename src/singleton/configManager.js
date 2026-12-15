@@ -335,6 +335,12 @@ class ConfigManager {
                     const legacyEnabled = extension_settings[extensionName]?.[EXTENSION_CONFIG_KEY]?.module?.asyncModule?.enabled;
                     this.moduleConfig.async = normalizeModuleAsync({ enabled: legacyEnabled === true });
                 }
+                // 宏注入方式：inject 键是后加的，缺键即「老配置」——那时行为是世界书宏，
+                // 因此老配置补成 macro（不做世界书摘除）；全新安装走下面的默认分支 → extension。
+                if (this.moduleConfig.inject === undefined) {
+                    this.moduleConfig.inject = normalizeMacroInject({ injectMode: 'macro' });
+                    debugLog('老配置缺少 inject 键，注入方式补为世界书宏（macro）');
+                }
                 // 加载时整体规范化（就地，幂等：每次保存已 normalize 过）：
                 // 补齐新增字段默认值（summaryMode/keepFull 等），旧配置缺失的字段不再以 undefined 出现，
                 // 否则 ChangesSummary 对新增字段会显示 "N/A → 值"（旧值 undefined）。
