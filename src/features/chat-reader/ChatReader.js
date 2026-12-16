@@ -63,6 +63,8 @@ const LOG_TAG = '[ChatReader]';
 const PAGE_SIZE = 2;
 // 阅读位置记忆 key（localStorage）：{ [chatKey]: page(0-based) }
 const POS_STORAGE_KEY = 'ccore_reader_pos';
+// 上次停留的 tab 记忆 key（localStorage）：'extras' | 'read' | 'manage'
+const TAB_STORAGE_KEY = 'ccore_reader_tab';
 // 正文是否套用 ST 消息背景色（与番外独立记忆）
 const ST_BG_KEY = 'ccore_reader_st_bg';
 // 背景色所需的 ST 变量作用域（iframe 无法自动继承父文档变量，需从 ST 主文档读取后注入）
@@ -138,14 +140,9 @@ export function initChatReader(iframeDoc) {
             // 抽屉重开：当前聊天可能已变化，实时聊天对应的文件缓存不再可信
             invalidateStaleCurrentChatCache();
             refreshReadViewOnOpen();
-            // 抽屉常驻，重开时「是否在聊天页」可能已变（例如从聊天退回角色页）。
-            // 非聊天页 → 回到「阅读」；聊天页 → 保留上次停的 tab。
-            if (!isInChatPage()) {
-                doc.getElementById('reader-nav-read')?.click();
-            } else {
-                // 停在番外 tab 时重开：刷新角色/聊天与当前会话内容（会话 A→B 在这里纠正）
-                refreshExtrasOnOpen();
-            }
+            // 抽屉常驻：保持上次停留的 tab（不再按是否在聊天页切换）。
+            // 停在番外 tab 时重开：刷新角色/聊天与当前会话内容（会话 A→B 在这里纠正）
+            refreshExtrasOnOpen();
             // 管理页角色列表也按当前角色重排（重开不重新 init，避免重复绑定事件）
             refreshChatManager();
         }
@@ -308,9 +305,15 @@ export function initChatReader(iframeDoc) {
 
     resetReadView();
 
-    // 默认页：在聊天页内落在「番外」，否则保持「阅读」
-    if (isInChatPage()) {
+    // 默认页：按上次选的 tab；无记录时沿用旧判定（聊天页内落「番外」，否则「阅读」）
+    const lastTab = readLastReaderTab();
+    const defaultTab = lastTab || (isInChatPage() ? 'extras' : 'read');
+    if (defaultTab === 'extras') {
         activateExtrasView();
+    } else if (defaultTab === 'manage') {
+        doc.getElementById('reader-nav-manage')?.click();
+    } else {
+        saveLastReaderTab('read');
     }
     infoLog(LOG_TAG, '阅读器初始化完成');
 }
@@ -2065,6 +2068,33 @@ export function chatTimeValue(ts) {
     } catch (e) {
         return 0;
     }
+}
+
+/* =====================================================
+ * 上次 tab 记忆（localStorage）
+ * ===================================================== */
+
+/**
+ * 读取上次停留的 tab；无记录返回空串（调用方回退默认判定）。
+ * @returns {'extras'|'read'|'manage'|''}
+ */
+export function readLastReaderTab() {
+    try {
+        const v = localStorage.getItem(TAB_STORAGE_KEY);
+        return v === 'extras' || v === 'read' || v === 'manage' ? v : '';
+    } catch (e) { /* ignore */ }
+    return '';
+}
+
+/**
+ * 记忆当前 tab（切换 tab / 初始化落位时调用）。
+ * @param {'extras'|'read'|'manage'} tab
+ */
+export function saveLastReaderTab(tab) {
+    if (tab !== 'extras' && tab !== 'read' && tab !== 'manage') return;
+    try {
+        localStorage.setItem(TAB_STORAGE_KEY, tab);
+    } catch (e) { /* ignore */ }
 }
 
 /* =====================================================

@@ -31,7 +31,7 @@ import {
 import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta, appendGeneratorContent } from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
-import { getCharacterChatsCached, invalidateStaleCurrentChatCache } from './ChatReader.js';
+import { getCharacterChatsCached, invalidateStaleCurrentChatCache, saveLastReaderTab } from './ChatReader.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -309,6 +309,7 @@ function bindDom() {
 
 /** 切到番外视图（与 ChatManager.switchView 的激活样式保持一致；也供 ChatReader 设默认页调用） */
 export function activateExtrasView() {
+    saveLastReaderTab('extras');
     doc.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
         el.classList.toggle('active', el.id === 'reader-nav-extras');
     });

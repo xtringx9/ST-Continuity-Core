@@ -15,7 +15,7 @@ import { characters, getRequestHeaders } from '../../../../../../../script.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
 import { saveChatConditional, reloadCurrentChat } from '../../../../../../../script.js';
 import { debugLog, errorLog, infoLog } from '../../utils/logger.js';
-import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue, invalidateChatFileCache, getCharacterChatsCached } from './ChatReader.js';
+import { renderCharPicker, openChatModal, closeChatModal, chatTimeValue, invalidateChatFileCache, getCharacterChatsCached, saveLastReaderTab } from './ChatReader.js';
 import { compileRegex, matchAll, fillTemplate, applyGroupReplace } from './regexBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
@@ -243,6 +243,7 @@ function bindNav() {
  * @param {'read'|'manage'} view
  */
 function switchView(view) {
+    saveLastReaderTab(view);
     navReadEl?.classList.toggle('active', view === 'read');
     navManageEl?.classList.toggle('active', view === 'manage');
     doc.getElementById('reader-nav-extras')?.classList.toggle('active', view === 'extras');
