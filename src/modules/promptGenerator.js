@@ -1013,7 +1013,7 @@ export function generateModuleDataPromptFromChat(messages, chatMetadata, { charN
 }
 
 /**
- * 只取「数据正文」（`# 最新模块数据（角色 · 聊天）` + contentString，不带标签/输出规则），供 generator 引用注入。
+ * 只取「数据正文」（contentString，不带标题/标签/输出规则），供 generator 引用注入。
  * @param {Array} messages 聊天消息数组（不含首行元数据）
  * @param {object} [chatMetadata] 该聊天的 chat_metadata（含 ccore.chatModuleEntries）
  * @param {{charName?:string, chatFile?:string, mode?:string}} [options]
@@ -1030,9 +1030,7 @@ export function generateModuleDataBodyFromChat(messages, chatMetadata, { charNam
                 skipEmpty: effectiveMode === 'async-body',
             });
             const content = processResult?.contentString || '';
-            if (!content.trim()) return '';
-            const source = [charName, chatFile].filter(Boolean).join(' · ');
-            return `# 最新模块数据${source ? `（${source}）` : ''}\n\n${content}`;
+            return content.trim() ? content : '';
         };
         return charName ? configManager.withBindingScope({ charName, chatFile }, run) : run();
     } catch (error) {

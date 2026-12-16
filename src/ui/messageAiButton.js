@@ -26,6 +26,7 @@ import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isA
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
+import { listRealCharacters, fetchChatListForCharacter, loadCharacterProfileSources, getCurrentChatInfo } from '../core/foreignChatData.js';
 
 const LOG_TAG = '[MessageAiButton]';
 const BUTTON_CLASS = 'mes_ai_generate';
@@ -1467,9 +1468,11 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $refsControl = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', minWidth: '0' })
         .append($('<span>').text('引用').css(fieldLabelCss), $refsBtn, $refsSummary);
-    // 生成弹窗里的引用状态：默认「当前」；选了版本显示总数「x版」（保持两个字）
+    // 生成弹窗里的引用状态：默认「当前」；番外版本显示「x版」，含跨聊天/角色资料引用时显示「x项」
     const updateRefsSummary = () => {
-        const text = genRefSelections.length ? `${genRefSelections.length}版` : (refsModeOn ? '当前' : '');
+        const count = genRefSelections.length;
+        const hasExternal = genRefSelections.some(s => s && s.kind);
+        const text = count ? (hasExternal ? `${count}项` : `${count}版`) : (refsModeOn ? '当前' : '');
         // 文本为空时隐藏；非空时按文本长度占宽，剩余空间交回同一行其它控件
         $refsSummary.text(text).toggle(!!text);
     };
@@ -1479,23 +1482,27 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         // 默认引用来源选当前正在生成的生成内容（模块没有番外，留空交给列表首个）
         const currentGenName = meta?.genName && meta.genName !== 'modules' ? meta.genName : '';
 
-        // 已选 → 按「楼层::分支::生成内容」分组，一组一行（一行可勾多个版本）
-        const groupMap = new Map();
-        for (const s of genRefSelections) {
-            const floor = Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetFloor;
-            const outer = Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : (chat?.[floor]?.swipe_id ?? 0);
-            const key = `${floor}::${outer}::${s.generatorName}`;
-            if (!groupMap.has(key)) {
-                groupMap.set(key, { floor, outer, generatorName: s.generatorName, versionIds: new Set() });
-            }
-            if (Number.isFinite(Number(s.versionId)) && s.versionId !== null && s.versionId !== undefined) {
-                groupMap.get(key).versionIds.add(String(s.versionId));
-            }
-        }
-
+        // 有序引用列表：番外来源行与外部引用（跨聊天 module_data / 角色资料）行按添加顺序混排
         const $rows = $('<div>')
             .css({ display: 'flex', flexDirection: 'column', gap: '6px' });
-        const rowStates = [];
+        /** @type {Array<{ t:'ref', state:Object, $row?:jQuery } | { t:'ext', pick:Object, $row?:jQuery }>} */
+        const items = [];
+        const refStates = () => items.filter(it => it.t === 'ref').map(it => it.state);
+        const removeItem = (item) => {
+            const i = items.indexOf(item);
+            if (i >= 0) items.splice(i, 1);
+            item.state?.panelEl?.remove();
+            item.$row?.remove();
+        };
+        const mkSmallBtn = (text) => $('<button type="button">')
+            .addClass(btnClass)
+            .text(text)
+            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', padding: '0 8px' });
+        /** 引用行统一的 ✕ 删除按钮 */
+        const mkDelBtn = () => $('<button type="button">')
+            .addClass(btnClass)
+            .text('✕')
+            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', padding: '0 8px', marginLeft: 'auto' });
 
         const genNamesAt = (floor, outer) => listGeneratorsAtFloor(floor, outer).map(g => g.generatorName);
         const versionIdsAt = (floor, outer, genName) => {
@@ -1503,7 +1510,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             return item ? item.versionIds : [];
         };
 
-        const buildRow = (state) => {
+        const buildRow = (item) => {
+            const state = item.state;
             const $floor = $('<input type="number">')
                 .addClass('text_pole')
                 .attr({ min: 0, max: maxFloor, step: 1 })
@@ -1541,10 +1549,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                     boxShadow: '0 6px 18px rgba(0, 0, 0, 0.18)',
                 });
             $verBox.append($verBtn);
-            const $del = $('<button type="button">')
-                .addClass(btnClass)
-                .text('✕')
-                .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', padding: '0 8px', marginLeft: 'auto' });
+            const $del = mkDelBtn();
 
             const readScope = () => {
                 state.floor = Math.max(0, Math.min(maxFloor, Math.trunc(Number($floor.val()) || 0)));
@@ -1563,6 +1568,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 if (!ids.length) {
                     $verPanel.append($('<div>').text('无可引用版本').css({ fontSize: '12px', opacity: 0.6 }));
                 }
+                // 该范围当前的激活版本（用于在下拉里标出「（当前）」）
+                const activeId = (() => {
+                    try { return getActiveGeneratorSwipe(state.floor, state.generatorName, state.outer); } catch { return null; }
+                })();
                 ids.forEach((id, idx) => {
                     const $cb = $('<input type="checkbox">')
                         .prop('checked', state.versionIds.has(String(id)))
@@ -1571,14 +1580,20 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                             else state.versionIds.delete(String(id));
                             updateVerBtn();
                         });
+                    const isActive = activeId !== null && activeId !== undefined && String(id) === String(activeId);
                     $verPanel.append(
                         $('<label>')
                             .css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
-                            .append($cb, $('<span>').text(`第 ${idx + 1} 版`)),
+                            .append(
+                                $cb,
+                                $('<span>').text(`第 ${idx + 1} 版${isActive ? '（当前）' : ''}`)
+                                    .css(isActive ? { fontWeight: 'bold' } : {}),
+                            ),
                     );
                 });
                 updateVerBtn();
             };
+            state.refresh = fillVersions;
             const fillGenerators = () => {
                 const names = genNamesAt(state.floor, state.outer);
                 const prev = state.generatorName;
@@ -1604,7 +1619,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             $verBtn.on('click', (e) => {
                 e.stopPropagation();
                 const willOpen = !$verPanel.is(':visible');
-                rowStates.forEach(st => st.closePanel?.());
+                refStates().forEach(st => st.closePanel?.());
                 if (!willOpen) return;
                 // ST 弹窗是原生 <dialog>（最高层），面板必须放进弹窗内部才能显示在弹窗之上；
                 // iframe 宿主放进 IframeDialog 的内容容器
@@ -1638,63 +1653,321 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                     $('<span>').text('Swipe').css(fieldLabelCss), $outer,
                     $gen, $verBox, $del,
                 );
-            $del.on('click', () => {
-                const i = rowStates.indexOf(state);
-                if (i >= 0) rowStates.splice(i, 1);
-                $verPanel.remove();
-                $row.remove();
-            });
+            $del.on('click', () => removeItem(item));
             return $row;
         };
 
-        const addRow = (state) => {
-            rowStates.push(state);
-            $rows.append(buildRow(state));
+        const addRow = (item) => {
+            items.push(item);
+            item.$row = buildRow(item);
+            $rows.append(item.$row);
+        };
+        /** 添加/合并一条番外引用来源（同 楼层+swipe+生成内容 合并为一行可多选版本） */
+        const addRefState = (floor, outer, generatorName, versionIds = []) => {
+            const existing = items.find(it => it.t === 'ref'
+                && it.state.floor === floor && it.state.outer === outer && it.state.generatorName === generatorName);
+            if (existing) {
+                if (versionIds.length) {
+                    versionIds.forEach(v => existing.state.versionIds.add(String(v)));
+                    existing.state.refresh?.();
+                }
+                return;
+            }
+            addRow({ t: 'ref', state: { floor, outer, generatorName, versionIds: new Set(versionIds.map(String)) } });
+        };
+        /** 外部引用（跨聊天 module_data / 角色资料）唯一键：同键不重复添加 */
+        const extPickKey = (pick) => pick.kind === 'moduleData'
+            ? `moduleData::${pick.charName}::${pick.chatFile}`
+            : `charProfile::${pick.charName}::${pick.chatFile || ''}::${JSON.stringify(pick.items || [])}`;
+        /** 按添加顺序把一条外部引用作为一行排入引用列表 */
+        const addExtRow = (pick) => {
+            if (items.some(it => it.t === 'ext' && extPickKey(it.pick) === extPickKey(pick))) return false;
+            const item = { t: 'ext', pick };
+            const label = pick.kind === 'moduleData'
+                ? `跨聊天模块数据：${pick.charName} · ${pick.chatFile}`
+                : `角色资料：${pick.charName}${pick.chatFile ? ` · ${pick.chatFile}` : ''}（${pick.items?.length || 0} 项）`;
+            const $del = mkDelBtn();
+            $del.on('click', () => removeItem(item));
+            const $row = $('<div>')
+                .css({ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' })
+                .append($('<span>').css({ fontSize: '12px', flex: '1 1 auto', wordBreak: 'break-all' }).text(label), $del);
+            item.$row = $row;
+            items.push(item);
+            $rows.append($row);
+            return true;
         };
 
-        if (groupMap.size) {
-            [...groupMap.values()].forEach(st => addRow(st));
-        } else {
-            addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() });
+        const $panelHost = $('<div>');
+        const $addRow = $('<div>').css({ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginTop: '6px' })
+            .append(
+                mkSmallBtn('添加引用').on('click', () => addRefState(targetFloor, targetOuter, currentGenName, [])),
+                // 面板函数在后面才初始化（const），必须包一层箭头函数延迟取值
+                mkSmallBtn('添加跨聊天模块数据').on('click', () => addModulePickRow()),
+                mkSmallBtn('添加角色资料').on('click', () => openProfilePanel()),
+            );
+
+        /** 角色 + 聊天选择器（聊天列表按角色异步加载；includeChat=false 时只选角色；preset 用于回显已选项） */
+        const makeCharChatSelectors = ({ allowEmptyChat = false, includeChat = true, presetChar = '', presetChat = '' } = {}) => {
+            const chars = listRealCharacters();
+            const info = getCurrentChatInfo();
+            const $charSel = $('<select>').css({ fontSize: '12px', height: '28px', minWidth: '120px', maxWidth: '200px' });
+            chars.forEach(c => $charSel.append($('<option>').val(c.name).text(c.name)));
+            if (presetChar && chars.some(c => c.name === presetChar)) $charSel.val(presetChar);
+            else if (info.charName && chars.some(c => c.name === info.charName)) $charSel.val(info.charName);
+            if (!includeChat) {
+                return { $charSel, $chatSel: null, whenReady: () => Promise.resolve() };
+            }
+            const $chatSel = $('<select>').css({ fontSize: '12px', height: '28px', flex: '1 1 120px', minWidth: '0', maxWidth: 'none' });
+            // 回显用：仅首轮加载（preset 对应角色）时尝试选中指定聊天
+            let wantChat = (presetChar && String($charSel.val()) === presetChar) ? String(presetChat || '') : '';
+            const loadChats = async () => {
+                const want = wantChat;
+                wantChat = '';
+                $chatSel.empty().append($('<option>').val('').text('加载中…'));
+                let chats = [];
+                try { chats = await fetchChatListForCharacter(String($charSel.val() || '')); } catch { chats = []; }
+                $chatSel.empty();
+                if (allowEmptyChat) $chatSel.append($('<option>').val('').text('（不含聊天世界书）'));
+                if (!chats.length) {
+                    $chatSel.append($('<option>').val('').text(allowEmptyChat ? '（没有聊天）' : '（该角色没有聊天）'));
+                    return;
+                }
+                chats.forEach(c => $chatSel.append($('<option>').val(c.name).text(c.name)));
+                if (want && chats.some(c => c.name === want)) {
+                    $chatSel.val(want);
+                } else if (!allowEmptyChat && info.charName === String($charSel.val()) && info.chatFile && chats.some(c => c.name === info.chatFile)) {
+                    $chatSel.val(info.chatFile);
+                } else if (allowEmptyChat) {
+                    $chatSel.val('');
+                }
+            };
+            let currentLoad = loadChats();
+            $charSel.on('change', () => { currentLoad = loadChats(); });
+            return { $charSel, $chatSel, whenReady: () => currentLoad };
+        };
+
+        let $inlinePanel = null;
+        const closeInlinePanel = () => { if ($inlinePanel) { $inlinePanel.remove(); $inlinePanel = null; } };
+
+        /** 新增一行「跨聊天模块数据」选择行（角色 + 聊天下拉，右侧 ✕ 与引用行一致；preset 用于回显；确认时再取值） */
+        const addModulePickRow = (preset = null) => {
+            const { $charSel, $chatSel, whenReady } = makeCharChatSelectors(preset
+                ? { presetChar: preset.charName || '', presetChat: preset.chatFile || '' }
+                : {});
+            $charSel.css({ flex: '0 0 auto', maxWidth: 'none' });
+            const $del = mkDelBtn();
+            const item = {
+                t: 'modulePick',
+                $row: null,
+                whenReady,
+                pick: () => ({
+                    kind: 'moduleData',
+                    charName: String($charSel.val() || ''),
+                    chatFile: String($chatSel.val() || ''),
+                }),
+            };
+            const $row = $('<div>')
+                .css({ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' })
+                .append(
+                    $('<span>').text('角色').css(fieldLabelCss), $charSel,
+                    $('<span>').text('聊天').css(fieldLabelCss), $chatSel,
+                    $del,
+                );
+            $del.on('click', () => removeItem(item));
+            item.$row = $row;
+            items.push(item);
+            $rows.append($row);
+        };
+
+        // 还原已选（保持原顺序）：番外按「楼层::分支::生成内容」合并；跨聊天模块数据回显为可编辑选择行；角色资料为标签行
+        for (const s of genRefSelections) {
+            if (!s || typeof s !== 'object') continue;
+            if (s.kind === 'moduleData') {
+                addModulePickRow({ charName: s.charName || '', chatFile: s.chatFile || '' });
+                continue;
+            }
+            if (s.kind) {
+                addExtRow({
+                    ...s,
+                    ...(Array.isArray(s.items) ? { items: s.items.map(x => ({ ...x })) } : {}),
+                });
+                continue;
+            }
+            const floor = Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetFloor;
+            const outer = Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : (chat?.[floor]?.swipe_id ?? 0);
+            const ver = (s.versionId !== null && s.versionId !== undefined && Number.isFinite(Number(s.versionId))) ? [String(s.versionId)] : [];
+            addRefState(floor, outer, s.generatorName, ver);
         }
+        // 什么都没选 → 默认给一行「当前生成内容」
+        if (items.length === 0) addRefState(targetFloor, targetOuter, currentGenName, []);
 
-        const $add = $('<button type="button">')
-            .addClass(btnClass)
-            .text('+ 添加引用来源')
-            .css({ fontSize: '11px', height: '28px', width: 'auto', minWidth: 'max-content', marginTop: '6px' })
-            .on('click', () => addRow({ floor: targetFloor, outer: targetOuter, generatorName: currentGenName, versionIds: new Set() }));
+        const openProfilePanel = () => {
+            closeInlinePanel();
+            const { $charSel } = makeCharChatSelectors({ includeChat: false });
+            const $status = $('<span>').css({ fontSize: '11px', opacity: 0.7 });
+            const $loadBtn = mkSmallBtn('加载资料');
+            const $searchInput = $('<input type="text">')
+                .addClass('text_pole')
+                .attr('placeholder', '筛选条目…')
+                .css({ flex: '1 1 auto', minWidth: '0', fontSize: '12px', height: '28px', boxSizing: 'border-box' });
+            const $list = $('<div>')
+                .css({ maxHeight: '240px', overflowY: 'auto', border: '1px solid var(--SmartThemeBorderColor, #8884)', borderRadius: '6px', padding: '6px', display: 'none' });
+            const $ok = mkSmallBtn('添加勾选条目');
+            const $cancel = mkSmallBtn('取消');
+            /** id → { desc, $row, searchText } */
+            let itemDefs = new Map();
+            let loadedFor = '';
 
-        const $body = $('<div>').append(
+            const renderSources = (sources) => {
+                itemDefs = new Map();
+                $list.empty();
+                let counter = 0;
+                const addRow = (label, title, { desc }) => {
+                    const id = `prof_${counter++}`;
+                    const $cb = $('<input type="checkbox">');
+                    const $row = $('<label>')
+                        .css({ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12px', cursor: 'pointer', padding: '2px 0' })
+                        .attr('title', title || '')
+                        .append($cb, $('<span>').text(label).css({ wordBreak: 'break-all' }));
+                    itemDefs.set(id, { desc, $row, searchText: `${label} ${title || ''}`.toLowerCase() });
+                    $list.append($row);
+                };
+                // 卡片字段（全部可勾选，无默认勾选）
+                sources.fields.forEach(field => {
+                    addRow(`卡片 · ${field.label}（${field.text.length}字）`, field.text.slice(0, 300), {
+                        desc: { t: 'field', key: field.key },
+                    });
+                });
+                // 世界书条目（无默认勾选）
+                sources.books.forEach(book => {
+                    const bookLabel = book.isEmbedded ? '内嵌世界书' : `${book.role} · ${book.bookName}`;
+                    book.entries.forEach(entry => {
+                        const desc = book.isEmbedded
+                            ? { t: 'embedded', uid: entry.uid, index: entry.index }
+                            : { t: 'book', book: book.bookName, uid: entry.uid };
+                        addRow(
+                            `${bookLabel} · ${entry.comment || `条目 ${entry.uid}`}（${entry.content.length}字）`,
+                            entry.content.slice(0, 300),
+                            { desc },
+                        );
+                    });
+                });
+                $list.css('display', itemDefs.size ? 'block' : 'none');
+                $status.text(itemDefs.size ? `共 ${itemDefs.size} 项` : '没有可用资料条目');
+            };
+
+            $loadBtn.on('click', async () => {
+                $loadBtn.prop('disabled', true);
+                $status.text('加载中…');
+                try {
+                    const charName = String($charSel.val() || '');
+                    if (!charName) { showToast.warning('请选择角色'); return; }
+                    const sources = await loadCharacterProfileSources(charName);
+                    loadedFor = charName;
+                    renderSources(sources);
+                } catch (err) {
+                    $status.text(`加载失败：${err?.message || err}`);
+                } finally {
+                    $loadBtn.prop('disabled', false);
+                }
+            });
+
+            $searchInput.on('input', () => {
+                const q = String($searchInput.val() || '').trim().toLowerCase();
+                for (const def of itemDefs.values()) {
+                    def.$row.toggle(!q || def.searchText.includes(q));
+                }
+            });
+            $charSel.on('change', () => { if (loadedFor) { loadedFor = ''; $status.text(''); } });
+
+            $ok.on('click', () => {
+                if (!itemDefs.size) { showToast.warning('请先加载并勾选资料条目'); return; }
+                const items = [];
+                for (const def of itemDefs.values()) {
+                    if (def.$row.find('input[type="checkbox"]').prop('checked')) items.push({ ...def.desc });
+                }
+                if (!items.length) { showToast.warning('请至少勾选一项角色资料'); return; }
+                const charName = String($charSel.val() || '');
+                addExtRow({ kind: 'charProfile', charName, items });
+                closeInlinePanel();
+            });
+            $cancel.on('click', closeInlinePanel);
+
+            const $panel = $('<div>')
+                .css({ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', border: '1px solid var(--SmartThemeBorderColor, #8884)', borderRadius: '6px', marginBottom: '6px' })
+                .append(
+                    $('<div>').css({ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }).append(
+                        $('<span>').text('角色').css(fieldLabelCss), $charSel,
+                        $status,
+                        $loadBtn.css('marginLeft', 'auto'),
+                    ),
+                    $('<div>').css({ display: 'flex', gap: '6px', alignItems: 'center' }).append(
+                        $('<span>').text('筛选').css(fieldLabelCss), $searchInput,
+                        $cancel, $ok,
+                    ),
+                    $list,
+                );
+            $inlinePanel = $panel;
+            $panelHost.append($panel);
+        };
+
+        const $body = $('<div>').css({ maxHeight: '70vh', overflowY: 'auto' }).append(
             $('<div>')
                 .text('点选版本即可多选；某个来源不选版本时使用「当前版本」')
                 .css({ fontSize: '11px', opacity: 0.7, marginBottom: '6px' }),
             $rows,
-            $add,
+            $panelHost,
+            $addRow,
         );
         // 点空白处收起版本下拉（临时回退为冒泡阶段）
         const onDocClick = (e) => {
-            rowStates.forEach((st) => {
+            refStates().forEach((st) => {
                 if (st.boxEl?.contains(e.target) || st.panelEl?.contains(e.target)) return;
                 st.closePanel?.();
             });
         };
         $(host.doc).on('click.ccoreRefPicker', onDocClick);
-        const result = await openHostConfirm(host, $body, '选择引用的番外', '确定');
+        const result = await openHostConfirm(host, $body, '选择引用', '确定');
         $(host.doc).off('click.ccoreRefPicker', onDocClick);
         // 面板不在弹窗 DOM 内，关闭时手动清理
-        rowStates.forEach((st) => { st.panelEl?.remove(); });
+        refStates().forEach((st) => { st.panelEl?.remove(); });
         if (result) {
-            rowStates.forEach(st => st.read?.());
-            const picked = [];
+            const next = [];
             const seen = new Set();
-            for (const st of rowStates) {
+            for (const it of items) {
+                if (it.t === 'modulePick') {
+                    try { await it.whenReady?.(); } catch { /* 忽略聊天列表加载失败 */ }
+                    const p = it.pick();
+                    if (!p.charName || !p.chatFile) {
+                        showToast.warning('有跨聊天模块数据未选择角色或聊天，已跳过');
+                        continue;
+                    }
+                    const key = `ext::${extPickKey(p)}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    next.push(p);
+                    continue;
+                }
+                if (it.t === 'ext') {
+                    const p = it.pick;
+                    const key = `ext::${extPickKey(p)}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    next.push({
+                        ...p,
+                        ...(Array.isArray(p.items) ? { items: p.items.map(x => ({ ...x })) } : {}),
+                    });
+                    continue;
+                }
+                const st = it.state;
+                st.read?.();
                 if (!st.generatorName) continue;
                 if (st.versionIds.size === 0) {
                     // 未选版本 = 取该来源的当前（激活）版本
                     const key = `${st.generatorName}::${st.floor}::${st.outer}::current`;
                     if (seen.has(key)) continue;
                     seen.add(key);
-                    picked.push({
+                    next.push({
                         generatorName: st.generatorName,
                         mesId: st.floor,
                         outerSwipeId: st.outer,
@@ -1706,7 +1979,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                     const key = `${st.generatorName}::${st.floor}::${st.outer}::${vid}`;
                     if (seen.has(key)) continue;
                     seen.add(key);
-                    picked.push({
+                    next.push({
                         generatorName: st.generatorName,
                         mesId: st.floor,
                         outerSwipeId: st.outer,
@@ -1714,7 +1987,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                     });
                 }
             }
-            genRefSelections = picked;
+            genRefSelections = next;
             updateRefsSummary();
         }
     };
@@ -1875,7 +2148,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         }
         if (text.trim() === '') {
             showToast.warning('提示词为空，已使用默认提示词');
-            return { prompt: defaultPrompt, role: null, promptId: null, moduleDataAnchor, genRefSelections: [] };
+            return { prompt: defaultPrompt, role: null, promptId: null, moduleDataAnchor, genRefSelections: pickedRefs };
         }
         return { prompt: text, role, promptId: pickedPromptId, moduleDataAnchor, genRefSelections: pickedRefs };
     } catch (err) {

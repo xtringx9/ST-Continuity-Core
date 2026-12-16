@@ -32,6 +32,7 @@ import { applyCurrentVariables } from '../variable-binding/variableBindingState.
 import { getCharMacroConfig, saveCharMacroConfig } from '../../core/charMacroStore.js';
 import { generateBindingChangesSummary } from './ChangesSummary.js';
 import { generateModuleDataPromptFromChat } from '../../modules/promptGenerator.js';
+import { loadChatMessagesForChat } from '../../core/foreignChatData.js';
 import * as chatFileBridge from '../../shared/chatFileBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
@@ -772,35 +773,6 @@ async function renderDetail() {
     bindBindingTabs();
 }
 
-/**
- * 读取目标聊天的消息与 chat_metadata（只读，不碰当前聊天状态）。
- * 目标就是当前打开的聊天时直接用内存数据（文件可能尚未落盘）；否则 fetch 聊天文件，用完即丢。
- * @param {string} charName
- * @param {string} chatFile
- * @returns {Promise<{messages:Array, chatMetadata:object}>}
- */
-async function loadChatMessagesForModuleData(charName, chatFile) {
-    const ctx = getContext();
-    const current = getCurrentChat();
-    if (current.charName === charName && current.chatFile === chatFile && Array.isArray(ctx?.chat)) {
-        return { messages: ctx.chat, chatMetadata: ctx?.chatMetadata || {} };
-    }
-    const char = getRealCharacters().find(c => c.name === charName);
-    if (!char?.avatar) throw new Error(translate('ccore_msg_module_data_char_missing'));
-    const headers = ctx?.getRequestHeaders?.() || {};
-    const response = await fetch('/api/chats/get', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ ch_name: char.name, file_name: chatFile, avatar_url: char.avatar }),
-        cache: 'no-cache',
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    if (!Array.isArray(data)) throw new Error('聊天文件格式异常');
-    const meta = data[0] || null;
-    return { messages: data.slice(1), chatMetadata: meta?.chat_metadata || {} };
-}
-
 /** 复制文本到剪贴板（iframe 内兼容非安全上下文） */
 async function copyTextFromIframe(text) {
     if (navigator.clipboard?.writeText) {
@@ -839,7 +811,7 @@ function bindChatOpModuleDataButton() {
         btn.disabled = true;
         statusEl.textContent = translate('ccore_msg_getting_module_data');
         try {
-            const { messages, chatMetadata } = await loadChatMessagesForModuleData(targetCharName, targetChatFile);
+            const { messages, chatMetadata } = await loadChatMessagesForChat(targetCharName, targetChatFile);
             const text = generateModuleDataPromptFromChat(messages, chatMetadata, {
                 charName: targetCharName,
                 chatFile: targetChatFile,

@@ -18,10 +18,131 @@ import {
     getActiveGeneratorSwipe,
     getGeneratorVersionIds,
 } from '../floorModuleStore.js';
-import { addGenerationContextExtraRef } from '../generationContext.js';
+import { addGenerationContextExtraRef, addGenerationContextExternalRef } from '../generationContext.js';
 import { applyFilters, getFiltersFor } from '../../shared/generatorContentRender.js';
+import { materializeExternalRef } from '../foreignChatData.js';
 
 const LOG_TAG = 'MacroReferences';
+
+// 外部引用（跨聊天 module_data / 角色资料）预取缓存：key = externalPickKey(pick)，value = 待注入文本
+// 不按次清空（并发生成时互不抹掉），同坐标重复生成时直接覆盖；条目过多时整体丢弃重建
+const prefetchedExternalRefs = new Map();
+
+/** 外部引用选择的唯一键（prefetch 与同步 resolve 用同一套键） */
+function externalPickKey(pick) {
+    if (pick.kind === 'moduleData') return `moduleData::${pick.charName}::${pick.chatFile}`;
+    return `charProfile::${pick.charName}::${pick.chatFile || ''}::${JSON.stringify(pick.items || [])}`;
+}
+
+/** 归一化一条外部引用选择（非法/缺字段返回 null） */
+function normalizeExternalPick(s) {
+    if (!s || typeof s !== 'object') return null;
+    if (s.kind === 'moduleData') {
+        if (!s.charName || !s.chatFile) return null;
+        return { kind: 'moduleData', charName: String(s.charName), chatFile: String(s.chatFile) };
+    }
+    if (s.kind === 'charProfile') {
+        if (!s.charName || !Array.isArray(s.items) || s.items.length === 0) return null;
+        return {
+            kind: 'charProfile',
+            charName: String(s.charName),
+            chatFile: s.chatFile ? String(s.chatFile) : '',
+            items: s.items.filter(x => x && typeof x === 'object').map(x => ({ ...x })),
+        };
+    }
+    return null;
+}
+
+/**
+ * 汇总本次要注入的引用选择（番外坐标 + 外部引用）。
+ * 外部引用项：{ kind:'moduleData', charName, chatFile } | { kind:'charProfile', charName, chatFile, items }
+ * @returns {Array}
+ */
+function collectRefPicks(targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
+    const outerSwipeId = chat?.[targetMesId]?.swipe_id ?? 0;
+    const picks = [];
+    const hasVersionId = v => v !== null && v !== undefined && Number.isFinite(Number(v));
+    const pushExternal = (s) => {
+        const p = normalizeExternalPick(s);
+        if (p) picks.push(p);
+    };
+
+    if (Array.isArray(selections) && selections.length > 0) {
+        for (const s of selections) {
+            if (!s || typeof s !== 'object') continue;
+            if (s.kind) {
+                pushExternal(s);
+                continue;
+            }
+            if (!s.generatorName) continue;
+            picks.push({
+                generatorName: s.generatorName,
+                mesId: Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetMesId,
+                outerSwipeId: Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : outerSwipeId,
+                versionId: hasVersionId(s.versionId) ? Math.trunc(Number(s.versionId)) : null,
+            });
+        }
+    }
+    if (picks.length === 0) {
+        // 默认 = 当前生成内容自己的当前版本（与 {{ccore_msg_gen}} 一致）
+        if (!currentGenName) {
+            debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 无当前生成内容可引用`);
+            return [];
+        }
+        // 续写/番外：优先按「来源版本当初记录的引用」（meta.refs / meta.externalRefs）解析，
+        // 否则会把引用解析成正在被续写的版本自己。
+        if (typeof sourceInnerSwipeId === 'number') {
+            const srcMeta = readGeneratorMeta(targetMesId, currentGenName, outerSwipeId, sourceInnerSwipeId);
+            const metaRefs = Array.isArray(srcMeta?.refs) ? srcMeta.refs : [];
+            for (const r of metaRefs) {
+                if (!r || typeof r !== 'object' || !r.generatorName) continue;
+                picks.push({
+                    generatorName: r.generatorName,
+                    mesId: Number.isFinite(Number(r.mesId)) ? Math.trunc(Number(r.mesId)) : targetMesId,
+                    outerSwipeId: Number.isFinite(Number(r.outerSwipeId)) ? Math.trunc(Number(r.outerSwipeId)) : outerSwipeId,
+                    versionId: hasVersionId(r.versionId) ? Math.trunc(Number(r.versionId)) : null,
+                });
+            }
+            const metaExternalRefs = Array.isArray(srcMeta?.externalRefs) ? srcMeta.externalRefs : [];
+            for (const r of metaExternalRefs) pushExternal(r);
+            if (picks.length > 0) {
+                debugLog(LOG_TAG, `续写引用：按来源版本 ${sourceInnerSwipeId} 记录的 ${picks.length} 条引用解析`);
+            }
+        }
+        // 来源版本没有记录引用（旧数据/该提示词未开引用）→ 保持原逻辑
+        if (picks.length === 0) {
+            picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
+        }
+    }
+    return picks;
+}
+
+/**
+ * 预取本次生成用到的外部引用文本（moduleData / charProfile 需要异步读聊天文件 / 世界书）。
+ * 必须在提示词组装（applyGenRefsToText / 宏展开）之前 await 调用；同步 resolveGenRefTexts 只读这里的缓存。
+ * @param {number} targetMesId
+ * @param {string} currentGenName
+ * @param {Array|null} selections
+ * @param {number} [sourceInnerSwipeId]
+ * @returns {Promise<Map<string,string>>}
+ */
+export async function prefetchGenRefs(targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
+    if (prefetchedExternalRefs.size > 50) prefetchedExternalRefs.clear();
+    const picks = collectRefPicks(targetMesId, currentGenName, selections, sourceInnerSwipeId);
+    for (const pick of picks) {
+        if (!pick.kind) continue;
+        const key = externalPickKey(pick);
+        if (prefetchedExternalRefs.has(key)) continue;
+        try {
+            const text = await materializeExternalRef(pick);
+            prefetchedExternalRefs.set(key, text || '');
+        } catch (err) {
+            warnLog(LOG_TAG, `外部引用加载失败（${pick.kind} ${pick.charName}${pick.chatFile ? ' / ' + pick.chatFile : ''}）：${err?.message || err}`);
+            prefetchedExternalRefs.set(key, '');
+        }
+    }
+    return prefetchedExternalRefs;
+}
 
 /** 是否含引用占位宏 */
 export function hasGenRefsMacro(text) {
@@ -39,19 +160,20 @@ export function replaceGenRefsMacro(text, replacement) {
 /**
  * 解析本次要注入的引用正文列表：
  * - 弹窗手动选了条目（selections 数组）→ 逐条按坐标取；
+ * - 外部引用项（kind=moduleData/charProfile）→ 从 prefetchGenRefs 预取的缓存取文本；
  * - versionId 为 null → 生成时取该坐标的激活版本；若同时是当前生成内容且传了来源版本（番外/续写），用来源版本（同 {{ccore_msg_gen}}）；
  * - 没有 selection → 取当前生成内容在目标楼层的版本（有来源版本则用来源，否则激活版本）；
  * - 没有可用内容时返回空数组（占位宏被清空，不注入）。
- * 实际使用的坐标会记录到生成期 extraRefs（版本 meta 的「指向」，支持多条）。
+ * 实际使用的坐标会记录到生成期 extraRefs / externalRefs（版本 meta 的「指向」，支持多条）。
  * @param {number} targetMesId
  * @param {string} currentGenName 当前正在生成的 generator（默认取它的版本）
- * @param {Array<{generatorName:string, mesId?:number, outerSwipeId?:number, versionId?:number|null}>|null} selections
+ * @param {Array<{generatorName?:string, mesId?:number, outerSwipeId?:number, versionId?:number|null, kind?:string, charName?:string, chatFile?:string, items?:Array}>|null} selections
  * @param {number} [sourceInnerSwipeId] 来源版本（番外阅读器/续写指定）
  * @returns {string[]}
  */
 export function resolveGenRefTexts(targetMesId, currentGenName, selections = null, sourceInnerSwipeId) {
     const outerSwipeId = chat?.[targetMesId]?.swipe_id ?? 0;
-    const picks = [];
+    const picks = collectRefPicks(targetMesId, currentGenName, selections, sourceInnerSwipeId);
     const hasVersionId = v => v !== null && v !== undefined && Number.isFinite(Number(v));
     const resolveDefaultVersion = (pick) => {
         const useSource = pick.generatorName === currentGenName
@@ -59,48 +181,20 @@ export function resolveGenRefTexts(targetMesId, currentGenName, selections = nul
             && typeof sourceInnerSwipeId === 'number';
         return useSource ? sourceInnerSwipeId : getActiveGeneratorSwipe(pick.mesId, pick.generatorName, pick.outerSwipeId);
     };
-    if (Array.isArray(selections) && selections.length > 0) {
-        for (const s of selections) {
-            if (!s || typeof s !== 'object' || !s.generatorName) continue;
-            picks.push({
-                generatorName: s.generatorName,
-                mesId: Number.isFinite(Number(s.mesId)) ? Math.trunc(Number(s.mesId)) : targetMesId,
-                outerSwipeId: Number.isFinite(Number(s.outerSwipeId)) ? Math.trunc(Number(s.outerSwipeId)) : outerSwipeId,
-                versionId: hasVersionId(s.versionId) ? Math.trunc(Number(s.versionId)) : null,
-            });
-        }
-    }
-    if (picks.length === 0) {
-        // 默认 = 当前生成内容自己的当前版本（与 {{ccore_msg_gen}} 一致）
-        if (!currentGenName) {
-            debugLog(LOG_TAG, `引用为空：楼层 ${targetMesId} 无当前生成内容可引用`);
-            return [];
-        }
-        // 续写/番外：优先按「来源版本当初记录的引用」（meta.refs）解析，
-        // 否则会把引用解析成正在被续写的版本自己。
-        if (typeof sourceInnerSwipeId === 'number') {
-            const srcMeta = readGeneratorMeta(targetMesId, currentGenName, outerSwipeId, sourceInnerSwipeId);
-            const metaRefs = Array.isArray(srcMeta?.refs) ? srcMeta.refs : [];
-            for (const r of metaRefs) {
-                if (!r || typeof r !== 'object' || !r.generatorName) continue;
-                picks.push({
-                    generatorName: r.generatorName,
-                    mesId: Number.isFinite(Number(r.mesId)) ? Math.trunc(Number(r.mesId)) : targetMesId,
-                    outerSwipeId: Number.isFinite(Number(r.outerSwipeId)) ? Math.trunc(Number(r.outerSwipeId)) : outerSwipeId,
-                    versionId: hasVersionId(r.versionId) ? Math.trunc(Number(r.versionId)) : null,
-                });
-            }
-            if (picks.length > 0) {
-                debugLog(LOG_TAG, `续写引用：按来源版本 ${sourceInnerSwipeId} 记录的 ${picks.length} 条引用解析`);
-            }
-        }
-        // 来源版本没有记录引用（旧数据/该提示词未开引用）→ 保持原逻辑
-        if (picks.length === 0) {
-            picks.push({ generatorName: currentGenName, mesId: targetMesId, outerSwipeId, versionId: null });
-        }
-    }
     const texts = [];
     for (const pick of picks) {
+        if (pick.kind) {
+            // 外部引用（跨聊天 module_data / 角色资料）：文本已在 prefetchGenRefs 预取
+            const text = prefetchedExternalRefs.get(externalPickKey(pick)) || '';
+            if (!text) {
+                warnLog(LOG_TAG, `外部引用为空，已跳过：${pick.kind} ${pick.charName}${pick.chatFile ? ' / ' + pick.chatFile : ''}`);
+                continue;
+            }
+            addGenerationContextExternalRef(pick);
+            debugLog(LOG_TAG, `外部引用：${pick.kind} ${pick.charName}${pick.chatFile ? ' / ' + pick.chatFile : ''}（${text.length} 字符）`);
+            texts.push(text);
+            continue;
+        }
         if (pick.versionId === null) {
             pick.versionId = resolveDefaultVersion(pick);
         }

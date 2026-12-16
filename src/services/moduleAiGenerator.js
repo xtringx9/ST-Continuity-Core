@@ -14,7 +14,7 @@ import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
-import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs } from '../core/generationContext.js';
+import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 
@@ -22,7 +22,7 @@ import { showToast } from '../shared/Toast.js';
 // 导入即完成对 variableReplacer 的注册（副作用），本文件不再持有宏层逻辑。
 import '../core/macro/resolvers.js';
 // 提示词里的引用占位宏（{{ccore_gen_refs}}）替换逻辑在 core/macro/references.js
-import { applyGenRefsToText } from '../core/macro/references.js';
+import { applyGenRefsToText, prefetchGenRefs } from '../core/macro/references.js';
 
 const LOG_TAG = 'ModuleAiGenerator';
 
@@ -329,7 +329,7 @@ function _resolveAnchorFloor(anchor, truncateToMesId) {
  * @param {Array<{generatorName:string, mesId:number, versionId:number|string}>|null} [refs]
  * @returns {Object|null}
  */
-function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null) {
+function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null, externalRefs = null) {
     const meta = {};
     if (Array.isArray(promptIds)) meta.promptIds = promptIds;
     if (floorAnchor !== null && floorAnchor !== undefined) meta.floorAnchor = floorAnchor;
@@ -337,6 +337,8 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
         meta.floorAnchorFloor = floorAnchorFloor;
     }
     if (Array.isArray(refs) && refs.length > 0) meta.refs = refs;
+    // 外部引用（跨聊天 module_data / 角色资料）：续写/重放时按它恢复引用
+    if (Array.isArray(externalRefs) && externalRefs.length > 0) meta.externalRefs = externalRefs;
     return Object.keys(meta).length ? meta : null;
 }
 
@@ -347,7 +349,7 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs } = ctx;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -364,8 +366,8 @@ function _createSaveCallback(ctx) {
         try {
             let targetInnerSwipe;
             // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
-            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs);
-            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs);
+            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
+            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
             if (mode === 'overwrite') {
                 targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                 overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
@@ -739,6 +741,7 @@ export const moduleAiGenerator = {
         const isModule = generatorName === 'modules';
         // 本次生成引用的番外坐标收集器：开始前清空（宏展开发生在 _beginGenContext 之前，不能在那里清）
         resetGenerationContextExtraRefs();
+        resetGenerationContextExternalRefs();
         // 续写模式标志：pipeline 且带了被续写文本 + 目标版本 → 不注入生成指令，只续写
         const isContinueMode = mode === 'pipeline' && typeof continueOverwriteSwipe === 'number' && typeof continuePrefix === 'string' && continuePrefix;
         // {{ccore_msg_gen}} 宏的来源版本：续写取被续写的版本；番外等入口可显式指定（缺省=激活版本）
@@ -777,6 +780,10 @@ export const moduleAiGenerator = {
         // 正文给到 X 层（含目标层正文自然涵盖），生成指令作为 X+1 层 user 消息（quietPrompt）。
         const truncateToMesId = Math.max(...messages.map(m => m.mesId));
         debugLog(LOG_TAG, `生成上下文截断到楼层 ${truncateToMesId}`);
+
+        // 预取外部引用（跨聊天 module_data / 角色资料）：读聊天文件/世界书是异步的，
+        // 后面的同步引用解析（applyGenRefsToText / 宏展开）从预取缓存取文本。
+        await prefetchGenRefs(truncateToMesId, isModule ? '' : generatorName, options.genRefSelections, macroSourceInnerSwipeId);
 
         // 本次生成的 module_data 锚点：调用方显式指定（弹窗）优先，其次由选中提示词的「楼层记忆」标记决定。
         // 需在提示词宏展开前确定（::current 要复刻「无参宏 + 生成期截断」的取数）。
@@ -999,6 +1006,7 @@ export const moduleAiGenerator = {
         const effectiveFloorAnchor = _resolveAnchorFloor(effectiveModuleDataAnchor, truncateToMesId);
         // 本次生成引用的番外（快照：宏展开已在上方完成，生成结束会清空上下文）
         const extraRefs = getGenerationContextExtraRefs();
+        const externalRefs = getGenerationContextExternalRefs();
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
@@ -1133,7 +1141,7 @@ export const moduleAiGenerator = {
                                 showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs));
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
                             if (newId >= 0) {
                                 storedCount = 1;
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -1146,7 +1154,7 @@ export const moduleAiGenerator = {
                     } else {
                         let savedCount = 0;
                         for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs));
+                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
                             if (newId >= 0) {
                                 if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                 savedCount++;
@@ -1217,6 +1225,7 @@ export const moduleAiGenerator = {
                     floorAnchor: effectiveModuleDataAnchor,
                     floorAnchorFloor: effectiveFloorAnchor,
                     refs: extraRefs,
+                    externalRefs,
                 };
                 const emptyKey = _pendingKey(generatorName, emptyMesId);
                 const emptyRecords = pendingResults.get(emptyKey) || [];
@@ -1252,6 +1261,7 @@ export const moduleAiGenerator = {
                     floorAnchor: effectiveModuleDataAnchor, // 本次 module_data 楼层锚点（null=原逻辑；数字=指定楼层）
                     floorAnchorFloor: effectiveFloorAnchor, // 锚点解析出的具体楼层（latest/current 也有实际楼层号）
                     refs: extraRefs,     // 本次引用的番外坐标（套娃番外「指向」）
+                    externalRefs,        // 本次引用的跨聊天 module_data / 角色资料
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];
@@ -1393,6 +1403,7 @@ export const moduleAiGenerator = {
                     floorAnchor: effectiveModuleDataAnchor,
                     floorAnchorFloor: effectiveFloorAnchor,
                     refs: extraRefs,
+                    externalRefs,
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];

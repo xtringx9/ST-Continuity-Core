@@ -19,6 +19,7 @@ let generationContextEndFloor = null; // number | null
 let generationContextMode = null;     // 'async-alone' | 'async-body' | null
 let generationContextModuleDataAnchor = null; // number | 'latest' | 'current' | null（module_data 显式锚点，覆盖生成期截断）
 let generationContextExtraRefs = [];  // [{ generatorName, mesId, versionId }]（本次生成引用的番外坐标）
+let generationContextExternalRefs = []; // [{ kind:'moduleData'|'charProfile', charName, chatFile, items? }]（跨聊天/角色资料引用）
 
 /**
  * 设置生成期上下文截止楼层（含该层）。
@@ -107,6 +108,41 @@ export function addGenerationContextExtraRef(ref) {
  */
 export function getGenerationContextExtraRefs() {
     return generationContextExtraRefs.map(r => ({ ...r }));
+}
+
+/** 清空本次生成收集到的外部引用（跨聊天 module_data / 角色资料）。 */
+export function resetGenerationContextExternalRefs() {
+    generationContextExternalRefs = [];
+}
+
+/**
+ * 记录一条外部引用（moduleData / charProfile），按完整内容去重。
+ * @param {{kind:string, charName?:string, chatFile?:string, items?:Array}} ref
+ */
+export function addGenerationContextExternalRef(ref) {
+    if (!ref || typeof ref !== 'object' || !ref.kind) return;
+    const sig = JSON.stringify([ref.kind, ref.charName || '', ref.chatFile || '', ref.items || null]);
+    const exists = generationContextExternalRefs.some(
+        r => JSON.stringify([r.kind, r.charName || '', r.chatFile || '', r.items || null]) === sig,
+    );
+    if (exists) return;
+    const entry = {
+        kind: ref.kind,
+        charName: ref.charName || '',
+        chatFile: ref.chatFile || '',
+    };
+    if (Array.isArray(ref.items) && ref.items.length) {
+        entry.items = ref.items.map(item => ({ ...item }));
+    }
+    generationContextExternalRefs.push(entry);
+}
+
+/** 读取本次生成收集到的外部引用（快照）。 */
+export function getGenerationContextExternalRefs() {
+    return generationContextExternalRefs.map(r => ({
+        ...r,
+        ...(Array.isArray(r.items) ? { items: r.items.map(item => ({ ...item })) } : {}),
+    }));
 }
 
 /** 清除生成期上下文（生成完成/失败后调用） */
