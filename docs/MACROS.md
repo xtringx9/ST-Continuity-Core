@@ -180,7 +180,7 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
     "order":    { "enabled": true, "order": 9999, "position": 1, "depth": 2, "role": 0, "scan": false },
     "guide":    { "enabled": true, "order": 9998, "position": 1, "depth": 1, "role": 0, "scan": false },
     "data":     { "enabled": true, "order": 2,    "position": 1, "depth": 9998, "role": 0, "scan": false },
-    "perFloor": { "enabled": true, "order": 0,    "position": 1, "depth": 0, "role": 2, "scan": false }
+    "perFloor": { "enabled": false, "order": 0,   "position": 1, "depth": 0, "role": 2, "scan": false }
   }
 }
 ```
