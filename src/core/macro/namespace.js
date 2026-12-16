@@ -3,9 +3,10 @@
  *
  * 语法：
  *   {{ccore_module::<aspect>[::latest|current|default|<楼层>]}}
- *   {{ccore_module::data::diff::<楼层>}}
+ *   {{ccore_module::data::diff::<楼层>|current|latest}}
  *   {{ccore_module::data::recent::N}}
  *   {{ccore_module::data::diff::recent::N}}
+ *   {{ccore_module::data::[锚点::]pos::<位置,位置>}}   按 outputPosition 过滤数据
  *   {{ccore_generator::<名称>[::content|refs][::<楼层>][::swipe::<外层id>][::version::<内层id>]}}
  *
  * 两种生效路径：
@@ -29,6 +30,7 @@ import {
     generateModuleDataPromptRecent,
     generateChatModuleDataForFloor,
     generateSingleChatModuleData,
+    MODULE_OUTPUT_POSITIONS,
 } from '../../modules/promptGenerator.js';
 import { setNamespaceMacroResolver, resolveMsgGen, resolveGenRefs } from '../../utils/variableReplacer.js';
 
@@ -49,33 +51,59 @@ function resolveModuleNamespace(args, ctx = {}) {
     if (aspect !== 'data') return '';
 
     const hasTarget = typeof ctx.mesId === 'number' && Number.isFinite(ctx.mesId);
-    const rest = args.slice(1).map(s => String(s).trim().toLowerCase());
-    if (rest.length === 0) return generateModuleDataPrompt();
+    const restRaw = args.slice(1).map(s => String(s).trim());
+    const rest = restRaw.map(s => s.toLowerCase());
+
+    // pos::<位置,...> 可选过滤段（位置用小写 snake_case，见 MODULE_OUTPUT_POSITIONS）。
+    // 与其他锚点组合时该段可任意位置出现：先摘掉，剩余段照原逻辑解析。
+    let positions = null;
+    const posIdx = rest.indexOf('pos');
+    if (posIdx !== -1) {
+        const wanted = String(restRaw[posIdx + 1] || '').toLowerCase()
+            .split(',').map(s => s.trim()).filter(Boolean);
+        const valid = wanted.filter(p => MODULE_OUTPUT_POSITIONS.includes(p));
+        if (valid.length === 0) return ''; // 非法/空位置：判非法写法
+        positions = valid;
+        rest.splice(posIdx, 2);
+    }
+
+    if (rest.length === 0) return generateModuleDataPrompt(null, positions);
     if (rest.length === 1) {
         const a = rest[0];
         if (a === 'current') {
             // 生成期：含目标楼层自身；全局展开（世界书/预设）无目标楼层概念，退化为当前聊天末层
-            return hasTarget ? generateModuleDataPromptAtCurrent(ctx.mesId) : generateModuleDataPromptAt('latest');
+            return hasTarget ? generateModuleDataPromptAtCurrent(ctx.mesId, positions) : generateModuleDataPromptAt('latest', null, positions);
         }
-        if (a === 'latest') return generateModuleDataPromptAt('latest');
+        if (a === 'latest') return generateModuleDataPromptAt('latest', null, positions);
         if (a === 'default') {
             // 生成期：目标楼层前一楼（与无参宏原逻辑一致）；非生成期：同无参宏
-            return hasTarget ? generateModuleDataPromptAtDefault(ctx.mesId) : generateModuleDataPrompt();
+            return hasTarget ? generateModuleDataPromptAtDefault(ctx.mesId, positions) : generateModuleDataPrompt(null, positions);
         }
-        if (/^\d+$/.test(a)) return generateModuleDataPromptAt(Number(a));
+        if (/^\d+$/.test(a)) return generateModuleDataPromptAt(Number(a), null, positions);
         return '';
     }
     if (rest[0] === 'diff') {
+        // 逐层变更（diff）不接受位置过滤：语义是「该楼层发生了变化的模块」，与位置筛选冲突
+        if (positions) return '';
         if (rest[1] === 'recent') {
             const n = Number(rest[2]);
             return Number.isFinite(n) && n >= 1 ? generateSingleChatModuleData(n) : '';
+        }
+        // diff::current / diff::latest 固定按 async-alone 取数（与 {{ccore_msg_module}} 同一口径）：
+        // expandPrompts 在生成上下文置 async-alone 之前就展开，走 getPromptMode() 会得到 async-body → 空串。
+        if (rest[1] === 'current') {
+            const floor = hasTarget ? ctx.mesId : (chat?.length ? chat.length - 1 : null);
+            return typeof floor === 'number' && floor >= 0 ? generateChatModuleDataForFloor(floor, 'async-alone') : '';
+        }
+        if (rest[1] === 'latest') {
+            return chat?.length ? generateChatModuleDataForFloor(chat.length - 1, 'async-alone') : '';
         }
         if (/^\d+$/.test(rest[1] || '')) return generateChatModuleDataForFloor(Number(rest[1]));
         return '';
     }
     if (rest[0] === 'recent') {
         const n = Number(rest[1]);
-        return Number.isFinite(n) && n >= 1 ? generateModuleDataPromptRecent(n) : '';
+        return Number.isFinite(n) && n >= 1 ? generateModuleDataPromptRecent(n, null, positions) : '';
     }
     return '';
 }
@@ -190,7 +218,7 @@ export function registerNamespaceMacros(context) {
     //    整个注册直接失败 → 宏在新引擎下压根不存在（表现为原文残留或空）。
     const moduleDef = context.macros.register('ccore_module', {
         category: MACRO_CATEGORY,
-        description: '模块提示词命名空间宏：ccore_module::prompt|order|guide|data[::latest|current|default|<楼层>|diff::X|recent::N|diff::recent::N]',
+        description: '模块提示词命名空间宏：ccore_module::prompt|order|guide|data[::latest|current|default|<楼层>|diff::X|recent::N|diff::recent::N][::pos::body,after_body,...]',
         list: true,
         handler: ({ args }) => resolveNamespaceMacro('module', args),
     });

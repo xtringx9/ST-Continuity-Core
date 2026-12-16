@@ -51,7 +51,21 @@
 | `ccore_module::data::<绝对楼层>` | 该楼层为止的累积模块数据 |
 | `ccore_module::data::recent::<N>` | 倒数第 N 个回合的累积模块数据（N 从 1 起） |
 | `ccore_module::data::diff::<绝对楼层>` | 该楼层发生了哪些模块变更 |
+| `ccore_module::data::diff::current` | **`{{ccore_msg_module}}` 的等价写法**：生成期＝本次目标楼层；非生成期＝聊天末层 |
+| `ccore_module::data::diff::latest` | 聊天末层的模块变更 |
+
+> `diff::current` / `diff::latest` 固定按 `async-alone` 口径取数（与 `{{ccore_msg_module}}` 一致）。
+> 原因：`expandPrompts` 在生成上下文置 `async-alone` **之前**就展开，若走 `getPromptMode()` 会拿到 `async-body` → 该函数按设计返回空串。
+> `diff::<数字楼层>` 仍按 `getPromptMode()`，不受此特例影响。
 | `ccore_module::data::diff::recent::<N>` | 倒数第 N 个回合的模块变更 |
+| `ccore_module::data::pos::<位置,...>` | 只取指定 `outputPosition` 的模块（可与上面的锚点组合，如 `::latest::pos::body`） |
+
+**`pos::` 位置过滤**（只对 `data` 生效）：
+
+- 合法值：`body` / `body_start` / `body_dynamic` / `body_end` / `body_surround` / `after_body` / `embedded` / `specific_position` / `custom`，逗号分隔多值。
+- 语义：用「位置」**替换**默认的 `outputPosition==='after_body' || includeInModuleData` 条件；其余数据语义条件保留（全量模块仍要求 `retainLayers!==0`，增量模块照常纳入）。
+- 与 `diff::` 组合非法（逐层变更本身就是「哪些模块变了」，与位置筛选冲突）→ 返回空串。
+- 实现：`getPositionFilteredModuleConfigs()`（[promptGenerator.js](promptGenerator.js)），最终仍走 `runModulePipeline({ modules })`，因此 `timeReferenceStandard` 模块会自动并入、`compatibleModuleNames` 别名一并匹配。
 
 非法写法、坐标越界 → 返回空串（不会把宏原文喂给模型）。
 
