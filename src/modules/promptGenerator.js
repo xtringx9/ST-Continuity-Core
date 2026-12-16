@@ -820,10 +820,10 @@ function getOutputModePrompt(module) {
  * 提取参数：getContextBottomFilteredModuleConfigs + 生成期楼层截断（genEndFloor）。
  * @param {boolean} [skipEmpty] 构建 contentString 时跳过无数据模块（moduleCount===0）
  * @param {number|null} [anchorFloor] 显式楼层锚点（带参宏预展开用）；非空时直接取该层，不受生成期截断影响
- * @param {string[]|null} [positions] 限定 outputPosition（{{ccore_module::data::pos::…}}）；null=默认过滤
+ * @param {{positions?:string[], names?:string[]}|null} [filters] 宏显式筛选（pos:: / only::）；null=默认过滤
  * @returns {Object|null} runModulePipeline 结果；chat 为空时返回 null
  */
-function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null, positions = null) {
+function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null, filters = null) {
     if (!chat || chat.length < 1) return null;
     let endIndex;
     const contextAnchor = getGenerationContextModuleDataAnchor();
@@ -861,7 +861,7 @@ function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null, posit
         }
     }
     // 提取全部聊天记录的所有模块数据（一次性获取）
-    const moduleFilters = getContextBottomFilteredModuleConfigs(positions); // 只提取符合条件的模块
+    const moduleFilters = getContextBottomFilteredModuleConfigs(filters); // 只提取符合条件的模块
     const selectedModuleNames = moduleFilters.map(config => config.name);
 
     // 一次性获取所有模块数据
@@ -875,8 +875,8 @@ function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null, posit
     });
 }
 
-export function generateModuleDataPrompt(mode, positions = null) {
-    return buildModuleDataPrompt(mode, null, positions);
+export function generateModuleDataPrompt(mode, filters = null) {
+    return buildModuleDataPrompt(mode, null, filters);
 }
 
 /**
@@ -886,14 +886,14 @@ export function generateModuleDataPrompt(mode, positions = null) {
  * @param {string} [mode] 三态模式；缺省按 getPromptMode 推导
  * @returns {string}
  */
-export function generateModuleDataPromptAt(anchorFloor, mode, positions = null) {
+export function generateModuleDataPromptAt(anchorFloor, mode, filters = null) {
     let anchor = null;
     if (anchorFloor === 'latest') {
         anchor = chat && chat.length > 0 ? chat.length - 1 : null;
     } else if (typeof anchorFloor === 'number' && Number.isFinite(anchorFloor)) {
         anchor = anchorFloor;
     }
-    return buildModuleDataPrompt(mode, anchor, positions);
+    return buildModuleDataPrompt(mode, anchor, filters);
 }
 
 /**
@@ -917,10 +917,10 @@ function getRecentFloor(n) {
  * @param {string} [mode] 三态模式；缺省按 getPromptMode 推导
  * @returns {string}
  */
-export function generateModuleDataPromptRecent(n, mode, positions = null) {
+export function generateModuleDataPromptRecent(n, mode, filters = null) {
     const anchorFloor = getRecentFloor(n);
     if (anchorFloor === null) return '';
-    return buildModuleDataPrompt(mode, anchorFloor, positions);
+    return buildModuleDataPrompt(mode, anchorFloor, filters);
 }
 
 /** 生成期三态口径（与无参宏在 dryRun 组装时一致）：异步开启=async-alone，否则 sync */
@@ -933,9 +933,9 @@ function _generationPromptMode() {
  * @param {number} [mesId] 本次生成的目标楼层
  * @returns {string}
  */
-export function generateModuleDataPromptAtCurrent(mesId, positions = null) {
+export function generateModuleDataPromptAtCurrent(mesId, filters = null) {
     const anchor = typeof mesId === 'number' && Number.isFinite(mesId) ? Math.max(0, Math.trunc(mesId)) : null;
-    return buildModuleDataPrompt(_generationPromptMode(), anchor, positions);
+    return buildModuleDataPrompt(_generationPromptMode(), anchor, filters);
 }
 
 /**
@@ -944,9 +944,9 @@ export function generateModuleDataPromptAtCurrent(mesId, positions = null) {
  * @param {number} [mesId] 本次生成的目标楼层
  * @returns {string}
  */
-export function generateModuleDataPromptAtDefault(mesId, positions = null) {
+export function generateModuleDataPromptAtDefault(mesId, filters = null) {
     const anchor = typeof mesId === 'number' && mesId - 1 >= 0 ? mesId - 1 : null;
-    return buildModuleDataPrompt(_generationPromptMode(), anchor, positions);
+    return buildModuleDataPrompt(_generationPromptMode(), anchor, filters);
 }
 
 /**
@@ -968,12 +968,12 @@ function composeModuleDataPrompt(processResult, effectiveMode) {
     return replaceVariables(moduleDataPrompt.trim());
 }
 
-function buildModuleDataPrompt(mode, anchorFloor, positions = null) {
+function buildModuleDataPrompt(mode, anchorFloor, filters = null) {
     try {
         const effectiveMode = mode || getPromptMode();
         // 异步跟随正文（async-body）：只显示 count 非 0 的模块（正文内模块本就在正文里，数据量小）；
         // 同步跟随正文与异步单独生成保持全量输出。
-        const processResult = extractModuleDataForPrompt(effectiveMode === 'async-body', anchorFloor, positions);
+        const processResult = extractModuleDataForPrompt(effectiveMode === 'async-body', anchorFloor, filters);
         return composeModuleDataPrompt(processResult, effectiveMode);
     } catch (error) {
         errorLog('生成模块数据提示词失败:', error);
@@ -1059,28 +1059,45 @@ function runModuleDataPipelineForChat(messages, chatMetadata, { charName = '', c
     });
 }
 /**
- * 按输出位置筛选模块（{{ccore_module::data::pos::…}} 用）。
- * 语义：用「位置」替换默认的 `after_body || includeInModuleData` 条件，其余数据语义条件保留：
- * 全量模块仍要求 retainLayers!==0（不保留层级的不进累积数据），增量模块照常纳入。
- * @param {string[]} positions 位置列表（已校验）
- * @returns {Array<{name:string, compatibleModuleNames:string[]}>}
+ * 显式筛选（宏 `::pos::…` / `::only::…`）：绕开默认的「位置 + 数据语义」条件。
+ * - `positions`：按 outputPosition 命中，保留数据语义条件（全量要求 retainLayers!==0，增量照常）。
+ * - `names`：只按模块名命中（大小写不敏感），指名即取，不再套 outputPosition/outputMode/retainLayers。
+ *   过滤源是有效启用集 → 被禁用/被绑定关闭的模块取不到（结果自然为空，不做强制启用）。
+ * - 两者同时给时取交集；只要给了 names，就不再套数据语义条件。
+ * @param {{positions?:string[], names?:string[]}|null} filters
+ * @returns {Array<{name:string, compatibleModuleNames:string[]}>|null} null=没有显式筛选
  */
-function getPositionFilteredModuleConfigs(positions) {
-    const wanted = new Set(positions);
-    return (configManager.getModules() || [])
-        .filter(config => wanted.has(config.outputPosition || 'after_body'))
-        .filter(config => config.outputMode === 'incremental' || config.retainLayers !== 0)
-        .map(config => ({
-            name: config.name,
-            compatibleModuleNames: config.compatibleModuleNames || [],
-        }));
+function getExplicitFilteredModuleConfigs(filters) {
+    if (!filters || typeof filters !== 'object') return null;
+    const positions = Array.isArray(filters.positions) ? filters.positions : [];
+    const names = Array.isArray(filters.names)
+        ? filters.names.map(n => String(n).trim().toLowerCase()).filter(Boolean)
+        : [];
+    if (positions.length === 0 && names.length === 0) return null;
+
+    const wantedPositions = new Set(positions);
+    const wantedNames = new Set(names);
+    let list = configManager.getModules() || [];
+    if (wantedPositions.size > 0) {
+        list = list.filter(config => wantedPositions.has(config.outputPosition || 'after_body'));
+    }
+    if (wantedNames.size > 0) {
+        list = list.filter(config => wantedNames.has(String(config.name || '').toLowerCase()));
+    }
+    // 仅按位置筛选时保留数据语义条件；指名时以名字为准
+    if (wantedNames.size === 0) {
+        list = list.filter(config => config.outputMode === 'incremental' || config.retainLayers !== 0);
+    }
+    return list.map(config => ({
+        name: config.name,
+        compatibleModuleNames: config.compatibleModuleNames || [],
+    }));
 }
 
-function getContextBottomFilteredModuleConfigs(positions = null) {
-    // 显式位置过滤：宏里写了 pos::，就不再看 after_body/includeInModuleData
-    if (Array.isArray(positions) && positions.length > 0) {
-        return getPositionFilteredModuleConfigs(positions);
-    }
+function getContextBottomFilteredModuleConfigs(filters = null) {
+    // 显式筛选：宏里写了 pos:: / only::，就不再看 after_body/includeInModuleData
+    const explicit = getExplicitFilteredModuleConfigs(filters);
+    if (explicit) return explicit;
     // 获取所有模块配置
     const allModuleConfigs = configManager.getModules();
     // 过滤出符合条件的模块：after_body 且 outputMode 为 full 且 retainLayers!==0 的模块，
@@ -1105,15 +1122,24 @@ function getContextBottomFilteredModuleConfigs(positions = null) {
  * 供 {{CONTINUITY_MSG_MODULE_X}}（倒序 index）与 {{ccore_msg_module}}（直接楼层 mesId）共用。
  * @param {number} endIndex 管线 range 截止楼层
  * @param {string} mode 三态模式（不传则按 getPromptMode 推导）
+ * @param {{positions?:string[], names?:string[]}|null} [filters] 宏显式筛选（only:: / pos::）；
+ *        给了就**替换**默认的「正文过滤 + 三态过滤」候选集（指名/按位置即取），与累积数据路径同语义。
  */
-function runChatModulePipeline(endIndex, mode) {
+function runChatModulePipeline(endIndex, mode, filters = null) {
     const moduleUpdateTag = configManager.getGlobalSettings().moduleUpdateTag || "module_update";
     const effectiveMode = mode || getPromptMode();
-    // 三态：按 mode 过滤 getChatFilteredModuleConfigs 的结果（embedded 三态都含）
-    const baseFilters = getChatFilteredModuleConfigs();
+    /** 全量有效启用集：既用于三态过滤，也随结果返回给 buildChatModuleString 查 retainLayers */
     const modulesData = configManager.getModules() || [];
-    const modeFilteredNames = new Set(filterModulesByMode(modulesData, effectiveMode).map(m => m.name));
-    const moduleFilters = baseFilters.filter(f => modeFilteredNames.has(f.name));
+    const explicitFilters = getExplicitFilteredModuleConfigs(filters);
+    let moduleFilters;
+    if (explicitFilters) {
+        moduleFilters = explicitFilters;
+    } else {
+        // 三态：按 mode 过滤 getChatFilteredModuleConfigs 的结果（embedded 三态都含）
+        const baseFilters = getChatFilteredModuleConfigs();
+        const modeFilteredNames = new Set(filterModulesByMode(modulesData, effectiveMode).map(m => m.name));
+        moduleFilters = baseFilters.filter(f => modeFilteredNames.has(f.name));
+    }
     const selectedModuleNames = moduleFilters.map(config => config.name);
     // 一次性获取所有模块数据
     const processResult = runModulePipeline({
@@ -1166,7 +1192,7 @@ function buildChatModuleString(processResult, targetIndex, modulesData, moduleUp
     return `<${moduleUpdateTag}>\n${resultString}\n</${moduleUpdateTag}>`;
 }
 
-export function generateSingleChatModuleData(index, mode) {
+export function generateSingleChatModuleData(index, mode, filters = null) {
     try {
         debugLog('[MACRO] 模块内容索引:', index);
 
@@ -1183,7 +1209,7 @@ export function generateSingleChatModuleData(index, mode) {
         const isUserMessage = chat[chat.length - 1].is_user || chat[chat.length - 1].role === 'user';
         const endIndex = chat.length - 1 - (isUserMessage ? 0 : 1);
 
-        const { processResult, modulesData } = runChatModulePipeline(endIndex, effectiveMode);
+        const { processResult, modulesData } = runChatModulePipeline(endIndex, effectiveMode, filters);
 
         const curIndex = chat.length - 1 - (isUserMessage ? index : index + 1);
         const prompt = buildChatModuleString(processResult, curIndex, modulesData, moduleUpdateTag);
@@ -1205,7 +1231,7 @@ export function generateSingleChatModuleData(index, mode) {
  * @param {string} [mode] 三态模式（不传按 getPromptMode）
  * @returns {string}
  */
-export function generateChatModuleDataForFloor(mesId, mode) {
+export function generateChatModuleDataForFloor(mesId, mode, filters = null) {
     try {
         const moduleUpdateTag = configManager.getGlobalSettings().moduleUpdateTag || "module_update";
         if (!chat || chat.length < 1) return `<${moduleUpdateTag}>\n</${moduleUpdateTag}>`;
@@ -1218,7 +1244,7 @@ export function generateChatModuleDataForFloor(mesId, mode) {
 
         // 管线截止到 mesId 层，取 mesId 层分组（反映该层正文已提交的模块数据）
         const endIndex = Math.max(0, Math.min(mesId, chat.length - 1));
-        const { processResult, modulesData } = runChatModulePipeline(endIndex, effectiveMode);
+        const { processResult, modulesData } = runChatModulePipeline(endIndex, effectiveMode, filters);
         const prompt = buildChatModuleString(processResult, endIndex, modulesData, moduleUpdateTag);
         return replaceVariables(prompt.trim());
 
