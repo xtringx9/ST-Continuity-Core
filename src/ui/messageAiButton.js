@@ -2501,13 +2501,13 @@ export function continueGeneratorContent(mesId, generatorName, prefix, targetSwi
                             }
                         }
                     }
-                    showToast.success('续写完成');
+                    showToast.success(`续写完成 #${mesId} ${generatorName}`);
                 } else {
-                    showToast.error(`续写失败：${result.error || '未知错误'}`);
+                    showToast.error(`续写失败 #${mesId} ${generatorName}：${result.error || '未知错误'}`);
                 }
             } catch (err) {
                 errorLog(LOG_TAG, '续写失败:', err);
-                showToast.error(`续写失败：${err.message}`);
+                showToast.error(`续写失败 #${mesId} ${generatorName}：${err.message}`);
             }
         })();
     }, 0);

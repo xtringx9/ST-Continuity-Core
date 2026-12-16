@@ -1338,7 +1338,8 @@ export const moduleAiGenerator = {
             }
             _untrackRunningTask(runId);
             // 生成完成 toast（全局通知；面板已打开时不打扰当前视图，仍提示）
-            showToast(`生成完成 #${messages[0]?.mesId} ${generatorName || 'modules'}`, 'success');
+            // 续写模式由 continueGeneratorContent 提示「续写完成」，不重复弹
+            if (!isContinueMode) showToast(`生成完成 #${messages[0]?.mesId} ${generatorName || 'modules'}`, 'success');
             return {
                 success: !!result.text,
                 text: result.text,
@@ -1452,7 +1453,8 @@ export const moduleAiGenerator = {
             _untrackRunningTask(runId);
 
             // 生成失败 toast（全局通知；面板已打开时不打扰当前视图，仍提示）
-            showToast(`生成失败 #${messages[0]?.mesId} ${generatorName || 'modules'}：${err.message || '未知错误'}`, 'error');
+            // 续写模式由 continueGeneratorContent 提示「续写失败」，不重复弹
+            if (!isContinueMode) showToast(`生成失败 #${messages[0]?.mesId} ${generatorName || 'modules'}：${err.message || '未知错误'}`, 'error');
 
             return { success: false, text: '', debug: err.debugInfo || null, error: err.message, hasModules: false, storedCount: 0 };
         } finally {

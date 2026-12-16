@@ -2400,7 +2400,7 @@ async function onContinueClick() {
     }
     try {
         // 立即反馈（续写走 setTimeout 异步发起，番外页本身没有明显的生成中状态）
-        showToast.info(`正在续写 ${entry.genName} · 版本 ${entry.index + 1}…`);
+        showToast.info(`正在续写 ${entry.displayName}`);
         await continueGeneratorContent(entry.mesId, entry.genName, prefix, version.id);
     } catch (err) {
         errorLog(LOG_TAG, '番外续写失败:', err);
