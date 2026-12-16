@@ -872,3 +872,375 @@ export function generateGeneratorChangesSummary(originalGenerators, currentGener
 
     return { html, hasChanges };
 }
+
+/* ================= 角色绑定 + 当前聊天数据（模块条目 / 角色宏）变更摘要 ================= */
+
+/** 开关/状态文本 */
+function bindingBoolText(v) {
+    return v ? translate('ccore_label_on') : translate('ccore_label_off');
+}
+
+/** 覆盖值文本（非布尔 = 继承） */
+function bindingOverrideText(v) {
+    if (typeof v !== 'boolean') return translate('ccore_binding_value_inherit');
+    return bindingBoolText(v);
+}
+
+/** 绑定节点展示名：角色名（角色级）/ 角色名 · 聊天名（聊天级） */
+function bindingNodeLabel(b) {
+    const name = (b.scope === 'chat' && b.chatFile) ? `${b.charName} · ${b.chatFile}` : (b.charName || '');
+    return translate('ccore_binding_node_label')
+        .replace('{name}', name)
+        .replace('{scope}', translate(b.scope === 'chat' ? 'ccore_binding_scope_chat' : 'ccore_binding_scope_character'));
+}
+
+const boundVarFieldKeys = {
+    enabled: 'ccore_binding_field_enabled',
+    name: 'ccore_binding_field_name',
+    value: 'ccore_binding_field_value',
+    comment: 'ccore_binding_field_comment',
+};
+
+/** 绑定变量摘要文本（新增/删除时展示） */
+function boundVarSummary(v) {
+    const name = String(v?.name || '');
+    const value = String(v?.value ?? '');
+    const parts = [name || '(空)'];
+    if (value) parts.push(`= ${value.length > 30 ? `${value.slice(0, 30)}…` : value}`);
+    if (v?.enabled === false) parts.push(`[${translate('ccore_label_off')}]`);
+    return parts.join(' ');
+}
+
+/** 比较一个节点内的模块覆盖（模块开关 + 变量覆盖） */
+function compareBindingModuleOverrides(oldMods, newMods) {
+    const changes = [];
+    const mapOld = new Map((oldMods || []).map(m => [m.name, m]));
+    const mapNew = new Map((newMods || []).map(m => [m.name, m]));
+    const names = [...new Set([...mapOld.keys(), ...mapNew.keys()])].sort();
+    for (const name of names) {
+        const o = mapOld.get(name);
+        const n = mapNew.get(name);
+        const a = o ? o.moduleOverride : undefined;
+        const b = n ? n.moduleOverride : undefined;
+        if (a !== b) {
+            changes.push({
+                label: `${translate('ccore_binding_section_modules')} ${name} / ${translate('ccore_binding_field_module_state')}`,
+                oldHtml: escapeHtml(bindingOverrideText(a)),
+                newHtml: escapeHtml(bindingOverrideText(b)),
+            });
+        }
+        const vo1 = o?.variableOverrides || {};
+        const vo2 = n?.variableOverrides || {};
+        const varNames = [...new Set([...Object.keys(vo1), ...Object.keys(vo2)])].sort();
+        for (const vn of varNames) {
+            if (vo1[vn] !== vo2[vn]) {
+                changes.push({
+                    label: `${translate('ccore_binding_section_modules')} ${name} / ${translate('ccore_binding_field_var_override')} ${vn}`,
+                    oldHtml: escapeHtml(bindingOverrideText(vo1[vn])),
+                    newHtml: escapeHtml(bindingOverrideText(vo2[vn])),
+                });
+            }
+        }
+    }
+    return changes;
+}
+
+/** 比较一个节点内的变量绑定数组（按「名字+同名序号」对齐，改名视为删+增） */
+function compareBoundVariables(oldVars, newVars) {
+    const changes = [];
+    const buildMap = (list) => {
+        const counts = {};
+        const map = new Map();
+        (list || []).forEach(v => {
+            const name = String(v?.name || '');
+            counts[name] = (counts[name] || 0) + 1;
+            map.set(`${name}#${counts[name]}`, v);
+        });
+        return map;
+    };
+    const mapOld = buildMap(oldVars);
+    const mapNew = buildMap(newVars);
+    for (const [key, nv] of mapNew) {
+        if (mapOld.has(key)) continue;
+        const name = String(nv?.name || '');
+        changes.push({
+            label: `${translate('ccore_label_var_added')}: ${name}`,
+            oldHtml: '-',
+            newHtml: escapeHtml(boundVarSummary(nv)),
+        });
+    }
+    for (const [key, ov] of mapOld) {
+        if (mapNew.has(key)) continue;
+        const name = String(ov?.name || '');
+        changes.push({
+            label: `${translate('ccore_label_var_deleted')}: ${name}`,
+            oldHtml: escapeHtml(boundVarSummary(ov)),
+            newHtml: '-',
+        });
+    }
+    for (const [key, nv] of mapNew) {
+        if (!mapOld.has(key)) continue;
+        const ov = mapOld.get(key);
+        if (JSON.stringify(ov) === JSON.stringify(nv)) continue;
+        const name = String(nv?.name || '');
+        for (const field of ['enabled', 'name', 'value', 'comment']) {
+            const a = ov?.[field];
+            const b = nv?.[field];
+            if (a === b) continue;
+            const label = `${translate('ccore_label_variable')} ${name} / ${translate(boundVarFieldKeys[field])}`;
+            if (field === 'enabled') {
+                changes.push({
+                    label,
+                    oldHtml: escapeHtml(bindingBoolText(a !== false)),
+                    newHtml: escapeHtml(bindingBoolText(b !== false)),
+                });
+            } else {
+                changes.push({
+                    label,
+                    oldHtml: formatChangeValue(a == null ? '' : String(a)),
+                    newHtml: formatChangeValue(b == null ? '' : String(b)),
+                });
+            }
+        }
+    }
+    return changes;
+}
+
+/** 比较绑定列表（新增/删除节点 + 修改节点） */
+function compareBindings(oldList, newList) {
+    const keyOf = (b) => `${b.scope}|${b.charName}|${b.chatFile ?? ''}`;
+    const mapOld = new Map((oldList || []).map(b => [keyOf(b), b]));
+    const mapNew = new Map((newList || []).map(b => [keyOf(b), b]));
+    const added = [];
+    const deleted = [];
+    const modified = [];
+    for (const [k, n] of mapNew) if (!mapOld.has(k)) added.push(n);
+    for (const [k, o] of mapOld) if (!mapNew.has(k)) deleted.push(o);
+    for (const [k, n] of mapNew) {
+        if (!mapOld.has(k)) continue;
+        const o = mapOld.get(k);
+        const changes = [
+            ...compareBindingModuleOverrides(o.modules, n.modules),
+            ...compareBoundVariables(o.variables, n.variables),
+        ];
+        if (changes.length > 0) modified.push({ node: n, changes });
+    }
+    return { added, deleted, modified };
+}
+
+/** 条目展示名（无名时用 #序号） */
+function entryDisplayName(e, idx) {
+    const name = String(e?.name || '').trim();
+    return name || `#${idx + 1}`;
+}
+
+/** 比较聊天级模块条目配置（总开关 + 条目增删改） */
+function compareChatEntries(oldCfg, newCfg) {
+    const oldEntries = Array.isArray(oldCfg?.entries) ? oldCfg.entries : [];
+    const newEntries = Array.isArray(newCfg?.entries) ? newCfg.entries : [];
+    const mapOld = new Map(oldEntries.map(e => [e.id, e]));
+    const mapNew = new Map(newEntries.map(e => [e.id, e]));
+    const fieldChanges = [];
+    const added = [];
+    const deleted = [];
+    const modified = [];
+
+    const oldEnabled = oldCfg?.enabled !== false;
+    const newEnabled = newCfg?.enabled !== false;
+    if (oldEnabled !== newEnabled) {
+        fieldChanges.push({
+            label: translate('ccore_chat_entries_enable'),
+            oldHtml: escapeHtml(bindingBoolText(oldEnabled)),
+            newHtml: escapeHtml(bindingBoolText(newEnabled)),
+        });
+    }
+    newEntries.forEach((e, i) => { if (!mapOld.has(e.id)) added.push({ name: entryDisplayName(e, i) }); });
+    oldEntries.forEach((e, i) => { if (!mapNew.has(e.id)) deleted.push({ name: entryDisplayName(e, i) }); });
+    newEntries.forEach((e, i) => {
+        const o = mapOld.get(e.id);
+        if (!o) return;
+        const changes = [];
+        if (String(o.name || '') !== String(e.name || '')) {
+            changes.push({
+                label: translate('ccore_chat_entries_name_ph'),
+                oldHtml: formatChangeValue(String(o.name || '')),
+                newHtml: formatChangeValue(String(e.name || '')),
+            });
+        }
+        if (Number(o.messageIndex ?? 0) !== Number(e.messageIndex ?? 0)) {
+            changes.push({
+                label: translate('ccore_chat_entries_floor_title'),
+                oldHtml: escapeHtml(String(o.messageIndex ?? 0)),
+                newHtml: escapeHtml(String(e.messageIndex ?? 0)),
+            });
+        }
+        const oe = o.enabled !== false;
+        const ne = e.enabled !== false;
+        if (oe !== ne) {
+            changes.push({
+                label: translate('ccore_chat_entries_enable_one'),
+                oldHtml: escapeHtml(bindingBoolText(oe)),
+                newHtml: escapeHtml(bindingBoolText(ne)),
+            });
+        }
+        const oc = String(o.content ?? '');
+        const nc = String(e.content ?? '');
+        if (oc !== nc) {
+            changes.push({
+                label: translate('ccore_chat_entries_content_ph'),
+                oldHtml: formatChangeValue(oc),
+                newHtml: formatChangeValue(nc),
+            });
+        }
+        if (changes.length > 0) modified.push({ name: entryDisplayName(e, i), changes });
+    });
+    return { fieldChanges, added, deleted, modified };
+}
+
+/** 角色宏选项展示名（-1=原生，越界/空=占位） */
+function macroOptionName(cfg, idx) {
+    if (!Number.isInteger(idx)) return '-';
+    if (idx < 0) return translate('ccore_char_macro_native');
+    const text = (cfg?.options || [])[idx];
+    if (text === undefined) return `#${idx + 1}`;
+    const s = String(text).trim();
+    if (!s) return translate('ccore_char_macro_empty_option');
+    return s.length > 30 ? `${s.slice(0, 30)}…` : s;
+}
+
+/** 比较角色宏配置（选项文本 + 各场景生效项） */
+function compareCharMacros(oldCfg, newCfg) {
+    const changes = [];
+    const oldOpts = Array.isArray(oldCfg?.options) ? oldCfg.options : [];
+    const newOpts = Array.isArray(newCfg?.options) ? newCfg.options : [];
+    const n = Math.max(oldOpts.length, newOpts.length);
+    for (let i = 0; i < n; i++) {
+        const o = oldOpts[i];
+        const nv = newOpts[i];
+        const label = translate('ccore_char_macro_option').replace('{n}', String(i + 1));
+        if (o === undefined) {
+            changes.push({ label, oldHtml: '-', newHtml: formatChangeValue(String(nv ?? '')) });
+        } else if (nv === undefined) {
+            changes.push({ label, oldHtml: formatChangeValue(String(o)), newHtml: '-' });
+        } else if (o !== nv) {
+            changes.push({ label, oldHtml: formatChangeValue(String(o)), newHtml: formatChangeValue(String(nv)) });
+        }
+    }
+    const oldModules = oldCfg?.modulesActiveIndex ?? -1;
+    const newModules = newCfg?.modulesActiveIndex ?? -1;
+    if (oldModules !== newModules) {
+        changes.push({
+            label: translate('ccore_char_macro_active_modules'),
+            oldHtml: escapeHtml(macroOptionName(oldCfg, oldModules)),
+            newHtml: escapeHtml(macroOptionName(newCfg, newModules)),
+        });
+    }
+    const mapOld = oldCfg?.activeByGenerator || {};
+    const mapNew = newCfg?.activeByGenerator || {};
+    const genNames = [...new Set([...Object.keys(mapOld), ...Object.keys(mapNew)])].sort();
+    for (const name of genNames) {
+        const a = mapOld[name];
+        const b = mapNew[name];
+        if (a === b) continue;
+        changes.push({
+            label: `${translate('ccore_char_macro_active_generator')} ${name}`,
+            oldHtml: escapeHtml(macroOptionName(oldCfg, a)),
+            newHtml: escapeHtml(macroOptionName(newCfg, b)),
+        });
+    }
+    const oldShared = oldCfg?.activeIndex ?? -1;
+    const newShared = newCfg?.activeIndex ?? -1;
+    if (oldShared !== newShared) {
+        changes.push({
+            label: translate('ccore_char_macro_active_shared'),
+            oldHtml: escapeHtml(macroOptionName(oldCfg, oldShared)),
+            newHtml: escapeHtml(macroOptionName(newCfg, newShared)),
+        });
+    }
+    return changes;
+}
+
+/** 字段变更列表渲染（oldHtml/newHtml 由调用方保证已转义） */
+function renderBindingChangeItems(changes) {
+    if (!changes.length) return '';
+    let html = '<ul>';
+    changes.forEach(ch => {
+        html += `<li><strong>${escapeHtml(ch.label)}</strong>: <span class="change-old">${ch.oldHtml}</span> → <span class="change-new">${ch.newHtml}</span></li>`;
+    });
+    return html + '</ul>';
+}
+
+/** 名称列表渲染（新增/删除条目） */
+function renderBindingNameList(names, cls) {
+    if (!names.length) return '';
+    return '<ul>' + names.map(n => `<li><span class="${cls}">${escapeHtml(n)}</span></li>`).join('') + '</ul>';
+}
+
+/**
+ * 角色绑定页保存确认摘要：角色绑定（模块覆盖/变量绑定）+ 当前聊天模块条目 + 当前聊天角色宏。
+ * @param {object} args
+ * @returns {{html: string, hasChanges: boolean}}
+ */
+export function generateBindingChangesSummary({
+    originalBindings = [],
+    currentBindings = [],
+    originalChatEntries = null,
+    currentChatEntries = null,
+    originalCharMacros = null,
+    currentCharMacros = null,
+    boundChatKey = '',
+} = {}) {
+    const parts = [];
+    const chatName = (boundChatKey || '').split('::').slice(1).join('::');
+    const chatLabelHtml = chatName
+        ? `<div class="change-details" style="font-size: 0.9em; color: #888; margin-bottom: 4px;">${escapeHtml(translate('ccore_binding_changes_chat_label').replace('{chat}', chatName))}</div>`
+        : '';
+
+    // 1) 角色绑定
+    const b = compareBindings(originalBindings, currentBindings);
+    if (b.added.length || b.deleted.length || b.modified.length) {
+        let html = `<h4>${translate('ccore_binding_changes_title')}</h4>`;
+        if (b.added.length) {
+            html += `<h5>${translate('ccore_binding_changes_nodes_added')}</h5>` + renderBindingNameList(b.added.map(bindingNodeLabel), 'change-new');
+        }
+        if (b.deleted.length) {
+            html += `<h5>${translate('ccore_binding_changes_nodes_deleted')}</h5>` + renderBindingNameList(b.deleted.map(bindingNodeLabel), 'change-deleted');
+        }
+        if (b.modified.length) {
+            html += `<h5>${translate('ccore_binding_changes_nodes_modified')}</h5>`;
+            b.modified.forEach(item => {
+                html += `<details><summary>${escapeHtml(bindingNodeLabel(item.node))}</summary>${renderBindingChangeItems(item.changes)}</details>`;
+            });
+        }
+        parts.push(html);
+    }
+
+    // 2) 当前聊天模块条目
+    const ce = compareChatEntries(originalChatEntries, currentChatEntries);
+    if (ce.fieldChanges.length || ce.added.length || ce.deleted.length || ce.modified.length) {
+        let html = `<h4>${translate('ccore_chat_entries_changes_title')}</h4>` + chatLabelHtml;
+        html += renderBindingChangeItems(ce.fieldChanges);
+        if (ce.added.length) html += `<h5>${translate('ccore_chat_entries_changes_added')}</h5>` + renderBindingNameList(ce.added.map(x => x.name), 'change-new');
+        if (ce.deleted.length) html += `<h5>${translate('ccore_chat_entries_changes_deleted')}</h5>` + renderBindingNameList(ce.deleted.map(x => x.name), 'change-deleted');
+        if (ce.modified.length) {
+            html += `<h5>${translate('ccore_chat_entries_changes_modified')}</h5>`;
+            ce.modified.forEach(item => {
+                html += `<details><summary>${escapeHtml(item.name)}</summary>${renderBindingChangeItems(item.changes)}</details>`;
+            });
+        }
+        parts.push(html);
+    }
+
+    // 3) 当前聊天角色宏
+    const macroChanges = compareCharMacros(originalCharMacros, currentCharMacros);
+    if (macroChanges.length) {
+        let html = `<h4>${translate('ccore_char_macro_changes_title')}</h4>` + chatLabelHtml;
+        html += renderBindingChangeItems(macroChanges);
+        parts.push(html);
+    }
+
+    if (!parts.length) {
+        return { html: `<p>${translate('ccore_msg_no_changes')}</p>`, hasChanges: false };
+    }
+    return { html: parts.join(''), hasChanges: true };
+}

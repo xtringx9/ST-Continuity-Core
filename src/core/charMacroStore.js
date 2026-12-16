@@ -81,9 +81,10 @@ export function getCharMacroConfig() {
 /**
  * 保存角色宏配置，并清理旧版单值 key。
  * @param {{ activeIndex?: number, modulesActiveIndex?: number, activeByGenerator?: Object<string, number>, options?: string[] }} config
+ * @param {{ save?: boolean }} [opts] save=false 时只写内存，调用方稍后统一 chatFileBridge.save()
  * @returns {{ activeIndex: number, modulesActiveIndex: number, activeByGenerator: Object<string, number>, options: string[] }}
  */
-export function saveCharMacroConfig(config = {}) {
+export function saveCharMacroConfig(config = {}, { save = true } = {}) {
     const options = (Array.isArray(config.options) ? config.options : [])
         .map(o => (typeof o === 'string' ? o : ''));
     const activeIndex = sanitizeIndex(config.activeIndex, options.length);
@@ -104,11 +105,11 @@ export function saveCharMacroConfig(config = {}) {
     }
 
     if (options.length) {
-        chatFileBridge.set(CHAR_MACROS_KEY, { activeIndex, modulesActiveIndex, activeByGenerator, options });
+        chatFileBridge.set(CHAR_MACROS_KEY, { activeIndex, modulesActiveIndex, activeByGenerator, options }, { save });
     } else {
-        chatFileBridge.del(CHAR_MACROS_KEY);
+        chatFileBridge.del(CHAR_MACROS_KEY, { save });
     }
-    chatFileBridge.del(LEGACY_TEXT_KEY);
+    chatFileBridge.del(LEGACY_TEXT_KEY, { save });
     return { activeIndex, modulesActiveIndex, activeByGenerator, options };
 }
 

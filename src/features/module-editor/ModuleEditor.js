@@ -515,8 +515,10 @@ const MODULE_HEADER_VIEWS = new Set([...MODULE_GROUP_VIEWS, 'view-global-async']
 function updateHeaderActionsForView(viewId) {
     const moduleActions = doc.getElementById('module-header-actions');
     const genActions = doc.getElementById('generator-header-actions');
+    const bindingActions = doc.getElementById('binding-header-actions');
     if (moduleActions) moduleActions.style.display = MODULE_HEADER_VIEWS.has(viewId) ? 'inline-flex' : 'none';
     if (genActions) genActions.style.display = viewId === 'view-generators' ? 'inline-flex' : 'none';
+    if (bindingActions) bindingActions.style.display = viewId === 'view-profiles' ? 'inline-flex' : 'none';
 
     // 导入/导出仅属于模块分组内的页面
     const showImportExport = MODULE_GROUP_VIEWS.has(viewId);

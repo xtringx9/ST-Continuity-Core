@@ -621,14 +621,25 @@ export class EventHandler {
         this.chatModuleEntriesUpdatedHandler = (e) => {
             // 受全局 enabled 控制（window 监听不走 registerEvent，此处手动门控）
             if (!configManager.isExtensionEnabled()) return;
-            const { floor, affect, inline } = e?.detail || {};
-            debugLog('[Module Cache]聊天级模块条目变更，刷新缓存', { floor, affect, inline });
+            const { floor, affect, inline, floors } = e?.detail || {};
+            debugLog('[Module Cache]聊天级模块条目变更，刷新缓存', { floor, affect, inline, floors });
             if (affect === 'none') return;
-            // occurrence 缓存：聊天级条目变更失效 chatMeta 源。
-            // ⚠️ 负数条目（起始态）只合并到第 0 层缓存（start=0 时并入，按楼层从小到大排最前）→
-            // 负数/全量失效只清第 0 层 chatMeta；非负锚定层失效该层。
-            if (affect === 'full') {
-                this._freshFloorCache(0, { sources: ['chatMeta'], snapshotDirty: true });
+            // occurrence 缓存：聊天级条目变更精确失效 chatMeta 源。
+            // floors：本次受影响的锚定楼层（负楼层起始态归 0）；只清这些层的 chatMeta 缓存，
+            // 未受影响的楼层继续命中缓存，避免整份聊天重算。
+            const finiteFloors = Array.isArray(floors)
+                ? [...new Set(floors.filter(f => typeof f === 'number' && Number.isFinite(f) && f >= 0))].sort((a, b) => a - b)
+                : [];
+            if (finiteFloors.length > 0) {
+                const chatKey = getChatCacheKey();
+                for (const f of finiteFloors) invalidateOccurrence(chatKey, 'chatMeta', f);
+                moduleCacheManager.clearCurrentChatCache();
+                markSnapshotDirty(finiteFloors[0]);
+            } else if (affect === 'full') {
+                // 无具体楼层信息的整体事件（旧版兜底）：失效 chatMeta 全部层
+                invalidateSourceAll(getChatCacheKey(), 'chatMeta');
+                moduleCacheManager.clearCurrentChatCache();
+                markSnapshotDirty(0);
             } else if (typeof floor === 'number' && Number.isFinite(floor) && floor >= 0) {
                 this._freshFloorCache(floor, { sources: ['chatMeta'], snapshotDirty: true });
             } else if (typeof floor === 'number' && Number.isFinite(floor) && floor < 0) {
@@ -638,17 +649,23 @@ export class EventHandler {
             moduleCacheManager.updateModuleCacheDebounced(true);
             const isFloorValid = typeof floor === 'number' && Number.isFinite(floor) && floor >= 0;
             if (affect === 'single') {
-                if (isFloorValid) scheduleMsgBottom('single', floor);
+                if (finiteFloors.length > 0) {
+                    // 多锚定楼层精准刷新各层消息底部（scheduleMsgBottom 内部会合并）
+                    for (const f of finiteFloors) scheduleMsgBottom('single', f);
+                } else if (isFloorValid) {
+                    scheduleMsgBottom('single', floor);
+                }
             } else if (affect === 'suffix') {
-                if (isFloorValid) {
-                    scheduleMsgBottom('suffix', floor);
+                const startFloor = isFloorValid ? floor : (finiteFloors.length > 0 ? finiteFloors[0] : undefined);
+                if (typeof startFloor === 'number' && Number.isFinite(startFloor) && startFloor >= 0) {
+                    scheduleMsgBottom('suffix', startFloor);
                     // inline=true：该条包含非 after_body 增量模块 → 影响后续楼层的正文内
                     if (inline) {
                         // 收集 floor..end 的 DOM 楼层（仅渲染存在的消息）
                         const suffixIds = [];
                         document.querySelectorAll('#chat .mes').forEach(el => {
                             const id = Number(el.getAttribute('mesid'));
-                            if (!Number.isNaN(id) && id >= floor) suffixIds.push(id);
+                            if (!Number.isNaN(id) && id >= startFloor) suffixIds.push(id);
                         });
                         // ⚠️ force：后续楼层正文内模块 raw 可能已被样式替换（已渲染），
                         // 普通路径找不到原文会跳过 → force 重建原文再替换。

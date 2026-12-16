@@ -23,17 +23,15 @@ import { mountModulePickList } from '../../shared/ModulePickList.js';
 import { getContext } from '../../../../../../extensions.js';
 import {
     getChatModuleEntryConfig,
-    getChatModuleEntries,
-    addChatModuleEntry,
-    updateChatModuleEntry,
-    deleteChatModuleEntry,
-    setChatModuleEntriesEnabled,
-    setChatModuleEntryEnabled,
-    migrateWorldBookModulesToChatEntries,
+    writeChatModuleEntriesConfig,
+    notifyChatModuleEntriesChange,
+    collectWorldBookModuleEntries,
 } from '../../core/chatModuleEntryStore.js';
 import { createEmptyBoundVariable } from '../../config/characterBindingTemplate.js';
 import { applyCurrentVariables } from '../variable-binding/variableBindingState.js';
-import { getCharMacroConfig, saveCharMacroConfig, setActiveCharMacro } from '../../core/charMacroStore.js';
+import { getCharMacroConfig, saveCharMacroConfig } from '../../core/charMacroStore.js';
+import { generateBindingChangesSummary } from './ChangesSummary.js';
+import * as chatFileBridge from '../../shared/chatFileBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 
@@ -49,6 +47,182 @@ const expandedMods = new Set();      // 已展开的模块名
 let treeSearchQuery = '';            // 角色树搜索词（实时过滤）
 let activeBindingTab = 'binding-tab-modules';   // 当前详情页活动 Tab（跨重渲染记忆，与模块配置详情一致）
 
+// ===== 草稿状态（点保存才生效）=====
+// 绑定域：extension_settings.character_bindings（便宜，saveSettings 落盘）
+let draftBindings = [];
+let savedBindingsJson = '[]';
+let bindingsDirty = false;
+// 聊天域：当前打开的聊天的 chat_metadata.ccore.*（整份聊天存盘，仅在保存时写一次）
+let draftChatEntries = { enabled: true, entries: [] };
+let savedChatEntriesJson = '';
+let chatEntriesDirty = false;
+let draftCharMacros = { activeIndex: -1, modulesActiveIndex: -1, activeByGenerator: {}, options: [] };
+let savedCharMacrosJson = '';
+let charMacrosDirty = false;
+let boundChatKey = '';               // 聊天域草稿归属的当前聊天：角色名::聊天文件名
+let chatDraftStaleNotified = false;  // 聊天切换导致草稿失配时只提示一次
+let draftEntryIdCounter = 0;
+
+function cloneJson(value) {
+    return JSON.parse(JSON.stringify(value));
+}
+
+/** 稳定序列化（对象键排序 + 忽略 undefined），用于脏检测与外部改动比对，避免键顺序差异造成误判 */
+function stableJson(value) {
+    if (value === undefined) return 'null';
+    if (Array.isArray(value)) {
+        return `[${value.map(v => (v === undefined ? 'null' : stableJson(v))).join(',')}]`;
+    }
+    if (value && typeof value === 'object') {
+        const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
+        return `{${keys.map(k => `${JSON.stringify(k)}:${stableJson(value[k])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
+}
+
+function nextDraftEntryId() {
+    draftEntryIdCounter++;
+    return `${Date.now()}_${draftEntryIdCounter}`;
+}
+
+function getCurrentChatKey() {
+    const { charName, chatFile } = getCurrentChat();
+    return (charName && chatFile) ? `${charName}::${chatFile}` : '';
+}
+
+/* ---- 草稿快照 / 还原 ---- */
+
+function snapshotBindings() {
+    draftBindings = cloneJson(configManager.getBindings());
+    savedBindingsJson = stableJson(draftBindings);
+    bindingsDirty = false;
+}
+
+function snapshotChatDomain() {
+    boundChatKey = getCurrentChatKey();
+    draftChatEntries = cloneJson(getChatModuleEntryConfig());
+    savedChatEntriesJson = stableJson(draftChatEntries);
+    chatEntriesDirty = false;
+    draftCharMacros = cloneJson(getCharMacroConfig());
+    savedCharMacrosJson = stableJson(draftCharMacros);
+    charMacrosDirty = false;
+    chatDraftStaleNotified = false;
+}
+
+/* ---- 变更标记 / 保存按钮 ---- */
+
+function markBindingsDirty() {
+    bindingsDirty = true;
+    updateSaveButtonState();
+}
+
+function markChatEntriesDirty() {
+    chatEntriesDirty = true;
+    updateSaveButtonState();
+}
+
+function markCharMacrosDirty() {
+    charMacrosDirty = true;
+    updateSaveButtonState();
+}
+
+function hasUnsavedBindingDraft() {
+    return bindingsDirty || chatEntriesDirty || charMacrosDirty;
+}
+
+/** 聊天域草稿是否已不属于当前打开的聊天（编辑期间切了聊天） */
+function isChatDraftStale() {
+    return (chatEntriesDirty || charMacrosDirty) && !!boundChatKey && boundChatKey !== getCurrentChatKey();
+}
+
+/** 当前聊天是否就是右栏选中的聊天级节点 */
+function isSelectedCurrentChat() {
+    if (!selected || selected.scope !== 'chat') return false;
+    const cur = getCurrentChat();
+    return !!cur.chatFile && selected.charName === cur.charName && selected.chatFile === cur.chatFile;
+}
+
+function updateSaveButtonState() {
+    if (!doc) return;
+    const btn = doc.getElementById('header-binding-save-btn');
+    if (!btn) return;
+    const hasChanges = hasUnsavedBindingDraft();
+    btn.disabled = !hasChanges;
+    btn.classList.toggle('btn-primary', hasChanges);
+    btn.classList.toggle('btn-secondary', !hasChanges);
+}
+
+function showBindingSavedFeedback() {
+    const btn = doc?.getElementById('header-binding-save-btn');
+    if (!btn) return;
+    if (btn.dataset.saving === 'true') return;
+    btn.dataset.saving = 'true';
+    btn.textContent = translate('ccore_msg_saved');
+    btn.classList.add('btn-primary', 'saved');
+    btn.classList.remove('btn-secondary');
+    setTimeout(() => {
+        btn.textContent = translate('ccore_btn_save');
+        btn.dataset.saving = 'false';
+        btn.classList.remove('saved');
+        updateSaveButtonState();
+    }, 1000);
+}
+
+/* ---- 绑定域草稿读写（替代 configManager.getBindings/findBinding/upsertBinding/removeBinding） ---- */
+
+function getBindingsDraft() {
+    return draftBindings;
+}
+
+function findBindingDraft(scope, charName, chatFile = null) {
+    const file = scope === 'chat' ? (chatFile ?? '') : null;
+    return draftBindings.find(b =>
+        b.scope === scope && b.charName === charName && (b.chatFile ?? null) === file
+    ) || null;
+}
+
+function upsertBindingDraft(binding) {
+    const file = binding.scope === 'chat' ? (binding.chatFile ?? '') : null;
+    const normalized = {
+        scope: binding.scope === 'chat' ? 'chat' : 'character',
+        charName: binding.charName,
+        chatFile: file,
+        modules: Array.isArray(binding.modules) ? binding.modules : [],
+        variables: Array.isArray(binding.variables) ? binding.variables.map(v => ({
+            enabled: v.enabled !== false,
+            name: String(v.name || ''),
+            value: v.value == null ? '' : String(v.value),
+            comment: v.comment == null ? '' : String(v.comment),
+        })) : [],
+    };
+    const idx = draftBindings.findIndex(b =>
+        b.scope === normalized.scope && b.charName === normalized.charName && (b.chatFile ?? null) === file
+    );
+    if (idx !== -1) draftBindings[idx] = normalized;
+    else draftBindings.push(normalized);
+    markBindingsDirty();
+}
+
+function removeBindingDraft(scope, charName, chatFile = null) {
+    const file = scope === 'chat' ? (chatFile ?? '') : null;
+    draftBindings = draftBindings.filter(b =>
+        !(b.scope === scope && b.charName === charName && (b.chatFile ?? null) === file)
+    );
+    markBindingsDirty();
+}
+
+function renameCharacterInDraft(oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return;
+    let changed = false;
+    for (const b of draftBindings) {
+        if (b.charName === oldName) {
+            b.charName = newName;
+            changed = true;
+        }
+    }
+    if (changed) markBindingsDirty();
+}
+
 /**
  * 初始化角色绑定页
  * @param {Document} iframeDocument iframe 的文档对象
@@ -62,6 +236,14 @@ export function initCharacterBinding(iframeDocument) {
     // 实时记忆角色树滚动位置（关闭/重新打开编辑器时还原）
     treeListEl.addEventListener('scroll', () => persistScroll(treeListEl, BINDING_TREE_SCROLL_KEY));
 
+    // 初始化草稿（绑定域 + 当前聊天域），此后所有页面编辑都只改草稿
+    snapshotBindings();
+    snapshotChatDomain();
+
+    // 顶栏独立「保存」按钮（仅角色绑定视图显示；不触碰模块/生成内容保存）
+    const headerSaveBtn = doc.getElementById('header-binding-save-btn');
+    if (headerSaveBtn) headerSaveBtn.addEventListener('click', onBindingSaveClick);
+
     // 角色树搜索：输入即过滤（修复此前搜索框失效）
     const searchEl = doc.getElementById('binding-tree-search');
     if (searchEl) {
@@ -72,6 +254,7 @@ export function initCharacterBinding(iframeDocument) {
     }
 
     renderTree();
+    updateSaveButtonState();
 
     // 切换到本视图时刷新（支持"当前聊天自动跟随"）
     const navItem = doc.querySelector('.nav-item[data-target="view-profiles"]');
@@ -80,6 +263,7 @@ export function initCharacterBinding(iframeDocument) {
             // 仅在"进入"（而非已在角色绑定页重复点击）时从 localStorage 还原上次滚动位置，
             // 避免同会话内编辑/切换时把当前滚动位置错误跳回存档值
             const entering = !navItem.classList.contains('active');
+            if (entering) syncChatDomainIfClean();
             renderTree();
             if (entering) restoreBindingTreeScroll();
         });
@@ -100,7 +284,27 @@ export function initCharacterBinding(iframeDocument) {
 export function refreshCharacterBinding() {
     if (!doc) return;
     if (!doc.getElementById('view-profiles')?.classList.contains('active')) return;
+    syncChatDomainIfClean();
     renderTree();
+    updateSaveButtonState();
+}
+
+/**
+ * 重开编辑器/切回本视图时，若当前聊天已变化：
+ * - 聊天域草稿干净 → 直接按新聊天重新快照（绑定域草稿保留）；
+ * - 聊天域草稿有未保存改动 → 保留原归属（保存时会拦截并提示），仅提示一次。
+ */
+function syncChatDomainIfClean() {
+    const curKey = getCurrentChatKey();
+    if (curKey === boundChatKey) return;
+    if (!chatEntriesDirty && !charMacrosDirty) {
+        snapshotChatDomain();
+        return;
+    }
+    if (!chatDraftStaleNotified) {
+        chatDraftStaleNotified = true;
+        showToast(translate('ccore_binding_chat_draft_stale_notice'), 'warning');
+    }
 }
 
 /* ===================== 左栏角色树 ===================== */
@@ -187,7 +391,7 @@ async function renderTree() {
         }
     }
     const realNames = new Set(realChars.map(c => c.name));
-    const bindings = configManager.getBindings();
+    const bindings = getBindingsDraft();
 
     // 1) 真实角色（扁平，聊天选择移到右栏下拉）
     for (const char of realChars) {
@@ -264,8 +468,8 @@ function buildCharNode(name, current, isDangling) {
 
 // 删除整个悬空角色节点（角色级 + 其下所有聊天级绑定）
 function deleteCharBinding(name) {
-    const all = configManager.getBindings().filter(b => b.charName === name);
-    all.forEach(b => configManager.removeBinding(b.scope, b.charName, b.chatFile ?? null));
+    const all = getBindingsDraft().filter(b => b.charName === name);
+    all.forEach(b => removeBindingDraft(b.scope, b.charName, b.chatFile ?? null));
     if (selected && selected.charName === name) selected = null;
     renderTree();
 }
@@ -289,7 +493,7 @@ function repointCharBinding(oldName) {
                 onClick: () => {
                     const sel = doc.querySelector('input[name="repoint-target"]:checked');
                     if (!sel) return; // 未选则保持弹窗
-                    configManager.renameCharacterInBindings(oldName, sel.value);
+                    renameCharacterInDraft(oldName, sel.value);
                     d.close();
                     renderTree();
                 }
@@ -321,7 +525,7 @@ function getModuleDef(modName) {
 }
 
 function getNodeBinding() {
-    let b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
+    let b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
     if (!b) {
         b = { scope: selected.scope, charName: selected.charName, chatFile: selected.scope === 'chat' ? selected.chatFile : null, modules: [], variables: [] };
     }
@@ -340,8 +544,8 @@ function ensureModuleEntry(b, modName) {
 // 某模块在某节点下的有效状态（默认 < 角色 < 聊天）
 function resolveModuleState(modName) {
     const def = getModuleDef(modName);
-    const charB = configManager.findBinding('character', selected.charName, null);
-    const chatB = selected.scope === 'chat' ? configManager.findBinding('chat', selected.charName, selected.chatFile) : null;
+    const charB = findBindingDraft('character', selected.charName, null);
+    const chatB = selected.scope === 'chat' ? findBindingDraft('chat', selected.charName, selected.chatFile) : null;
     const charEntry = charB?.modules?.find(m => m.name === modName);
     const chatEntry = chatB?.modules?.find(m => m.name === modName);
     const defEnabled = def ? (def.enabled !== false) : true;
@@ -422,12 +626,14 @@ async function renderDetail() {
         }
     } else {
         // 非当前角色：列出配置里残留的聊天绑定（无法枚举真实聊天，元数据留空）
-        chatOptions = configManager.getBindings()
+        chatOptions = getBindingsDraft()
             .filter(x => x.charName === selected.charName && x.scope === 'chat' && x.chatFile)
             .map(x => ({ name: x.chatFile, chat_items: null, file_size: null, last_mes: null }));
     }
 
     const isChatScope = selected.scope === 'chat';
+    // 聊天级数据（模块条目/角色宏/聊天操作）只能编辑当前打开的聊天，且草稿未失配
+    const canEditChatData = isChatScope && isSelectedCurrentChat() && !isChatDraftStale();
     // 四项 Tab 始终显示：「模块条目 / 聊天操作」仅聊天级可用，角色级置灰禁用（保留入口可见，避免被遗忘）
     const tabDefs = [
         ['binding-tab-modules', '模块覆盖', false],
@@ -457,8 +663,8 @@ async function renderDetail() {
     ].join('');
 
     // 会员制取并集（角色级 + 聊天级）
-    const b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
-    const charB = configManager.findBinding('character', selected.charName, null);
+    const b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
+    const charB = findBindingDraft('character', selected.charName, null);
     const names = new Set();
     (b?.modules || []).forEach(m => names.add(m.name));
     (charB?.modules || []).forEach(m => names.add(m.name));
@@ -511,7 +717,7 @@ async function renderDetail() {
                 <div class="form-section-title">${translate('ccore_binding_section_chatops')}</div>
                 <div class="binding-section-body">
                     <p style="color:var(--text-muted);">${translate('ccore_binding_section_chatops_hint')}</p>
-                    <button class="btn-secondary chat-op-migrate-wb" style="padding:4px 10px;font-size:12px;margin-top:6px;">${translate('ccore_btn_migrate_worldbook_chat')}</button>
+                    <button class="btn-secondary chat-op-migrate-wb" ${canEditChatData ? '' : 'disabled title="' + escapeAttr(translate('ccore_binding_chat_data_current_only')) + '"'} style="padding:4px 10px;font-size:12px;margin-top:6px;">${translate('ccore_btn_migrate_worldbook_chat')}</button>
                 </div>
             </div>` : ''}
         </div>
@@ -560,10 +766,23 @@ async function renderDetail() {
 /** 绑定「聊天操作」区的搬迁世界书模块按钮（仅聊天级 scope 显示） */
 function bindChatOpMigrateButton() {
     const btn = detailEl.querySelector('.chat-op-migrate-wb');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     btn.addEventListener('click', async () => {
-        const count = await migrateWorldBookModulesToChatEntries();
-        showToast(`${translate('ccore_btn_migrate_worldbook_chat')} 完成，复制 ${count} 条到当前聊天`, 'success');
+        const list = await collectWorldBookModuleEntries();
+        const now = Date.now();
+        for (const item of list) {
+            draftChatEntries.entries.push({
+                id: nextDraftEntryId(),
+                name: item.name,
+                content: item.content,
+                messageIndex: item.messageIndex,
+                enabled: true,
+                createdAt: now,
+                updatedAt: now,
+            });
+        }
+        if (list.length > 0) markChatEntriesDirty();
+        showToast(`${translate('ccore_btn_migrate_worldbook_chat')} 完成，复制 ${list.length} 条到当前聊天（保存后生效）`, 'success');
         renderDetail(); // 刷新条目列表显示新搬迁的条目
     });
 }
@@ -612,11 +831,12 @@ function getDefaultChatEntryFloor() {
  * 数据存 chat_metadata.ccore.chatModuleEntries（聊天级共享，条目独立于消息生命周期）。
  */
 function renderChatModuleEntriesSection(isChatScope) {
-    // 标题行右侧动作（聊天级：启用开关 + 新增按钮，编排同「模块覆盖」）
-    const headActions = isChatScope ? `
+    const editable = isChatScope && isSelectedCurrentChat() && !isChatDraftStale();
+    // 标题行右侧动作（仅当前聊天可编辑时显示：启用开关 + 新增按钮）
+    const headActions = editable ? `
         <div class="binding-section-head-actions">
             <label class="toggle-switch binding-toggle-override" style="margin:0;" title="${translate('ccore_chat_entries_enable')}">
-                <input type="checkbox" class="chat-entries-enabled" ${getChatModuleEntryConfig().enabled ? 'checked' : ''}>
+                <input type="checkbox" class="chat-entries-enabled" ${draftChatEntries.enabled !== false ? 'checked' : ''}>
                 <span class="slider round"></span>
             </label>
             <button class="btn-secondary chat-entry-add">＋ ${translate('ccore_chat_entries_add')}</button>
@@ -632,8 +852,16 @@ function renderChatModuleEntriesSection(isChatScope) {
         return `${sectionHead}
             <div class="binding-section-body"><p style="color:var(--text-muted);">${translate('ccore_chat_entries_scope_hint')}</p></div>`;
     }
+    if (!editable) {
+        // 模块条目保存在当前打开的聊天里：不是当前聊天/草稿失配时不可编辑
+        const hint = isChatDraftStale()
+            ? translate('ccore_binding_chat_draft_stale_hint')
+            : translate('ccore_binding_chat_data_current_only');
+        return `${sectionHead}
+            <div class="binding-section-body"><p style="color:var(--text-muted);">${escapeHtml(hint)}</p></div>`;
+    }
 
-    const entries = getChatModuleEntries();
+    const entries = draftChatEntries.entries || [];
     const defaultFloor = getDefaultChatEntryFloor();
 
     let listHtml = '';
@@ -704,15 +932,14 @@ function renderVarBindingSection() {
  */
 function renderCharMacroSection() {
     const current = getCurrentChat();
-    const isCurrentChat = selected.scope === 'chat'
-        && !!current.chatFile
-        && selected.charName === current.charName
-        && selected.chatFile === current.chatFile;
+    const stale = isChatDraftStale();
+    const isCurrentChat = isSelectedCurrentChat() && !stale;
     const hint = selected.scope !== 'chat'
         ? translate('ccore_char_macro_hint_role')
-        : (isCurrentChat ? '' : translate('ccore_char_macro_hint_other'));
+        : (stale ? translate('ccore_binding_chat_draft_stale_hint')
+            : (isCurrentChat ? '' : translate('ccore_char_macro_hint_other')));
     const cfg = isCurrentChat
-        ? getCharMacroConfig()
+        ? draftCharMacros
         : { activeIndex: -1, modulesActiveIndex: -1, activeByGenerator: {}, options: [] };
     const defaultName = selected.charName || current.charName || '';
     const textPh = translate('ccore_char_macro_ph').replace('{name}', defaultName);
@@ -782,7 +1009,7 @@ function renderVarBindingRow(v, idx) {
 /** 聊天级·开关关 且 角色级同名 enabled → 提示「回退角色级」徽标 */
 function fallbackHint(v) {
     if (selected.scope !== 'chat' || v.enabled) return '';
-    const charV = configManager.findBinding('character', selected.charName, null)?.variables?.find(x => x.name === v.name);
+    const charV = findBindingDraft('character', selected.charName, null)?.variables?.find(x => x.name === v.name);
     if (charV && charV.enabled !== false) {
         return `<span class="binding-inherited-badge">${translate('ccore_var_binding_fallback_char')}</span>`;
     }
@@ -799,7 +1026,7 @@ function bindVarBinding() {
             const b = getNodeBinding();
             if (!Array.isArray(b.variables)) b.variables = [];
             b.variables.push(createEmptyBoundVariable());
-            configManager.upsertBinding(b);
+            upsertBindingDraft(b);
             renderDetail();
         });
     }
@@ -837,7 +1064,6 @@ function bindVarBinding() {
             row.style.opacity = e.target.checked ? '' : '0.55';
             if (e.target.checked) row.removeAttribute('data-disabled');
             else row.setAttribute('data-disabled', '1');
-            maybeApplyToCurrent();
         });
     });
 
@@ -846,9 +1072,8 @@ function bindVarBinding() {
             const row = el.closest('.var-binding-row');
             const idx = Number(row?.dataset?.varIdx);
             if (Number.isNaN(idx)) return;
-            el.addEventListener('change', () => {
+            el.addEventListener('input', () => {
                 updateVarBinding(idx, v => apply(v, el.value));
-                maybeApplyToCurrent();
             });
         });
     };
@@ -857,14 +1082,13 @@ function bindVarBinding() {
     bindField('.var-binding-comment', (v, val) => { v.comment = val; });
 }
 
-/** 绑定「角色宏」区块：增删选项 + 生效项选择 + 失焦保存（文本为空 = 该选项不覆盖，回退 ST 原生 {{char}}） */
+/** 绑定「角色宏」区块：增删选项 + 生效项选择（均为草稿，保存后生效；文本为空 = 该选项不覆盖，回退 ST 原生 {{char}}） */
 function bindCharMacro() {
     const addBtn = detailEl.querySelector('.char-macro-add');
     if (addBtn && !addBtn.disabled) {
         addBtn.addEventListener('click', () => {
-            const cfg = getCharMacroConfig();
-            cfg.options.push('');
-            saveCharMacroConfig(cfg);
+            draftCharMacros.options.push('');
+            markCharMacrosDirty();
             renderDetail();
         });
     }
@@ -873,7 +1097,8 @@ function bindCharMacro() {
         if (btn.disabled) return;
         btn.addEventListener('click', () => {
             // data-scope：'modules' 或 generator 名
-            setActiveCharMacro(Number(btn.getAttribute('data-idx')), btn.getAttribute('data-scope') || 'modules');
+            setActiveCharMacroDraft(Number(btn.getAttribute('data-idx')), btn.getAttribute('data-scope') || 'modules');
+            markCharMacrosDirty();
             renderDetail();
         });
     });
@@ -883,7 +1108,7 @@ function bindCharMacro() {
         const textArea = row.querySelector('.char-macro-text');
         const delBtn = row.querySelector('.char-macro-del');
         if (textArea && !textArea.disabled) {
-            textArea.addEventListener('change', () => updateCharMacroText(idx, textArea.value));
+            textArea.addEventListener('input', () => updateCharMacroText(idx, textArea.value));
         }
         if (delBtn && !delBtn.disabled) {
             delBtn.addEventListener('click', () => removeCharMacroOption(idx));
@@ -891,59 +1116,59 @@ function bindCharMacro() {
     });
 }
 
-/** 更新单个角色宏选项文本并保存 */
-function updateCharMacroText(idx, text) {
-    const cfg = getCharMacroConfig();
-    if (idx < 0 || idx >= cfg.options.length) return;
-    cfg.options[idx] = typeof text === 'string' ? text : '';
-    saveCharMacroConfig(cfg);
+/** 草稿：设置某场景（模块 / generator 名）的生效角色宏索引 */
+function setActiveCharMacroDraft(index, scope) {
+    if (scope === 'modules') {
+        draftCharMacros.modulesActiveIndex = index;
+    } else {
+        draftCharMacros.activeByGenerator = {
+            ...(draftCharMacros.activeByGenerator || {}),
+            [scope]: index,
+        };
+    }
 }
 
-/** 删除一个角色宏选项，并修正模块/各生成内容两侧的生效索引 */
+/** 草稿：更新单个角色宏选项文本 */
+function updateCharMacroText(idx, text) {
+    if (idx < 0 || idx >= draftCharMacros.options.length) return;
+    draftCharMacros.options[idx] = typeof text === 'string' ? text : '';
+    markCharMacrosDirty();
+}
+
+/** 草稿：删除一个角色宏选项，并修正模块/各生成内容两侧的生效索引 */
 function removeCharMacroOption(idx) {
-    const cfg = getCharMacroConfig();
+    const cfg = draftCharMacros;
     if (idx < 0 || idx >= cfg.options.length) return;
-    const options = cfg.options.filter((_, i) => i !== idx);
+    cfg.options = cfg.options.filter((_, i) => i !== idx);
     // 被删项 → -1；位于其后 → 前移一位
     const shift = (i) => (i === idx ? -1 : (i > idx ? i - 1 : i));
     const activeByGenerator = {};
     for (const [name, i] of Object.entries(cfg.activeByGenerator || {})) {
         activeByGenerator[name] = shift(i);
     }
-    saveCharMacroConfig({
-        options,
-        activeIndex: shift(cfg.activeIndex),
-        modulesActiveIndex: shift(cfg.modulesActiveIndex),
-        activeByGenerator,
-    });
+    cfg.activeIndex = shift(cfg.activeIndex ?? -1);
+    cfg.modulesActiveIndex = shift(cfg.modulesActiveIndex ?? -1);
+    cfg.activeByGenerator = activeByGenerator;
+    markCharMacrosDirty();
     renderDetail();
 }
 
-/** 按索引更新当前节点绑定的一个变量（回调后保存） */
+/** 草稿：按索引更新当前节点绑定的一个变量 */
 function updateVarBinding(idx, mutate) {
     const b = getNodeBinding();
     const vars = Array.isArray(b.variables) ? b.variables : (b.variables = []);
     const v = vars[idx];
     if (!v) return;
     mutate(v);
-    configManager.upsertBinding(b);
+    upsertBindingDraft(b);
 }
 
-/** 按索引删除当前节点绑定的一个变量 */
+/** 草稿：按索引删除当前节点绑定的一个变量 */
 function removeVarBinding(idx) {
-    const b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
+    const b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
     if (!b) return;
     if (Array.isArray(b.variables)) b.variables.splice(idx, 1);
-    configManager.upsertBinding(b);
-}
-
-/** 若当前编辑的节点即「当前聊天」生效节点，重放运行时变量（让 {{getvar}} 立即反映） */
-function maybeApplyToCurrent() {
-    const cur = getCurrentChat();
-    if (!cur.charName) return;
-    if (selected.charName !== cur.charName) return;
-    if (selected.scope === 'chat' && selected.chatFile !== cur.chatFile) return;
-    applyCurrentVariables();
+    upsertBindingDraft(b);
 }
 
 function renderModuleBlock(modName) {
@@ -1055,27 +1280,37 @@ function bindModuleBlocks() {
 
 /**
  * 绑定「聊天级模块内容条目」区块事件。
- * - 总开关 → setChatModuleEntriesEnabled
- * - 新增 → 默认楼层号 = 当前楼层-2（不足取 0），追加空条目
- * - 删除 → deleteChatModuleEntry
- * - 名称/内容/楼层号 input → 防抖 updateChatModuleEntry
+ * 所有改动只写入草稿（保存时统一写回一次聊天文件），不再逐条触发 store 写入与刷新事件。
  */
 function bindChatModuleEntries() {
     const root = detailEl.querySelector('.chat-entry-list');
-    if (!root) return; // 角色级（非聊天）无条目区块，无事件可绑
+    if (!root) return; // 角色级/非当前聊天（或草稿失配）无可编辑区块
+
+    const getEntries = () => (Array.isArray(draftChatEntries.entries) ? draftChatEntries.entries : (draftChatEntries.entries = []));
+    const findEntry = (id) => getEntries().find(e => e.id === id) || null;
 
     const enabledSwitch = detailEl.querySelector('.chat-entries-enabled');
     if (enabledSwitch) {
         enabledSwitch.addEventListener('change', e => {
-            setChatModuleEntriesEnabled(e.target.checked);
+            draftChatEntries.enabled = e.target.checked;
+            markChatEntriesDirty();
         });
     }
 
     const addBtn = detailEl.querySelector('.chat-entry-add');
     if (addBtn) {
         addBtn.addEventListener('click', () => {
-            const defaultFloor = getDefaultChatEntryFloor();
-            addChatModuleEntry({ name: '', content: '', messageIndex: defaultFloor });
+            const now = Date.now();
+            getEntries().push({
+                id: nextDraftEntryId(),
+                name: '',
+                content: '',
+                messageIndex: getDefaultChatEntryFloor(),
+                enabled: true,
+                createdAt: now,
+                updatedAt: now,
+            });
+            markChatEntriesDirty();
             renderDetail();
         });
     }
@@ -1093,7 +1328,8 @@ function bindChatModuleEntries() {
                 content: `<div>${translate('ccore_chat_entries_delete_confirm')}</div>`,
                 buttons: [
                     { text: translate('ccore_btn_confirm'), className: 'btn-secondary', style: 'background-color: var(--red, #ff4444); color: white;', onClick: () => {
-                        deleteChatModuleEntry(id);
+                        draftChatEntries.entries = getEntries().filter(item => item.id !== id);
+                        markChatEntriesDirty();
                         d.close();
                         renderDetail();
                     } },
@@ -1107,9 +1343,11 @@ function bindChatModuleEntries() {
     root.querySelectorAll('.chat-entry-enabled').forEach(sw => {
         sw.addEventListener('change', e => {
             const row = e.target.closest('.chat-entry-row');
-            const id = row?.dataset?.entryId;
-            if (!id) return;
-            setChatModuleEntryEnabled(id, e.target.checked);
+            const entry = findEntry(row?.dataset?.entryId);
+            if (!entry) return;
+            entry.enabled = e.target.checked;
+            entry.updatedAt = Date.now();
+            markChatEntriesDirty();
             // 立即反馈置灰状态（不整页重渲，避免失焦丢失正在编辑的内容）
             row.style.opacity = e.target.checked ? '' : '0.55';
             if (e.target.checked) row.removeAttribute('data-disabled');
@@ -1117,31 +1355,33 @@ function bindChatModuleEntries() {
         });
     });
 
-    // 名称 / 内容 / 楼层号：失焦保存（简单可靠；不做防抖输入，避免复杂化）
-    const bindField = (selector, apply) => {
+    // 名称 / 内容 / 楼层号：输入即写草稿（不重渲，保存按钮实时亮起）
+    const bindField = (selector, apply, eventName = 'input') => {
         root.querySelectorAll(selector).forEach(el => {
             const row = el.closest('.chat-entry-row');
             const id = row?.dataset?.entryId;
             if (!id) return;
-            el.addEventListener('change', () => {
-                updateChatModuleEntry(id, apply(el));
+            el.addEventListener(eventName, () => {
+                const entry = findEntry(id);
+                if (!entry) return;
+                apply(entry, el);
+                entry.updatedAt = Date.now();
+                markChatEntriesDirty();
             });
         });
     };
-    bindField('.chat-entry-name', el => ({ name: el.value }));
-    bindField('.chat-entry-content', el => ({ content: el.value }));
-    bindField('.chat-entry-floor', el => ({ messageIndex: Number(el.value) }));
+    bindField('.chat-entry-name', (entry, el) => { entry.name = el.value; });
+    bindField('.chat-entry-content', (entry, el) => { entry.content = el.value; });
+    bindField('.chat-entry-floor', (entry, el) => { entry.messageIndex = Number(el.value) || 0; });
 }
 
-// 删除某个悬空变量覆盖（变量已改名/不存在）
+// 删除某个悬空变量覆盖（变量已改名/不存在）——仅改草稿
 function deleteVarOverride(modName, varName) {
-    const b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
+    const b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
     if (!b) return;
     const entry = b.modules.find(m => m.name === modName);
     if (entry?.variableOverrides) delete entry.variableOverrides[varName];
-    configManager.upsertBinding(b);
-    // 模块/变量覆盖变化 → 清缓存 + 全量刷新（数据层结果变化）
-    refreshOnModuleConfigChange();
+    upsertBindingDraft(b);
     renderDetail();
 }
 
@@ -1149,8 +1389,7 @@ function toggleModule(modName, newVal) {
     const b = getNodeBinding();
     const entry = ensureModuleEntry(b, modName);
     entry.moduleOverride = !!newVal; // 始终钉死当前值（去 Delta：不再因等于默认而删除）
-    configManager.upsertBinding(b); // 自动保存（debounce）
-    refreshOnModuleConfigChange(); // 模块覆盖变化 → 清缓存 + 全量刷新
+    upsertBindingDraft(b);
     renderDetail();
 }
 
@@ -1159,19 +1398,15 @@ function toggleVar(modName, varName, newVal) {
     const entry = ensureModuleEntry(b, modName);
     if (!entry.variableOverrides) entry.variableOverrides = {};
     entry.variableOverrides[varName] = !!newVal; // 始终钉死当前值
-    configManager.upsertBinding(b);
-    // 模块/变量覆盖变化 → 清缓存 + 全量刷新（数据层结果变化）
-    refreshOnModuleConfigChange();
+    upsertBindingDraft(b);
     renderDetail();
 }
 
 function deleteModuleEntry(modName) {
-    const b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
+    const b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
     if (!b) return;
     b.modules = b.modules.filter(m => m.name !== modName);
-    configManager.upsertBinding(b);
-    // 模块/变量覆盖变化 → 清缓存 + 全量刷新（数据层结果变化）
-    refreshOnModuleConfigChange();
+    upsertBindingDraft(b);
     renderDetail();
 }
 
@@ -1187,11 +1422,10 @@ function onReset() {
                 style: 'background-color: var(--red, #ff4444); color: white;',
                 onClick: (d) => {
                     // 只清空当前节点的「模块覆盖」；保留条目本体（未来聊天操作等其它配置不受影响）
-                    const b = configManager.findBinding(selected.scope, selected.charName, selected.chatFile);
+                    const b = findBindingDraft(selected.scope, selected.charName, selected.chatFile);
                     if (b) {
                         b.modules = [];
-                        configManager.upsertBinding(b);
-                        refreshOnModuleConfigChange(); // 覆盖清空 → 清缓存 + 全量刷新
+                        upsertBindingDraft(b);
                     }
                     expandedMods.clear();
                     d.close();
@@ -1236,8 +1470,7 @@ function openAddModuleDialog() {
                             });
                         }
                     });
-                    configManager.upsertBinding(nb);
-                    refreshOnModuleConfigChange(); // 新增覆盖 → 清缓存 + 全量刷新
+                    upsertBindingDraft(nb);
                     expandedMods.clear();
                     d.close();
                     renderDetail();
@@ -1259,6 +1492,229 @@ function openAddModuleDialog() {
         onTitle: translate('ccore_binding_module_on_title'),
         offTitle: translate('ccore_binding_module_off_title'),
         emptyText: translate('ccore_binding_no_module'),
+    });
+}
+
+/* ===================== 保存 / 撤销 / 变更确认 ===================== */
+
+/** 旧/新绑定数组：模块覆盖部分是否变化（影响模块管线渲染） */
+function bindingsAffectModuleRender(oldBindings, newBindings) {
+    const strip = (list) => JSON.stringify((list || []).map(b => ({
+        scope: b.scope, charName: b.charName, chatFile: b.chatFile, modules: b.modules,
+    })));
+    return strip(oldBindings) !== strip(newBindings);
+}
+
+/** 当前打开聊天的「有效变量集」来源（角色级 + 当前聊天级）是否变化 */
+function currentChatVariablesChanged(oldBindings, newBindings) {
+    const cur = getCurrentChat();
+    if (!cur.charName) return false;
+    const pick = (list) => JSON.stringify((list || [])
+        .filter(x => (x.scope === 'character' && x.charName === cur.charName)
+            || (x.scope === 'chat' && x.charName === cur.charName && x.chatFile === (cur.chatFile || '')))
+        .map(x => ({ scope: x.scope, charName: x.charName, chatFile: x.chatFile, variables: x.variables })));
+    return pick(oldBindings) !== pick(newBindings);
+}
+
+/**
+ * 保存前对齐外部改动（如模块保存时改名迁移直写 live 绑定）：
+ * 三路合并「上次基线 / live / 草稿」——用户改过的节点保留草稿，未改但 live 变了的节点采用 live，
+ * 并把基线对齐到 live，避免用旧草稿覆盖掉外部迁移。
+ * @returns {boolean} 是否发生合并
+ */
+function reconcileBindingsWithLive() {
+    let live;
+    try {
+        live = configManager.getBindings();
+    } catch {
+        return false;
+    }
+    const base = JSON.parse(savedBindingsJson || '[]');
+    if (stableJson(live) === stableJson(base)) return false;
+    const keyOf = (b) => `${b.scope}|${b.charName}|${b.chatFile ?? ''}`;
+    const toMap = (arr) => new Map((arr || []).map(x => [keyOf(x), x]));
+    const baseMap = toMap(base);
+    const liveMap = toMap(live);
+    const draftMap = toMap(draftBindings);
+    const keys = new Set([...baseMap.keys(), ...liveMap.keys(), ...draftMap.keys()]);
+    const merged = [];
+    for (const k of keys) {
+        const b = baseMap.get(k);
+        const l = liveMap.get(k);
+        const d = draftMap.get(k);
+        const dChanged = stableJson(d) !== stableJson(b);
+        const lChanged = stableJson(l) !== stableJson(b);
+        const pick = dChanged ? d : (lChanged ? l : (d !== undefined ? d : l));
+        if (pick !== undefined) merged.push(cloneJson(pick));
+    }
+    draftBindings = merged;
+    savedBindingsJson = stableJson(live);
+    bindingsDirty = stableJson(draftBindings) !== savedBindingsJson;
+    return true;
+}
+
+/** 顶栏保存按钮：先比对摘要确认，再落盘（与模块/生成内容保存体验一致） */
+function onBindingSaveClick() {
+    if (isChatDraftStale()) {
+        showChatDraftStaleDialog();
+        return;
+    }
+    if (reconcileBindingsWithLive()) renderTree();
+    const bindingsChanged = stableJson(draftBindings) !== savedBindingsJson;
+    const entriesChanged = stableJson(draftChatEntries) !== savedChatEntriesJson;
+    const macrosChanged = stableJson(draftCharMacros) !== savedCharMacrosJson;
+    if (!bindingsChanged && !entriesChanged && !macrosChanged) {
+        bindingsDirty = false;
+        chatEntriesDirty = false;
+        charMacrosDirty = false;
+        updateSaveButtonState();
+        showBindingSavedFeedback();
+        return;
+    }
+    const oldBindings = JSON.parse(savedBindingsJson || '[]');
+    const oldEntries = JSON.parse(savedChatEntriesJson || '{"enabled":true,"entries":[]}');
+    const oldMacros = JSON.parse(savedCharMacrosJson || '{}');
+    const summary = generateBindingChangesSummary({
+        originalBindings: oldBindings,
+        currentBindings: draftBindings,
+        originalChatEntries: oldEntries,
+        currentChatEntries: draftChatEntries,
+        originalCharMacros: oldMacros,
+        currentCharMacros: draftCharMacros,
+        boundChatKey,
+    });
+    if (!summary.hasChanges) {
+        bindingsDirty = false;
+        chatEntriesDirty = false;
+        charMacrosDirty = false;
+        updateSaveButtonState();
+        showBindingSavedFeedback();
+        return;
+    }
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: translate('ccore_title_confirm_save'),
+        content: summary.html,
+        buttons: [
+            {
+                text: translate('ccore_btn_undo_changes'),
+                className: 'btn-secondary',
+                align: 'left',
+                onClick: (d) => {
+                    d.close();
+                    revertBindingDrafts();
+                },
+            },
+            { text: translate('ccore_btn_cancel'), className: 'btn-secondary', onClick: (d) => d.close() },
+            { text: translate('ccore_btn_confirm_save'), className: 'btn-primary', onClick: (d) => { d.close(); saveBindingDrafts(); } },
+        ],
+    });
+}
+
+/** 撤销未保存的修改：恢复到上次保存的基线 */
+function revertBindingDrafts() {
+    draftBindings = JSON.parse(savedBindingsJson || '[]');
+    bindingsDirty = false;
+    if (boundChatKey && boundChatKey !== getCurrentChatKey()) {
+        // 聊天域基线属于旧聊天，无法在当前聊天使用 → 直接按当前聊天重新快照
+        snapshotChatDomain();
+    } else {
+        draftChatEntries = JSON.parse(savedChatEntriesJson || '{"enabled":true,"entries":[]}');
+        draftCharMacros = JSON.parse(savedCharMacrosJson || '{}');
+        chatEntriesDirty = false;
+        charMacrosDirty = false;
+    }
+    renderTree();
+    updateSaveButtonState();
+    showToast(translate('ccore_binding_msg_reverted'), 'info');
+}
+
+/**
+ * 实际落盘：按变化的域分别写入（不碰聊天文件 / 一次整份聊天存盘）；
+ * 副作用（模块刷新 / 变量应用 / 条目刷新）各最多执行一次。
+ */
+function saveBindingDrafts() {
+    const oldBindings = JSON.parse(savedBindingsJson || '[]');
+    const oldEntries = JSON.parse(savedChatEntriesJson || '{"enabled":true,"entries":[]}');
+    const bindingsChanged = stableJson(draftBindings) !== savedBindingsJson;
+    const entriesChanged = stableJson(draftChatEntries) !== savedChatEntriesJson;
+    const macrosChanged = stableJson(draftCharMacros) !== savedCharMacrosJson;
+
+    // 1) 绑定域 → extension_settings
+    if (bindingsChanged) {
+        const config = configManager.getCharacterBindingConfig();
+        config.bindings = cloneJson(draftBindings);
+        configManager.setCharacterBindingConfig(config);
+        if (configManager.characterBindingAutoSaveTimeout) {
+            clearTimeout(configManager.characterBindingAutoSaveTimeout);
+            configManager.characterBindingAutoSaveTimeout = null;
+        }
+        configManager.saveCharacterBindingConfigNow();
+        savedBindingsJson = stableJson(draftBindings);
+        bindingsDirty = false;
+    }
+
+    // 2) 聊天域 → chat_metadata（全部先写内存，末尾统一 saveMetadata 一次）
+    let chatTouched = false;
+    if (entriesChanged) {
+        const savedEntries = writeChatModuleEntriesConfig(draftChatEntries, { save: false });
+        draftChatEntries = cloneJson(savedEntries);
+        savedChatEntriesJson = stableJson(draftChatEntries);
+        chatEntriesDirty = false;
+        chatTouched = true;
+    }
+    if (macrosChanged) {
+        const savedMacros = saveCharMacroConfig(draftCharMacros, { save: false });
+        draftCharMacros = cloneJson(savedMacros);
+        savedCharMacrosJson = stableJson(draftCharMacros);
+        charMacrosDirty = false;
+        chatTouched = true;
+    }
+    if (chatTouched) {
+        chatFileBridge.save(); // ST 一次整份聊天存盘
+    }
+
+    // 3) 运行时副作用（从每次改动后移到这里，各一次）
+    if (bindingsChanged) {
+        if (bindingsAffectModuleRender(oldBindings, draftBindings)) {
+            refreshOnModuleConfigChange();
+        }
+        if (currentChatVariablesChanged(oldBindings, draftBindings)) {
+            applyCurrentVariables();
+        }
+    }
+    if (entriesChanged) {
+        // 精确失效：只清受影响锚定楼层的 chatMeta 缓存 + 从最小受影响楼层续算快照/刷新
+        notifyChatModuleEntriesChange(oldEntries, draftChatEntries);
+    }
+
+    // 4) 同步界面 & 保存基线
+    renderTree();
+    updateSaveButtonState();
+    showBindingSavedFeedback();
+}
+
+/** 聊天域草稿归属的聊天已切换：提示并允许放弃聊天域草稿（绑定域保留，放弃后可再次保存） */
+function showChatDraftStaleDialog() {
+    const oldChat = (boundChatKey || '').split('::').slice(1).join('::');
+    const cur = getCurrentChat();
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: translate('ccore_binding_chat_draft_stale_title'),
+        content: `<div style="margin-bottom:8px;">${escapeHtml(translate('ccore_binding_chat_draft_stale_desc').replace('{oldChat}', oldChat).replace('{curChat}', cur.chatFile || ''))}</div>`,
+        buttons: [
+            {
+                text: translate('ccore_binding_chat_draft_discard'),
+                className: 'btn-secondary',
+                onClick: (d) => {
+                    snapshotChatDomain();
+                    renderTree();
+                    updateSaveButtonState();
+                    d.close();
+                },
+            },
+            { text: translate('ccore_btn_cancel'), className: 'btn-primary', onClick: (d) => d.close() },
+        ],
     });
 }
 

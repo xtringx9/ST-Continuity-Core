@@ -208,15 +208,12 @@ export function deleteChatModuleEntry(id) {
  * @returns {boolean}
  */
 export function clearChatModuleEntries() {
+    const oldCfg = getChatModuleEntryConfig();
+    if (oldCfg.entries.length === 0) return false;
     const cfg = getChatModuleEntryConfig();
-    if (cfg.entries.length === 0) return false;
-    // 清空前判断是否含非 after_body 增量模块（影响正文内）
-    let inline = false;
-    for (const e of cfg.entries) {
-        if (resolveModuleChangeAffect(e.content).inline) { inline = true; break; }
-    }
     cfg.entries = [];
-    persist(cfg, { floor: undefined, affect: 'full', inline });
+    const info = computeChatEntriesChangeInfo(oldCfg, cfg);
+    persist(cfg, info);
     debugLog('[chatModuleEntryStore] 清空全部条目');
     return true;
 }
@@ -227,29 +224,193 @@ export function clearChatModuleEntries() {
  * @returns {boolean} 新状态
  */
 export function setChatModuleEntriesEnabled(enabled) {
+    const oldCfg = getChatModuleEntryConfig();
     const cfg = getChatModuleEntryConfig();
     cfg.enabled = !!enabled;
-    // ⚠️ 总开关 = 全部条目出现/消失 → full；若任一条含非 after_body 增量模块
-    //（embedded/body 系）→ 影响正文内（inline:true），全量正文内 force 重渲染。
-    let inline = false;
-    for (const e of cfg.entries) {
-        if (resolveModuleChangeAffect(e.content).inline) { inline = true; break; }
-    }
-    persist(cfg, { floor: undefined, affect: 'full', inline });
-    debugLog(`[chatModuleEntryStore] 条目开关 → ${cfg.enabled} inline=${inline}`);
+    // 总开关变化 = 全部已启用条目出现/消失：按旧→新配置精确计算受影响锚定楼层与刷新范围
+    const info = computeChatEntriesChangeInfo(oldCfg, cfg);
+    persist(cfg, info);
+    debugLog(`[chatModuleEntryStore] 条目开关 → ${cfg.enabled} floors=${info.floors.join(',')} affect=${info.affect} inline=${info.inline}`);
     return cfg.enabled;
 }
 
 /**
  * 通知缓存刷新（供外部批量写后调用，避免每次 persist 触发事件）。
  * 直接调用 chatFileBridge 修改后用它收口。
+ * @param {{ floor?: number, affect?: 'single'|'suffix'|'full'|'none', inline?: boolean, floors?: number[], dirtyFloor?: number|null }} [detail]
  */
-export function notifyChatModuleEntriesUpdated() {
+export function notifyChatModuleEntriesUpdated(detail = {}) {
     try {
-        window.dispatchEvent(new CustomEvent(CHAT_MODULE_ENTRIES_UPDATED_EVENT, { detail: {} }));
+        window.dispatchEvent(new CustomEvent(CHAT_MODULE_ENTRIES_UPDATED_EVENT, { detail: detail || {} }));
     } catch (e) {
         // ignore
     }
+}
+
+/**
+ * 用给定配置整体覆写聊天级模块条目（不逐条触发事件）。供绑定页草稿保存使用：
+ * save=false 时只写内存，调用方稍后在末尾统一 chatFileBridge.save() 一次。
+ * @param {{ enabled?: boolean, entries?: Array }} cfg
+ * @param {{ save?: boolean }} [opts]
+ * @returns {{ enabled: boolean, entries: Array }}
+ */
+export function writeChatModuleEntriesConfig(cfg, { save = true } = {}) {
+    const normalized = {
+        enabled: cfg?.enabled !== false,
+        entries: Array.isArray(cfg?.entries) ? cfg.entries.filter(e => e && typeof e === 'object') : [],
+    };
+    chatFileBridge.set(CHAT_MODULE_ENTRIES_KEY, normalized, { save });
+    return normalized;
+}
+
+/** 归一化条目锚定楼层：负数起始态统一归到 0 层缓存桶 */
+function entryBucketFloor(messageIndex) {
+    const n = Number(messageIndex);
+    if (!Number.isFinite(n)) return 0;
+    return n < 0 ? 0 : n;
+}
+
+/** 条目是否参与模块提取（总开关/条开关/空内容都不参与） */
+function isActiveChatEntry(cfg, entry) {
+    return !!entry
+        && cfg?.enabled !== false
+        && entry.enabled !== false
+        && typeof entry.content === 'string'
+        && entry.content.trim() !== '';
+}
+
+/**
+ * 构建每个楼层桶的条目贡献签名（floor → string[]），用于判断某层 chatMeta 缓存是否需要失效。
+ * 顺序与 chatMetaSource 一致：层 0 = 负数条目按 messageIndex 升序 + 锚定 0 的非负条目按配置顺序；正楼层 = 锚定该层条目按配置顺序。
+ * 名称/updatedAt 不参与（不进入提取结果）。
+ */
+function buildChatEntryFloorBuckets(cfg) {
+    const buckets = new Map();
+    if (!cfg || cfg.enabled === false) return buckets;
+    const entries = Array.isArray(cfg.entries) ? cfg.entries : [];
+    for (const entry of entries) {
+        if (!entry || entry.enabled === false) continue;
+        const content = entry.content;
+        if (typeof content !== 'string' || content.trim() === '') continue;
+        const rawIndex = Number(entry.messageIndex);
+        const messageIndex = Number.isFinite(rawIndex) ? rawIndex : 0;
+        const floor = messageIndex < 0 ? 0 : messageIndex;
+        if (!buckets.has(floor)) buckets.set(floor, { negatives: [], normals: [] });
+        const bucket = buckets.get(floor);
+        const signature = `${entry.id}|${messageIndex}|${content}`;
+        if (messageIndex < 0) bucket.negatives.push({ messageIndex, signature });
+        else bucket.normals.push({ signature });
+    }
+    const result = new Map();
+    for (const [floor, bucket] of buckets) {
+        bucket.negatives.sort((a, b) => a.messageIndex - b.messageIndex);
+        result.set(floor, [
+            ...bucket.negatives.map(x => x.signature),
+            ...bucket.normals.map(x => x.signature),
+        ]);
+    }
+    return result;
+}
+
+/**
+ * 计算聊天级条目配置 old→new 的变更影响（精确到锚定楼层）。
+ * @param {{enabled?:boolean, entries?:Array}} oldCfg
+ * @param {{enabled?:boolean, entries?:Array}} newCfg
+ * @returns {{ floors:number[], dirtyFloor:number|null, affect:'none'|'single'|'suffix', floor:number|undefined, inline:boolean }}
+ */
+export function computeChatEntriesChangeInfo(oldCfg, newCfg) {
+    const oldBuckets = buildChatEntryFloorBuckets(oldCfg);
+    const newBuckets = buildChatEntryFloorBuckets(newCfg);
+    const floors = [];
+    for (const f of new Set([...oldBuckets.keys(), ...newBuckets.keys()])) {
+        const a = oldBuckets.get(f) || [];
+        const b = newBuckets.get(f) || [];
+        if (a.length !== b.length || a.some((sig, i) => sig !== b[i])) floors.push(f);
+    }
+    if (floors.length === 0) {
+        return { floors: [], dirtyFloor: null, affect: 'none', floor: undefined, inline: false };
+    }
+    floors.sort((a, b) => a - b);
+
+    // 逐条判定是否含增量影响（与旧 store 语义一致）：决定 suffix / inline
+    let hasIncremental = false;
+    let hasInline = false;
+    const markContentEffect = (content) => {
+        const info = resolveModuleChangeAffect(content);
+        if (info.affect === 'suffix') hasIncremental = true;
+        if (info.inline) hasInline = true;
+    };
+    const oldMap = new Map((oldCfg?.entries || []).map(e => [e?.id, e]));
+    const newMap = new Map((newCfg?.entries || []).map(e => [e?.id, e]));
+    for (const id of new Set([...oldMap.keys(), ...newMap.keys()])) {
+        const oe = oldMap.get(id);
+        const ne = newMap.get(id);
+        const oActive = isActiveChatEntry(oldCfg, oe);
+        const nActive = isActiveChatEntry(newCfg, ne);
+        if (!oActive && !nActive) continue;
+        if (nActive && !oActive) { markContentEffect(ne.content); continue; }
+        if (oActive && !nActive) { markContentEffect(oe.content); continue; }
+        // 两侧都参与提取
+        const oldContent = oe.content;
+        const newContent = ne.content;
+        if (oldContent !== newContent) {
+            // 增量模块文本真的变了才判 suffix（只改非增量模块 → single）
+            if (incrementalModulesChanged(oldContent, newContent)) markContentEffect(newContent);
+        } else if (entryBucketFloor(oe.messageIndex) !== entryBucketFloor(ne.messageIndex)
+            || Number(oe.messageIndex) !== Number(ne.messageIndex)) {
+            // 仅移动楼层：含增量模块则影响后续楼层
+            const info = resolveModuleChangeAffect(newContent);
+            if (info.affect === 'suffix') {
+                hasIncremental = true;
+                if (info.inline) hasInline = true;
+            }
+        }
+    }
+    const minFloor = floors[0];
+    return {
+        floors,
+        dirtyFloor: minFloor,
+        affect: hasIncremental ? 'suffix' : 'single',
+        floor: minFloor,
+        inline: hasIncremental && hasInline,
+    };
+}
+
+/**
+ * 整体配置 old→new 变更后派发一次精确刷新事件（只失效受影响锚定楼层的 chatMeta 缓存）。
+ * 无实际提取贡献变化（如只改名称）时返回 affect:'none'，不派发事件。
+ * @returns {ReturnType<typeof computeChatEntriesChangeInfo>}
+ */
+export function notifyChatModuleEntriesChange(oldCfg, newCfg) {
+    const info = computeChatEntriesChangeInfo(oldCfg, newCfg);
+    if (info.affect === 'none') return info;
+    notifyChatModuleEntriesUpdated(info);
+    return info;
+}
+
+/**
+ * 收集当前角色世界书中的模块内容条目（只读，不写入）。
+ * 直接读当前角色世界书（不再依赖常驻缓存）：由用户主动操作触发，可以异步等读盘。
+ * @returns {Promise<Array<{ name: string, content: string, messageIndex: number }>>}
+ */
+export async function collectWorldBookModuleEntries() {
+    const booksData = await getCurrentCharBooks();
+    const entries = [];
+    for (const book of Array.isArray(booksData) ? booksData : []) {
+        if (!book?.entries || typeof book.entries !== 'object') continue;
+        entries.push(...Object.values(book.entries)
+            .filter(entry => entry.comment && entry.comment.includes(CONTINUITY_CORE_IDENTIFIER)));
+    }
+    const result = [];
+    for (const entry of entries) {
+        if (!entry?.content || typeof entry.content !== 'string' || !entry.content.trim()) continue;
+        result.push({
+            name: entry.comment || `worldbook_${result.length}`,
+            content: entry.content.trim(),
+            messageIndex: -1, // 起始态（与旧世界书 messageIndex=-1 对齐）
+        });
+    }
+    return result;
 }
 
 /**
@@ -265,24 +426,10 @@ export function notifyChatModuleEntriesUpdated() {
  * @returns {number} 搬迁的条目数
  */
 export async function migrateWorldBookModulesToChatEntries() {
-    // 直接读当前角色世界书（不再依赖常驻缓存）：本函数由用户点击触发，可以异步等读盘。
-    const booksData = await getCurrentCharBooks();
-    const entries = [];
-    for (const book of Array.isArray(booksData) ? booksData : []) {
-        if (!book?.entries || typeof book.entries !== 'object') continue;
-        entries.push(...Object.values(book.entries)
-            .filter(entry => entry.comment && entry.comment.includes(CONTINUITY_CORE_IDENTIFIER)));
+    const list = await collectWorldBookModuleEntries();
+    for (const item of list) {
+        addChatModuleEntry(item);
     }
-    let count = 0;
-    for (const entry of entries) {
-        if (!entry?.content || typeof entry.content !== 'string' || !entry.content.trim()) continue;
-        addChatModuleEntry({
-            name: entry.comment || `worldbook_${count}`,
-            content: entry.content.trim(),
-            messageIndex: -1, // 起始态（与旧世界书 messageIndex=-1 对齐）
-        });
-        count++;
-    }
-    debugLog(`[chatModuleEntryStore] 世界书模块内容搬迁到聊天级条目完成，共复制 ${count} 条`);
-    return count;
+    debugLog(`[chatModuleEntryStore] 世界书模块内容搬迁到聊天级条目完成，共复制 ${list.length} 条`);
+    return list.length;
 }
