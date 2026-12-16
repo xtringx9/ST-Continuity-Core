@@ -1919,6 +1919,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             $panelHost,
             $addRow,
         );
+        // iframe 宿主（番外阅读器）：弹窗内的下拉/输入框复用阅读器表单样式（ST 的 .text_pole 等在 iframe 里没有样式）
+        if (host.isIframe) $body.addClass('extras-gen-dialog');
         // 点空白处收起版本下拉（临时回退为冒泡阶段）
         const onDocClick = (e) => {
             refStates().forEach((st) => {

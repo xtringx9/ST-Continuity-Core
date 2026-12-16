@@ -6,6 +6,7 @@
  */
 
 import { getContext } from '../../../../../extensions.js';
+import { timestampToMoment } from '../../../../../utils.js';
 import { loadWorldInfo, world_info, METADATA_KEY } from '../../../../../world-info.js';
 import { debugLog, warnLog } from '../utils/logger.js';
 import { generateModuleDataBodyFromChat } from '../modules/promptGenerator.js';
@@ -100,13 +101,26 @@ export async function fetchChatListForCharacter(charName) {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    return Object.values(data || {})
+    const list = Object.values(data || {})
         .map(x => ({
             name: String(x?.file_name || '').replace(/\.jsonl$/i, ''),
             chatItems: x?.chat_items,
             lastMes: x?.last_mes,
         }))
         .filter(x => x.name);
+    // 按最后消息时间从新到旧（复用 ST 的 timestampToMoment，兼容 last_mes 各种历史格式）；当前聊天置顶
+    const tv = (x) => {
+        if (x == null || x === '') return 0;
+        try { const m = timestampToMoment(x); return m && m.isValid() ? m.valueOf() : 0; }
+        catch { return 0; }
+    };
+    list.sort((a, b) => tv(b.lastMes) - tv(a.lastMes));
+    const cur = getCurrentChatInfo();
+    if (cur.charName === charName && cur.chatFile) {
+        const idx = list.findIndex(c => c.name === cur.chatFile);
+        if (idx > 0) { const [c] = list.splice(idx, 1); list.unshift(c); }
+    }
+    return list;
 }
 
 /** 角色对象补全：列表里的角色若缺字段，尝试拉一次完整数据 */
