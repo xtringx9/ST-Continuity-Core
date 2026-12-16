@@ -31,6 +31,7 @@ import { createEmptyBoundVariable } from '../../config/characterBindingTemplate.
 import { applyCurrentVariables } from '../variable-binding/variableBindingState.js';
 import { getCharMacroConfig, saveCharMacroConfig } from '../../core/charMacroStore.js';
 import { generateBindingChangesSummary } from './ChangesSummary.js';
+import { generateModuleDataPromptFromChat } from '../../modules/promptGenerator.js';
 import * as chatFileBridge from '../../shared/chatFileBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { timestampToMoment } from '../../../../../../utils.js';
@@ -604,28 +605,27 @@ async function renderDetail() {
     const current = getCurrentChat();
     const isCurrentChar = current.charName === selected.charName;
     let chatOptions = [];
-    if (isCurrentChar) {
-        const char = getRealCharacters().find(c => c.name === selected.charName);
-        if (char?.avatar) {
-            const chats = await getChatNamesForChar(selected.charName, char.avatar);
-            // 按最后消息时间从新到旧排序（复用 ST 的 timestampToMoment，兼容 last_mes 各种历史格式）；当前聊天随后置顶
-            chats.sort((a, b) => {
-                const tv = (x) => {
-                    if (x == null || x === '') return 0;
-                    try { const m = timestampToMoment(x); return m && m.isValid() ? m.valueOf() : 0; }
-                    catch { return 0; }
-                };
-                return tv(b.last_mes) - tv(a.last_mes);
-            });
-            // 当前聊天置顶
-            if (current.chatFile) {
-                const idx = chats.findIndex(c => c.name === current.chatFile);
-                if (idx > 0) { const [c] = chats.splice(idx, 1); chats.unshift(c); }
-            }
-            chatOptions = chats;
+    // 真实角色（任意角色）都可枚举其聊天列表，用于配置聊天级绑定 / 跨聊天取 module_data
+    const selectedChar = getRealCharacters().find(c => c.name === selected.charName);
+    if (selectedChar?.avatar) {
+        const chats = await getChatNamesForChar(selected.charName, selectedChar.avatar);
+        // 按最后消息时间从新到旧排序（复用 ST 的 timestampToMoment，兼容 last_mes 各种历史格式）；当前聊天随后置顶
+        chats.sort((a, b) => {
+            const tv = (x) => {
+                if (x == null || x === '') return 0;
+                try { const m = timestampToMoment(x); return m && m.isValid() ? m.valueOf() : 0; }
+                catch { return 0; }
+            };
+            return tv(b.last_mes) - tv(a.last_mes);
+        });
+        // 当前聊天置顶
+        if (isCurrentChar && current.chatFile) {
+            const idx = chats.findIndex(c => c.name === current.chatFile);
+            if (idx > 0) { const [c] = chats.splice(idx, 1); chats.unshift(c); }
         }
+        chatOptions = chats;
     } else {
-        // 非当前角色：列出配置里残留的聊天绑定（无法枚举真实聊天，元数据留空）
+        // 角色已不存在（改名/删除残留）：列出配置里残留的聊天绑定（无法枚举真实聊天，元数据留空）
         chatOptions = getBindingsDraft()
             .filter(x => x.charName === selected.charName && x.scope === 'chat' && x.chatFile)
             .map(x => ({ name: x.chatFile, chat_items: null, file_size: null, last_mes: null }));
@@ -718,6 +718,14 @@ async function renderDetail() {
                 <div class="binding-section-body">
                     <p style="color:var(--text-muted);">${translate('ccore_binding_section_chatops_hint')}</p>
                     <button class="btn-secondary chat-op-migrate-wb" ${canEditChatData ? '' : 'disabled title="' + escapeAttr(translate('ccore_binding_chat_data_current_only')) + '"'} style="padding:4px 10px;font-size:12px;margin-top:6px;">${translate('ccore_btn_migrate_worldbook_chat')}</button>
+                    <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-light);">
+                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+                            <button class="btn-secondary chat-op-get-module-data" style="padding:4px 10px;font-size:12px;">${translate('ccore_btn_get_module_data')}</button>
+                            <button class="btn-secondary chat-op-copy-module-data" style="display:none;padding:4px 10px;font-size:12px;">${translate('ccore_btn_copy_module_data')}</button>
+                            <span class="chat-op-module-data-status" style="font-size:12px;color:var(--text-muted);"></span>
+                        </div>
+                        <textarea class="chat-op-module-data-result" readonly style="display:none;width:100%;min-height:180px;margin-top:8px;font-family:monospace;font-size:12px;resize:vertical;"></textarea>
+                    </div>
                 </div>
             </div>` : ''}
         </div>
@@ -760,7 +768,99 @@ async function renderDetail() {
     bindVarBinding();
     bindCharMacro();
     bindChatOpMigrateButton();
+    bindChatOpModuleDataButton();
     bindBindingTabs();
+}
+
+/**
+ * 读取目标聊天的消息与 chat_metadata（只读，不碰当前聊天状态）。
+ * 目标就是当前打开的聊天时直接用内存数据（文件可能尚未落盘）；否则 fetch 聊天文件，用完即丢。
+ * @param {string} charName
+ * @param {string} chatFile
+ * @returns {Promise<{messages:Array, chatMetadata:object}>}
+ */
+async function loadChatMessagesForModuleData(charName, chatFile) {
+    const ctx = getContext();
+    const current = getCurrentChat();
+    if (current.charName === charName && current.chatFile === chatFile && Array.isArray(ctx?.chat)) {
+        return { messages: ctx.chat, chatMetadata: ctx?.chatMetadata || {} };
+    }
+    const char = getRealCharacters().find(c => c.name === charName);
+    if (!char?.avatar) throw new Error(translate('ccore_msg_module_data_char_missing'));
+    const headers = ctx?.getRequestHeaders?.() || {};
+    const response = await fetch('/api/chats/get', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ch_name: char.name, file_name: chatFile, avatar_url: char.avatar }),
+        cache: 'no-cache',
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error('聊天文件格式异常');
+    const meta = data[0] || null;
+    return { messages: data.slice(1), chatMetadata: meta?.chat_metadata || {} };
+}
+
+/** 复制文本到剪贴板（iframe 内兼容非安全上下文） */
+async function copyTextFromIframe(text) {
+    if (navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch { /* 回退 execCommand */ }
+    }
+    try {
+        const ta = doc.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        doc.body.appendChild(ta);
+        ta.select();
+        const ok = doc.execCommand('copy');
+        ta.remove();
+        return ok;
+    } catch {
+        return false;
+    }
+}
+
+/** 绑定「聊天操作」区的获取 module_data 按钮（任意选中聊天可用，只读加载目标聊天文件） */
+function bindChatOpModuleDataButton() {
+    const btn = detailEl.querySelector('.chat-op-get-module-data');
+    if (!btn) return;
+    const copyBtn = detailEl.querySelector('.chat-op-copy-module-data');
+    const statusEl = detailEl.querySelector('.chat-op-module-data-status');
+    const resultEl = detailEl.querySelector('.chat-op-module-data-result');
+
+    btn.addEventListener('click', async () => {
+        if (!selected || selected.scope !== 'chat' || !selected.chatFile) return;
+        const targetCharName = selected.charName;
+        const targetChatFile = selected.chatFile;
+        btn.disabled = true;
+        statusEl.textContent = translate('ccore_msg_getting_module_data');
+        try {
+            const { messages, chatMetadata } = await loadChatMessagesForModuleData(targetCharName, targetChatFile);
+            const text = generateModuleDataPromptFromChat(messages, chatMetadata, {
+                charName: targetCharName,
+                chatFile: targetChatFile,
+            });
+            resultEl.value = text;
+            resultEl.style.display = 'block';
+            copyBtn.style.display = 'inline-block';
+            statusEl.textContent = `${translate('ccore_msg_module_data_done')}（${messages.length} 层）`;
+        } catch (err) {
+            statusEl.textContent = translate('ccore_msg_module_data_failed') + (err?.message || '');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    copyBtn.addEventListener('click', async () => {
+        const text = resultEl.value || '';
+        if (!text) return;
+        const ok = await copyTextFromIframe(text);
+        if (ok) statusEl.textContent = translate('ccore_msg_module_data_copied');
+    });
 }
 
 /** 绑定「聊天操作」区的搬迁世界书模块按钮（仅聊天级 scope 显示） */

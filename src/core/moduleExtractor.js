@@ -11,14 +11,15 @@ export const MODULE_NAME_REGEX = /^\[([^:|]+?)\|/;
  * @param {number} startIndex 可选的起始索引
  * @param {number} endIndex 可选的结束索引
  * @param {Array} moduleFilters 可选的模块过滤条件数组，每个过滤条件包含name和compatibleModuleNames
+ * @param {Array} [chatMessages] 可选的消息数组覆盖（读取外来聊天文件时传入，不传则读当前聊天）
  * @returns {Promise<Array>} 解析出的模块数据数组
  */
-export function extractModulesFromChat(startIndex = 0, endIndex = null, moduleFilters = null) {
+export function extractModulesFromChat(startIndex = 0, endIndex = null, moduleFilters = null, chatMessages = null) {
     const extractedModules = [];
 
     try {
         // 1. 从聊天记录中提取模块
-        const targetChat = chat;
+        const targetChat = Array.isArray(chatMessages) ? chatMessages : chat;
 
         // 检查是否有权限访问聊天记录
         if (!targetChat || !Array.isArray(targetChat)) {

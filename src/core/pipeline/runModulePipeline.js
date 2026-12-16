@@ -19,7 +19,7 @@ import {
 } from './output.js';
 import { insertCombinedStylesToDetails } from '../../modules/styleCombiner.js';
 import { groupProcessResultByMessageIndex } from './groupByMessage.js';
-import { getActiveSources } from './moduleDataSources.js';
+import { getActiveSources, extractRawModulesFromExternalChat } from './moduleDataSources.js';
 import { readCache, writeCache } from './cacheLayer.js';
 import { rebuildFrom, buildStructuredResult } from '../rebuildProcessor.js';
 import { getSnapshotDirtyFloor, resetSnapshotDirty } from '../snapshotStore.js';
@@ -137,14 +137,16 @@ export function runModulePipeline(opts = {}) {
             skipEmpty = false,
             // UI 路径不读 contentString，可传 false 跳过「全量条目 → 字符串」的拼接
             buildString = true,
-            // 3.1 等价接入：true 时 auto 分支走快照续算（rebuildFrom → buildStructuredResult），
-            // 与 processAutoModules 全段重算等价；默认 false 走原路径。3.2 再由运行期快照接管省成本。
-            useSnapshot = opts.useSnapshot !== undefined ? opts.useSnapshot : USE_SNAPSHOT_PIPELINE,
         } = opts;
 
         const start = range.start ?? 0;
         const end = range.end !== undefined ? range.end : null;
-        const cache = deriveCacheMode(processType, force, opts.cache ?? 'auto');
+        // 外来聊天（已加载的消息数组 + chat_metadata）：只读处理，不读写当前聊天缓存 / 快照
+        const chatContext = opts.chatContext || null;
+        // 3.1 等价接入：true 时 auto 分支走快照续算（rebuildFrom → buildStructuredResult），
+        // 与 processAutoModules 全段重算等价；默认 false 走原路径。3.2 再由运行期快照接管省成本。
+        const useSnapshot = !chatContext && (opts.useSnapshot !== undefined ? opts.useSnapshot : USE_SNAPSHOT_PIPELINE);
+        const cache = chatContext ? 'none' : deriveCacheMode(processType, force, opts.cache ?? 'auto');
 
         const isAllModule = moduleFilters === null;
 
@@ -203,12 +205,21 @@ export function runModulePipeline(opts = {}) {
         let rawModules = [];
         if (!skipExtract) {
             const tExtract0 = performance.now();
-            const sources = getActiveSources();
-            if (!sources || sources.length === 0) {
-                throw new Error('无可用模块数据源');
-            }
             rawModules = [];
-            if (USE_OCCURRENCE_CACHE) {
+            if (chatContext) {
+                // 外来聊天：只读传入的消息数组 + chat_metadata，三源提取（正文 / floor / 聊天级条目），
+                // 不经过 occurrence 缓存（缓存键属于当前聊天，写了会串数据）。
+                rawModules = extractRawModulesFromExternalChat(chatContext.messages, chatContext.chatMetadata, {
+                    start,
+                    end,
+                    filters: effectiveFilters,
+                });
+                debugLog(`[runModulePipeline] 外来聊天提取：${rawModules.length} 个（层 ${start}-${end ?? 'end'}）`);
+            } else if (USE_OCCURRENCE_CACHE) {
+                const sources = getActiveSources();
+                if (!sources || sources.length === 0) {
+                    throw new Error('无可用模块数据源');
+                }
                 // 阶段 1：occurrence 缓存（每层全量缓存 + 下游按 filters 过滤）。
                 // ⚠️ 负数层（聊天级条目起始态）在 chatMeta 单层提取时自动并入每层缓存；
                 // 其变更需全量失效（见 eventHandler）。
@@ -227,6 +238,10 @@ export function runModulePipeline(opts = {}) {
                 rawModules.push(...filtered);
                 debugLog(`[runModulePipeline] occurrence 提取：${rawModules.length} 个（源：${sources.map(s => s.name).join(',')}，层 ${from}-${to}）`);
             } else {
+                const sources = getActiveSources();
+                if (!sources || sources.length === 0) {
+                    throw new Error('无可用模块数据源');
+                }
                 for (const { impl } of sources) {
                     const part = impl.getRawModules({ start, end, filters: effectiveFilters });
                     if (Array.isArray(part)) rawModules.push(...part);
@@ -308,7 +323,9 @@ export function runModulePipeline(opts = {}) {
                         : null;
                     displayTitle = '自动处理模块结果(快照)';
                 } else {
-                    resultContent = processAutoModules(rawModules, selectedModuleNames, { chatMaxMessageIndex: chat.length - 1 });
+                    resultContent = processAutoModules(rawModules, selectedModuleNames, {
+                        chatMaxMessageIndex: chatContext ? chatContext.messages.length - 1 : chat.length - 1,
+                    });
                     displayTitle = '自动处理模块结果';
                 }
                 break;

@@ -15,7 +15,8 @@ import { chat } from '../../../../../../../script.js';
 import { extractModulesFromChat, parseNestedModules } from '../moduleExtractor.js';
 // import configManager from '../../singleton/configManager.js'; // 已停用：asyncChat 恒激活后本文件无使用点
 import { readFloorModules } from '../floorModuleStore.js';
-import { getChatModuleEntryConfig, getChatModuleEntries } from '../chatModuleEntryStore.js';
+import { getChatModuleEntryConfig, getChatModuleEntries, CHAT_MODULE_ENTRIES_KEY } from '../chatModuleEntryStore.js';
+import { FLOOR_NS } from '../../shared/floorBridge.js';
 import { debugLog } from '../../utils/logger.js';
 
 /** 源注册表 */
@@ -83,6 +84,75 @@ registerModuleDataSource('chatText', {
     },
 });
 
+/** 根据 filters 构造模块名匹配函数（含兼容名；filters 为空/为 null 时不过滤） */
+function buildModuleNameMatcher(filters) {
+    const filterNames = new Set();
+    if (Array.isArray(filters)) {
+        for (const f of filters) {
+            if (f?.name) filterNames.add(f.name);
+            if (Array.isArray(f?.compatibleModuleNames)) {
+                for (const cn of f.compatibleModuleNames) filterNames.add(cn);
+            }
+        }
+    }
+    return (moduleName) => {
+        if (filters === null || filters === undefined || filterNames.size === 0) return true;
+        return filterNames.has(moduleName);
+    };
+}
+
+/**
+ * 逐楼层提取 floor 模块块（正文后模块）。
+ * @param {Array} messages 消息数组
+ * @param {(message:object, index:number)=>string} readRawText 读取某楼层模块原文
+ * @param {{start:number, end:number|null, filters:Array|null}} opts
+ * @returns {Array<{raw, messageIndex, source, isUserMessage, speakerName}>}
+ */
+function extractFloorBlocksFromMessages(messages, readRawText, { start, end, filters }) {
+    const extracted = [];
+    if (!messages || !Array.isArray(messages) || messages.length === 0) return extracted;
+
+    const effectiveStartIndex = Math.max(0, start);
+    const effectiveEndIndex = (end !== null && end !== undefined) ? Math.min(end, messages.length - 1) : messages.length - 1;
+    const matchesFilter = buildModuleNameMatcher(filters);
+
+    for (let index = effectiveStartIndex; index <= effectiveEndIndex; index++) {
+        const message = messages[index];
+        if (!message) continue;
+        const rawText = readRawText(message, index);
+        if (!rawText || rawText.trim() === '') continue;
+
+        const isUserMessage = message.is_user || message.role === 'user';
+        const speakerName = message.name || (isUserMessage ? 'user' : 'assistant');
+
+        // 跨行解析：整段文本交给 parseNestedModules（修复换行被误判为模块结束，且保留嵌套）
+        const blocks = parseRawTextIntoModules(rawText, matchesFilter);
+        for (const block of blocks) {
+            const trimmed = block.raw;
+            extracted.push({
+                raw: trimmed,
+                messageIndex: index,
+                isUserMessage,
+                speakerName,
+                timestamp: new Date().toISOString(),
+                source: 'floor',
+                nestedInfo: {
+                    level: block.level ?? 0,
+                    isNested: block.isNested ?? false,
+                    isContainer: block.isContainer ?? false,
+                    parentModule: block.parentModule ?? null,
+                    childrenCount: block.childrenModules?.length ?? 0,
+                    childrenModules: block.childrenModules || [],
+                    nestedVariables: block.nestedVariables || [],
+                },
+            });
+        }
+    }
+
+    debugLog(`[asyncChatSource] 提取到 ${extracted.length} 个 floor 模块块（楼层 ${effectiveStartIndex}-${effectiveEndIndex}）`);
+    return extracted;
+}
+
 // ============================================================
 // asyncChatSource：读 floor 的正文后模块 raw（F 一期 + 二期多版本）
 // ============================================================
@@ -95,64 +165,11 @@ registerModuleDataSource('asyncChat', {
      * @returns {Array<{raw, messageIndex, source, isUserMessage, speakerName}>}
      */
     getRawModules({ start, end, filters }) {
-        const extracted = [];
-        if (!chat || !Array.isArray(chat) || chat.length === 0) return extracted;
-
-        const effectiveStartIndex = Math.max(0, start);
-        const effectiveEndIndex = end !== null ? Math.min(end, chat.length - 1) : chat.length - 1;
-
-        // 提取模块名（含兼容名）判定集合，与 chatTextSource 的 filters 语义对齐
-        const filterNames = new Set();
-        if (Array.isArray(filters)) {
-            for (const f of filters) {
-                if (f?.name) filterNames.add(f.name);
-                if (Array.isArray(f?.compatibleModuleNames)) {
-                    for (const cn of f.compatibleModuleNames) filterNames.add(cn);
-                }
-            }
-        }
-
-        const matchesFilter = (moduleName) => {
-            if (filters === null || filterNames.size === 0) return true;
-            return filterNames.has(moduleName);
-        };
-
-        for (let index = effectiveStartIndex; index <= effectiveEndIndex; index++) {
-            const message = chat[index];
-            if (!message) continue;
-            const swipeId = message.swipe_id ?? 0;
-            const rawText = readFloorModules(index, swipeId);
-            if (!rawText || rawText.trim() === '') continue;
-
-            const isUserMessage = message.is_user || message.role === 'user';
-            const speakerName = message.name || (isUserMessage ? 'user' : 'assistant');
-
-            // 跨行解析：整段文本交给 parseNestedModules（修复换行被误判为模块结束，且保留嵌套）
-            const blocks = parseRawTextIntoModules(rawText, matchesFilter);
-            for (const block of blocks) {
-                const trimmed = block.raw;
-                extracted.push({
-                    raw: trimmed,
-                    messageIndex: index,
-                    isUserMessage,
-                    speakerName,
-                    timestamp: new Date().toISOString(),
-                    source: 'floor',
-                    nestedInfo: {
-                        level: block.level ?? 0,
-                        isNested: block.isNested ?? false,
-                        isContainer: block.isContainer ?? false,
-                        parentModule: block.parentModule ?? null,
-                        childrenCount: block.childrenModules?.length ?? 0,
-                        childrenModules: block.childrenModules || [],
-                        nestedVariables: block.nestedVariables || [],
-                    },
-                });
-            }
-        }
-
-        debugLog(`[asyncChatSource] 提取到 ${extracted.length} 个 floor 模块块（楼层 ${effectiveStartIndex}-${effectiveEndIndex}）`);
-        return extracted;
+        return extractFloorBlocksFromMessages(
+            chat,
+            (message, index) => readFloorModules(index, message?.swipe_id ?? 0),
+            { start, end, filters },
+        );
     },
 });
 
@@ -204,89 +221,149 @@ function parseRawTextIntoModules(rawText, matchesFilter) {
 //   - messageIndex < 0（-1/更前）：起始状态（第 0 层之前），不受 range 过滤，始终参与。
 //   - 顺序：chatText > asyncChat > chatMeta（本源最后注册，getActiveSources 按序合并）。
 // 产出与 chatText/asyncChat 同构，供 runModulePipeline 合并 + deduplicateModules 去重。
+/**
+ * 按 [start, end] + filters 提取聊天级条目模块块（当前聊天源与外来聊天提取共用）。
+ * @param {Array} entries 聊天级条目数组
+ * @param {{start:number, end:number|null, filters:Array|null}} opts
+ * @returns {Array<{raw, messageIndex, source, isUserMessage, speakerName}>}
+ */
+function extractChatMetaBlocks(entries, { start, end, filters }) {
+    const extracted = [];
+    if (!Array.isArray(entries) || entries.length === 0) return extracted;
+
+    const matchesFilter = buildModuleNameMatcher(filters);
+
+    const effStart = start ?? 0;
+    // ⚠️ 负数条目（起始态）只在 start===0 时并入（合并到楼层 0 最前，按 messageIndex 从小到大）。
+    // start>0 时不带负数条目（用户决策 2026-08-19：模块数据放正确楼层号，不需要负数随行）。
+    // 与 occurrence 缓存配合：负数只在楼层 0 缓存一份 → 负数变更只需失效第 0 层。
+    const includeStartState = effStart === 0;
+    // 收集负数条目（start=0 时），按楼层从小到大
+    const startStateEntries = [];
+    for (const entry of entries) {
+        if (entry?.enabled === false) continue;
+        const messageIndex = Number(entry.messageIndex);
+        if (messageIndex < 0) startStateEntries.push(entry);
+    }
+    startStateEntries.sort((a, b) => Number(a.messageIndex) - Number(b.messageIndex));
+
+    const pendingEntries = includeStartState ? startStateEntries : [];
+    // 非负条目按 [start,end] 过滤（start>0 时也正常过滤）
+    for (const entry of entries) {
+        if (entry?.enabled === false) continue;
+        const messageIndex = Number(entry.messageIndex);
+        if (messageIndex < 0) continue;
+        if (messageIndex < effStart) continue;
+        if (end !== null && end !== undefined && messageIndex > end) continue;
+        pendingEntries.push(entry);
+    }
+
+    for (const entry of pendingEntries) {
+        const rawText = entry?.content;
+        if (!rawText || typeof rawText !== 'string' || rawText.trim() === '') continue;
+
+        const messageIndex = Number(entry.messageIndex);
+
+        // 跨行解析：整段文本交给 parseNestedModules（与 asyncChatSource 一致，修复换行被误判，且保留嵌套）
+        const blocks = parseRawTextIntoModules(rawText, matchesFilter);
+        for (const block of blocks) {
+            const trimmed = block.raw;
+            extracted.push({
+                raw: trimmed,
+                messageIndex,
+                isUserMessage: false,
+                speakerName: 'chatmeta',
+                timestamp: new Date().toISOString(),
+                source: 'chatmeta',
+                nestedInfo: {
+                    level: block.level ?? 0,
+                    isNested: block.isNested ?? false,
+                    isContainer: block.isContainer ?? false,
+                    parentModule: block.parentModule ?? null,
+                    childrenCount: block.childrenModules?.length ?? 0,
+                    childrenModules: block.childrenModules || [],
+                    nestedVariables: block.nestedVariables || [],
+                },
+            });
+        }
+    }
+
+    debugLog(`[chatMetaSource] 提取到 ${extracted.length} 个聊天级条目模块块`);
+    return extracted;
+}
+
 registerModuleDataSource('chatMeta', {
     /**
      * @param {{start:number, end:number|null, filters:Array|null}} opts
      * @returns {Array<{raw, messageIndex, source, isUserMessage, speakerName}>}
      */
     getRawModules({ start, end, filters }) {
-        const extracted = [];
         // 整体开关：enabled === false 时整个聊天级条目源停用（与 entry.enabled 独立）
-        if (getChatModuleEntryConfig().enabled === false) return extracted;
+        if (getChatModuleEntryConfig().enabled === false) return [];
         const entries = getChatModuleEntries();
-        if (!Array.isArray(entries) || entries.length === 0) return extracted;
-
-        // 提取模块名（含兼容名）判定集合，与其它源 filters 语义对齐
-        const filterNames = new Set();
-        if (Array.isArray(filters)) {
-            for (const f of filters) {
-                if (f?.name) filterNames.add(f.name);
-                if (Array.isArray(f?.compatibleModuleNames)) {
-                    for (const cn of f.compatibleModuleNames) filterNames.add(cn);
-                }
-            }
-        }
-        const matchesFilter = (moduleName) => {
-            if (filters === null || filterNames.size === 0) return true;
-            return filterNames.has(moduleName);
-        };
-
-        const effStart = start ?? 0;
-        // ⚠️ 负数条目（起始态）只在 start===0 时并入（合并到楼层 0 最前，按 messageIndex 从小到大）。
-        // start>0 时不带负数条目（用户决策 2026-08-19：模块数据放正确楼层号，不需要负数随行）。
-        // 与 occurrence 缓存配合：负数只在楼层 0 缓存一份 → 负数变更只需失效第 0 层。
-        const includeStartState = effStart === 0;
-        // 收集负数条目（start=0 时），按楼层从小到大
-        const startStateEntries = [];
-        for (const entry of entries) {
-            if (entry?.enabled === false) continue;
-            const messageIndex = Number(entry.messageIndex);
-            if (messageIndex < 0) startStateEntries.push(entry);
-        }
-        startStateEntries.sort((a, b) => Number(a.messageIndex) - Number(b.messageIndex));
-
-        const pendingEntries = includeStartState ? startStateEntries : [];
-        // 非负条目按 [start,end] 过滤（start>0 时也正常过滤）
-        for (const entry of entries) {
-            if (entry?.enabled === false) continue;
-            const messageIndex = Number(entry.messageIndex);
-            if (messageIndex < 0) continue;
-            if (messageIndex < effStart) continue;
-            if (end !== null && end !== undefined && messageIndex > end) continue;
-            pendingEntries.push(entry);
-        }
-
-        for (const entry of pendingEntries) {
-            const rawText = entry?.content;
-            if (!rawText || typeof rawText !== 'string' || rawText.trim() === '') continue;
-
-            const messageIndex = Number(entry.messageIndex);
-
-            // 跨行解析：整段文本交给 parseNestedModules（与 asyncChatSource 一致，修复换行被误判，且保留嵌套）
-            const blocks = parseRawTextIntoModules(rawText, matchesFilter);
-            for (const block of blocks) {
-                const trimmed = block.raw;
-                extracted.push({
-                    raw: trimmed,
-                    messageIndex,
-                    isUserMessage: false,
-                    speakerName: 'chatmeta',
-                    timestamp: new Date().toISOString(),
-                    source: 'chatmeta',
-                    nestedInfo: {
-                        level: block.level ?? 0,
-                        isNested: block.isNested ?? false,
-                        isContainer: block.isContainer ?? false,
-                        parentModule: block.parentModule ?? null,
-                        childrenCount: block.childrenModules?.length ?? 0,
-                        childrenModules: block.childrenModules || [],
-                        nestedVariables: block.nestedVariables || [],
-                    },
-                });
-            }
-        }
-
-        debugLog(`[chatMetaSource] 提取到 ${extracted.length} 个聊天级条目模块块`);
-        return extracted;
+        if (!Array.isArray(entries) || entries.length === 0) return [];
+        return extractChatMetaBlocks(entries, { start, end, filters });
     },
 });
+
+// ============================================================
+// 外来聊天文件提取（只读传入的消息数组 + chat_metadata，不碰全局 chat / 缓存）
+// ============================================================
+
+/**
+ * 从消息对象读取楼层模块原文（与 floorModuleStore.readFloorModules 同结构，但不走全局 chat）。
+ * 兼容历史落点 extra.ccore。
+ * @param {object} message 消息对象
+ * @returns {string}
+ */
+function readFloorModulesFromMessage(message) {
+    const generators = message?.ccore?.generators ?? message?.extra?.ccore?.generators;
+    const modules = generators?.modules;
+    if (!modules || typeof modules !== 'object') return '';
+    const outerKey = String(message?.swipe_id ?? 0);
+    const node = modules[outerKey];
+    if (!node || typeof node !== 'object' || !node.swipes || typeof node.swipes !== 'object') return '';
+    let inner = node.swipe_id;
+    if (inner === undefined || inner === null || !Object.prototype.hasOwnProperty.call(node.swipes, String(inner))) {
+        const ids = Object.keys(node.swipes).map(Number).filter(Number.isFinite);
+        inner = ids.length ? Math.max(...ids) : 0;
+    }
+    return node.swipes[String(inner)] || '';
+}
+
+/**
+ * 从「外来聊天」数据提取 raw 模块：三源与当前聊天一致（正文 / 楼层 floor / 聊天级条目）。
+ * 只读传入数据，不读写当前聊天缓存。
+ * @param {Array} messages 聊天消息数组（不含首行元数据）
+ * @param {object} [chatMetadata] 该聊天的 chat_metadata（含 ccore.chatModuleEntries）
+ * @param {{start?:number, end?:number|null, filters?:Array|null}} [opts]
+ * @returns {Array}
+ */
+export function extractRawModulesFromExternalChat(messages, chatMetadata, { start = 0, end = null, filters = null } = {}) {
+    if (!Array.isArray(messages) || messages.length === 0) return [];
+    const effectiveStart = Math.max(0, start);
+    const effectiveEnd = (end !== null && end !== undefined) ? Math.min(end, messages.length - 1) : messages.length - 1;
+    const extracted = [];
+
+    // 1) chatText：正文内模块
+    extracted.push(...extractModulesFromChat(effectiveStart, effectiveEnd, filters, messages));
+
+    // 2) asyncChat：楼层 floor 模块（消息顶层 ccore.generators.modules）
+    extracted.push(...extractFloorBlocksFromMessages(
+        messages,
+        (message) => readFloorModulesFromMessage(message),
+        { start: effectiveStart, end: effectiveEnd, filters },
+    ));
+
+    // 3) chatMeta：聊天级条目（chat_metadata.ccore.chatModuleEntries）
+    const entriesCfg = chatMetadata?.[FLOOR_NS]?.[CHAT_MODULE_ENTRIES_KEY];
+    if (entriesCfg && typeof entriesCfg === 'object' && entriesCfg.enabled !== false) {
+        const entries = Array.isArray(entriesCfg.entries)
+            ? entriesCfg.entries.filter(e => e && typeof e === 'object')
+            : [];
+        extracted.push(...extractChatMetaBlocks(entries, { start: effectiveStart, end: effectiveEnd, filters }));
+    }
+
+    debugLog(`[externalChat] 提取到 ${extracted.length} 个模块块（楼层 ${effectiveStart}-${effectiveEnd}）`);
+    return extracted;
+}

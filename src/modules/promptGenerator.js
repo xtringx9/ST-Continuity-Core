@@ -945,25 +945,73 @@ export function generateModuleDataPromptAtDefault(mesId) {
     return buildModuleDataPrompt(_generationPromptMode(), anchor);
 }
 
+/**
+ * 把管线结果拼成 module_data 提示词文本（包裹标签 / 前后置规则 / 标题 / replaceVariables）。
+ * @param {Object|null} processResult runModulePipeline 结果
+ * @param {string} effectiveMode 三态模式
+ * @returns {string}
+ */
+function composeModuleDataPrompt(processResult, effectiveMode) {
+    // 包裹标签（三态 tag 配置，空=不输出 <tag> 包裹）
+    const promptTag = getTristatePromptTag('moduleData', effectiveMode);
+    if (!processResult) return promptTag ? `<${promptTag}>\n</${promptTag}>` : '';
+    let moduleDataPrompt = promptTag ? `<${promptTag}>\n` : '';
+    moduleDataPrompt += getOutputRulePrompt('moduleData', effectiveMode);
+    moduleDataPrompt += `# 最新模块数据\n\n${processResult.contentString}\n`;
+    moduleDataPrompt += getOutputRulePostPrompt('moduleData', effectiveMode);
+    if (promptTag) moduleDataPrompt += `</${promptTag}>\n`;
+    // 替换提示词中的变量
+    return replaceVariables(moduleDataPrompt.trim());
+}
+
 function buildModuleDataPrompt(mode, anchorFloor) {
     try {
         const effectiveMode = mode || getPromptMode();
-        // 包裹标签（三态 tag 配置，空=不输出 <tag> 包裹）
-        const promptTag = getTristatePromptTag('moduleData', effectiveMode);
         // 异步跟随正文（async-body）：只显示 count 非 0 的模块（正文内模块本就在正文里，数据量小）；
         // 同步跟随正文与异步单独生成保持全量输出。
         const processResult = extractModuleDataForPrompt(effectiveMode === 'async-body', anchorFloor);
-        if (!processResult) return promptTag ? `<${promptTag}>\n</${promptTag}>` : '';
-        let moduleDataPrompt = promptTag ? `<${promptTag}>\n` : '';
-        moduleDataPrompt += getOutputRulePrompt('moduleData', effectiveMode);
-        moduleDataPrompt += `# 最新模块数据\n\n${processResult.contentString}\n`;
-        moduleDataPrompt += getOutputRulePostPrompt('moduleData', effectiveMode);
-        if (promptTag) moduleDataPrompt += `</${promptTag}>\n`;
-        // 替换提示词中的变量
-        const replacedModuleDataPrompt = replaceVariables(moduleDataPrompt.trim());
-        return replacedModuleDataPrompt;
+        return composeModuleDataPrompt(processResult, effectiveMode);
     } catch (error) {
         errorLog('生成模块数据提示词失败:', error);
+        return '生成提示词时发生错误：' + error.message;
+    }
+}
+
+/**
+ * 从「外来聊天」（已加载的消息数组 + 该聊天的 chat_metadata）生成 module_data 提示词。
+ * 输出格式与 generateModuleDataPrompt 一致；三源（正文 / 楼层 floor / 聊天级条目）与当前聊天一致，
+ * 角色/聊天绑定的模块/变量开关按目标聊天解析；只读传入数据，不读写当前聊天缓存，不影响当前打开的聊天。
+ * @param {Array} messages 聊天消息数组（不含首行元数据）
+ * @param {object} [chatMetadata] 该聊天的 chat_metadata（含 ccore.chatModuleEntries）
+ * @param {{charName?:string, chatFile?:string, mode?:string}} [options] 目标聊天的绑定作用域（charName/chatFile）与三态模式
+ * @returns {string}
+ */
+export function generateModuleDataPromptFromChat(messages, chatMetadata, { charName = '', chatFile = '', mode } = {}) {
+    try {
+        const effectiveMode = mode || getPromptMode();
+        if (!Array.isArray(messages) || messages.length < 1) {
+            return composeModuleDataPrompt(null, effectiveMode);
+        }
+        const run = () => {
+            const moduleFilters = getContextBottomFilteredModuleConfigs();
+            const selectedModuleNames = moduleFilters.map(config => config.name);
+            const endIndex = messages.length - 1;
+            const processResult = runModulePipeline({
+                range: { start: 0, end: endIndex },
+                modules: moduleFilters,
+                processType: 'auto',
+                selectedModuleNames,
+                showModuleNames: true,
+                skipEmpty: effectiveMode === 'async-body',
+                cache: 'none',
+                chatContext: { messages, chatMetadata },
+            });
+            return composeModuleDataPrompt(processResult, effectiveMode);
+        };
+        // 按目标角色 + 聊天文件套用绑定（模块/变量开关），不沿用当前打开聊天的绑定上下文
+        return charName ? configManager.withBindingScope({ charName, chatFile }, run) : run();
+    } catch (error) {
+        errorLog('从聊天生成模块数据提示词失败:', error);
         return '生成提示词时发生错误：' + error.message;
     }
 }

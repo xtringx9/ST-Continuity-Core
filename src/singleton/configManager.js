@@ -112,6 +112,9 @@ const NAI_PRESET_CONFIG_KEY = 'nai_preset_config';
 // 开发用保存开关（仅开发/重构时使用，不保存到配置）
 const ENABLE_DEV_SAVE_GUARD = true; // true=允许保存，false=禁止保存
 
+// 外部聊天作用域覆盖（同步管线期间临时指定目标「角色 + 聊天文件」，见 withBindingScope）
+let bindingScopeOverride = null;
+
 class ConfigManager {
     constructor() {
         this.isLoaded = false;
@@ -2191,6 +2194,27 @@ class ConfigManager {
     }
 
     /**
+     * 在指定「角色 + 聊天文件」绑定作用域内同步执行 fn。
+     * 供外来聊天（非当前打开聊天）复用模块管线：期间所有 configManager.getModules() 按目标聊天的绑定生效，结束后恢复。
+     * 仅限同步调用（管线全同步）。
+     * @template T
+     * @param {{charName?:string, chatFile?:string}} scope
+     * @param {() => T} fn
+     * @returns {T}
+     */
+    withBindingScope(scope, fn) {
+        const prev = bindingScopeOverride;
+        bindingScopeOverride = scope && scope.charName
+            ? { charName: scope.charName, chatFile: scope.chatFile || '' }
+            : null;
+        try {
+            return fn();
+        } finally {
+            bindingScopeOverride = prev;
+        }
+    }
+
+    /**
      * 运行时：把角色/聊天绑定覆盖应用到模块列表（Model A：默认 < 角色 < 聊天，逐键覆盖）。
      * 返回浅拷贝新对象（spread），不修改原模块配置；与 getModules 浅拷贝一致性已验证。
      * 依据当前聊天的角色与聊天文件解析绑定；无上下文/无角色/无绑定时回退默认启用集。
@@ -2200,11 +2224,19 @@ class ConfigManager {
      * @returns {Array}
      */
     getEffectiveModules(modules = null) {
-        let ctx = null;
-        try { ctx = (typeof getContext === 'function') ? getContext() : null; } catch { ctx = null; }
-        if (!ctx) return this._getDefaultEnabledModules(modules);
-        const charName = ctx.characters?.[ctx.characterId]?.name || '';
-        const chatFile = ctx.chatId ?? '';
+        let charName = '';
+        let chatFile = '';
+        if (bindingScopeOverride) {
+            // 外来聊天：按目标角色 + 聊天文件的绑定解析，不读当前打开的聊天上下文
+            charName = bindingScopeOverride.charName;
+            chatFile = bindingScopeOverride.chatFile || '';
+        } else {
+            let ctx = null;
+            try { ctx = (typeof getContext === 'function') ? getContext() : null; } catch { ctx = null; }
+            if (!ctx) return this._getDefaultEnabledModules(modules);
+            charName = ctx.characters?.[ctx.characterId]?.name || '';
+            chatFile = ctx.chatId ?? '';
+        }
         if (!charName) return this._getDefaultEnabledModules(modules);
         const charB = this.findBinding('character', charName, null);
         const chatB = chatFile ? this.findBinding('chat', charName, chatFile) : null;
