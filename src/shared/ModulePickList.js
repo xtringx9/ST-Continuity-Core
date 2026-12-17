@@ -26,25 +26,31 @@ function esc(text) {
  * @param {Array<{name: string, displayName?: string, enabled?: boolean, checked?: boolean}>} options.items 模块项
  * @param {string} [options.title] 左侧标题（如「选择模块」）；不传则只有右侧搜索+按钮
  * @param {boolean} [options.search] 是否显示搜索框（在标题与按钮之间，吃掉剩余宽度）
+ * @param {string} [options.searchPlaceholder] 自定义搜索框占位文案
  * @param {string} [options.onTitle] 启用状态的 tooltip 文案
  * @param {string} [options.offTitle] 关闭状态的 tooltip 文案
  * @param {string} [options.emptyText] 空列表提示文案
  * @param {string} [options.maxHeight] 列表最大高度（默认 23vh，页面内可传更大值）
+ * @param {boolean} [options.showId=true] 是否在名称后显示括号内的 name(id)
+ * @param {boolean} [options.showEnabledButton=true] 是否显示「仅启用」批量按钮
  * @returns {{getSelected: () => string[]}} getSelected 返回已勾选模块名（按列表顺序）
  */
 export function mountModulePickList(doc, container, {
     items = [],
     title = '',
     search = false,
+    searchPlaceholder,
     onTitle,
     offTitle,
     emptyText,
     maxHeight = '23vh',
+    showId = true,
+    showEnabledButton = true,
 } = {}) {
     if (!container) return { getSelected: () => [] };
 
-    const titleOn = onTitle || translate('ccore_pick_module_on_title');
-    const titleOff = offTitle || translate('ccore_pick_module_off_title');
+    const titleOn = onTitle ?? translate('ccore_pick_module_on_title');
+    const titleOff = offTitle ?? translate('ccore_pick_module_off_title');
 
     container.classList.add('cc-mod-pick');
     container.innerHTML = `
@@ -52,11 +58,11 @@ export function mountModulePickList(doc, container, {
             ${title ? `<span class="cc-mod-pick-title">${esc(title)}</span>` : ''}
             <div class="cc-mod-pick-tools">
                 ${search ? `<div class="cc-prompt-search-wrap cc-mod-pick-search-wrap">
-                    <input type="text" class="cc-mod-pick-search" placeholder="${esc(translate('ccore_pick_module_search'))}">
+                    <input type="text" class="cc-mod-pick-search" placeholder="${esc(searchPlaceholder ?? translate('ccore_pick_module_search'))}">
                     <button type="button" class="cc-prompt-search-clear cc-mod-pick-search-clear" title="${esc(translate('ccore_search_clear'))}" hidden>×</button>
                 </div>` : ''}
                 <button type="button" class="btn-secondary" data-act="all">${esc(translate('ccore_btn_select_all'))}</button>
-                <button type="button" class="btn-secondary" data-act="enabled">${esc(translate('ccore_btn_select_enabled'))}</button>
+                ${showEnabledButton ? `<button type="button" class="btn-secondary" data-act="enabled">${esc(translate('ccore_btn_select_enabled'))}</button>` : ''}
                 <button type="button" class="btn-secondary" data-act="none">${esc(translate('ccore_btn_select_none'))}</button>
             </div>
         </div>
@@ -65,7 +71,7 @@ export function mountModulePickList(doc, container, {
                 const on = it.enabled !== false;
                 return `<label class="cc-mod-pick-item${on ? ' is-on' : ''}" title="${esc(on ? titleOn : titleOff)}">
                     <input type="checkbox" class="cc-mod-pick-check" data-name="${esc(it.name)}" data-on="${on ? '1' : '0'}" ${it.checked ? 'checked' : ''}>
-                    <span class="cc-mod-pick-name">${esc(it.displayName || it.name)} <span class="cc-mod-pick-id">(${esc(it.name)})</span></span>
+                    <span class="cc-mod-pick-name">${esc(it.displayName || it.name)}${showId ? ` <span class="cc-mod-pick-id">(${esc(it.name)})</span>` : ''}</span>
                 </label>`;
             }).join('') : `<div class="cc-mod-pick-empty">${esc(emptyText || translate('ccore_msg_no_modules'))}</div>`}
         </div>

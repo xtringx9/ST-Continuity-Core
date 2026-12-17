@@ -351,6 +351,29 @@
     color: var(--text-secondary);
 }
 
+/* 提示词组·快速回复相关设置（独立细框一行） */
+.promptlib-qr-settings {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-card);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.promptlib-qr-settings .promptlib-meta-field select {
+    max-width: 130px;
+}
+
+.promptlib-qr-settings + .prompts-section {
+    margin-top: 8px;
+}
+
 .promptlib-meta-field {
     display: flex;
     align-items: center;
@@ -410,7 +433,8 @@
 }
 
 @media (max-width: 768px) {
-    .promptlib-group-meta {
+    .promptlib-group-meta,
+    .promptlib-qr-settings {
         flex-wrap: wrap;
     }
 }
@@ -1506,7 +1530,8 @@ section.module-detail-panel {
 
 .module-list-item.dragging,
 .variable-edit-item.dragging,
-.gen-filter-row.dragging {
+.gen-filter-row.dragging,
+.prompt-item.dragging {
     opacity: 0;
     /* 拖拽时原位置完全透明，模拟"被拿走"的效果 */
     border: 1px dashed var(--accent-color);

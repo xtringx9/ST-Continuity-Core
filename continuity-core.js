@@ -29,6 +29,7 @@ window.ccoreRefreshAiButtons = addAiButtonsToAllMessages;
 // 导入消息区间视图（扩展菜单入口）
 import { initMessageRangeView } from "./src/features/message-range-view/MessageRangeView.js";
 import { initQuickReplyOptimize } from "./src/features/quick-reply-optimize/QuickReplyOptimize.js";
+import { initPromptLibraryQuickReply } from "./src/features/prompt-library-quick-reply/PromptLibraryQuickReply.js";
 
 // 发送键劫持：点击发送键 / 回车改为执行指定 Quick Reply
 import { initSendHijack, removeSendHijack } from "./src/features/send-hijack/SendHijack.js";
@@ -135,6 +136,9 @@ jQuery(async function () {
     if (configManager.getStFeatureEnhanceConfig().quickReplyOptimize) {
         initQuickReplyOptimize();
     }
+
+    // 提示词库中选中的提示词组显示到快速回复栏（自行注入按钮；点击对齐原生宏展开填入输入框）
+    initPromptLibraryQuickReply();
 
     // 发送键劫持（受自身开关门控，initSendHijack 内部会做双入口 capture 监听）
     if (configManager.getSendHijackTarget()) {

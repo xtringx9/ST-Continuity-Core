@@ -11,6 +11,8 @@ function escapeHtml(value) {
 }
 
 const GROUP_TYPE_LABELS = { simple: '简单提示词', generator: '完整提示词', image: '图像预设' };
+const QUICK_REPLY_MODE_LABELS = { none: '不显示', items: '逐条按钮', group: '组按钮' };
+const QUICK_REPLY_ACTION_LABELS = { insert: '填入输入框', send: '直接发送' };
 const PROMPT_FIELD_LABELS = {
     label: '标题',
     content: '正文',
@@ -97,6 +99,7 @@ export function generatePromptLibraryChangesSummary(original, current) {
     const groupsAddedHtml = [];
     const groupsDeletedHtml = [];
     const groupModifiedHtml = [];
+    const promptOrderChangedGroups = [];
     const groupOrderChanged = origGroups.length === curGroups.length
         && origGroups.length > 1
         && origGroups.some((g, i) => curGroups[i]?.id !== g.id);
@@ -107,6 +110,15 @@ export function generatePromptLibraryChangesSummary(original, current) {
             groupsAddedHtml.push(`${g.name || '未命名提示词组'}（${GROUP_TYPE_LABELS[g.type] || g.type || '未知'}，${(g.prompts || []).length} 条）`);
             return;
         }
+        const origIds = (orig.prompts || []).map(p => p?.id).filter(Boolean);
+        const curIds = (g.prompts || []).map(p => p?.id).filter(Boolean);
+        const curIdSet = new Set(curIds);
+        const origIdSet = new Set(origIds);
+        const origCommon = origIds.filter(id => curIdSet.has(id));
+        const curCommon = curIds.filter(id => origIdSet.has(id));
+        if (origCommon.length > 1 && origCommon.some((id, i) => curCommon[i] !== id)) {
+            promptOrderChangedGroups.push(g.name || '未命名提示词组');
+        }
         const metaChanges = [];
         if ((orig.name || '') !== (g.name || '')) metaChanges.push(`名称：${escapeHtml(orig.name || '未命名提示词组')} → ${escapeHtml(g.name || '未命名提示词组')}`);
         if ((orig.type || '') !== (g.type || '')) metaChanges.push(`类型：${GROUP_TYPE_LABELS[orig.type] || orig.type} → ${GROUP_TYPE_LABELS[g.type] || g.type}`);
@@ -115,6 +127,16 @@ export function generatePromptLibraryChangesSummary(original, current) {
             const oldP = (orig.prompts || []).find(p => p.id === orig.defaultPromptId);
             const newP = (g.prompts || []).find(p => p.id === g.defaultPromptId);
             metaChanges.push(`默认提示词：${escapeHtml(oldP ? promptDisplayName(oldP) : '自动：首条')} → ${escapeHtml(newP ? promptDisplayName(newP) : '自动：首条')}`);
+        }
+        const oldQrMode = orig.quickReplyMode || 'none';
+        const newQrMode = g.quickReplyMode || 'none';
+        if (oldQrMode !== newQrMode) {
+            metaChanges.push(`快速回复栏：${escapeHtml(QUICK_REPLY_MODE_LABELS[oldQrMode] || oldQrMode)} → ${escapeHtml(QUICK_REPLY_MODE_LABELS[newQrMode] || newQrMode)}`);
+        }
+        const oldQrAction = orig.quickReplyClickAction === 'send' ? 'send' : 'insert';
+        const newQrAction = g.quickReplyClickAction === 'send' ? 'send' : 'insert';
+        if (oldQrAction !== newQrAction) {
+            metaChanges.push(`快速回复点击后：${escapeHtml(QUICK_REPLY_ACTION_LABELS[oldQrAction])} → ${escapeHtml(QUICK_REPLY_ACTION_LABELS[newQrAction])}`);
         }
         if (metaChanges.length) groupModifiedHtml.push(`${escapeHtml(g.name || '未命名提示词组')}<ul>${metaChanges.map(c => `<li>${c}</li>`).join('')}</ul>`);
     });
@@ -165,6 +187,7 @@ export function generatePromptLibraryChangesSummary(original, current) {
         sections.push(html);
     }
     if (addedPrompts.length) sections.push(`<h4>新增提示词</h4>${listPromptNames(addedPrompts)}`);
+    if (promptOrderChangedGroups.length) sections.push(`<h4>提示词顺序调整</h4>${listPromptNames(promptOrderChangedGroups)}`);
     if (movedPrompts.length) sections.push(`<h4>移动提示词</h4>${listPromptNames(movedPrompts)}`);
     if (deletedPromptNames.length) sections.push(`<h4>删除提示词</h4>${listPromptNames(deletedPromptNames)}`);
     if (modifiedPrompts.length) sections.push(`<h4>修改提示词</h4><ul>${modifiedPrompts.map(m => m.html).join('')}</ul>`);

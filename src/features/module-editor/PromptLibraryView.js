@@ -9,6 +9,11 @@ import {
     collectPromptReferences,
     cleanupPromptReferences,
 } from '../../services/promptLibraryService.js';
+import {
+    handlePromptLibraryExport,
+    handlePromptLibraryImport,
+    mergeImportedPromptGroups,
+} from './PromptLibraryImportExport.js';
 import { openPromptEditDialog, parsePromptImportText, pasteIntoTextarea, canReadClipboard } from './PromptEditDialog.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { generatePromptLibraryChangesSummary } from './PromptLibraryChangesSummary.js';
@@ -54,6 +59,7 @@ let isSavingDraft = false;
 let selectionMode = false;
 const selectedPromptIds = new Set();
 let moveTargetGroupId = '';
+let promptDragEndAt = 0;
 
 function cloneJson(value) {
     try { return JSON.parse(JSON.stringify(value)); } catch { return null; }
@@ -264,6 +270,22 @@ function renderGroupDetail() {
                     <div id="promptlib-group-default"></div>
                 </div>` : ''}
             </div>
+            ${isText ? `
+            <div class="promptlib-qr-settings">
+                <label class="promptlib-meta-field" title="${escapeHtml(translate('ccore_promptlib_qr_mode_title'))}">
+                    <span>${escapeHtml(translate('ccore_promptlib_qr_mode'))}</span>
+                    <select id="promptlib-group-qr-mode">
+                        ${['none', 'items', 'group'].map(mode => `<option value="${mode}" ${(group.quickReplyMode || 'none') === mode ? 'selected' : ''}>${escapeHtml(translate(mode === 'none' ? 'ccore_promptlib_qr_none' : mode === 'items' ? 'ccore_promptlib_qr_items' : 'ccore_promptlib_qr_group'))}</option>`).join('')}
+                    </select>
+                </label>
+                <label class="promptlib-meta-field" title="${escapeHtml(translate('ccore_promptlib_qr_action_title'))}">
+                    <span>${escapeHtml(translate('ccore_promptlib_qr_action'))}</span>
+                    <select id="promptlib-group-qr-action">
+                        <option value="insert" ${(group.quickReplyClickAction || 'insert') === 'insert' ? 'selected' : ''}>${escapeHtml(translate('ccore_promptlib_qr_action_insert'))}</option>
+                        <option value="send" ${(group.quickReplyClickAction || 'insert') === 'send' ? 'selected' : ''}>${escapeHtml(translate('ccore_promptlib_qr_action_send'))}</option>
+                    </select>
+                </label>
+            </div>` : ''}
             <div class="prompts-section">
                 <h3>
                     <span>${escapeHtml(translate('ccore_gen_title_prompts'))}</span>
@@ -316,6 +338,24 @@ function renderGroupDetail() {
                 if (g) g.role = role;
             });
         } catch (err) { errorLog('[PromptLibrary] 改角色失败:', err); }
+    });
+    doc.getElementById('promptlib-group-qr-mode')?.addEventListener('change', (e) => {
+        const mode = e.target.value === 'items' || e.target.value === 'group' ? e.target.value : 'none';
+        try {
+            mutateDraft((lib) => {
+                const g = lib.groups.find(x => x.id === group.id);
+                if (g) g.quickReplyMode = mode;
+            });
+        } catch (err) { errorLog('[PromptLibrary] 改快速回复栏模式失败:', err); }
+    });
+    doc.getElementById('promptlib-group-qr-action')?.addEventListener('change', (e) => {
+        const clickAction = e.target.value === 'send' ? 'send' : 'insert';
+        try {
+            mutateDraft((lib) => {
+                const g = lib.groups.find(x => x.id === group.id);
+                if (g) g.quickReplyClickAction = clickAction;
+            });
+        } catch (err) { errorLog('[PromptLibrary] 改快速回复点击行为失败:', err); }
     });
     const defaultFieldEl = doc.getElementById('promptlib-group-default');
     if (defaultFieldEl) {
@@ -381,6 +421,8 @@ function renderGroupDetail() {
     const listEl = doc.getElementById('promptlib-prompt-list');
     if (listEl) {
         listEl.addEventListener('click', (e) => {
+            if (e.target.closest('.promptlib-drag-handle')) return;
+            if (Date.now() - promptDragEndAt < 200) return;
             const item = e.target.closest('.prompt-item');
             if (!item) return;
             const idx = parseInt(item.dataset.promptIndex, 10);
@@ -559,12 +601,15 @@ function renderPromptList(group) {
         const effectiveDefaultId = (group.defaultPromptId && prompts.some(p => p.id === group.defaultPromptId))
             ? group.defaultPromptId
             : (prompts[0]?.id || '');
+        // 仅「默认排序」下允许手动拖拽调整条目顺序（其它排序方式为只读展示顺序）
+        const manualSortEnabled = promptSortMode === 'default' && !selectionMode;
         for (let i = start; i < end; i++) {
             const { prompt, index } = rows[i];
             const item = doc.createElement('div');
             const isSelected = !!prompt.id && selectedPromptIds.has(prompt.id);
-            item.className = `prompt-item${selectionMode ? ' selection-mode' : ''}${isSelected ? ' selected' : ''}`;
+            item.className = `prompt-item${selectionMode ? ' selection-mode' : ''}${isSelected ? ' selected' : ''}${manualSortEnabled ? ' promptlib-draggable' : ''}`;
             item.dataset.promptIndex = String(index);
+            item.dataset.index = String(index);
             const tagsHtml = (prompt.tags || [])
                 .map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`)
                 .join('');
@@ -573,12 +618,31 @@ function renderPromptList(group) {
             item.innerHTML = `
                 <div class="prompt-header">
                     ${selectionMode ? `<input type="checkbox" class="prompt-select-chk" ${isSelected ? 'checked' : ''} tabindex="-1" aria-label="选择提示词">` : ''}
+                    ${manualSortEnabled ? `<span class="drag-handle promptlib-drag-handle" title="拖拽调整顺序">⋮⋮</span>` : ''}
                     <span class="prompt-label-text" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</span>
                     ${isDefault ? `<span class="prompt-default-badge" title="组内默认提示词">默认</span>` : ''}
                     ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                     <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
                 </div>
             `;
+            if (manualSortEnabled) {
+                item.draggable = true;
+                item.addEventListener('dragstart', (e) => handleDragStart(e, item, 'prompt', item));
+                item.addEventListener('dragenter', handleDragEnter);
+                item.addEventListener('dragover', handleDragOver);
+                item.addEventListener('dragleave', handleDragLeave);
+                item.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    handleDrop(e, item, 'prompt', prompts, () => {
+                        promptDragEndAt = Date.now();
+                        mutateDraft(() => { /* DragHandler 已直接调整 group.prompts，这里补齐草稿标记与重渲 */ });
+                    });
+                });
+                item.addEventListener('dragend', (e) => {
+                    promptDragEndAt = Date.now();
+                    handleDragEnd(e, doc);
+                });
+            }
             container.appendChild(item);
         }
     };
@@ -1111,6 +1175,8 @@ function openAddGroupDialog() {
                                 type,
                                 role: 'user',
                                 defaultPromptId: '',
+                                quickReplyMode: 'none',
+                                quickReplyClickAction: 'insert',
                                 prompts: [],
                             });
                         });
@@ -1224,6 +1290,55 @@ export function initPromptLibraryView(iframeDocument) {
 
     const saveBtn = doc.getElementById('header-promptlib-save-btn');
     saveBtn?.addEventListener('click', () => confirmAndSavePromptLibrary());
+
+    const exportBtn = doc.getElementById('header-promptlib-export-btn');
+    exportBtn?.addEventListener('click', () => {
+        if (store.getPromptLibraryError()) {
+            showToast('提示词库读取失败，无法导出', 'error');
+            return;
+        }
+        handlePromptLibraryExport(doc, {
+            groups: store.getPromptLibrary().groups || [],
+            hasUnsavedChanges: draftDirty,
+        });
+    });
+
+    const importBtn = doc.getElementById('header-promptlib-import-btn');
+    importBtn?.addEventListener('click', () => {
+        if (store.getPromptLibraryError()) {
+            showToast('提示词库读取失败，无法导入', 'error');
+            return;
+        }
+        handlePromptLibraryImport(doc, {
+            existingGroups: getDraftGroups(),
+            onApply: (picked, mode) => {
+                const beforeDirty = draftDirty;
+                try {
+                    let result = null;
+                    mutateDraft((lib) => {
+                        result = mergeImportedPromptGroups(lib, picked, mode);
+                        return result;
+                    });
+                    if (!result || (!result.added && !result.replaced)) {
+                        if (!beforeDirty) {
+                            draftDirty = false;
+                            updateSaveButtonState();
+                        }
+                        showToast(translate('ccore_promptlib_import_all_skipped') || '没有可导入的提示词组（均已跳过）', 'info');
+                        return;
+                    }
+                    if (!selectedGroupId || !getDraftGroupById(selectedGroupId)) selectedGroupId = null;
+                    const msg = (translate('ccore_promptlib_import_done') || '导入完成：新增 {{added}}，覆盖 {{replaced}}，跳过 {{skipped}}（保存后生效）')
+                        .replace('{{added}}', String(result.added))
+                        .replace('{{replaced}}', String(result.replaced))
+                        .replace('{{skipped}}', String(result.skipped));
+                    showToast(msg, 'success');
+                } catch (err) {
+                    showToast(`导入失败：${err.message || err}`, 'error');
+                }
+            },
+        });
+    });
 
     const onChanged = () => {
         // 外部（如迁移）更新了生效库且当前没有本地草稿修改时，同步最新数据

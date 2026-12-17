@@ -92,6 +92,12 @@ function normalizeGroup(g) {
     if (isTextGroupType(type)) {
         normalized.role = normalizeRole(src.role, 'user');
         normalized.defaultPromptId = typeof src.defaultPromptId === 'string' ? src.defaultPromptId : '';
+        // 快速回复栏显示方式：none=不显示，items=每条提示词一个按钮，group=组按钮点击弹窗筛选
+        normalized.quickReplyMode = src.quickReplyMode === 'items' || src.quickReplyMode === 'group'
+            ? src.quickReplyMode
+            : 'none';
+        // 快速回复按钮点击行为：insert=填入输入框，send=填入后直接发送
+        normalized.quickReplyClickAction = src.quickReplyClickAction === 'send' ? 'send' : 'insert';
     }
     return normalized;
 }
