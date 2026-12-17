@@ -798,5 +798,10 @@
     "ccore_records_save_overwrite": "Overwrite current version",
     "ccore_history_pending": "Pending",
     "ccore_history_all": "All",
-    "ccore_history_empty": "No generation records"
+    "ccore_history_empty": "No generation records",
+    "ccore_nav_prompt_library": "Prompt Library",
+    "ccore_promptlib_enabled_groups": "Enabled prompt groups",
+    "ccore_promptlib_prompt_subset": "Enabled prompts",
+    "ccore_promptlib_fixed_prompt": "Fixed prompt",
+    "ccore_promptlib_default_prompt": "Default prompt"
 }

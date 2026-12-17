@@ -798,5 +798,10 @@
     "ccore_records_save_overwrite": "覆盖当前版本",
     "ccore_history_pending": "待处理",
     "ccore_history_all": "全部",
-    "ccore_history_empty": "暂无生成记录"
+    "ccore_history_empty": "暂无生成记录",
+    "ccore_nav_prompt_library": "提示词库",
+    "ccore_promptlib_enabled_groups": "启用的提示词组",
+    "ccore_promptlib_prompt_subset": "启用条目",
+    "ccore_promptlib_fixed_prompt": "固定提示词",
+    "ccore_promptlib_default_prompt": "默认提示词"
 }

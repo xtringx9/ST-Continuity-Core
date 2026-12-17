@@ -13,25 +13,28 @@ import configManager from '../../singleton/configManager.js';
 import { SECRET_KEYS, secret_state, readSecretState } from '../../../../../../secrets.js';
 import { getRequestHeaders } from '../../../../../../../script.js';
 import { rotateSecretQuiet } from '../../services/secretRotator.js';
-
-const ROLE_OPTIONS = ['user', 'assistant', 'system'];
+import * as promptStore from '../../singleton/promptLibraryStore.js';
+import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
 
 // 每个容器各自的渲染上下文（供 api-manager 开关实时重渲染）
 const _renderCtxMap = new Map();
 let _apiManagerMsgBound = false;
 
+function _rerenderAll() {
+    for (const opts of _renderCtxMap.values()) {
+        try {
+            renderAsyncSettings(opts.doc, opts);
+        } catch (err) {
+            errorLog('[AsyncSettings] 重渲染失败:', err);
+        }
+    }
+}
+
 function _bindApiManagerMessageListener() {
     if (_apiManagerMsgBound) return;
     _apiManagerMsgBound = true;
-    window.addEventListener('ccore:api-manager-changed', () => {
-        for (const opts of _renderCtxMap.values()) {
-            try {
-                renderAsyncSettings(opts.doc, opts);
-            } catch (err) {
-                errorLog('[AsyncSettings] 根据 API连接管理开关重渲染失败:', err);
-            }
-        }
-    });
+    window.addEventListener('ccore:api-manager-changed', _rerenderAll);
+    window.addEventListener(promptStore.PROMPT_LIBRARY_EVENT, _rerenderAll);
 }
 
 async function _transientlyActivateSecret(secretId) {
@@ -138,97 +141,113 @@ export function renderAsyncSettings(doc, options) {
         </div>
     ` : '';
 
+    const topSectionHtml = (masterRow || followRow || autoGenerateBlock)
+        ? `<div class="cc-form-section async-top-section">${masterRow}${followRow}${autoGenerateBlock}</div>`
+        : '';
+
+    // === 提示词库引用区（仅模块异步：按组选择提示词组；全局/生成内容不再展示提示词组 UI） ===
+    const promptSectionHtml = isModule
+        ? `
+            <div class="cc-form-section">
+                <div class="form-section-title cc-section-head">
+                    <span>${translate('ccore_async_prompt_groups_title')}</span>
+                    <span class="cc-section-head-actions">
+                        <button type="button" class="btn-secondary" data-promptlib-open="1">打开提示词库</button>
+                    </span>
+                </div>
+                <div class="form-group form-full-width">
+                    <div id="${p}-prompt-group-refs"></div>
+                </div>
+            </div>`
+        : '';
+
     container.innerHTML = `
         <div class="detail-content">
             <div class="settings-container async-settings">
-                ${masterRow}
-                ${followRow}
-                ${autoGenerateBlock}
+                ${topSectionHtml}
 
-                <div class="form-section-title">${translate('ccore_async_prompt_groups_title')}</div>
-                <div class="form-group form-full-width">
-                    <div class="async-group-hint">${translate('ccore_async_prompt_group_default_hint')}</div>
-                    <div id="${p}-prompt-groups"></div>
-                    <button type="button" id="${p}-prompt-group-add" class="btn-secondary">${translate('ccore_async_prompt_group_add')}</button>
-                </div>
+                ${promptSectionHtml}
 
                 <div id="${p}-override-block">
-                    <div class="form-section-title">${translate('ccore_settings_custom_api_summary')}</div>
-                    <div class="form-group form-full-width">
-                        <label class="async-toggle">
-                            <input type="checkbox" id="${p}-use-independent-api" ${customApi && config.useIndependentApi ? 'checked' : ''}>
-                            <span>${translate('ccore_settings_use_independent_api')}</span>
-                        </label>
-                    </div>
-                    <div class="form-group form-full-width" id="${p}-custom-api-block" style="display:none;">
-                        ${apiManagerEnabled && apiProfiles.length > 0 ? `
+                    <div class="cc-form-section">
+                        <div class="form-section-title">${translate('ccore_settings_custom_api_summary')}</div>
                         <div class="form-group form-full-width">
-                            <label>${translate('ccore_async_api_profile_label')}</label>
-                            ${apiProfileOptions}
+                            <label class="async-toggle">
+                                <input type="checkbox" id="${p}-use-independent-api" ${customApi && config.useIndependentApi ? 'checked' : ''}>
+                                <span>${translate('ccore_settings_use_independent_api')}</span>
+                            </label>
                         </div>
-                        <label style="margin-top:8px;">API URL:</label>` : `
-                        <label>API URL:</label>`}
-                        <input type="text" id="${p}-custom-api-url" value="${escapeHtml(customApi.apiurl || '')}" placeholder="https://api.openai.com/v1">
-                        <label style="margin-top:8px;">API Key:</label>
-                        <input type="password" id="${p}-custom-api-key" value="${escapeHtml(customApi.key || '')}" placeholder="sk-...">
-                        <label style="margin-top:8px;">${translate('ccore_settings_fetch_models')}:</label>
-                        <div style="display:flex; gap:6px; align-items:center;">
-                            <select id="${p}-custom-api-model" style="flex:1;"></select>
-                            <input type="text" id="${p}-custom-api-model-custom" value="${escapeHtml(customApi.model || '')}" placeholder="${translate('ccore_settings_custom_api_model_manual')}" style="flex:1; display:none;">
-                            <button type="button" id="${p}-custom-api-fetch" class="btn-secondary">${translate('ccore_settings_fetch_models')}</button>
-                        </div>
-                        <label style="margin-top:8px;">${translate('ccore_settings_custom_api_source')}:</label>
-                        <select id="${p}-custom-api-source">
-                            <option value="openai" ${customApi.source === 'claude' || customApi.source === 'custom' ? '' : 'selected'}>OpenAI</option>
-                            <option value="claude" ${customApi.source === 'claude' ? 'selected' : ''}>Claude</option>
-                            <option value="custom" ${customApi.source === 'custom' ? 'selected' : ''}>Custom</option>
-                        </select>
-                        <div class="form-grid" style="margin-top:8px;">
-                            <div class="form-group">
-                                <label>Temperature:</label>
-                                <input type="number" id="${p}-custom-api-temperature" min="0" max="2" step="0.1" value="${customApi.temperature ?? 0.3}">
+                        <div class="form-group form-full-width" id="${p}-custom-api-block" style="display:none;">
+                            ${apiManagerEnabled && apiProfiles.length > 0 ? `
+                            <div class="form-group form-full-width">
+                                <label>${translate('ccore_async_api_profile_label')}</label>
+                                ${apiProfileOptions}
                             </div>
-                            <div class="form-group">
-                                <label>Max Tokens:</label>
-                                <input type="number" id="${p}-custom-api-max-tokens" min="1" max="32000" value="${customApi.max_tokens ?? 0}">
+                            <label style="margin-top:8px;">API URL:</label>` : `
+                            <label>API URL:</label>`}
+                            <input type="text" id="${p}-custom-api-url" value="${escapeHtml(customApi.apiurl || '')}" placeholder="https://api.openai.com/v1">
+                            <label style="margin-top:8px;">API Key:</label>
+                            <input type="password" id="${p}-custom-api-key" value="${escapeHtml(customApi.key || '')}" placeholder="sk-...">
+                            <label style="margin-top:8px;">${translate('ccore_settings_fetch_models')}:</label>
+                            <div style="display:flex; gap:6px; align-items:center;">
+                                <select id="${p}-custom-api-model" style="flex:1;"></select>
+                                <input type="text" id="${p}-custom-api-model-custom" value="${escapeHtml(customApi.model || '')}" placeholder="${translate('ccore_settings_custom_api_model_manual')}" style="flex:1; display:none;">
+                                <button type="button" id="${p}-custom-api-fetch" class="btn-secondary">${translate('ccore_settings_fetch_models')}</button>
                             </div>
-                        </div>
-                    </div>
-
-                    <div class="form-section-title">${translate('ccore_async_behavior_title')}</div>
-                    <div class="form-grid async-behavior-grid">
-                        <div class="async-behavior-col">
-                            <div class="async-inline-field">
-                                <label for="${p}-generation-mode">${translate('ccore_settings_generation_mode')}</label>
-                                <select id="${p}-generation-mode">
-                                    <option value="pipeline" selected>${translate('ccore_option_pipeline')}</option>
-                                </select>
-                            </div>
-                            ${legacyRawMode ? `<div class="async-group-hint">${escapeHtml(translate('ccore_async_generation_mode_legacy_raw'))}</div>` : ''}
-                            <div class="async-inline-field">
-                                <label for="${p}-preset-name">${translate('ccore_settings_generation_preset')}</label>
-                                <select id="${p}-preset-name">
-                                    <option value="">${translate('ccore_settings_ai_preset_default')}</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="async-behavior-col">
-                            <div class="form-group">
-                                <label class="async-toggle">
-                                    <input type="checkbox" id="${p}-show-debug" ${config.showDebug !== false ? 'checked' : ''}>
-                                    <span>${translate('ccore_settings_show_debug')}</span>
-                                </label>
+                            <label style="margin-top:8px;">${translate('ccore_settings_custom_api_source')}:</label>
+                            <select id="${p}-custom-api-source">
+                                <option value="openai" ${customApi.source === 'claude' || customApi.source === 'custom' ? '' : 'selected'}>OpenAI</option>
+                                <option value="claude" ${customApi.source === 'claude' ? 'selected' : ''}>Claude</option>
+                                <option value="custom" ${customApi.source === 'custom' ? 'selected' : ''}>Custom</option>
+                            </select>
+                            <div class="form-grid" style="margin-top:8px;">
+                                <div class="form-group">
+                                    <label>Temperature:</label>
+                                    <input type="number" id="${p}-custom-api-temperature" min="0" max="2" step="0.1" value="${customApi.temperature ?? 0.3}">
+                                </div>
+                                <div class="form-group">
+                                    <label>Max Tokens:</label>
+                                    <input type="number" id="${p}-custom-api-max-tokens" min="1" max="32000" value="${customApi.max_tokens ?? 0}">
+                                </div>
                             </div>
                         </div>
                     </div>
+                    <div class="cc-form-section">
+                        <div class="form-section-title">${translate('ccore_async_behavior_title')}</div>
+                        <div class="form-grid async-behavior-grid">
+                            <div class="async-behavior-col">
+                                <div class="async-inline-field">
+                                    <label for="${p}-generation-mode">${translate('ccore_settings_generation_mode')}</label>
+                                    <select id="${p}-generation-mode">
+                                        <option value="pipeline" selected>${translate('ccore_option_pipeline')}</option>
+                                    </select>
+                                </div>
+                                ${legacyRawMode ? `<div class="async-group-hint">${escapeHtml(translate('ccore_async_generation_mode_legacy_raw'))}</div>` : ''}
+                                <div class="async-inline-field">
+                                    <label for="${p}-preset-name">${translate('ccore_settings_generation_preset')}</label>
+                                    <select id="${p}-preset-name">
+                                        <option value="">${translate('ccore_settings_ai_preset_default')}</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="async-behavior-col">
+                                <div class="form-group">
+                                    <label class="async-toggle">
+                                        <input type="checkbox" id="${p}-show-debug" ${config.showDebug !== false ? 'checked' : ''}>
+                                        <span>${translate('ccore_settings_show_debug')}</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
 
-                    ${isGlobal ? `
-                    <div class="form-group form-full-width" id="${p}-raw-block" style="display:none;">
-                        <label>${translate('ccore_settings_raw_system_prompt')}</label>
-                        <textarea id="${p}-raw-system-prompt" rows="3">${escapeHtml(config.rawSystemPrompt || '')}</textarea>
-                        <label style="margin-top:8px;">${translate('ccore_settings_raw_user_prompt')}</label>
-                        <textarea id="${p}-raw-user-prompt" rows="2">${escapeHtml(config.rawUserPromptTemplate || '')}</textarea>
-                    </div>` : ''}
+                        ${isGlobal ? `
+                        <div class="form-group form-full-width" id="${p}-raw-block" style="display:none;">
+                            <label>${translate('ccore_settings_raw_system_prompt')}</label>
+                            <textarea id="${p}-raw-system-prompt" rows="3">${escapeHtml(config.rawSystemPrompt || '')}</textarea>
+                            <label style="margin-top:8px;">${translate('ccore_settings_raw_user_prompt')}</label>
+                            <textarea id="${p}-raw-user-prompt" rows="2">${escapeHtml(config.rawUserPromptTemplate || '')}</textarea>
+                        </div>` : ''}
+                    </div>
                 </div>
 
                 <div class="spacer-bottom"></div>
@@ -238,58 +257,23 @@ export function renderAsyncSettings(doc, options) {
 
     const $ = (suffix) => container.querySelector(`#${p}-${suffix}`);
 
-    // === 提示词组 ===
-    const groupsEl = $(`prompt-groups`);
-    const renderGroups = () => {
-        const groupArr = Array.isArray(config.promptGroups) ? config.promptGroups : (config.promptGroups = []);
-        if (groupArr.length === 1) groupArr[0].isDefault = true;
-        groupsEl.innerHTML = '';
-        groupArr.forEach((g, i) => {
-            const card = doc.createElement('div');
-            card.className = 'async-group-card';
-            card.innerHTML = `
-                <div class="async-group-head">
-                    <label class="async-group-default">
-                        <input type="checkbox" class="pg-default" ${g.isDefault ? 'checked' : ''} ${groupArr.length === 1 ? 'disabled' : ''}>
-                        <span>${translate('ccore_async_prompt_group_default')}</span>
-                    </label>
-                    <input type="text" class="pg-name" value="${escapeHtml(g.name)}" placeholder="${translate('ccore_async_prompt_group_name_ph')}">
-                    <select class="pg-role">
-                        ${ROLE_OPTIONS.map(r => `<option value="${r}" ${(g.role || 'user') === r ? 'selected' : ''}>${r}</option>`).join('')}
-                    </select>
-                    <button type="button" class="pg-del" title="${translate('ccore_async_prompt_group_del')}">✕</button>
-                </div>
-                <textarea class="pg-prompt" rows="2" placeholder="${translate('ccore_async_prompt_group_prompt_ph')}">${escapeHtml(g.prompt)}</textarea>
-            `;
-            card.querySelector('.pg-default').addEventListener('change', (e) => {
-                if (e.target.checked) {
-                    groupArr.forEach(x => { x.isDefault = false; });
-                    g.isDefault = true;
-                } else {
-                    g.isDefault = false;
-                }
-                renderGroups();
-                onChange?.();
-            });
-            card.querySelector('.pg-name').addEventListener('input', (e) => { g.name = e.target.value; onChange?.(); });
-            card.querySelector('.pg-role').addEventListener('change', (e) => { g.role = e.target.value; onChange?.(); });
-            card.querySelector('.pg-prompt').addEventListener('input', (e) => { g.prompt = e.target.value; onChange?.(); });
-            card.querySelector('.pg-del').addEventListener('click', () => {
-                groupArr.splice(i, 1);
-                renderGroups();
-                onChange?.();
-            });
-            groupsEl.appendChild(card);
+    // === 提示词库引用 ===
+    container.querySelectorAll('[data-promptlib-open]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            doc.querySelector('.main-nav .nav-item[data-target="view-prompt-library"]')?.click();
         });
-    };
-    renderGroups();
-
-    $(`prompt-group-add`).addEventListener('click', () => {
-        if (!Array.isArray(config.promptGroups)) config.promptGroups = [];
-        config.promptGroups.push({ id: `pg_${Date.now()}`, name: '', role: 'user', prompt: '', isDefault: false });
-        renderGroups();
-        onChange?.();
     });
+    if (isModule) {
+        const refsEl = $(`prompt-group-refs`);
+        mountPromptGroupPicker(doc, refsEl, {
+            groups: promptStore.getTextPromptGroups(),
+            promptGroupIds: config.promptGroupIds || [],
+            onChange: (state) => {
+                config.promptGroupIds = state.promptGroupIds;
+                onChange?.();
+            },
+        });
+    }
 
     // === 预设下拉 ===
     const presetSel = $(`preset-name`);

@@ -287,11 +287,11 @@ export class EventHandler {
                 const lastMsg = chat[lastIdx];
                 if (!lastMsg || lastMsg.is_user) return;
 
-                // 默认生成提示词 = 设为默认的提示词组（模块本地默认组优先，其次全局；无则跳过）
+                // 默认生成提示词 = 模块异步配置的 defaultPromptId 指向的提示词库条目（旧数据回退 isDefault 组）
                 const defaultGroup = resolveDefaultPromptGroup('modules');
                 const defaultPrompt = defaultGroup?.prompt || '';
                 if (!defaultPrompt.trim()) {
-                    debugLog('[EVENTS]自动生成跳过：未配置默认提示词组（提示词组中需勾选「设为默认」）');
+                    debugLog('[EVENTS]自动生成跳过：未配置默认提示词（模块异步设置或提示词库中需指定默认提示词）');
                     return;
                 }
 

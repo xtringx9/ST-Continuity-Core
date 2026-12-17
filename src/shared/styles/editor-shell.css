@@ -632,6 +632,25 @@ button:disabled,
     margin-bottom: 10px;
 }
 
+/* 右页分组卡片（通用）：任何分组容器都可以加 .cc-form-section 获得细框和内边距 */
+.cc-form-section {
+    box-sizing: border-box;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-card);
+}
+
+.detail-tab-panel > .cc-form-section:last-child,
+.cc-form-section:last-child {
+    margin-bottom: 0;
+}
+
+.cc-form-section > .form-section-title:first-child {
+    margin-top: 0;
+}
+
 .form-full-width {
     grid-column: span 2;
 }
@@ -729,6 +748,29 @@ button:disabled,
 .form-grid>.form-section-title:first-child,
 .toolbox-container>.form-section-title:first-child {
     margin-top: 0;
+}
+
+/* 分区标题右侧操作区（x组x条 / 下拉 / 按钮等放在标题同行最右） */
+.form-section-title.cc-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cc-section-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    font-weight: 400;
+}
+
+.cc-section-head-actions .btn-secondary {
+    padding: 2px 8px;
+    font-size: 12px;
+    white-space: nowrap;
 }
 
 /* === 弹层遮罩（通用） === */
@@ -856,6 +898,321 @@ button:disabled,
 .cc-mod-pick-empty {
     grid-column: 1 / -1;
     padding: 6px;
+    color: var(--text-muted);
+}
+
+/* === 提示词组选择框（PromptGroupPicker 组件，编辑壳共用）===
+ * 页面内仅显示已选提示词组（chips + 移除），点击按钮在弹窗中按组多选。 */
+.cc-gsel-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.cc-gsel-selected {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    min-height: 28px;
+}
+
+.cc-gsel-empty {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.cc-gsel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: var(--bg-input);
+    font-size: 12px;
+    line-height: 20px;
+    color: var(--text-primary);
+}
+
+.cc-gsel-chip-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cc-gsel-chip-count {
+    flex: 0 0 auto;
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.cc-gsel-chip-del {
+    flex: 0 0 auto;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.cc-gsel-chip-del:hover {
+    color: var(--text-error, #f66);
+}
+
+.cc-gsel-open {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.cc-gsel-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cc-gsel-dialog-search-row {
+    display: flex;
+}
+
+.cc-gsel-search {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.cc-gsel-dialog-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 52vh;
+    overflow-y: auto;
+}
+
+.cc-gsel-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    cursor: pointer;
+}
+
+.cc-gsel-option:hover,
+.cc-gsel-option.is-on {
+    border-color: var(--accent-color, #2563eb);
+}
+
+.cc-gsel-option-chk {
+    flex: 0 0 auto;
+    margin: 0;
+    accent-color: var(--accent-color, #2563eb);
+    cursor: pointer;
+}
+
+.cc-gsel-option-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.cc-gsel-option-meta {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.cc-gsel-dialog-empty {
+    padding: 12px 4px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* === 通用提示词选择框（PromptPicker 组件，编辑壳共用）===
+ * 行内触发按钮 + 弹窗（搜索 + 标签筛选 + 列表单击选中）。 */
+.cc-pick-field {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.cc-pick-trigger {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    text-align: left;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.cc-pick-trigger:hover {
+    border-color: var(--accent-color, #2563eb);
+}
+
+.cc-pick-trigger.is-empty {
+    color: var(--text-muted);
+}
+
+.cc-pick-trigger-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cc-pick-trigger-caret {
+    flex: 0 0 auto;
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.cc-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cc-pick-search-row {
+    display: flex;
+}
+
+.cc-pick-search {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.cc-pick-tagfilter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.cc-pick-chip {
+    padding: 1px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.cc-pick-chip.active {
+    background: var(--accent-color, #2563eb);
+    border-color: var(--accent-color, #2563eb);
+    color: #fff;
+}
+
+.cc-pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 54vh;
+    overflow-y: auto;
+}
+
+.cc-pick-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cc-pick-item:hover {
+    background: var(--bg-hover);
+}
+
+.cc-pick-item.active {
+    border-color: var(--accent-color, #2563eb);
+    background: var(--bg-input);
+}
+
+.cc-pick-item-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cc-pick-item-tags {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 3px;
+}
+
+.cc-pick-tag {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--bg-hover);
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 16px;
+}
+
+.cc-pick-item-meta {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.cc-pick-empty {
+    padding: 12px 4px;
+    text-align: center;
+    font-size: 12px;
     color: var(--text-muted);
 }
 
@@ -1836,8 +2193,7 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 250px;
     gap: 14px;
-    /* 右栏变高时（展开引用前后置）左栏跟着拉高，标签池可用空间变大 */
-    align-items: stretch;
+    align-items: start;
 }
 
 .cc-prompt-split-main {
@@ -1872,8 +2228,7 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
-    /* 撑满整行高度，使「操作」分组能用 margin-top:auto 靠下 */
-    align-self: stretch;
+    align-self: start;
 }
 
 /* 右栏分组：标题 + 内容（标题复用 .cc-tag-editor-title 保持样式一致） */
@@ -1883,20 +2238,42 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     min-width: 0;
 }
 
-/* 「操作」分组靠下 */
-.cc-prompt-split-side .cc-prompt-side-bottom {
-    margin-top: auto;
+/* 标题与控件同行：解析 / 操作 / 消息角色 / 所属组 / 楼层记忆 / 引用 */
+.cc-prompt-inline-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
+
+.cc-prompt-inline-row > .cc-tag-editor-title {
+    flex: 0 0 auto;
+    margin-bottom: 0;
+    white-space: nowrap;
+}
+
+.cc-prompt-inline-row > .cc-prompt-floor-row,
+.cc-prompt-inline-row > .cc-prompt-parse-row,
+.cc-prompt-inline-row > .cc-prompt-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* 右栏分组自然顺排，不再用 margin-top:auto 撑出空白；高度由内容决定 */
 
 .cc-prompt-floor-row {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
     font-size: 13px;
 }
 
 .cc-prompt-floor-row select {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
     box-sizing: border-box;
 }
 
@@ -1923,6 +2300,7 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    margin-top: 6px;
 }
 
 /* 解析组：textarea + 粘贴 / 解析 两个按钮，整组固定单行高、不可拖动
@@ -1957,15 +2335,20 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     white-space: nowrap;
 }
 
-/* 「操作」分组内容：纵向排列（复制正文 / 转移），触屏也能直接点 */
+/* 「操作」分组内容：与标题同一行 */
 .cc-prompt-actions {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: center;
     gap: 8px;
 }
 
 .cc-prompt-actions > .btn-secondary {
-    width: 100%;
+    flex: 1 1 auto;
+    width: auto;
+    padding: 2px 8px;
+    font-size: 12px;
+    white-space: nowrap;
 }
 
 .cc-prompt-transfer-label {
@@ -2108,7 +2491,8 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     flex-wrap: nowrap;
 }
 
-#prompts-pager-bottom .cc-pager {
+#prompts-pager-bottom .cc-pager,
+#promptlib-pager-bottom .cc-pager {
     padding: 6px 4px;
     margin: 4px 0 0;
 }

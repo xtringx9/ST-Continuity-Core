@@ -41,6 +41,11 @@
     grid-template-columns: 200px 1fr;
 }
 
+/* 提示词库视图：复用左栏列表 + 右栏详情布局 */
+#view-prompt-library {
+    grid-template-columns: 200px 1fr;
+}
+
 /* 顶栏按钮组（模块三键 / 生成保存），按当前视图显隐 */
 .header-action-group {
     display: inline-flex;
@@ -50,7 +55,8 @@
 
 #view-modules.active,
 #view-profiles.active,
-#view-generators.active {
+#view-generators.active,
+#view-prompt-library.active {
     display: grid;
 }
 
@@ -320,6 +326,95 @@
     opacity: 0.8;
 }
 
+/* ===== 提示词库视图 ===== */
+
+/* 左栏列表项元信息（与模块/生成内容列表同高：放在 header 行内） */
+.promptlib-item-meta {
+    flex: 0 0 auto;
+    opacity: 0.5;
+    font-size: 0.8em;
+    white-space: nowrap;
+}
+
+/* 右栏组信息条：组名 / 角色 / 默认提示词同一行 */
+.promptlib-group-meta {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px 12px;
+    margin-top: 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-card);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.promptlib-meta-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.promptlib-meta-field > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.promptlib-meta-field input,
+.promptlib-meta-field select {
+    min-width: 0;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.promptlib-meta-field:first-child {
+    flex: 1 1 auto;
+}
+
+.promptlib-meta-field:first-child input {
+    width: 100%;
+    min-width: 90px;
+}
+
+.promptlib-meta-field select {
+    max-width: 160px;
+}
+
+.promptlib-meta-field-default > div {
+    flex: 0 1 190px;
+    min-width: 0;
+}
+
+.prompt-item .prompt-default-badge {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-color, #2563eb);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    opacity: 0.9;
+}
+
+.promptlib-group-meta + .prompts-section {
+    margin-top: 8px;
+}
+
+@media (max-width: 768px) {
+    .promptlib-group-meta {
+        flex-wrap: wrap;
+    }
+}
+
 /* ===== 生成内容视图（合并自 generator-editor）===== */
 
 /* prompts 编辑区 */
@@ -373,7 +468,8 @@
     resize: none;
 }
 
-.cc-prompt-import-bar #btn-add-prompt {
+.cc-prompt-import-bar #btn-add-prompt,
+.cc-prompt-import-bar .cc-prompt-add-btn {
     flex: 0 0 auto;
     white-space: nowrap;
 }
@@ -390,25 +486,29 @@
 /* 提示词卡片视觉（.prompt-item 及其内部结构）已抽到 editor-shell.css 共用 */
 
 /* 列表网格：宽屏两列，窄屏（含手机）自动一列；整卡可点即编辑 */
-#prompts-container {
+#prompts-container,
+#promptlib-prompt-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     align-content: start;
 }
 
-#prompts-container .prompt-item {
+#prompts-container .prompt-item,
+#promptlib-prompt-list .prompt-item {
     margin-bottom: 0;
     cursor: pointer;
     transition: border-color 0.12s;
 }
 
-#prompts-container .prompt-item:hover {
+#prompts-container .prompt-item:hover,
+#promptlib-prompt-list .prompt-item:hover {
     border-color: var(--accent-color);
 }
 
 @media (max-width: 768px) {
-    #prompts-container {
+    #prompts-container,
+    #promptlib-prompt-list {
         grid-template-columns: 1fr;
     }
 }
@@ -468,6 +568,84 @@
 }
 
 /* 提示词列表分页条：样式已抽到 editor-shell.css 的通用 .cc-pager 组件 */
+
+/* 提示词库：底部页码栏左侧的批量移动（复用列表筛选/搜索） */
+.cc-prompt-bottom-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    flex-wrap: nowrap;
+}
+
+.cc-prompt-batch-controls {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.cc-prompt-bottom-bar .cc-prompt-pager {
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.cc-prompt-bottom-bar .cc-pager {
+    margin: 0;
+    padding: 0;
+}
+
+.cc-prompt-batch-btn {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.cc-batch-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+.cc-batch-actions button {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.cc-batch-actions select {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 0;
+    padding: 2px 4px;
+    font-size: 11px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+/* 批量移动模式下的提示词卡片勾选 */
+.prompt-item.selection-mode {
+    cursor: pointer;
+}
+
+.prompt-item.selection-mode.selected {
+    border-color: var(--accent-color);
+    background: var(--bg-hover);
+}
+
+.prompt-select-chk {
+    flex: 0 0 auto;
+    margin: 0;
+    pointer-events: none;
+    accent-color: var(--accent-color);
+}
 
 /* 生成内容：过滤正则行（复用 prompt-item 视觉，去掉内联样式） */
 .empty-hint {
@@ -839,7 +1017,8 @@ section.module-detail-panel {
         /* 单列 */
     }
 
-    #view-generators {
+    #view-generators,
+    #view-prompt-library {
         grid-template-columns: 1fr;
     }
 

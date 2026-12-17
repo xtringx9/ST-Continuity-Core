@@ -1,6 +1,6 @@
 // 生成内容配置模板 - 定义生成内容（小剧场、角色心理等）的JSON配置结构
 // 独立于 module_config，存储在 extension_settings[extensionName]['generator_config']
-import { normalizeGeneratorAsync } from './asyncConfigTemplate.js';
+import { normalizeGeneratorAsync, normalizeIdArray } from './asyncConfigTemplate.js';
 
 export const GENERATOR_CONFIG_CONSTANTS = {
     version: '1.0.0',
@@ -61,7 +61,22 @@ export const GENERATOR_CONFIG_TEMPLATE = {
             activePromptId: {
                 type: 'string',
                 default: '',
-                description: '「指定条目」模式下使用的提示词 id（按 id 而非下标，重命名/重排序不影响；旧配置的 activePromptIndex 在 normalize 时换算成 id）'
+                description: '⚠️ 旧字段：生成内容私有 prompts 的「指定条目」id（迁移后映射为 fixedPromptId，只读兼容）'
+            },
+            promptGroupIds: {
+                type: 'array',
+                default: [],
+                description: '引用的提示词库组 id 列表（弹窗按组选、random/all 取词范围）'
+            },
+            promptIds: {
+                type: 'array',
+                default: [],
+                description: '参与 random/all 的具体提示词库条目 id；留空=启用组内全部条目'
+            },
+            fixedPromptId: {
+                type: 'string',
+                default: '',
+                description: '「指定条目」模式下使用的提示词库条目 id'
             },
             async: {
                 type: 'object',
@@ -159,6 +174,16 @@ export function validateGeneratorConfig(config) {
         }
         if (gen.suffixPrompt !== undefined && typeof gen.suffixPrompt !== 'string') {
             warnings.push(`${prefix}: suffixPrompt字段应为字符串`);
+        }
+
+        if (gen.promptGroupIds !== undefined && !Array.isArray(gen.promptGroupIds)) {
+            warnings.push(`${prefix}: promptGroupIds字段应为数组`);
+        }
+        if (gen.promptIds !== undefined && !Array.isArray(gen.promptIds)) {
+            warnings.push(`${prefix}: promptIds字段应为数组`);
+        }
+        if (gen.fixedPromptId !== undefined && typeof gen.fixedPromptId !== 'string') {
+            warnings.push(`${prefix}: fixedPromptId字段应为字符串`);
         }
 
         // 'select' 是旧值（语义即"全部合并"），normalize 时会归一成 'all'，这里只做兼容放行
@@ -348,8 +373,12 @@ export function normalizeGeneratorConfig(config) {
                 prefixPrompt: typeof gen.prefixPrompt === 'string' ? gen.prefixPrompt : '',
                 suffixPrompt: typeof gen.suffixPrompt === 'string' ? gen.suffixPrompt : '',
                 promptMode: normalizePromptMode(gen.promptMode),
-                // 「指定条目」模式下使用的那一条（按 id；旧版下标在此换算，不再保留 activePromptIndex）
+                // ⚠️ 旧字段：私有 prompts 的「指定条目」id（迁移后映射为 fixedPromptId）
                 activePromptId: normalizeActivePromptId(gen.activePromptId, prompts, gen.activePromptIndex),
+                // 提示词库引用
+                promptGroupIds: normalizeIdArray(gen.promptGroupIds),
+                promptIds: normalizeIdArray(gen.promptIds),
+                fixedPromptId: typeof gen.fixedPromptId === 'string' ? gen.fixedPromptId : '',
                 // 异步配置块（旧版顶层 presetName 迁入 async.presetName）
                 async: normalizeGeneratorAsync(gen.async, gen.presetName || ''),
                 customStyles: typeof gen.customStyles === 'string' ? gen.customStyles : '',

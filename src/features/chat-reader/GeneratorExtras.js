@@ -14,6 +14,7 @@ import { characters, chat, getCurrentChatDetails } from '../../../../../../../sc
 import { timestampToMoment } from '../../../../../../utils.js';
 import { errorLog, infoLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
+import { resolveGeneratorPromptCandidates, findPromptCandidateById } from '../../services/promptLibraryService.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
 import { confirmWithDialog, IframeDialog } from '../../shared/IframeDialog.js';
@@ -859,8 +860,9 @@ function collectEntries(messages) {
                 outer: Number(outer),
                 displayName: cfg?.displayName || genName,
                 filters: cfg?.filters || [],
-                // 来源标签靠「配置里的提示词 id → 当前 label」现算（配置改名/删除即时反映）
-                prompts: Array.isArray(cfg?.prompts) ? cfg.prompts : [],
+                // 来源标签靠「提示词 id → 当前 label」现算（配置改名/删除即时反映）
+                // 提示词正文已迁入提示词库：优先取库候选，旧数据回退 generator.prompts
+                prompts: cfg ? resolveGeneratorPromptCandidates(cfg) : [],
                 versions: ids.map((id) => ({
                     id,
                     text: versions[String(id)],
@@ -932,11 +934,12 @@ function getVersionSource(entry, version) {
     const ids = version?.meta?.promptIds;
     if (!Array.isArray(ids) || ids.length === 0) return null;
     const prompts = entry.prompts || [];
+    const gen = configManager.getGeneratorByName(entry.genName);
     const labels = [];
     let missing = false;
     for (const id of ids) {
-        const p = prompts.find(x => x.id === id);
-        if (p) labels.push(p.label || id);
+        const p = prompts.find(x => x.id === id) || findPromptCandidateById(id, gen);
+        if (p) labels.push(p.label || p.name || id);
         else missing = true;
     }
     if (labels.length === 0) return { text: '来源未映射', missing: true };
@@ -1644,7 +1647,8 @@ function openPromptViewer(entry, version) {
         return;
     }
     const prompts = Array.isArray(entry?.prompts) ? entry.prompts : [];
-    const hits = ids.map((id) => prompts.find((p) => p.id === id)).filter(Boolean);
+    const gen = configManager.getGeneratorByName(entry?.genName);
+    const hits = ids.map((id) => prompts.find((p) => p.id === id) || findPromptCandidateById(id, gen)).filter(Boolean);
     if (hits.length === 0) {
         showToast('提示词已删除，无法查看', 'warning');
         return;

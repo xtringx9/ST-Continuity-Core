@@ -20,10 +20,13 @@ function shouldSkip(ta) {
     if (ta.dataset.ccTaExpand === '1') return true;
     if (ta.hasAttribute('data-cc-ta-skip')) return true;
     if (ta.readOnly || ta.disabled) return true;
-    // 弹窗里本身已经是大号编辑框，不再套一层
-    if (ta.closest('.iframe-dialog-overlay')) return true;
-    // rows="1" 的导入框 / 搜索框按单行输入处理
-    if (parseInt(ta.getAttribute('rows') || '0', 10) === 1) return true;
+    // 显式要求可展开的弹窗内文本框不受「弹窗/单行跳过」限制
+    if (!ta.hasAttribute('data-cc-ta-force')) {
+        // 弹窗里本身已经是大号编辑框，不再套一层
+        if (ta.closest('.iframe-dialog-overlay')) return true;
+        // rows="1" 的导入框 / 搜索框按单行输入处理
+        if (parseInt(ta.getAttribute('rows') || '0', 10) === 1) return true;
+    }
     return false;
 }
 

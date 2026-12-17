@@ -1,5 +1,7 @@
 import { translate } from '../../../../../../i18n.js';
 
+import * as promptStore from '../../singleton/promptLibraryStore.js';
+
 function escapeHtml(unsafe) {
     if (typeof unsafe !== 'string') {
         return unsafe;
@@ -257,6 +259,8 @@ const asyncKeyToI18n = {
     'autoGenerateTrigger': 'ccore_settings_auto_generate_trigger',
     'presetName': 'ccore_settings_generation_preset',
     'promptGroups': 'ccore_async_prompt_groups_title',
+    'promptGroupIds': 'ccore_promptlib_enabled_groups',
+    'defaultPromptId': 'ccore_promptlib_default_prompt',
     'followGlobal': 'ccore_async_follow_global',
     'customApi': 'ccore_settings_custom_api_summary',
     'customApi.apiurl': 'ccore_settings_custom_api_url',
@@ -272,6 +276,13 @@ function formatPromptGroups(groups) {
     const arr = Array.isArray(groups) ? groups : [];
     if (arr.length === 0) return '(空)';
     return arr.map(g => `${g.name || '(未命名)'}${g.isDefault ? '★' : ''}`).join(', ');
+}
+
+/** 提示词库组 id 列表 → 组名列表（用于变更摘要可读展示） */
+function formatPromptGroupIds(ids) {
+    const arr = Array.isArray(ids) ? ids : [];
+    if (arr.length === 0) return '(空)';
+    return arr.map(id => promptStore.getPromptGroupById?.(id)?.name || id).join(', ');
 }
 
 /**
@@ -308,7 +319,8 @@ function compareAsyncConfigs(originalAsyncConfig, currentAsyncConfig, originalAs
         'snapshotInterval', 'generationMode', 'useIndependentApi',
         'rawSystemPrompt', 'rawUserPromptTemplate', 'showDebug',
         'pushUserMessageAsLast', 'askPromptBeforeGenerate',
-        'autoGenerateOnMessageEnd', 'autoGenerateTrigger', 'presetName', 'promptGroups', 'followGlobal',
+        'autoGenerateOnMessageEnd', 'autoGenerateTrigger', 'presetName', 'followGlobal',
+        'promptGroupIds',
     ];
     for (const key of scalarKeys) {
         if (JSON.stringify(orig[key]) !== JSON.stringify(curr[key])) {
@@ -586,6 +598,9 @@ export function generateChangesSummary(originalModules, currentModules, original
             if (change.key === 'promptGroups') {
                 oldValueFormatted = escapeHtml(formatPromptGroups(change.oldValue));
                 newValueFormatted = escapeHtml(formatPromptGroups(change.newValue));
+            } else if (change.key === 'promptGroupIds') {
+                oldValueFormatted = escapeHtml(formatPromptGroupIds(change.oldValue));
+                newValueFormatted = escapeHtml(formatPromptGroupIds(change.newValue));
             } else if (change.key === 'customApi.key') {
                 // API Key 打码
                 oldValueFormatted = change.oldValue ? '****' : '(空)';
@@ -625,6 +640,9 @@ const generatorKeyToI18nKey = {
     'displayName': 'ccore_label_display_name',
     'promptMode': 'ccore_gen_label_prompt_mode',
     'activePromptId': 'ccore_gen_label_active_prompt',
+    'promptGroupIds': 'ccore_promptlib_enabled_groups',
+    'promptIds': 'ccore_promptlib_prompt_subset',
+    'fixedPromptId': 'ccore_promptlib_fixed_prompt',
     'presetName': 'ccore_settings_generation_preset',
     'enabled': 'ccore_label_enabled',
     'prompts': 'ccore_gen_title_prompts',
@@ -793,24 +811,10 @@ function compareGeneratorLists(list1, list2) {
         if (map1.has(name)) {
             const g1 = map1.get(name);
             if (JSON.stringify(g1) !== JSON.stringify(g2)) {
-                const fieldChanges = compareObjects(g1, g2, ['prompts']);
-                // 当前条目：把 id 变化翻译成提示词标题变化，避免摘要里出现 p_xxx
-                fieldChanges.forEach(ch => {
-                    if (ch.key === 'activePromptId') {
-                        ch.oldValue = promptLabelById(g1, ch.oldValue);
-                        ch.newValue = promptLabelById(g2, ch.newValue);
-                    }
-                });
-                const p1 = g1.prompts || [];
-                const p2 = g2.prompts || [];
-                if (JSON.stringify(p1) !== JSON.stringify(p2)) {
-                    fieldChanges.push({
-                        key: 'prompts',
-                        oldValue: `${p1.length}`,
-                        newValue: `${p2.length}`,
-                        details: summarizePromptChanges(p1, p2),
-                    });
-                }
+                // 提示词正文已迁入提示词库：生成内容只比较组选择/模式/前后置等自身字段
+                const fieldChanges = compareObjects(g1, g2, [
+                    'prompts', 'promptIds', 'fixedPromptId', 'activePromptId',
+                ]);
                 if (fieldChanges.length > 0) modified.push({ generator: g2, changes: fieldChanges });
             }
         }
@@ -858,8 +862,12 @@ export function generateGeneratorChangesSummary(originalGenerators, currentGener
             html += `<details><summary>${escapeHtml(mc.generator.displayName || mc.generator.name)}</summary><ul>`;
             mc.changes.forEach(change => {
                 const label = getGeneratorPropertyLabel(change.key);
-                const oldValueFormatted = formatChangeValue(change.oldValue);
-                const newValueFormatted = formatChangeValue(change.newValue);
+                const oldValueFormatted = change.key === 'promptGroupIds'
+                    ? escapeHtml(formatPromptGroupIds(change.oldValue))
+                    : formatChangeValue(change.oldValue);
+                const newValueFormatted = change.key === 'promptGroupIds'
+                    ? escapeHtml(formatPromptGroupIds(change.newValue))
+                    : formatChangeValue(change.newValue);
                 html += `<li><strong>${escapeHtml(label)}</strong>: <span class="change-old">${oldValueFormatted}</span> → <span class="change-new">${newValueFormatted}</span>`;
                 if (change.details) {
                     html += `<div class="change-details" style="font-size: 0.9em; color: #888; margin-left: 1em; margin-top: 2px;">${escapeHtml(change.details)}</div>`;

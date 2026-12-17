@@ -95,6 +95,55 @@ export async function writeStore(scope, store) {
     debugLog(LOG_TAG, '已写入', { name, entries: Object.keys(store.entries).length });
 }
 
+/**
+ * 读取未经 KV 包装的原始 JSON 文档（用于结构化的独立文件，如提示词库）。
+ * 文件不存在（404）返回 null（由调用方判定为首次空数据）；其它异常/JSON 损坏抛出。
+ * @param {string} scope
+ * @returns {Promise<Object|null>}
+ */
+export async function readRawDocument(scope) {
+    const name = buildStoreFileName(scope);
+    const response = await fetch(`/user/files/${encodeURIComponent(name)}`, {
+        method: 'GET',
+        cache: 'no-store',
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+        throw new Error(`${LOG_TAG} 读取 ${name} 失败: HTTP ${response.status}`);
+    }
+    const text = await response.text();
+    if (!text.trim()) return null;
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`${LOG_TAG} 读取 ${name} 失败: 内容不是对象`);
+    }
+    return parsed;
+}
+
+/**
+ * 写入未经 KV 包装的原始 JSON 文档（串行化，原子覆盖）。
+ * @param {string} scope
+ * @param {Object} doc
+ * @returns {Promise<void>}
+ */
+export function writeRawDocument(scope, doc) {
+    return enqueue(async () => {
+        const name = buildStoreFileName(scope);
+        const response = await fetch('/api/files/upload', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({
+                name,
+                data: encodeBase64(JSON.stringify(doc)),
+            }),
+        });
+        if (!response.ok) {
+            throw new Error(`${LOG_TAG} 写入 ${name} 失败: HTTP ${response.status}`);
+        }
+        debugLog(LOG_TAG, '已写入原始文档', { name });
+    });
+}
+
 /** 串行化写入，避免同一页面内并发 read-modify-write 互相覆盖 */
 let writeQueue = Promise.resolve();
 

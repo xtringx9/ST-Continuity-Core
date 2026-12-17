@@ -40,7 +40,7 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
 
             <!-- Tab Panel: Settings -->
             <div id="module-detail-settings" class="detail-tab-panel ${activeDetailTab === 'module-detail-settings' ? 'active' : ''}">
-                <div class="form-grid">
+                <div class="form-grid cc-form-section">
                     <!-- 基础信息 -->
                     <div class="form-section-title">${translate('ccore_title_edit_module')}</div>
 
@@ -58,7 +58,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                         <label>${translate('ccore_label_compatible_modules')}</label>
                         <input type="text" id="edit-compatible-modules" value="${(module.compatibleModuleNames || []).join(',')}" placeholder="${translate('ccore_placeholder_compatible_modules')}">
                     </div>
+                </div>
 
+                <div class="form-grid cc-form-section">
                     <!-- 模块属性 -->
                     <div class="form-section-title">${translate('ccore_title_module_attributes')}</div>
                     <div class="form-group form-full-width module-toggles" style="margin-bottom: 15px;">
@@ -79,7 +81,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                             ${translate('ccore_label_summary_mode')}
                         </button>
                     </div>
+                </div>
 
+                <div class="form-grid cc-form-section">
                     <!-- 行为设置 -->
                     <div class="form-section-title">${translate('ccore_title_behavior_settings')}</div>
 
@@ -120,7 +124,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                             <input type="number" id="edit-item-max" value="${module.itemMax || 1}" placeholder="${translate('ccore_label_item_max')}" style="width: 70px; padding: 8px; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-input); border-radius: 4px; display: none;">
                         </div>
                     </div>
+                </div>
 
+                <div class="form-grid cc-form-section">
                     <!-- 提示词保留 -->
                     <div class="form-section-title" id="retain-settings-title">${translate('ccore_title_retain_settings')}</div>
 
@@ -163,7 +169,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                             <option value="floor" ${module.sortPriority === 'floor' ? 'selected' : ''}>${translate('ccore_option_sort_floor')}</option>
                         </select>
                     </div>
+                </div>
 
+                <div class="form-grid cc-form-section">
                     <!-- 提示词设置 -->
                     <div class="form-section-title" style="display:flex;align-items:center;gap:6px;">
                         <span>${translate('ccore_title_prompt_config')}</span>
@@ -184,7 +192,9 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                         <label>${translate('ccore_label_prompt_usage')}</label>
                         <textarea id="edit-prompt-content" rows="2">${module.contentPrompt || ''}</textarea>
                     </div>
+                </div>
 
+                <div class="form-grid cc-form-section">
                     <!-- 样式设置 -->
                     <div class="form-section-title" style="display:flex;align-items:center;gap:6px;">
                         <span>${translate('ccore_title_style_config')}</span>

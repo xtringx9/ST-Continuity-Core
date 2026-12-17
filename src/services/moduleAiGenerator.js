@@ -9,6 +9,7 @@ import { aiCaller } from './aiCaller.js';
 import configManager from '../singleton/configManager.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
+import { resolveGeneratorPromptCandidates, resolveDefaultModulePrompt, findPromptCandidateById } from './promptLibraryService.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
@@ -806,6 +807,8 @@ export const moduleAiGenerator = {
          * @type {Object|null}
          */
         let refPrompt = null;
+        /** 本次生效的提示词消息角色（弹窗显式选择 > 提示词条目/组 role > user） */
+        let effectivePromptRole = fallbackPromptRole || '';
 
         if (!isModule) {
             // 其他生成内容：从 generator_config 查找提示词
@@ -816,33 +819,35 @@ export const moduleAiGenerator = {
             }
             effectivePresetName = effectivePresetName || resolvedAsync.presetName || null;
 
+            // 候选提示词：提示词库引用组（按组顺序 + 组内顺序；promptIds 留空=组内全部）；
+            // 库无候选时回退旧 generator.prompts（迁移前只读兼容）
+            const candidates = resolveGeneratorPromptCandidates(generator);
+            const candId = (p) => p?.promptId || p?.id || '';
             // 按 promptMode 选提示词：random=随机一条 / all=全部合并 / fixed=指定条目
-            // 旧值 'select' 已在 normalize 归一成 'all'，这里按 all 兜底（无多选面板）
+            // 旧值 'select' 已在 normalize 归一成 'all'，这里按 all 兜底
             let selectedItems = [];
             if (selectedPrompts && selectedPrompts.length > 0) {
                 // 外部显式指定 label 数组（预留：将来做多选面板时用）
-                selectedItems = generator.prompts.filter(p => selectedPrompts.includes(p.label));
+                selectedItems = candidates.filter(p => selectedPrompts.includes(p.label));
             } else if (generator.promptMode === 'random') {
-                // random 模式：随机选一个
-                if (generator.prompts.length > 0) {
-                    selectedItems = [generator.prompts[Math.floor(Math.random() * generator.prompts.length)]];
+                if (candidates.length > 0) {
+                    selectedItems = [candidates[Math.floor(Math.random() * candidates.length)]];
                 }
             } else if (generator.promptMode === 'fixed') {
-                // fixed 模式：用界面上「设为当前条目」勾选的那一条（按 id 记住；旧配置没有 id 时回退下标）
-                const byId = generator.activePromptId
-                    ? generator.prompts.find(p => p.id === generator.activePromptId)
-                    : null;
-                const idx = Math.min(Math.max(Number(generator.activePromptIndex) || 0, 0), generator.prompts.length - 1);
-                const pinned = byId || generator.prompts[idx];
+                // fixed 模式：用启用组的「组内默认提示词」（在提示词库配置）；旧数据回退 fixedPromptId / activePromptId
+                const pinnedId = generator.fixedPromptId || generator.activePromptId || '';
+                const groupDefault = candidates.find(p => p.isGroupDefault);
+                const byId = pinnedId ? candidates.find(p => candId(p) === pinnedId) : null;
+                const pinned = groupDefault || byId || candidates[0];
                 if (pinned) selectedItems = [pinned];
             } else {
                 // all 模式（含旧 select）：全部提示词合并成一次调用
-                selectedItems = generator.prompts;
+                selectedItems = candidates;
             }
 
             // 续写：被续写版本已有来源提示词时，按它的来源选取提示词（避免改用 fixed 默认条目）
             if (Array.isArray(versionPromptIds) && versionPromptIds.length > 0) {
-                const fromSource = generator.prompts.filter(p => versionPromptIds.includes(p.id));
+                const fromSource = candidates.filter(p => versionPromptIds.includes(candId(p)));
                 if (fromSource.length > 0) selectedItems = fromSource;
             }
 
@@ -851,7 +856,13 @@ export const moduleAiGenerator = {
                 return { success: false, text: '', debug: null, storedCount: 0 };
             }
 
-            promptIds = selectedItems.map(p => p?.id).filter(Boolean);
+            promptIds = selectedItems.map(p => candId(p)).filter(Boolean);
+            // 条目生效 role：单选/random/fixed 用条目 role；all 合并用组 role（弹窗显式选择时可被 fallbackPromptRole 覆盖）
+            if (!fallbackPromptRole) {
+                effectivePromptRole = selectedItems.length === 1
+                    ? (selectedItems[0].role || 'user')
+                    : (selectedItems[0].groupRole || 'user');
+            }
             // 提示词的楼层记忆标记：latest 优先，其次 range（按百分比范围随机），最后 current（默认值，含目标层自身）
             if (!hasExplicitModuleDataAnchor) {
                 if (selectedItems.some(p => p?.floorMode === 'latest')) {
@@ -893,7 +904,8 @@ export const moduleAiGenerator = {
 
             // 弹窗里选中的提示词（若有引用开关，用它决定是否注入）
             refPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
-                ? (generator.prompts.find(p => selectedPromptIds.includes(p.id) && p?.refsMode === 'custom') || null)
+                ? (candidates.find(p => selectedPromptIds.includes(candId(p)) && p?.refsMode === 'custom')
+                    || findPromptCandidateById(selectedPromptIds[0], generator))
                 : (selectedItems.find(p => p?.refsMode === 'custom') || null);
             if (mode === 'raw') {
                 effectiveRawSystemPrompt = applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
@@ -909,6 +921,11 @@ export const moduleAiGenerator = {
         } else {
             // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
             effectivePresetName = effectivePresetName || null;
+            // 模块默认提示词的 role（未显式传入时按默认提示词条目生效）
+            if (!fallbackPromptRole) {
+                const defaultCand = resolveDefaultModulePrompt();
+                if (defaultCand) effectivePromptRole = defaultCand.role || 'user';
+            }
         }
 
         let callOptions = {};
@@ -988,8 +1005,8 @@ export const moduleAiGenerator = {
                 responseLength,
                 // 指定 ST OpenAI 预设（dryRun 组装时临时使用；空=用当前预设）
                 ...(effectivePresetName ? { presetName: effectivePresetName } : {}),
-                // 提示词组 role 覆盖（可选，弹窗生成时传入）
-                ...(fallbackPromptRole ? { fallbackPromptRole } : {}),
+                // 提示词 role（弹窗显式传入 > 条目/组生效 role）
+                ...(effectivePromptRole ? { fallbackPromptRole: effectivePromptRole } : {}),
                 // 续写模式：把截断文本前缀传给 aiCaller 注入 assistant 续写种子
                 ...(typeof continuePrefix === 'string' && continuePrefix ? { continuePrefix } : {}),
             };

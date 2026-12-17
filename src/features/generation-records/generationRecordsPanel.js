@@ -18,6 +18,7 @@ import { getTokenCountAsync } from '../../../../../../tokenizers.js';
 import { getAllPendingRecords, getPendingCount, buildRecordCallbacks, clearHandledRecords } from '../../services/moduleAiGenerator.js';
 import { taskRegistry } from '../../core/taskRegistry.js';
 import configManager from '../../singleton/configManager.js';
+import { findPromptCandidateById } from '../../services/promptLibraryService.js';
 
 const PANEL_HTML_URL = new URL('generationRecordsPanel.html', import.meta.url).href;
 
@@ -56,12 +57,12 @@ function recordSourceLabel(r) {
     const ids = r?.context?.promptIds;
     if (!Array.isArray(ids) || ids.length === 0) return '';
     const generator = configManager.getGeneratorByName(r.generatorName);
-    const prompts = Array.isArray(generator?.prompts) ? generator.prompts : [];
     const labels = [];
     let missing = false;
     for (const id of ids) {
-        const p = prompts.find(x => x.id === id);
-        if (p) labels.push(p.label || id);
+        // 优先从提示词库解析；旧记录回退 generator.prompts
+        const cand = findPromptCandidateById(id, generator);
+        if (cand) labels.push(cand.name || cand.label || id);
         else missing = true;
     }
     if (labels.length === 0) return '来源未映射';

@@ -57,7 +57,9 @@ export const DEFAULT_MODULE_ASYNC = {
     customApi: { ...DEFAULT_CUSTOM_API },
     autoGenerateOnMessageEnd: true, // MESSAGE_RECEIVED 时自动触发模块生成
     autoGenerateTrigger: 'always', // 'always' | 'tailCheck'（仅正文完整收尾时生成）
-    promptGroups: [], // 模块自己的提示词组（追加到全局组之后）
+    promptGroups: [], // ⚠️ 旧字段（模块本地提示词组，只读兼容；迁移后清空，改用提示词库引用）
+    promptGroupIds: [], // 引用的提示词库组 id 列表
+    defaultPromptId: '', // 默认提示词库条目 id（模块弹窗默认 + 自动生成用）
 };
 
 /**
@@ -73,8 +75,22 @@ export const DEFAULT_GENERATOR_ASYNC = {
     askPromptBeforeGenerate: false,
     presetName: '',
     customApi: { ...DEFAULT_CUSTOM_API },
-    promptGroups: [], // 该生成内容自己的提示词组（追加到全局组之后）
+    promptGroups: [], // ⚠️ 旧字段（只读兼容；迁移后清空）
 };
+
+/** 字符串数组归一（去空、去重、保序） */
+export function normalizeIdArray(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+        const id = String(raw ?? '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push(id);
+    }
+    return out;
+}
 
 /**
  * 规范化提示词组数组
@@ -174,6 +190,8 @@ export function normalizeModuleAsync(config) {
         autoGenerateOnMessageEnd: base.autoGenerateOnMessageEnd !== false,
         autoGenerateTrigger: ['always', 'tailCheck'].includes(base.autoGenerateTrigger) ? base.autoGenerateTrigger : 'always',
         promptGroups: normalizePromptGroups(base.promptGroups),
+        promptGroupIds: normalizeIdArray(base.promptGroupIds),
+        defaultPromptId: String(base.defaultPromptId || ''),
     };
 }
 

@@ -10,6 +10,7 @@ import { extensionFolderPath } from "./src/singleton/configManager.js";
 
 // 导入配置管理器
 import { default as configManager } from "./src/singleton/configManager.js";
+import { runLegacyPromptLibraryMigration } from "./src/services/promptLibraryService.js";
 
 // 导入事件处理器
 import { EventHandler } from "./src/core/eventHandler.js";
@@ -93,6 +94,9 @@ jQuery(async function () {
 
     // 手动加载配置
     configManager.load();
+
+    // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
+    runLegacyPromptLibraryMigration().catch(() => { /* 失败保留旧数据回退 */ });
 
     // 智能折叠：正文内联渲染的 <script> 不会执行，改由主文档事件委托统一接管
     initSmartFold();

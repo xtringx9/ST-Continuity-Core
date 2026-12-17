@@ -18,6 +18,7 @@ import { generateChangesSummary } from './ChangesSummary.js';
 import { handleExport, handleImport } from './ImportExport.js';
 import { renderModuleDetail } from './ModuleDetailRenderer.js';
 import { initGeneratorSettings } from './GeneratorSettings.js';
+import { initPromptLibraryView } from './PromptLibraryView.js';
 import { generateModuleFormat } from '../../modules/promptGenerator.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { persistScroll, restoreScroll } from '../../shared/scrollPersistence.js';
@@ -181,6 +182,9 @@ export function initModuleEditor(iframeDocument) {
     // 生成内容视图（合并自 generator-editor）
     initGeneratorSettings(doc);
 
+    // 提示词库视图（独立文件 prompt-library）
+    initPromptLibraryView(doc);
+
     // 初始化角色绑定页（左栏角色树 + 右栏编辑器骨架）
     initCharacterBinding(doc);
 
@@ -200,6 +204,7 @@ export function initModuleEditor(iframeDocument) {
     attachSearchClear(doc.querySelector('#view-modules .list-toolbar input'));
     attachSearchClear(doc.getElementById('gen-search'));
     attachSearchClear(doc.getElementById('binding-tree-search'));
+    attachSearchClear(doc.getElementById('promptlib-group-search'));
 
     // ---- 设置初始活动页面（分组折叠导航：还原分组展开态后再激活视图） ----
     restoreNavState();
@@ -516,9 +521,11 @@ function updateHeaderActionsForView(viewId) {
     const moduleActions = doc.getElementById('module-header-actions');
     const genActions = doc.getElementById('generator-header-actions');
     const bindingActions = doc.getElementById('binding-header-actions');
+    const promptLibActions = doc.getElementById('promptlib-header-actions');
     if (moduleActions) moduleActions.style.display = MODULE_HEADER_VIEWS.has(viewId) ? 'inline-flex' : 'none';
     if (genActions) genActions.style.display = viewId === 'view-generators' ? 'inline-flex' : 'none';
     if (bindingActions) bindingActions.style.display = viewId === 'view-profiles' ? 'inline-flex' : 'none';
+    if (promptLibActions) promptLibActions.style.display = viewId === 'view-prompt-library' ? 'inline-flex' : 'none';
 
     // 导入/导出仅属于模块分组内的页面
     const showImportExport = MODULE_GROUP_VIEWS.has(viewId);

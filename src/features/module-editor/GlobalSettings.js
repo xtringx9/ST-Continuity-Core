@@ -159,74 +159,81 @@ export function renderGlobalSettings(doc, settings, onChange, inject) {
                     <div class="detail-tab-item" data-target="settings-tab-async">${translate('ccore_settings_tab_async')}</div>
                 </div>
                 <div id="settings-tab-general" class="detail-tab-panel active">
-                <div class="form-section-title">${translate('ccore_title_tag_settings')}</div>
-                
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_module_tag')}</label>
-                        <input type="text" id="global-module-tag" value="${settings.moduleTag || 'module'}" placeholder="${translate('ccore_placeholder_default_module')}">
-                    </div>
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_module_update_tag')}</label>
-                        <input type="text" id="global-module-update-tag" value="${settings.moduleUpdateTag || 'module_update'}" placeholder="${translate('ccore_placeholder_default_module_update')}">
-                    </div>
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_compatible_module_tags')}</label>
-                        <input type="text" id="global-compatible-module-tags" value="${(settings.compatibleModuleTags || []).join(',')}" placeholder="${translate('ccore_placeholder_compatible_module_tags')}">
-                    </div>
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_cot_tags')}</label>
-                        <input type="text" id="global-cot-tags" value="${(settings.cotTags || []).join(',')}" placeholder="${translate('ccore_placeholder_tags')}">
-                    </div>
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_content_tag')}</label>
-                        <input type="text" id="global-content-tag" value="${(settings.contentTag || []).join(',')}" placeholder="${translate('ccore_placeholder_tags')}">
-                    </div>
-                    <div class="form-group">
-                        <label>${translate('ccore_label_global_content_remain_layers')}</label>
-                        <input type="number" id="global-content-remain-layers" value="${settings.contentRemainLayers !== undefined ? settings.contentRemainLayers : 6}" placeholder="${translate('ccore_placeholder_content_remain_layers')}">
+                <div class="cc-form-section">
+                    <div class="form-section-title">${translate('ccore_title_tag_settings')}</div>
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_module_tag')}</label>
+                            <input type="text" id="global-module-tag" value="${settings.moduleTag || 'module'}" placeholder="${translate('ccore_placeholder_default_module')}">
+                        </div>
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_module_update_tag')}</label>
+                            <input type="text" id="global-module-update-tag" value="${settings.moduleUpdateTag || 'module_update'}" placeholder="${translate('ccore_placeholder_default_module_update')}">
+                        </div>
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_compatible_module_tags')}</label>
+                            <input type="text" id="global-compatible-module-tags" value="${(settings.compatibleModuleTags || []).join(',')}" placeholder="${translate('ccore_placeholder_compatible_module_tags')}">
+                        </div>
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_cot_tags')}</label>
+                            <input type="text" id="global-cot-tags" value="${(settings.cotTags || []).join(',')}" placeholder="${translate('ccore_placeholder_tags')}">
+                        </div>
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_content_tag')}</label>
+                            <input type="text" id="global-content-tag" value="${(settings.contentTag || []).join(',')}" placeholder="${translate('ccore_placeholder_tags')}">
+                        </div>
+                        <div class="form-group">
+                            <label>${translate('ccore_label_global_content_remain_layers')}</label>
+                            <input type="number" id="global-content-remain-layers" value="${settings.contentRemainLayers !== undefined ? settings.contentRemainLayers : 6}" placeholder="${translate('ccore_placeholder_content_remain_layers')}">
+                        </div>
                     </div>
                 </div>
 
-                <div class="form-section-title">${translate('ccore_title_global_prompt_config')}</div>
+                <div class="cc-form-section">
+                    <div class="form-section-title">${translate('ccore_title_global_prompt_config')}</div>
 
-                ${renderTristatePromptEditor('global-prompt', translate('ccore_label_global_prompt'), settings.prompt, '{{ccore_module_prompt}}')}
+                    ${renderTristatePromptEditor('global-prompt', translate('ccore_label_global_prompt'), settings.prompt, '{{ccore_module_prompt}}')}
 
-                ${renderTristatePromptEditor('global-order-prompt', translate('ccore_label_global_order_prompt'), settings.orderPrompt, '{{ccore_module_order}}')}
+                    ${renderTristatePromptEditor('global-order-prompt', translate('ccore_label_global_order_prompt'), settings.orderPrompt, '{{ccore_module_order}}')}
 
-                ${renderTristatePromptEditor('global-usage-prompt', translate('ccore_label_global_usage_prompt'), settings.usagePrompt, '{{ccore_module_guide}}')}
+                    ${renderTristatePromptEditor('global-usage-prompt', translate('ccore_label_global_usage_prompt'), settings.usagePrompt, '{{ccore_module_guide}}')}
 
-                ${renderTristatePromptEditor('global-module-data-prompt', translate('ccore_label_global_module_data_prompt'), settings.moduleDataPrompt, '{{ccore_module_data}}')}
+                    ${renderTristatePromptEditor('global-module-data-prompt', translate('ccore_label_global_module_data_prompt'), settings.moduleDataPrompt, '{{ccore_module_data}}')}
 
-                ${renderMacroInjectSection(inject)}
-
-                <div class="form-section-title">${translate('ccore_title_global_style_config')}</div>
-
-                <div class="form-group form-full-width">
-                    <label>${translate('ccore_label_global_container_styles')}</label>
-                    <textarea id="global-container-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.containerStyles || ''}</textarea>
+                    ${renderMacroInjectSection(inject)}
                 </div>
 
-                <div class="form-group form-full-width">
-                    <label>${translate('ccore_label_global_external_styles')}</label>
-                    <textarea id="global-external-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.externalStyles || ''}</textarea>
+                <div class="cc-form-section">
+                    <div class="form-section-title">${translate('ccore_title_global_style_config')}</div>
+
+                    <div class="form-group form-full-width">
+                        <label>${translate('ccore_label_global_container_styles')}</label>
+                        <textarea id="global-container-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.containerStyles || ''}</textarea>
+                    </div>
+
+                    <div class="form-group form-full-width">
+                        <label>${translate('ccore_label_global_external_styles')}</label>
+                        <textarea id="global-external-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.externalStyles || ''}</textarea>
+                    </div>
+
+                    <div class="form-group form-full-width">
+                        <label>${translate('ccore_label_global_bottom_styles')}</label>
+                        <textarea id="global-bottom-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.bottomStyles || ''}</textarea>
+                    </div>
                 </div>
 
-                <div class="form-group form-full-width">
-                    <label>${translate('ccore_label_global_bottom_styles')}</label>
-                    <textarea id="global-bottom-styles" rows="2" placeholder="${translate('ccore_placeholder_inject_styles')}">${settings.bottomStyles || ''}</textarea>
-                </div>
+                <div class="cc-form-section">
+                    <div class="form-section-title">${translate('ccore_title_other_settings')}</div>
 
-                <div class="form-section-title">${translate('ccore_title_other_settings')}</div>
+                    <div class="form-group">
+                        <label>${translate('ccore_label_global_time_format')}</label>
+                        <input type="text" id="global-time-format" value="${settings.timeFormat || ''}">
+                    </div>
 
-                <div class="form-group">
-                    <label>${translate('ccore_label_global_time_format')}</label>
-                    <input type="text" id="global-time-format" value="${settings.timeFormat || ''}">
-                </div>
-
-                <div class="form-group">
-                    <label>${translate('ccore_label_global_timeline_modules')}</label>
-                    <input type="text" id="global-timeline-modules" value="${(settings.timeline?.moduleNames || []).join(',')}" placeholder="${translate('ccore_placeholder_global_timeline_modules')}">
+                    <div class="form-group">
+                        <label>${translate('ccore_label_global_timeline_modules')}</label>
+                        <input type="text" id="global-timeline-modules" value="${(settings.timeline?.moduleNames || []).join(',')}" placeholder="${translate('ccore_placeholder_global_timeline_modules')}">
+                    </div>
                 </div>
 
                 <div class="spacer-bottom"></div>

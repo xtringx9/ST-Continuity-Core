@@ -3,6 +3,7 @@
 // 生成内容没有独立异步开关（是否出现沿用 generator.enabled）；模块开关取 module_config.async.enabled。
 
 import configManager from '../singleton/configManager.js';
+import { resolveDefaultPromptGroup as resolveDefaultPromptGroupFromLibrary } from './promptLibraryService.js';
 
 /** followGlobal=false 时可被 scope 覆写的字段（raw 两段与 snapshotInterval 始终跟随全局） */
 const OVERRIDE_FIELDS = [
@@ -51,23 +52,30 @@ export function resolveAsyncConfig(scope) {
 }
 
 /**
- * 合并提示词组：scope 本地组 + 全局组（本地在前，本地默认组优先）
+ * 兼容旧调用：把 scope 可用提示词按组拍平成 [{ id, name, role, prompt, isDefault }]。
+ * 新代码请直接用 promptLibraryService 的 getGeneratorPopupGroups / getModulePopupGroups。
  * @param {string} [scope]
  * @returns {Array}
  */
 export function resolvePromptGroups(scope) {
+    // 延迟 import 避免顶层循环依赖
     const globalGroups = configManager.getGlobalAsyncConfig().promptGroups || [];
+    if (!scope || scope === 'modules') {
+        const localGroups = getScopeAsyncBlock(scope)?.promptGroups || [];
+        return [...localGroups, ...globalGroups];
+    }
     const localGroups = getScopeAsyncBlock(scope)?.promptGroups || [];
     return [...localGroups, ...globalGroups];
 }
 
 /**
- * 取 scope 的默认提示词组（本地 isDefault 优先，其次全局 isDefault）
+ * 取 scope 的默认提示词（模块：defaultPromptId 优先，其次旧 isDefault 组；
+ * 生成内容：fixedPromptId 优先，其次旧 activePromptId）。
  * @param {string} [scope]
- * @returns {Object|null}
+ * @returns {{id:string,name:string,role:string,prompt:string,isDefault:boolean,candidate?:Object}|null}
  */
 export function resolveDefaultPromptGroup(scope) {
-    return resolvePromptGroups(scope).find(g => g.isDefault) || null;
+    return resolveDefaultPromptGroupFromLibrary(scope);
 }
 
 /**

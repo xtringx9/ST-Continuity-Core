@@ -13,7 +13,7 @@ import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderC
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
 import { IframeDialog } from '../shared/IframeDialog.js';
-import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword, sortPromptsForDisplay } from '../shared/promptFilter.js';
+import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
 import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
@@ -22,7 +22,8 @@ import { incrementalModulesChanged } from '../core/pipeline/incrementalModuleCom
 import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeAffect.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
-import { resolveAsyncConfig, resolvePromptGroups, resolveDefaultPromptGroup, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
+import { resolveAsyncConfig, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
+import { getGeneratorPopupGroups, getModulePopupGroups, resolveDefaultModulePrompt } from '../services/promptLibraryService.js';
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
@@ -1009,12 +1010,46 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const host = createDialogHost(hostDoc);
     /** 弹窗内小按钮的宿主样式类：ST Popup 用 menu_button，iframe 内用 btn-secondary */
     const btnClass = host.isIframe ? 'btn-secondary' : 'menu_button';
-    const groups = Array.isArray(promptGroups) ? promptGroups.filter(g => g && g.name) : [];
-    // 提示词组（原样填入）与生成内容自身的提示词（需要套前置/后置）
-    const groupItems = groups.filter(g => !g.compose);
-    const promptItems = groups.filter(g => g.compose);
-    // 本次弹窗里选中的「内容提示词」id（用于记录生成来源；选提示词组/未选则为 null）
+    // 两级选择候选：组 [{ id, name, role, prompts: [candidate...] }]
+    const candidateGroups = Array.isArray(promptGroups)
+        ? promptGroups.filter(g => g && g.id && Array.isArray(g.prompts))
+        : [];
+    const allEntries = [];
+    for (const g of candidateGroups) {
+        // generator 类型组（原生成内容自身 prompts）套生成内容前后置提示词；simple 组（原提示词组）原样填入
+        const compose = g.type === 'generator';
+        for (const p of g.prompts) {
+            const entryId = p.promptId || p.id || `${g.id}:${allEntries.length}`;
+            allEntries.push({
+                ...p,
+                id: entryId,
+                promptId: p.promptId || (p.id || ''),
+                groupId: g.id,
+                groupName: g.name || '',
+                groupRole: g.role || 'user',
+                name: p.name || p.label || '（未命名）',
+                prompt: p.content ?? p.prompt ?? '',
+                role: p.role || g.role || 'user',
+                compose,
+            });
+        }
+    }
+    // 选中条目填入正文：compose=true 的条目套前后置提示词，空行分隔；其余原样
+    const withAffixes = (g) => {
+        if (!g) return '';
+        if (!g.compose) return g.prompt || '';
+        return [affixes?.prefix, g.prompt, affixes?.suffix]
+            .filter(s => typeof s === 'string' && s.trim())
+            .join('\n\n');
+    };
+    // 扁平候选列表（按 id 查找用）；promptItems 为当前展示池（当前组 / 全库搜索）
+    const groups = allEntries;
+    const groupItems = [];
+    let promptItems = [];
+    // 本次弹窗里选中的提示词 id（用于记录生成来源；未选则为 null）
     let pickedPromptId = null;
+    // 默认勾选「全库搜索」：搜索范围为当前配置选中的全部提示词组
+    let searchAllGroups = true;
 
     // 原生下拉的宽度会按最长选项撑开，超长名称截断显示，避免溢出弹窗
     const shortLabel = (name, max = 24) => {
@@ -1027,12 +1062,29 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         const tags = Array.isArray(g.tags) ? g.tags.filter(Boolean) : [];
         const suffix = tags.length ? ` · ${tags.join(' / ')}` : '';
         const opt = host.doc.createElement('option');
-        opt.value = String(g.id);
-        opt.title = tags.length ? `${g.name}（${tags.join('、')}）` : g.name;
-        opt.textContent = `${shortLabel(g.name)}${suffix}`;
+        opt.value = String(g.promptId || g.id);
+        const prefix = searchAllGroups ? `${g.groupName || ''} · ` : '';
+        opt.title = `${prefix}${g.name}${tags.length ? `（${tags.join('、')}）` : ''}`;
+        opt.textContent = `${shortLabel(`${prefix}${g.name}`)}${suffix}`;
         return opt;
     };
 
+    // 第一级：提示词组下拉
+    const $groupSel = $('<select>')
+        .css({
+            flex: '0 1 80px',
+            width: '80px',
+            minWidth: '0',
+            maxWidth: '80px',
+            boxSizing: 'border-box',
+            margin: '0',
+            fontSize: '12px',
+            lineHeight: '1.2',
+            padding: '3px 4px',
+            height: '28px',
+        })
+        .prop('disabled', searchAllGroups);
+    // 第二级：提示词下拉
     const $groupSelect = $('<select>')
         .css({
             flex: '1',
@@ -1047,10 +1099,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             height: '28px',
         });
 
-    // 标签筛选：仅内容提示词带 tags；单选（与编辑器一致）：''=全部 / '__untagged__'=未打标签 / 具体标签名
-    // 设了标签筛选时隐藏「提示词组」（它们没有标签）；搜索词与标签是 AND 关系
-    const allTags = collectPromptTags(promptItems);
-    const hasUntagged = hasUntaggedPrompt(promptItems);
+    // 标签筛选：单选（与编辑器一致）：''=全部 / '__untagged__'=未打标签 / 具体标签名
+    // 搜索词与标签是 AND 关系
+    const allTags = collectPromptTags(allEntries);
+    const hasUntagged = hasUntaggedPrompt(allEntries);
     // 恢复该场景上次的标签筛选（已不存在的标签忽略；兼容旧版 { tags: [...] } 多选记忆）
     const memoScope = meta?.genName || 'modules';
     const memo = _readPromptDialogMemo(memoScope);
@@ -1063,6 +1115,50 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     let keyword = '';
     // 结果池当前展示的候选（受搜索/标签筛选影响），供「随机」按钮取池
     let visibleCandidates = [];
+
+    // 默认/上次选中的提示词 → 决定初始组；默认条目标记 isDefault（模块默认项）
+    const defaultPromptId = String(meta?.defaultPromptId || '');
+    const defaultEntry = defaultPromptId
+        ? allEntries.find(e => String(e.promptId || e.id) === defaultPromptId)
+        : null;
+    if (defaultEntry) defaultEntry.isDefault = true;
+    const memoEntry = memo?.group
+        ? allEntries.find(e => String(e.id) === String(memo.group) || String(e.promptId) === String(memo.group))
+        : null;
+    let activeGroupId = (defaultEntry || memoEntry)?.groupId || candidateGroups[0]?.id || '';
+    const computePromptPool = () => {
+        promptItems = searchAllGroups
+            ? allEntries
+            : allEntries.filter(e => e.groupId === activeGroupId);
+    };
+    computePromptPool();
+    const rebuildGroupSelOptions = () => {
+        const frag = host.doc.createDocumentFragment();
+        if (candidateGroups.length === 0) {
+            const ph = host.doc.createElement('option');
+            ph.value = '';
+            ph.textContent = '无可选提示词组';
+            frag.appendChild(ph);
+            $groupSel[0].replaceChildren(frag);
+            $groupSel.val('');
+            return;
+        }
+        candidateGroups.forEach(g => {
+            const opt = host.doc.createElement('option');
+            opt.value = String(g.id);
+            opt.title = g.name || '';
+            opt.textContent = shortLabel(g.name || '（未命名组）', 5);
+            frag.appendChild(opt);
+        });
+        $groupSel[0].replaceChildren(frag);
+        $groupSel.val(activeGroupId);
+    };
+    /** 切换组 / 全库搜索后刷新第二级候选池 */
+    const updatePromptPool = () => {
+        computePromptPool();
+        lastOptionsKey = null;
+        rebuildGroupSelect();
+    };
 
     /** 提示词条目可搜索字段：与编辑器一致（label/source/content/tags，弹窗里对应 name/source/prompt/tags） */
     const PROMPT_ITEM_SEARCH_FIELDS = ['name', 'source', 'prompt', 'tags'];
@@ -1091,7 +1187,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         const prev = String($groupSelect.val() ?? '');
         const visiblePromptItems = promptItems.filter(matchesItem);
         const visibleGroupItems = activeTag ? [] : groupItems.filter(matchesItem);
-        const optionsKey = `${keyword}\u0000${activeTag}`;
+        const optionsKey = `${activeGroupId}\u0000${searchAllGroups ? 'all' : 'group'}\u0000${keyword}\u0000${activeTag}`;
         // 结果池顺序与 refreshMatchList 一致（内容提示词 → 提示词组）
         visibleCandidates = [...visiblePromptItems, ...visibleGroupItems];
 
@@ -1099,7 +1195,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             const frag = host.doc.createDocumentFragment();
             const placeholder = host.doc.createElement('option');
             placeholder.value = '';
-            placeholder.textContent = allowNone ? '不使用提示词组（走内容提示词）' : '— 选择提示词 —';
+            placeholder.textContent = allowNone ? '不使用提示词（清空）' : '— 选择提示词 —';
             frag.appendChild(placeholder);
 
             if (visibleGroupItems.length && visiblePromptItems.length) {
@@ -1134,6 +1230,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         // 把候选直接列出来（下拉框是收起的，不列出就看不到筛选结果）
         refreshMatchList(visibleGroupItems, visiblePromptItems);
     };
+    rebuildGroupSelOptions();
     rebuildGroupSelect();
 
     // 小胶囊样式：iframe 内复用 editor-shell 的标签池样式（.cc-tag-pool-chip）；
@@ -1203,7 +1300,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const $searchInput = $('<input type="search">')
         .addClass('text_pole')
         .attr({ placeholder: '搜索提示词…', spellcheck: 'false' })
-        .css({ width: '100%', height: '28px', margin: '0', boxSizing: 'border-box', fontSize: '12px' })
+        .css({ flex: '1 1 0', minWidth: '0', height: '28px', margin: '0', boxSizing: 'border-box', fontSize: '12px' })
         .on('input', () => {
             keyword = String($searchInput.val() || '');
             rebuildGroupSelect();
@@ -1306,7 +1403,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     rebuildGroupSelect();
 
     const $roleSelect = $('<select>')
-        .css({ flex: '0 0 110px', margin: '0', boxSizing: 'border-box', fontSize: '12px', lineHeight: '1.2', padding: '3px 6px', height: '28px' })
+        .css({ flex: '0 0 82px', width: '82px', minWidth: '0', maxWidth: '82px', margin: '0', boxSizing: 'border-box', fontSize: '12px', lineHeight: '1.2', padding: '3px 4px', height: '28px' })
         .append('<option value="user">user</option>')
         .append('<option value="assistant">assistant</option>')
         .append('<option value="system">system</option>')
@@ -1388,16 +1485,35 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             );
     }
 
-    // 第一行：提示词下拉（占满）+ 消息角色下拉（不显示标题）；第二行：char名 + 楼层记忆 + 重置
+    // 第一行：提示词组下拉 + 提示词下拉 + 消息角色下拉；第二行：全库搜索 + char名 + 楼层记忆 + 引用 + 重置
     const fieldLabelCss = { fontSize: '12px', whiteSpace: 'nowrap', flex: '0 0 auto' };
+    $groupSel.on('change', () => {
+        activeGroupId = String($groupSel.val() || '');
+        if (searchAllGroups) return;
+        updatePromptPool();
+    });
     const $groupRow = $('<div>')
         .css({ display: 'flex', alignItems: 'center', gap: '6px', margin: '0', width: '100%', boxSizing: 'border-box' })
-        .append($('<span>').text('提示词').css(fieldLabelCss), $groupSelect, $roleSelect);
+        .append(
+            $('<span>').text('组').css(fieldLabelCss), $groupSel,
+            $('<span>').text('提示词').css(fieldLabelCss), $groupSelect, $roleSelect,
+        );
     // 没有任何候选时不显示随机按钮（点了也只会提示空池）
-    if (groups.length) $groupRow.append($randomBtn);
+    if (allEntries.length) $groupRow.append($randomBtn);
 
     const $fieldRow = $('<div>')
         .css({ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', margin: '0', width: '100%', boxSizing: 'border-box' });
+    const $globalSearchCb = $('<input type="checkbox">')
+        .prop('checked', searchAllGroups)
+        .on('change', (e) => {
+            searchAllGroups = !!e.target.checked;
+            $groupSel.prop('disabled', searchAllGroups);
+            updatePromptPool();
+        });
+    const $globalSearchLabel = $('<label>')
+        .css({ display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', fontSize: '12px', whiteSpace: 'nowrap', cursor: 'pointer' })
+        .attr('title', '搜索范围为当前配置选中的全部提示词组')
+        .append($globalSearchCb, $('<span>').text('全库搜索'));
     if ($charMacroGroup) $fieldRow.append($charMacroGroup);
 
     // module_data 锚点：仅影响本次生成里 {{CONTINUITY_MODULE_DATA}} 的取数楼层（不改世界书内容）。
@@ -2022,36 +2138,20 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             writingMode: 'horizontal-tb',
         })
         .on('click', () => {
-            // 选中了提示词 → 恢复到该提示词的原文（含前置/后置）；未选 → 回到默认提示词
+            // 选中了提示词 → 恢复该条目原文（generator 组条目套前后置）；未选 → 回到默认提示词
             const g = groups.find(x => String(x.id) === String($groupSelect.val()));
-            if (!g) {
-                $textarea.val(defaultPrompt || '');
-                return;
-            }
-            if (g.compose) {
-                const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
-                    .filter(s => typeof s === 'string' && s.trim());
-                $textarea.val(parts.join('\n\n'));
-            } else {
-                $textarea.val(g.prompt || '');
-            }
+            $textarea.val(g ? withAffixes(g) : (defaultPrompt || ''));
         });
     // 放到第二行最右侧，避免单独占一行留出大片空白
     $fieldRow.append($restoreBtn);
 
     $groupSelect.on('change', () => {
         const g = groups.find(x => String(x.id) === String($groupSelect.val()));
-        // 只有「内容提示词」有稳定 id；提示词组不是生成内容的条目，记来源时记 null
-        pickedPromptId = (g && g.compose && g.promptId) ? g.promptId : null;
+        // 提示词库条目带全局唯一 promptId；旧提示词组无稳定 id，记来源时记 null
+        pickedPromptId = g ? (g.promptId || null) : null;
         if (g) {
-            // 只有生成内容自身的提示词才套前置/后置；普通提示词组原样填入
-            if (g.compose) {
-                const parts = [affixes?.prefix, g.prompt, affixes?.suffix]
-                    .filter(s => typeof s === 'string' && s.trim());
-                $textarea.val(parts.join('\n\n'));
-            } else {
-                $textarea.val(g.prompt || '');
-            }
+            // generator 类型组条目套生成内容前后置提示词；simple 组条目原样填入
+            $textarea.val(withAffixes(g));
             if (g.role) $roleSelect.val(g.role);
             // 该提示词的楼层记忆模式 → 弹窗下拉同步（当前/最新楼层/指定楼层）
             if (g.floorMode === 'latest' || g.floorMode === 'current') {
@@ -2078,11 +2178,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 默认选中「设为默认」的提示词组；生成内容（allowNone）保持「不使用」占位，避免默认覆盖自身 prompts
     const defaultGroup = allowNone ? null : groups.find(g => g.isDefault);
     if (defaultGroup) {
-        $groupSelect.val(String(defaultGroup.id));
-        $textarea.val(defaultGroup.prompt || '');
-        if (defaultGroup.role) $roleSelect.val(defaultGroup.role);
-        // 默认项也显示选中底色
-        rebuildGroupSelect();
+        // 触发 change：同步正文 / 角色 / 楼层记忆 / 引用 / 选中底色
+        $groupSelect.val(String(defaultGroup.id)).trigger('change');
     }
 
     // 恢复该场景上次选中的提示词（条目已删除/被标签筛掉则忽略，保留默认）
@@ -2110,7 +2207,12 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         // alignSelf:flex-start 避免左列被结果池撑高，量到的才是「搜索框+标签池」的真实高度
         .css({ display: 'flex', flexDirection: 'column', gap: host.isIframe ? '6px' : '4px', flex: '1 1 0', minWidth: '0', alignSelf: 'flex-start' });
     leftColRef = $leftCol;
-    if (groups.length) $leftCol.append($searchInput);
+    if (groups.length) {
+        const $searchRow = $('<div>')
+            .css({ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', boxSizing: 'border-box' })
+            .append($searchInput, $globalSearchLabel);
+        $leftCol.append($searchRow);
+    }
     if ($tagBar) $leftCol.append($tagBar);
     const $layoutRow = $('<div>').css({ display: 'flex', gap: '8px', alignItems: 'stretch', margin: '0' });
     if ($leftCol.children().length) $layoutRow.append($leftCol);
@@ -2239,12 +2341,14 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     }
 
     // 模块才需要传提示词配置(其他生成内容从 generator_config 读)
+    let moduleDefaultPromptId = '';
     if (isModule) {
         options.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
         options.rawUserPrompt = asyncConfig.rawUserPromptTemplate || '';
-        // 默认生成提示词 = 设为默认的提示词组 prompt（模块本地默认组优先，其次全局；无则空）
-        const defaultGroup = resolveDefaultPromptGroup(generatorName);
-        options.pipelineModifier = defaultGroup?.prompt || '';
+        // 默认生成提示词 = 模块 defaultPromptId 指向的提示词库条目（旧数据回退 isDefault 组）
+        const defaultCand = resolveDefaultModulePrompt();
+        moduleDefaultPromptId = defaultCand?.promptId || '';
+        options.pipelineModifier = defaultCand?.content || defaultCand?.prompt || '';
     }
 
     // 生成前询问/强制弹窗（模块与 generator 均适用；raw 模式用自定义提示词，无弹窗概念）
@@ -2256,30 +2360,19 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     let pickedPromptLabel = '';
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
         const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
-        // 生成内容弹窗额外列出它自己的 prompts，方便临时挑一条，不用先在配置页改「当前条目」
-        // 顺序与编辑器提示词列表一致（同一份排序方式记忆）
-        const generatorPrompts = isModule ? [] : sortPromptsForDisplay(generator?.prompts || [], p => p.label).map((p, i) => ({
-            id: `genprompt:${p.id || i}`,
-            promptId: p.id || null,
-            name: p.label || `#${i + 1}`,
-            // 与编辑器搜索字段对齐：label(→name) / source / content(→prompt) / tags
-            source: typeof p.source === 'string' ? p.source : '',
-            prompt: p.content || '',
-            role: null,
-            tags: Array.isArray(p.tags) ? p.tags : [],
-            floorMode: p.floorMode === 'latest' ? 'latest' : (p.floorMode === 'range' ? 'range' : 'current'),
-            floorRange: p.floorRange || { start: 0, end: 100 },
-            compose: true,
-            // 引用开关（custom 时正文含 {{ccore_gen_refs}}，弹窗里可手动选具体番外）
-            refsMode: p.refsMode === 'custom' ? 'custom' : 'none',
-        }));
-        const promptCandidates = [...resolvePromptGroups(generatorName), ...generatorPrompts];
+        // 两级按组选：候选组来自提示词库引用（旧数据回退 promptGroups / generator.prompts）
+        const promptGroups = isModule ? getModulePopupGroups() : getGeneratorPopupGroups(generatorName);
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
-            promptCandidates,
+            promptGroups,
             !isModule,
             isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
-            { mesId, title: isModule ? '模块' : (generator?.displayName || generatorName), genName: generatorName },
+            {
+                mesId,
+                title: isModule ? '模块' : (generator?.displayName || generatorName),
+                genName: generatorName,
+                defaultPromptId: moduleDefaultPromptId,
+            },
             // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容：默认「当前」
             isModule ? 'prev' : 'current',
             // iframe 宿主（番外等）传自己的 document：弹窗改用 IframeDialog 渲染
@@ -2289,16 +2382,22 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
             return;
         }
-        // 生成内容选「不使用提示词组」时为空 → 走自身 prompts（模块留空则保留默认组，避免生成指令丢失）
+        // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块留空则保留默认组，避免生成指令丢失）
         if (edited.prompt) options.pipelineModifier = edited.prompt;
         else if (!isModule) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
-        // 选「不使用提示词组」/选了提示词组时为 []：显式表示"本版无来源"，不再回退到模式默认值
+        // 选「不使用」时为 []：显式表示"本版无来源"，不再回退到模式默认值
         options.selectedPromptIds = edited.promptId ? [edited.promptId] : [];
         // toast 用提示词标题（按弹窗里实际选中的那条解析）
         if (edited.promptId) {
-            pickedPromptLabel = promptCandidates.find(c => c.promptId === edited.promptId)?.name || '';
+            for (const g of promptGroups) {
+                const hit = (g.prompts || []).find(p => String(p.promptId || p.id) === String(edited.promptId));
+                if (hit) {
+                    pickedPromptLabel = hit.name || hit.label || '';
+                    break;
+                }
+            }
         }
         // 弹窗里已决定锚点：即使选「默认」也显式传 null，避免被提示词的「楼层记忆」再覆盖
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
@@ -2479,8 +2578,8 @@ export function continueGeneratorContent(mesId, generatorName, prefix, targetSwi
                 if (isModule) {
                     genOptions.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
                     genOptions.rawUserPrompt = asyncConfig.rawUserPromptTemplate || '';
-                    const defaultGroup = resolveDefaultPromptGroup(generatorName);
-                    genOptions.pipelineModifier = defaultGroup?.prompt || '';
+                    const defaultCand = resolveDefaultModulePrompt();
+                    genOptions.pipelineModifier = defaultCand?.content || defaultCand?.prompt || '';
                 }
                 const result = await moduleAiGenerator.generate(mesId, genOptions);
                 if (result.success) {
