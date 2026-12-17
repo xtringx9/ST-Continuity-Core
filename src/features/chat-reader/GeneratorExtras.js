@@ -322,8 +322,9 @@ export function activateExtrasView() {
     adoptCurrentChatIfSelected();
     renderCharList(charSearchEl?.value || '');
     ensureDefaultSelection();
-    // 移动端：已有选中的聊天时直接回到详情单栏，而不是角色列表
+    // 移动端：已有选中的聊天时直接回到详情单栏；没有加载聊天时自动展示角色栏
     if (chatSelectEl?.value) doc.body.classList.add('mobile-view-detail-extras');
+    else showExtrasAsideWhenNoChat();
     // 当前聊天读的是内存 chat：重新进入番外时重收集一次，拿到新楼层/新版本（选中项与版本号尽量保留）
     if (isCurrentChat) refreshCurrentChatEntries();
 }
@@ -395,6 +396,7 @@ function syncCurrentChatIdentity() {
     renderToc();
     renderCharList(charSearchEl?.value || '');
     ensureDefaultSelection();
+    showExtrasAsideWhenNoChat();
     return true;
 }
 
@@ -418,6 +420,7 @@ function leaveCurrentChatMode() {
         if (remapBarEl) remapBarEl.hidden = true;
         renderToc();
         showEmpty('已退出当前聊天，请在左侧重新选择聊天');
+        showExtrasAsideWhenNoChat(true);
         return;
     }
 
@@ -452,6 +455,7 @@ export function refreshExtrasOnOpen() {
     renderCharList(charSearchEl?.value || '');
     // rerenderBody:false —— 内容未变则保留现有 DOM，避免重开时重跑 markdown/过滤/消毒
     if (isCurrentChat) refreshCurrentChatEntries({ rerenderBody: false });
+    showExtrasAsideWhenNoChat();
 }
 
 /**
@@ -561,6 +565,14 @@ function applyAsideCollapsed(collapsed) {
         asideToggleBtn.textContent = asideCollapsed ? '❯' : '❮';
         asideToggleBtn.title = asideCollapsed ? '展开角色栏' : '收起角色栏';
     }
+}
+
+/** 没有加载聊天时自动展示角色栏（桌面展开收起状态；手机退出详情单栏） */
+function showExtrasAsideWhenNoChat(force = false) {
+    if (!doc) return;
+    if (!force && chatSelectEl?.value) return;
+    doc.body.classList.remove('mobile-view-detail-extras');
+    if (!isNarrowScreen() && asideCollapsed) applyAsideCollapsed(false);
 }
 
 function readAsideCollapsed() {
@@ -760,6 +772,7 @@ async function populateChatSelect() {
         chatSelectEl.appendChild(opt);
         chatSelectEl.disabled = true;
         showEmpty('该角色没有聊天记录');
+        showExtrasAsideWhenNoChat();
         return;
     }
 
@@ -799,6 +812,7 @@ async function onChatChange() {
         return;
     }
     historyMessages = isCurrentChat ? null : messages;
+    doc.body.classList.add('mobile-view-detail-extras');
 
     entries = collectEntries(messages);
     selectedKey = null;
@@ -1198,6 +1212,8 @@ function renderToc() {
                 const isSel = e.key === selectedKey;
                 vb.className = 'extras-toc-ver'
                     + (i === e.index ? (isSel ? ' active' : ' current') : '');
+                vb.dataset.key = e.key;
+                vb.dataset.versionIndex = String(i);
                 const src = getVersionSource(e, v);
                 const vSumText = src && !src.missing
                     ? `${src.text} · ${getVersionSummary(e, i)}`
@@ -1350,15 +1366,20 @@ function selectEntry(key, versionIndex = null) {
     renderReader(entry);
     // 手机：目录是覆盖在正文上的浮层，选中条目后自动收起
     if (isNarrowScreen()) toggleExtrasToc(false);
-    // 目录滚动到当前条目（尽量居中；刷新后恢复上次阅读时也能直接看到它）
+    // 目录滚动到当前条目（尽量居中；点版本时居中该版本按钮，刷新恢复时也能直接看到它）
     doc?.defaultView?.requestAnimationFrame(() => {
         if (!tocEl) return;
         const item = Array.from(tocEl.querySelectorAll('.extras-toc-item') || [])
             .find((el) => el.dataset.key === key);
         if (!item) return;
+        const versionBtn = versionIndex !== null
+            ? Array.from(tocEl.querySelectorAll('.extras-toc-ver') || [])
+                .find((el) => el.dataset.key === key && el.dataset.versionIndex === String(versionIndex))
+            : null;
+        const target = versionBtn || item;
         const listRect = tocEl.getBoundingClientRect();
-        const itemRect = item.getBoundingClientRect();
-        const delta = (itemRect.top - listRect.top) - (tocEl.clientHeight - itemRect.height) / 2;
+        const targetRect = target.getBoundingClientRect();
+        const delta = (targetRect.top - listRect.top) - (tocEl.clientHeight - targetRect.height) / 2;
         if (Math.abs(delta) > 2) tocEl.scrollTop += delta;
     });
 }

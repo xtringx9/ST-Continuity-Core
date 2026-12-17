@@ -221,21 +221,11 @@ export function initChatReader(iframeDoc) {
 
     // 桌面：收起/展开左角色栏
     if (asideToggleBtn) {
-        const applyAsideState = (collapsed) => {
-            const split = splitEl || doc.querySelector('#reader-view-read .md-split');
-            if (!split) return;
-            split.classList.toggle('aside-collapsed', collapsed);
-            // 同步内联样式，避免样式表缓存导致规则未生效时按钮“没反应”
-            const aside = split.querySelector('.md-aside');
-            if (aside) aside.style.display = collapsed ? 'none' : '';
-            asideToggleBtn.textContent = collapsed ? '❯' : '❮';
-            asideToggleBtn.title = collapsed ? '展开角色栏' : '收起角色栏';
-        };
         asideToggleBtn.addEventListener('click', () => {
             const split = splitEl || doc.querySelector('#reader-view-read .md-split');
-            applyAsideState(!split?.classList.contains('aside-collapsed'));
+            applyReaderAsideState(!split?.classList.contains('aside-collapsed'));
         });
-        applyAsideState(false);
+        applyReaderAsideState(false);
     }
 
     // 关闭按钮：由父窗口 EntryButton 在 onLoad 绑定（对齐其它编辑器惯例）。
@@ -305,9 +295,9 @@ export function initChatReader(iframeDoc) {
 
     resetReadView();
 
-    // 默认页：按上次选的 tab；无记录时沿用旧判定（聊天页内落「番外」，否则「阅读」）
+    // 默认页：默认落「番外」，有上次选择的 tab 时按上次选择
     const lastTab = readLastReaderTab();
-    const defaultTab = lastTab || (isInChatPage() ? 'extras' : 'read');
+    const defaultTab = lastTab || 'extras';
     if (defaultTab === 'extras') {
         activateExtrasView();
     } else if (defaultTab === 'manage') {
@@ -360,6 +350,28 @@ export function syncChatReaderTheme(iframeDoc) {
  * 阅读视图：角色树 + 聊天选择（与番外同构）
  * ===================================================== */
 
+/** 应用阅读视图左角色栏收起状态 */
+function applyReaderAsideState(collapsed) {
+    if (!doc) return;
+    const split = splitEl || doc.querySelector('#reader-view-read .md-split');
+    if (!split) return;
+    split.classList.toggle('aside-collapsed', !!collapsed);
+    // 同步内联样式，避免样式表缓存导致规则未生效时按钮“没反应”
+    const aside = split.querySelector('.md-aside');
+    if (aside) aside.style.display = collapsed ? 'none' : '';
+    if (asideToggleBtn) {
+        asideToggleBtn.textContent = collapsed ? '❯' : '❮';
+        asideToggleBtn.title = collapsed ? '展开角色栏' : '收起角色栏';
+    }
+}
+
+/** 没有加载聊天时自动展示角色栏（桌面展开收起状态；手机退出详情单栏） */
+function showReaderAsideWhenNoChat() {
+    if (!doc || activeChatKey) return;
+    doc.body.classList.remove('mobile-view-detail-read');
+    if (!isNarrowScreen()) applyReaderAsideState(false);
+}
+
 /**
  * 清空阅读视图状态（正文、页码、时间线、聊天栏）。
  */
@@ -386,6 +398,7 @@ function clearReadView() {
     }
     // 移动端：清空后回到角色列表单栏
     doc?.body.classList.remove('mobile-view-detail-read');
+    showReaderAsideWhenNoChat();
 }
 
 /**
@@ -778,6 +791,7 @@ async function populateReaderChatSelect() {
     } else {
         chatSelectEl.innerHTML = '<option value="">该角色暂无聊天记录</option>';
         if (bodyEl) bodyEl.innerHTML = '<div class="reader-empty"><div>该角色暂无聊天记录</div></div>';
+        showReaderAsideWhenNoChat();
     }
 }
 
@@ -1184,6 +1198,7 @@ function openCurrentChat() {
     invalidateStaleCurrentChatCache();
     if (!Array.isArray(chat) || chat.length === 0) {
         if (bodyEl) bodyEl.innerHTML = '<div class="reader-loading">当前聊天为空</div>';
+        showReaderAsideWhenNoChat();
         return;
     }
     activeChatMessages = chat;

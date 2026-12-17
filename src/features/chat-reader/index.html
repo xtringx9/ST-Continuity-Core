@@ -40,10 +40,10 @@
     <div class="app-container">
         <!-- 左侧竖排 tab（对标 editor-shell .main-nav） -->
         <nav class="main-nav" id="reader-nav">
-            <div class="nav-item" id="reader-nav-extras" data-view="extras" title="番外（生成内容）">
+            <div class="nav-item active" id="reader-nav-extras" data-view="extras" title="番外（生成内容）">
                 <span class="nav-text">番外</span>
             </div>
-            <div class="nav-item active" id="reader-nav-read" data-view="read" title="图文阅读">
+            <div class="nav-item" id="reader-nav-read" data-view="read" title="图文阅读">
                 <span class="nav-text">阅读</span>
             </div>
             <div class="nav-item" id="reader-nav-manage" data-view="manage" title="聊天管理">
@@ -53,7 +53,7 @@
 
         <div class="content-area">
             <!-- ===== 阅读视图（与番外同构：左角色树 + 聊天栏 + 目录 + 正文） ===== -->
-            <section class="view-section active" id="reader-view-read">
+            <section class="view-section" id="reader-view-read">
                 <div class="md-split" id="reader-split">
                     <!-- 左：角色树（搜索 + 列表，样式同番外/管理） -->
                     <aside class="md-aside">
@@ -275,7 +275,7 @@
             </section>
 
             <!-- ===== 番外视图（生成内容）：左角色树 + 右[聊天下拉 / 目录 / 阅读] ===== -->
-            <section class="view-section" id="reader-view-extras">
+            <section class="view-section active" id="reader-view-extras">
                 <div class="md-split">
                     <!-- 左：角色树（与聊天管理/角色绑定同款） -->
                     <aside class="md-aside">
@@ -389,6 +389,22 @@
             </div>
         </div>
     </div>
+
+    <script>
+        // 首帧绘制前按上次选择同步激活 tab，避免默认 tab 先显示再切换造成闪动
+        (function () {
+            try {
+                const tab = localStorage.getItem('ccore_reader_tab');
+                if (tab !== 'extras' && tab !== 'read' && tab !== 'manage') return;
+                document.querySelectorAll('#reader-nav .nav-item').forEach((el) => {
+                    el.classList.toggle('active', el.dataset.view === tab);
+                });
+                ['extras', 'read', 'manage'].forEach((v) => {
+                    document.getElementById(`reader-view-${v}`)?.classList.toggle('active', v === tab);
+                });
+            } catch (e) { /* ignore */ }
+        })();
+    </script>
 
 </body>
 
