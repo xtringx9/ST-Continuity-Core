@@ -966,6 +966,23 @@ button:disabled,
     color: var(--text-error, #f66);
 }
 
+.cc-gsel-chip[draggable="true"] {
+    cursor: grab;
+    user-select: none;
+}
+
+.cc-gsel-chip.dragging {
+    opacity: 0.4;
+}
+
+.cc-gsel-chip.over-left {
+    box-shadow: -3px 0 0 0 var(--accent-color, #2563eb);
+}
+
+.cc-gsel-chip.over-right {
+    box-shadow: 3px 0 0 0 var(--accent-color, #2563eb);
+}
+
 .cc-gsel-open {
     flex: 0 0 auto;
     white-space: nowrap;
@@ -1972,10 +1989,19 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     flex-wrap: wrap;
     gap: 5px;
     min-height: 30px;
+    /* 不被父级 flex 压缩：固定高度容器里被压缩会导致 chip 溢出边框 */
+    flex: 0 0 auto;
+    /* 选得多时内部滚动，不挤占下方标签池，也不撑出框外 */
+    max-height: 96px;
+    overflow-y: auto;
     padding: 5px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background: var(--bg-input);
+}
+
+.cc-tag-editor .cc-tag-add {
+    flex: 0 0 auto;
 }
 
 .cc-tag-editor-empty {
@@ -1987,6 +2013,9 @@ input[type="number"]::-webkit-inner-spin-button:hover {
 .cc-tag-chip {
     display: inline-flex;
     align-items: center;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
     padding: 3px 10px;
     border-radius: 12px;
     font-size: 12px;
@@ -2203,11 +2232,11 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     min-height: 0;
 }
 
-/* 标签池跟随左栏高度伸展（TagPicker 把 .cc-tag-editor 加在挂载点上） */
+/* 标签池固定高度（TagPicker 把 .cc-tag-editor 加在挂载点上），不跟随右栏无限拉伸 */
 #dlg-prompt-tag-editor {
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
+    height: 220px;
     min-height: 0;
 }
 
@@ -2228,7 +2257,8 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
-    align-self: start;
+    /* 拉伸到与左栏标签池同高，底部「解析 / 操作」才能贴底 */
+    align-self: stretch;
 }
 
 /* 右栏分组：标题 + 内容（标题复用 .cc-tag-editor-title 保持样式一致） */
@@ -2259,7 +2289,10 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     min-width: 0;
 }
 
-/* 右栏分组自然顺排，不再用 margin-top:auto 撑出空白；高度由内容决定 */
+/* 解析 / 操作栏贴底：左栏标签池撑高时空白留在中间 */
+.cc-prompt-side-bottom {
+    margin-top: auto;
+}
 
 .cc-prompt-floor-row {
     display: flex;

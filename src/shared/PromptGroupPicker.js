@@ -72,13 +72,16 @@ export function mountPromptGroupPicker(doc, container, options = {}) {
         onChange({ promptGroupIds: [...state.promptGroupIds] });
     };
 
+    // 已选组拖拽排序状态
+    let dragGroupId = null;
+
     const render = () => {
         const picked = selectedGroups();
         const chipsHtml = picked.length
             ? picked.map(g => {
                 const count = getGroupPrompts(g).length;
                 return `
-                    <span class="cc-gsel-chip" title="${esc(g.name || '未命名提示词组')} · ${count}条">
+                    <span class="cc-gsel-chip" draggable="true" data-group-id="${esc(g.id)}" title="${esc(g.name || '未命名提示词组')} · ${count}条 · 拖拽调整顺序">
                         <span class="cc-gsel-chip-name">${esc(g.name || '未命名提示词组')}</span>
                         <span class="cc-gsel-chip-count">${count}</span>
                         <button type="button" class="cc-gsel-chip-del" data-group-id="${esc(g.id)}" title="移除">×</button>
@@ -98,6 +101,48 @@ export function mountPromptGroupPicker(doc, container, options = {}) {
                 e.stopPropagation();
                 const gid = btn.dataset.groupId;
                 state.promptGroupIds = state.promptGroupIds.filter(id => id !== gid);
+                render();
+                emit();
+            });
+        });
+
+        // chips 拖拽重排（鼠标落在目标 chip 的左/右半区决定插到其前/后）
+        container.querySelectorAll('.cc-gsel-chip').forEach((chip) => {
+            chip.addEventListener('dragstart', (e) => {
+                dragGroupId = chip.dataset.groupId;
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', dragGroupId);
+                chip.classList.add('dragging');
+            });
+            chip.addEventListener('dragend', () => {
+                dragGroupId = null;
+                container.querySelectorAll('.cc-gsel-chip').forEach(c => c.classList.remove('dragging', 'over-left', 'over-right'));
+            });
+            chip.addEventListener('dragover', (e) => {
+                const targetId = chip.dataset.groupId;
+                if (!dragGroupId || dragGroupId === targetId) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const rect = chip.getBoundingClientRect();
+                const before = e.clientX < rect.left + rect.width / 2;
+                chip.classList.toggle('over-left', before);
+                chip.classList.toggle('over-right', !before);
+            });
+            chip.addEventListener('dragleave', () => {
+                chip.classList.remove('over-left', 'over-right');
+            });
+            chip.addEventListener('drop', (e) => {
+                e.preventDefault();
+                const targetId = chip.dataset.groupId;
+                if (!dragGroupId || dragGroupId === targetId) return;
+                const rect = chip.getBoundingClientRect();
+                const before = e.clientX < rect.left + rect.width / 2;
+                const ids = state.promptGroupIds.filter(id => id !== dragGroupId);
+                const idx = ids.indexOf(targetId);
+                if (idx < 0) return;
+                ids.splice(before ? idx : idx + 1, 0, dragGroupId);
+                state.promptGroupIds = ids;
+                dragGroupId = null;
                 render();
                 emit();
             });

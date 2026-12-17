@@ -18,6 +18,7 @@ import { mountPromptSelectField } from '../../shared/PromptPicker.js';
 import {
     PROMPT_FILTER_UNTAGGED,
     collectPromptTags,
+    sortPromptTags,
     hasUntaggedPrompt,
     matchesPromptTag,
     matchesPromptKeyword,
@@ -631,7 +632,7 @@ function renderPromptList(group) {
 /* ===================== 提示词增删改 ===================== */
 
 function collectAllLibraryTags() {
-    return [...new Set(getDraftGroups().flatMap(g => (g.prompts || []).flatMap(p => p.tags || [])))];
+    return collectPromptTags(getDraftGroups().flatMap(g => g.prompts || []));
 }
 
 function createPromptObject(groupType, data, existing = null) {
@@ -953,7 +954,8 @@ function openTagManager() {
     const renderRows = () => {
         const listEl = dlg.dialogElement?.querySelector(`#${LIST_ID}`);
         if (!listEl) return;
-        const usage = [...countUsages().entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'));
+        const usageMap = countUsages();
+        const usage = sortPromptTags(usageMap.keys()).map(tag => [tag, usageMap.get(tag)]);
         listEl.innerHTML = usage.length
             ? usage.map(([tag, count]) => `
                 <div class="cc-tag-manage-row" data-tag="${escapeHtml(tag)}">

@@ -8,13 +8,22 @@
 export const PROMPT_FILTER_UNTAGGED = '__untagged__';
 
 /**
- * 收集提示词里出现过的标签（去重，保留首次出现顺序）。
+ * 标签统一排序：中文 localeCompare（各界面标签池共用，展示顺序稳定）。
+ * @param {Iterable<string>} tags
+ * @returns {string[]}
+ */
+export function sortPromptTags(tags) {
+    return [...tags].sort((a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'zh'));
+}
+
+/**
+ * 收集提示词里出现过的标签（去重，并按统一的中文顺序排序）。
  * @param {Array} prompts
  * @returns {string[]}
  */
 export function collectPromptTags(prompts) {
     const list = Array.isArray(prompts) ? prompts : [];
-    return [...new Set(list.flatMap(p => (Array.isArray(p?.tags) ? p.tags : [])))];
+    return sortPromptTags(new Set(list.flatMap(p => (Array.isArray(p?.tags) ? p.tags : []))));
 }
 
 /**

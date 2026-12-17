@@ -324,6 +324,7 @@ export function openPromptEditDialog(doc, options) {
                         <div id="dlg-prompt-tag-editor"></div>
                     </div>
                     <div class="cc-prompt-split-side">
+                        <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_settings_title'))}</div>
                         ${roleGroupHtml}
                         ${moveGroupHtml}
                         ${floorGroupHtml}
@@ -419,21 +420,23 @@ export function openPromptEditDialog(doc, options) {
         tagEditor = mountTagEditor(doc, tagEditorEl, { allTags, selected: [...selectedTags] });
     }
 
-    // 左侧标签池高度跟随右侧内容高度（避免右栏拉伸出空白、左栏独自变高）
+    // 左栏标签池高度跟随右栏「自然内容高度」（按子项累加，不用整栏 offsetHeight，
+    // 避免右栏被拉伸后反过来把左栏无限撑高）；右栏较矮时保持 220px 保底
     const splitSideEl = dlg.dialogElement?.querySelector('.cc-prompt-split-side');
     const tagTitleEl = tagEditorEl?.previousElementSibling;
     const win = doc.defaultView || window;
     const syncTagEditorHeight = () => {
         if (!tagEditorEl || !splitSideEl) return;
-        const sideH = splitSideEl.offsetHeight;
-        if (!sideH) return;
+        const kids = [...splitSideEl.children];
+        if (!kids.length) return;
+        const gap = parseFloat(win.getComputedStyle(splitSideEl).rowGap || '0') || 0;
+        const natural = kids.reduce((sum, el, i) => sum + el.offsetHeight + (i < kids.length - 1 ? gap : 0), 0);
         const titleStyle = tagTitleEl ? win.getComputedStyle(tagTitleEl) : null;
         const titleH = tagTitleEl
             ? tagTitleEl.offsetHeight + (parseFloat(titleStyle?.marginBottom || '0') || 0)
             : 0;
-        const target = Math.max(120, Math.round(sideH - titleH));
+        const target = Math.max(220, Math.round(natural - titleH));
         tagEditorEl.style.height = `${target}px`;
-        tagEditorEl.style.minHeight = `${target}px`;
     };
     const scheduleTagHeightSync = () => {
         const raf = win.requestAnimationFrame?.bind(win) || ((fn) => setTimeout(fn, 0));
@@ -443,6 +446,7 @@ export function openPromptEditDialog(doc, options) {
         if (typeof win.ResizeObserver === 'function') {
             heightObserver = new win.ResizeObserver(() => syncTagEditorHeight());
             heightObserver.observe(splitSideEl);
+            [...splitSideEl.children].forEach(el => heightObserver.observe(el));
         }
         scheduleTagHeightSync();
     }

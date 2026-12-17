@@ -8,6 +8,7 @@
 
 import { translate } from '../../../../../i18n.js';
 import { attachSearchClear } from './searchClear.js';
+import { sortPromptTags } from './promptFilter.js';
 
 /** HTML 转义（属性 + 文本共用） */
 function esc(text) {
@@ -58,10 +59,10 @@ export function mountTagEditor(doc, container, { allTags = [], selected = [] } =
     const countEl = container.querySelector('.cc-tag-pool-count');
     const addInputEl = container.querySelector('.cc-tag-add-input');
 
-    /** 当前关键词下可见的标签 */
+    /** 当前关键词下可见的标签（统一中文顺序） */
     const visibleTags = () => {
         const kw = search.trim().toLowerCase();
-        return [...knownTags].filter(t => !kw || t.toLowerCase().includes(kw));
+        return sortPromptTags([...knownTags].filter(t => !kw || t.toLowerCase().includes(kw)));
     };
 
     /** 已选区：chip + 移除按钮 */

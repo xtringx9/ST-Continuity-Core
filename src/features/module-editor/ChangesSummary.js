@@ -116,7 +116,12 @@ function compareObjects(obj1, obj2, keysToIgnore = []) {
         if (Array.isArray(val1) || Array.isArray(val2)) {
             const arr1 = val1 || [];
             const arr2 = val2 || [];
-            if (JSON.stringify(arr1.sort()) !== JSON.stringify(arr2.sort())) {
+            // promptGroupIds 顺序有意义（决定弹窗组顺序），需按顺序比较；其余数组按集合比较。
+            // 复制后再排序：原地 sort 会改写 currentGenerators/配置里的数组顺序
+            const same = key === 'promptGroupIds'
+                ? JSON.stringify(arr1) === JSON.stringify(arr2)
+                : JSON.stringify([...arr1].sort()) === JSON.stringify([...arr2].sort());
+            if (!same) {
                 const set1 = new Set(arr1);
                 const set2 = new Set(arr2);
                 const added = [...set2].filter(item => !set1.has(item));
