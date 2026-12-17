@@ -1366,7 +1366,7 @@ function selectEntry(key, versionIndex = null) {
     renderReader(entry);
     // 手机：目录是覆盖在正文上的浮层，选中条目后自动收起
     if (isNarrowScreen()) toggleExtrasToc(false);
-    // 目录滚动到当前版本按钮（尽量居中；版本列表折叠时才退回楼层按钮）
+    // 目录当前版本按钮不在可视范围内时才滚动居中（版本列表折叠时退回楼层按钮）
     doc?.defaultView?.requestAnimationFrame(() => {
         if (!tocEl) return;
         const item = Array.from(tocEl.querySelectorAll('.extras-toc-item') || [])
@@ -1378,6 +1378,9 @@ function selectEntry(key, versionIndex = null) {
         const target = versionBtn || item;
         const listRect = tocEl.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
+        // 目标已在可视范围内就不滚动，避免每次点击都跳位置
+        const visible = targetRect.top >= listRect.top && targetRect.bottom <= listRect.bottom;
+        if (visible) return;
         const delta = (targetRect.top - listRect.top) - (tocEl.clientHeight - targetRect.height) / 2;
         if (Math.abs(delta) > 2) tocEl.scrollTop += delta;
     });
