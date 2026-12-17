@@ -105,12 +105,11 @@ export function renderAsyncSettings(doc, options) {
         : '';
 
     const followRow = !isGlobal ? `
-        <div class="async-follow-row">
+        <div class="form-group form-full-width">
             <label class="async-toggle">
                 <input type="checkbox" id="${p}-follow-global" ${config.followGlobal !== false ? 'checked' : ''}>
                 <span>${translate('ccore_async_follow_global')}</span>
             </label>
-            <div class="async-group-hint">${translate('ccore_async_follow_global_hint')}</div>
         </div>
     ` : '';
 

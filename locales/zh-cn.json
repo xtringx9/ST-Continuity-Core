@@ -759,7 +759,6 @@
     "ccore_async_prompt_group_name_ph": "组名",
     "ccore_async_prompt_group_prompt_ph": "提示词内容",
     "ccore_async_follow_global": "跟随全局异步配置",
-    "ccore_async_follow_global_hint": "开启后使用「全局异步」页面的值；提示词组仍独立追加。",
     "ccore_async_behavior_title": "生成行为",
     "ccore_async_generation_mode_legacy_raw": "当前为旧版 raw 模式；该模式已隐藏，保存后按 pipeline 生效。",
     "ccore_gen_async_select_label": "生成内容",

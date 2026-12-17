@@ -1661,18 +1661,6 @@ section.module-detail-panel {
     transform: translateX(20px);
 }
 
-/* 跟随全局：模块/番外异步页的跟随开关行 */
-.async-follow-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 14px;
-    margin-bottom: 14px;
-    border: 1px solid var(--border-color, #444);
-    border-radius: 8px;
-    background-color: var(--bg-card);
-}
-
 /* 生成行为区：左右两列各自纵向排布（互不拉伸 → 右侧多出校验下拉时左侧不会跟着变高） */
 .async-behavior-grid {
     display: grid;

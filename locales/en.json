@@ -759,7 +759,6 @@
     "ccore_async_prompt_group_name_ph": "Group name",
     "ccore_async_prompt_group_prompt_ph": "Prompt content",
     "ccore_async_follow_global": "Follow global async config",
-    "ccore_async_follow_global_hint": "When enabled, values from the Global Async page are used; prompt groups are still appended independently.",
     "ccore_async_behavior_title": "Generation Behavior",
     "ccore_async_generation_mode_legacy_raw": "This config used the legacy raw mode; it is hidden now and will be saved as pipeline.",
     "ccore_gen_async_select_label": "Generator",
