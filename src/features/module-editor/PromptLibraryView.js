@@ -10,7 +10,7 @@ import {
     cleanupPromptReferences,
 } from '../../services/promptLibraryService.js';
 import { openPromptEditDialog, parsePromptImportText, pasteIntoTextarea, canReadClipboard } from './PromptEditDialog.js';
-import { arrangeGroupOrder } from './promptLibraryGroupDrag.js';
+import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { generatePromptLibraryChangesSummary } from './PromptLibraryChangesSummary.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
@@ -195,39 +195,19 @@ function renderGroupList() {
             if (win.innerWidth <= 768) doc.body.classList.add('mobile-view-detail-module');
         });
 
-        const clearDragCls = () => {
-            listEl.querySelectorAll('.over-top,.over-bottom,.dragging').forEach(el => el.classList.remove('over-top', 'over-bottom', 'dragging'));
-        };
-        item.addEventListener('dragstart', (e) => {
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', item.dataset.index);
-            setTimeout(() => item.classList.add('dragging'), 0);
-        });
-        item.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-        });
-        item.addEventListener('dragend', clearDragCls);
+        // 拖拽排序复用模块左栏的 DragHandler（半透明占位、上下插入线、拖拽图一致）
+        item.addEventListener('dragstart', (e) => handleDragStart(e, item, 'module', item));
+        item.addEventListener('dragenter', handleDragEnter);
+        item.addEventListener('dragover', handleDragOver);
+        item.addEventListener('dragleave', handleDragLeave);
         item.addEventListener('drop', (e) => {
             e.preventDefault();
-            const srcEl = listEl.querySelector('.dragging') || null;
-            const srcIdx = Number(srcEl?.dataset.index);
-            const targetIdx = Number(item.dataset.index);
-            if (!Number.isFinite(srcIdx) || !Number.isFinite(targetIdx) || srcIdx === targetIdx) {
-                clearDragCls();
-                return;
-            }
-            const rect = item.getBoundingClientRect();
-            const after = (e.clientY - rect.top) >= rect.height / 2;
-            try {
-                mutateDraft((lib) => {
-                    arrangeGroupOrder(lib.groups, srcIdx, targetIdx, after);
-                });
-            } catch (err) {
-                showToast(`排序失败：${err.message || err}`, 'error');
-            }
-            clearDragCls();
+            handleDrop(e, item, 'module', getDraftGroups(), () => {
+                // DragHandler 已直接调整 groups 顺序；这里补齐草稿时间、脏状态与重渲
+                mutateDraft(() => {});
+            });
         });
+        item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
         listEl.appendChild(item);
     });
 }
@@ -1100,8 +1080,8 @@ function openAddGroupDialog() {
                 <div class="form-group">
                     <label>组类型</label>
                     <select id="promptlib-new-group-type">
+                        <option value="generator" selected>完整提示词（含来源/楼层记忆/引用）</option>
                         <option value="simple">简单提示词（文本 + 角色/标签）</option>
-                        <option value="generator">完整提示词（含来源/楼层记忆/引用）</option>
                     </select>
                 </div>
                 <div class="form-group">
