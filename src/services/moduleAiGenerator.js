@@ -358,7 +358,6 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
  */
 function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
     const imgCfg = configManager.getImageConfig();
-    const maxSlots = imgCfg?.prompt?.maxSlots || 3;
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
 
     let paragraphs = null;
@@ -375,7 +374,6 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
 
     const parsed = parseImagePlanText(rawText, {
         paragraphs,
-        maxSlots,
         defaultSize,
         resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
         resolveCharacterRef: resolveCharacterRefForParser,
@@ -1018,7 +1016,6 @@ export const moduleAiGenerator = {
             await ensureDefaultImagePromptGroup();
             const imgCfg = configManager.getImageConfig();
             const promptCfg = imgCfg?.prompt || {};
-            const maxSlots = promptCfg.maxSlots || 3;
             const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
             const charLibText = buildActiveCharLibText();
 
@@ -1040,7 +1037,6 @@ export const moduleAiGenerator = {
                 entryContent,
                 entryRole,
                 systemPrompt: '',
-                maxSlots,
                 defaultSize,
                 charLibText,
             });
@@ -1057,10 +1053,10 @@ export const moduleAiGenerator = {
 
             if (mode === 'raw') {
                 const rawSrc = effectiveRawSystemPrompt || resolvedPlanPrompt.prompt;
-                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { maxSlots, defaultSize, charLibText });
+                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { defaultSize, charLibText });
             } else {
                 const pipeSrc = effectivePipelineModifier || resolvedPlanPrompt.prompt;
-                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { maxSlots, defaultSize, charLibText });
+                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { defaultSize, charLibText });
             }
             if (!fallbackPromptRole) {
                 effectivePromptRole = resolvedPlanPrompt.role || 'user';

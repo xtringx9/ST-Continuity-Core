@@ -94,7 +94,7 @@ const norm = normalizeImageConfig({
             { id: 'p2', name: '   ', mode: 'direct' },
         ],
     },
-    prompt: { maxSlots: 999 },
+    prompt: { recentFloors: 99 },
     display: { maxWidth: 50 },
 });
 assert(norm.nai.mode === 'direct', 'normalizeImageConfig 非法 mode 回退 direct');
@@ -103,7 +103,7 @@ assert(norm.nai.apiKey === 'pst-abc', 'normalizeImageConfig trim apiKey');
 assert(norm.nai.defaultSize === '896x1152', 'normalizeImageConfig defaultSize 64 对齐');
 assert(norm.nai.steps === 50 && norm.nai.scale === 0, 'normalizeImageConfig 夹紧 steps/scale');
 assert(norm.nai.profiles.length === 1 && norm.nai.profiles[0].id === 'p1', 'normalizeImageConfig 过滤空名并按 id 去重 profiles');
-assert(norm.prompt.maxSlots === 10 && norm.display.maxWidth === 120, 'normalizeImageConfig 夹紧 maxSlots/maxWidth');
+assert(norm.prompt.recentFloors === 20 && norm.display.maxWidth === 120, 'normalizeImageConfig 夹紧 recentFloors/maxWidth');
 
 assert(validateImageConfig(createDefaultImageConfig()).isValid === true, '默认配置通过 validateImageConfig');
 assert(validateImageConfig({ nai: { mode: 'direct', endpoint: 'ftp://bad.local', steps: 28, scale: 5 } }).isValid === false, '拒绝 ftp 协议 endpoint');
@@ -193,9 +193,24 @@ const v4Payload = buildNaiDirectPayload({
     ],
 });
 assert(v4Payload.parameters.v4_prompt?.caption?.base_caption === '1girl, 1boy, sunlight', 'V4+ 载荷包含 v4_prompt.caption.base_caption');
+assert(v4Payload.parameters.params_version === 3, 'V4.5 载荷 params_version === 3');
 assert(v4Payload.parameters.v4_prompt?.caption?.char_captions?.length === 2, 'V4+ 载荷包含 2 个 char_captions');
 assert(v4Payload.parameters.use_coords === true && v4Payload.parameters.v4_prompt.use_coords === true, 'V4+ 显式坐标开启 use_coords');
 assert(v4Payload.parameters.v4_negative_prompt?.caption?.char_captions?.[0]?.char_caption === 'long nails', 'V4+ 包含角色独立 UC');
+
+const v5Payload = buildNaiDirectPayload({
+    prompt: '1girl, sunset',
+    negative: 'lowres',
+    model: 'nai-diffusion-5-full',
+    seed: 777,
+    characters: [{ pos: 'C3', prompt: '1girl, smile', uc: 'extra fingers' }],
+});
+assert(
+    v5Payload.parameters.params_version === 4
+    && v5Payload.parameters.v4_prompt?.caption?.base_caption === '1girl, sunset'
+    && v5Payload.parameters.v4_prompt?.caption?.char_captions?.length === 1,
+    'V5 模型载荷使用 params_version: 4 且保留 v4_prompt 结构',
+);
 
 const v3Payload = buildNaiDirectPayload({
     prompt: '1girl, ruins',

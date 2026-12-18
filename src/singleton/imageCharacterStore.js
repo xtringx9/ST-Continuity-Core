@@ -391,7 +391,7 @@ export function listKnownHostCards() {
             if (!c) return;
             const avatar = String(c.avatar || '').trim();
             const cardKey = String(avatar || c.name || '').trim();
-            if (!cardKey || seen.has(cardKey)) continue;
+            if (!cardKey || seen.has(cardKey)) return;
             seen.add(cardKey);
             out.push({
                 cardKey,

@@ -32,7 +32,7 @@
     max-height: 70vh;
     object-fit: contain;
     border-radius: 8px;
-    cursor: pointer;
+    cursor: default;
 }
 
 /* 底部透明悬浮操作栏（默认隐藏；桌面 hover 显示，手机/触屏点图切换 .is-controls-open 显示） */
@@ -42,9 +42,9 @@
     right: 0;
     bottom: 0;
     z-index: 5;
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
     padding: 6px 8px;
     background: transparent;
@@ -54,17 +54,67 @@
     line-height: 1;
 }
 
+.ccore-img-bar-bottom > .ccore-img-bar-group:first-child {
+    grid-column: 1;
+    justify-self: start;
+}
+
+.ccore-img-bar-bottom > [data-group="switch"] {
+    grid-column: 2;
+    justify-self: center;
+}
+
+.ccore-img-bar-bottom > .ccore-img-bar-group:last-child {
+    grid-column: 3;
+    justify-self: end;
+}
+
 @media (hover: hover) and (pointer: fine) {
     .ccore-inline-image-wrap:hover .ccore-img-bar-bottom,
-    .ccore-inline-image-wrap:focus-within .ccore-img-bar-bottom {
+    .ccore-inline-image-wrap:focus-within .ccore-img-bar-bottom,
+    .ccore-inline-image-wrap:hover .ccore-img-bar-tr,
+    .ccore-inline-image-wrap:focus-within .ccore-img-bar-tr {
         opacity: 1;
         pointer-events: auto;
     }
 }
 
-.ccore-inline-image-wrap.is-controls-open .ccore-img-bar-bottom {
+.ccore-inline-image-wrap.is-controls-open .ccore-img-bar-bottom,
+.ccore-inline-image-wrap.is-controls-open .ccore-img-bar-tr {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* 右上角独立大图预览按钮（透明悬浮，与左上角状态标互不重叠） */
+.ccore-img-bar-tr {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    background: transparent;
+    border: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+    line-height: 1;
+}
+
+.ccore-img-bar-tr .ccore-cc-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65);
+    padding: 4px 5px;
+    font-size: 13px;
+    opacity: 0.85;
+}
+
+.ccore-img-bar-tr .ccore-cc-btn:hover {
+    opacity: 1;
+    background: transparent !important;
 }
 
 .ccore-img-bar-group {
@@ -191,10 +241,49 @@ dialog.ccore-img-lightbox::backdrop {
 }
 
 /* 图形化槽位编辑弹窗（宿主为 ST 原生 Popup <dialog>，零 backdrop-filter） */
+dialog.popup.ccore-slot-popup-dlg {
+    width: min(720px, calc(100vw - 24px)) !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: min(80vh, 680px) !important;
+    aspect-ratio: auto !important;
+    padding: 12px 14px !important;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-body {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-content {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    margin-top: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-controls {
+    flex: 0 0 auto !important;
+    margin-top: 10px !important;
+    margin-bottom: 0 !important;
+}
+
 .ccore-slot-popup-root {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 10px;
+    overflow: hidden;
     text-align: left;
     font-size: 13px;
     color: inherit;
@@ -207,8 +296,19 @@ dialog.ccore-img-lightbox::backdrop {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
+    flex-shrink: 0;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+}
+
+.ccore-slot-popup-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 4px;
 }
 
 .ccore-slot-popup-head h3 {

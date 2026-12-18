@@ -187,7 +187,6 @@ export function generateImageConfigChangesSummary(originalConfig, draftConfig, o
         count++;
         dispItems.push(`<li><strong>规划提示词组:</strong> <span class="change-old">${escapeHtml(formatPromptGroupIds(orig.prompt.promptGroupIds, promptGroupNameById))}</span> → <span class="change-new">${escapeHtml(formatPromptGroupIds(next.prompt.promptGroupIds, promptGroupNameById))}</span></li>`);
     }
-    pushField(dispItems, '单层最大槽位', orig.prompt.maxSlots, next.prompt.maxSlots, v => escapeHtml(String(v)));
     pushField(
         dispItems,
         '注入正文楼层数',

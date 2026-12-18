@@ -155,6 +155,7 @@ function updateBindingsButtonBadge() {
     const inspected = inspectBindingsAgainstCards(store.bindings, listKnownHostCards());
     const danglingCount = inspected.filter(item => !item.exists).length;
     btn.textContent = danglingCount > 0 ? `绑定管理 (${danglingCount} 悬空)` : '绑定管理';
+    btn.classList.toggle('has-dangling', danglingCount > 0);
 }
 
 function showSavedFeedback() {
@@ -285,7 +286,8 @@ function syncAsideLayoutState() {
         subAsideEl.hidden = !subAsideOpen;
     }
     if (subToggleBtn) {
-        subToggleBtn.textContent = subAsideOpen ? '角色列表 ▾' : '角色列表 ▸';
+        subToggleBtn.textContent = '角色列表';
+        subToggleBtn.classList.toggle('active', subAsideOpen);
         subToggleBtn.title = subAsideOpen ? '收起生图角色列表' : '展开生图角色列表';
     }
 }

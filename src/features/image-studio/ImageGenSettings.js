@@ -291,7 +291,7 @@ function renderModulePicker(selectedModules) {
     const mode = $('np-imgcfg-module-filter-mode')?.value || 'selected';
     wrap.style.display = mode === 'selected' ? '' : 'none';
 
-    const modules = configManager.getModules() || [];
+    const modules = configManager.getModules(true) || [];
     const selectedSet = new Set(workingSelectedModules);
     const items = modules.map(m => ({
         name: m.name,
@@ -424,9 +424,6 @@ function fillFormFromConfig(cfg) {
         noiseEl.value = c.nai.noiseSchedule;
     }
 
-    const maxSlotsEl = $('np-imgcfg-max-slots');
-    if (maxSlotsEl) maxSlotsEl.value = String(c.prompt.maxSlots);
-
     const recentFloorsEl = $('np-imgcfg-recent-floors');
     if (recentFloorsEl) recentFloorsEl.value = String(c.prompt.recentFloors ?? 1);
 
@@ -481,7 +478,6 @@ function collectDraftFromForm() {
         prompt: {
             promptGroupIds: [...workingPromptGroupIds],
             defaultGroupSeeded: Boolean(originalConfig?.prompt?.defaultGroupSeeded ?? configManager.getImageConfig()?.prompt?.defaultGroupSeeded),
-            maxSlots: Number($('np-imgcfg-max-slots')?.value),
             recentFloors: Number($('np-imgcfg-recent-floors')?.value),
             moduleFilterMode: $('np-imgcfg-module-filter-mode')?.value || 'selected',
             selectedModules: ($('np-imgcfg-module-filter-mode')?.value || 'selected') === 'selected' && modulePicker
@@ -962,7 +958,6 @@ function bindChangeTracking() {
         'np-imgcfg-sampler',
         'np-imgcfg-noise',
         'np-imgcfg-preset',
-        'np-imgcfg-max-slots',
         'np-imgcfg-recent-floors',
         'np-imgcfg-module-filter-mode',
         'np-imgcfg-suppress-module-prompt',

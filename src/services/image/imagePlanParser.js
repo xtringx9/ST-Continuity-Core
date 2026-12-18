@@ -230,7 +230,6 @@ function extractImageBlocks(rawText) {
  * @param {Object} [options]
  * @param {Array} [options.paragraphs] - 已切好的段落数组（优先）
  * @param {string} [options.messageText=''] - 无 paragraphs 时用纯文本切段兜底
- * @param {number} [options.maxSlots=3]
  * @param {string} [options.defaultSize='832x1216']
  * @param {(presetNameOrId: string) => (string|{ id?: string, missing?: boolean }|null)} [options.resolvePresetId]
  * @param {(refName: string) => ({ charId?: string, name?: string, missing?: boolean }|null)} [options.resolveCharacterRef]
@@ -245,8 +244,6 @@ export function parseImagePlanText(rawText, options = {}) {
         return { slots: [], warnings, errors, blockCount: 0 };
     }
 
-    const maxSlotsRaw = Number(options.maxSlots);
-    const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw > 0 ? Math.min(10, Math.round(maxSlotsRaw)) : 3;
     const defaultDims = parseImageSize(options.defaultSize || '832x1216', { width: 832, height: 1216 });
     const defaultSize = `${defaultDims.width}x${defaultDims.height}`;
     const paragraphs = Array.isArray(options.paragraphs)
@@ -264,10 +261,6 @@ export function parseImagePlanText(rawText, options = {}) {
 
     for (let idx = 0; idx < rawBlocks.length; idx++) {
         const blockNo = idx + 1;
-        if (slots.length >= maxSlots) {
-            warnings.push(`规划输出超过单层最大槽位限制（${maxSlots}），已截断其余 ${rawBlocks.length - idx} 张`);
-            break;
-        }
 
         const tags = extractBalancedBracketTags(rawBlocks[idx]);
         const sceneTag = tags.find(t => t.tagName === 'scene') || tags.find(t => t.tagName === 'image');

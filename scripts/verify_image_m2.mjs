@@ -189,13 +189,11 @@ const aiOutput = `
 
 const parsedMulti = parseImagePlanText(aiOutput, {
     paragraphs: plainParas,
-    maxSlots: 3,
     defaultSize: '832x1216',
     resolvePresetId: (name) => (name === '油画风' ? { id: 'np_oil', missing: false } : { id: name, missing: true }),
 });
 
-assert(parsedMulti.slots.length === 3, 'parseImagePlanText 按 maxSlots=3 截断并忽略思考文本中的伪标签');
-assert(parsedMulti.warnings.some(w => w.includes('超过单层最大槽位限制')), 'parseImagePlanText 超限产生警告');
+assert(parsedMulti.slots.length === 4, 'parseImagePlanText 不截断合法槽位，保留全部 4 个有效 <image> 块并忽略思考文本中的伪标签');
 assert(parsedMulti.slots[0].anchor.para === 1 && parsedMulti.slots[0].prompt.presetId === 'np_oil', 'parseImagePlanText 解析第 1 张锚点与预设映射');
 assert(parsedMulti.slots[0].prompt.scene.includes('[sunbeams]') && parsedMulti.slots[0].prompt.scene.includes('2::artist::'), 'parseImagePlanText 保留 NAI 权重语法');
 assert(parsedMulti.slots[0].prompt.characters.length === 2, 'parseImagePlanText 解析双角色');
@@ -220,33 +218,55 @@ assert(formatImagePlanSummary({ slots: parsedMulti.slots }).includes('s1 · 段�
 // 4. imagePlanPromptCore.js
 // ============================================================
 const defaultPromptRes = resolveImagePlanningPromptCore({
-    maxSlots: 4,
     defaultSize: '1216x832',
 });
 assert(
     defaultPromptRes.usedDefault === true
-    && defaultPromptRes.prompt.includes('4')
     && defaultPromptRes.prompt.includes('1216x832')
     && defaultPromptRes.prompt.includes('source#')
     && !defaultPromptRes.prompt.includes('可用画风预设'),
-    'resolveImagePlanningPromptCore 默认提示词展开占位符、包含 NAI V4 速查且不含画风预设列表',
+    'resolveImagePlanningPromptCore 默认提示词展开尺寸、包含 NAI V4 速查且不含画风预设列表',
 );
 
 const combinedPromptRes = resolveImagePlanningPromptCore({
-    entryContent: '条目指令：最大 {{ccore_image_max_slots}} 张，默认尺寸 {{ccore_image_default_size}}',
+    entryContent: '条目指令：建议 {{ccore_image_max_slots}} 张，默认尺寸 {{ccore_image_default_size}}',
     entryRole: 'system',
     systemPrompt: '补充：视角 {{ccore_image_default_size}}',
-    maxSlots: 2,
     defaultSize: '1024x1024',
 });
 assert(
     combinedPromptRes.usedDefault === false
     && combinedPromptRes.role === 'system'
-    && combinedPromptRes.prompt.includes('最大 2 张')
+    && combinedPromptRes.prompt.includes('建议 3 张')
     && combinedPromptRes.prompt.includes('1024x1024'),
-    'resolveImagePlanningPromptCore 组合提示词库条目与自定义系统提示词并保留 role',
+    'resolveImagePlanningPromptCore 组合提示词库条目与系统提示词并兼容旧占位符',
 );
 assert(expandImagePlanPlaceholders('{{ccore_image_charlib}}', { charLibText: '[charlib|name:A]' }) === '[charlib|name:A]', 'expandImagePlanPlaceholders 预留 charlib 占位符');
+
+const unexpandedDefaultRes = resolveImagePlanningPromptCore({
+    defaultSize: '768x1344',
+    includeCharLibGuide: true,
+    expand: false,
+});
+assert(
+    unexpandedDefaultRes.usedDefault === true
+    && unexpandedDefaultRes.prompt.includes('{{ccore_image_default_size}}')
+    && unexpandedDefaultRes.prompt.includes('{{ccore_image_charlib}}')
+    && !unexpandedDefaultRes.prompt.includes('768x1344'),
+    'resolveImagePlanningPromptCore 在 expand=false 时保留 {{ccore_image_default_size}} 与 {{ccore_image_charlib}} 宏',
+);
+
+const unexpandedEntryRes = resolveImagePlanningPromptCore({
+    entryContent: '尺寸 {{ccore_image_default_size}} 角色 {{ccore_image_charlib}}',
+    defaultSize: '1024x1024',
+    charLibText: '[charlib|name:Alice]',
+    expand: false,
+});
+assert(
+    unexpandedEntryRes.usedDefault === false
+    && unexpandedEntryRes.prompt === '尺寸 {{ccore_image_default_size}} 角色 {{ccore_image_charlib}}',
+    'resolveImagePlanningPromptCore 在 expand=false 时保留提示词库条目中的原始宏',
+);
 
 // ============================================================
 // 5. promptAssemblerCore.js & buildStNaiPayload 角色合并

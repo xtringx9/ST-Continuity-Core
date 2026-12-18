@@ -4,22 +4,18 @@
 /**
  * 构建内置默认正文配图规划系统提示词
  * @param {Object} [params]
- * @param {number} [params.maxSlots=3]
  * @param {string} [params.defaultSize='832x1216']
  * @param {string} [params.charLibText='']
  * @param {boolean} [params.includeCharLibGuide=false]
  * @returns {string}
  */
 export function buildDefaultImagePlanPrompt({
-    maxSlots = 3,
     defaultSize = '832x1216',
     charLibText = '',
     includeCharLibGuide = false,
 } = {}) {
-    const safeMax = Number.isFinite(Number(maxSlots)) && Number(maxSlots) > 0 ? Math.round(Number(maxSlots)) : 3;
-
     const lines = [
-        '你是一个剧情插画分镜师。请阅读上述最新楼层正文，选取最适合配图的关键镜头（1~{{ccore_image_max_slots}} 张），仅输出 <image>...</image> 结构块，不要输出分析、思考过程或多余解释。',
+        '你是一个剧情插画分镜师。请阅读上述最新楼层正文，选取最适合配图的关键镜头（通常 1~3 张，按剧情重要镜头数量酌情选取），仅输出 <image>...</image> 结构块，不要输出分析、思考过程或多余解释。',
         '',
         '格式示例（单人/多人）：',
         '<image>',
@@ -34,7 +30,7 @@ export function buildDefaultImagePlanPrompt({
         '</image>',
         '',
         '硬性要求：',
-        `1. 最多输出 ${safeMax} 个 <image>...</image> 块，每块内写 1 行 [scene|...] 与 0~N 行 [char|...]。`,
+        '1. 每个镜头写 1 个 <image>...</image> 块，每块内写 1 行 [scene|...] 与 0~N 行 [char|...]。',
         '2. pos 必须从本楼层正文中逐字摘取 8~25 字短句（用于精确挂载图片位置），at 填 after（段后）或 before（段前）。',
         '3. tags / neg / uc 全用英文 Danbooru / NAI V4 标签或短语（逗号分隔），不要写中文；scene 写画幅内人数、环境、光影、镜头构图，char 写各自动作、神态、当幕衣着与互动关系。',
         '4. 默认尺寸为 {{ccore_image_default_size}}；按镜头选画幅：竖图 832x1216（立绘/双人站姿/纵深），横图 1216x832（大场景/对峙/卧姿），方图 1024x1024（特写/室内对话）。',
@@ -70,16 +66,14 @@ export function buildDefaultImagePlanPrompt({
  * @returns {string}
  */
 export function expandImagePlanPlaceholders(template, {
-    maxSlots = 3,
     defaultSize = '832x1216',
     charLibText = '',
 } = {}) {
     if (typeof template !== 'string' || !template) return '';
-    const safeMax = Number.isFinite(Number(maxSlots)) && Number(maxSlots) > 0 ? Math.round(Number(maxSlots)) : 3;
     const safeSize = String(defaultSize || '832x1216').trim() || '832x1216';
 
     return template
-        .replace(/\{\{\s*ccore_image_max_slots\s*\}\}/gi, String(safeMax))
+        .replace(/\{\{\s*ccore_image_max_slots\s*\}\}/gi, '3')
         .replace(/\{\{\s*ccore_image_default_size\s*\}\}/gi, safeSize)
         .replace(/\{\{\s*ccore_image_presets\s*\}\}/gi, '')
         .replace(/\{\{\s*ccore_image_charlib\s*\}\}/gi, String(charLibText || ''));
@@ -94,9 +88,10 @@ export function resolveImagePlanningPromptCore({
     entryContent = '',
     entryRole = '',
     systemPrompt = '',
-    maxSlots = 3,
     defaultSize = '832x1216',
     charLibText = '',
+    includeCharLibGuide = false,
+    expand = true,
 } = {}) {
     const partEntry = typeof entryContent === 'string' ? entryContent.trim() : '';
     const partCustom = typeof systemPrompt === 'string' ? systemPrompt.trim() : '';
@@ -110,22 +105,27 @@ export function resolveImagePlanningPromptCore({
     } else if (partCustom) {
         rawPrompt = partCustom;
     } else {
-        rawPrompt = buildDefaultImagePlanPrompt({ maxSlots, defaultSize, charLibText });
+        rawPrompt = buildDefaultImagePlanPrompt({
+            defaultSize,
+            charLibText,
+            includeCharLibGuide,
+        });
         usedDefault = true;
     }
 
-    const expanded = expandImagePlanPlaceholders(rawPrompt, {
-        maxSlots,
-        defaultSize,
-        charLibText,
-    });
+    const finalPrompt = expand
+        ? expandImagePlanPlaceholders(rawPrompt, {
+            defaultSize,
+            charLibText,
+        })
+        : rawPrompt;
 
     const role = (entryRole === 'system' || entryRole === 'assistant' || entryRole === 'user')
         ? entryRole
         : 'user';
 
     return {
-        prompt: expanded,
+        prompt: finalPrompt,
         role,
         usedDefault,
     };

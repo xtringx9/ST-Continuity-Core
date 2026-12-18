@@ -6,6 +6,16 @@ import { joinPromptParts } from './presetResolverCore.js';
 const GRID_COLUMNS = { A: 0.1, B: 0.3, C: 0.5, D: 0.7, E: 0.9 };
 
 /**
+ * 判断模型是否为 NAI V5（需要 params_version: 4 + v4_prompt 结构）
+ * @param {string} model
+ * @returns {boolean}
+ */
+export function isV5Model(model) {
+    const m = String(model || '').trim().toLowerCase();
+    return /^nai-diffusion-5(?:[.-]|$)/.test(m);
+}
+
+/**
  * 判断模型是否为 NAI V4+（支持 v4_prompt / v4_negative_prompt / char_captions）
  * @param {string} model
  * @returns {boolean}
@@ -131,6 +141,7 @@ export function buildNaiDirectPayload({
         ? characters.filter(c => c && (String(c.prompt || c.tags || '').trim() || String(c.uc || '').trim()))
         : [];
     const v4 = isV4PlusModel(model);
+    const paramsVersion = isV5Model(model) ? 4 : 3;
 
     if (v4) {
         const posCharCaptions = [];
@@ -168,7 +179,7 @@ export function buildNaiDirectPayload({
             input: basePrompt,
             model,
             parameters: {
-                params_version: 3,
+                params_version: paramsVersion,
                 width,
                 height,
                 scale,

@@ -16,11 +16,11 @@ import { IframeDialog } from '../shared/IframeDialog.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
 import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator, IMAGE_GEN_NAME, getGeneratorVersionIds } from '../core/floorModuleStore.js';
-import { getTextPromptGroups, ready as promptLibraryReady, findPromptInLibrary, resolvePromptRole } from '../singleton/promptLibraryStore.js';
-import { resolveImagePlanningPromptCore } from '../services/image/imagePlanPromptCore.js';
+import { ready as promptLibraryReady } from '../singleton/promptLibraryStore.js';
+import { buildDefaultImagePlanPrompt } from '../services/image/imagePlanPromptCore.js';
 import { resolvePreset } from '../services/image/presetResolver.js';
 import imageCharacterStore from '../singleton/imageCharacterStore.js';
-import { buildActiveCharLibText, resolveCharacterRefForParser } from '../services/image/characterResolver.js';
+import { resolveCharacterRefForParser } from '../services/image/characterResolver.js';
 import { normalizeImagePlan } from '../services/image/imagePlanModel.js';
 import { parseImagePlanText, serializeImagePlanToTags } from '../services/image/imagePlanParser.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
@@ -2347,24 +2347,15 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     } else if (isImage) {
         await Promise.all([promptLibraryReady(), imageCharacterStore.ready()]);
         await ensureDefaultImagePromptGroup();
-        const imgCfg = configManager.getImageConfig();
-        const promptCfg = imgCfg?.prompt || {};
         const defaultCand = resolveDefaultImagePrompt();
-        const entryContent = defaultCand?.content || defaultCand?.prompt || '';
-        const entryRole = defaultCand?.role || '';
-        const charLibText = buildActiveCharLibText();
-        const resolved = resolveImagePlanningPromptCore({
-            entryContent,
-            entryRole,
-            systemPrompt: '',
-            maxSlots: promptCfg.maxSlots || 3,
-            defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
-            charLibText,
-        });
+        const rawTemplate = defaultCand?.content || defaultCand?.prompt || '';
+        const fallbackTemplate = rawTemplate || buildDefaultImagePlanPrompt({ includeCharLibGuide: true });
         moduleDefaultPromptId = defaultCand?.promptId || '';
-        options.pipelineModifier = resolved.prompt;
-        options.rawSystemPrompt = resolved.prompt;
-        options.fallbackPromptRole = resolved.role || 'user';
+        options.pipelineModifier = fallbackTemplate;
+        options.rawSystemPrompt = fallbackTemplate;
+        options.fallbackPromptRole = (defaultCand?.role === 'system' || defaultCand?.role === 'assistant' || defaultCand?.role === 'user')
+            ? defaultCand.role
+            : 'user';
     }
 
     // 生成前询问/强制弹窗（模块与 generator 均适用；raw 模式用自定义提示词，无弹窗概念）
@@ -2390,7 +2381,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
             promptGroups,
-            !isModule,
+            !isModule && !isImage,
             (isModule || isImage) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             {
                 mesId,
@@ -2732,7 +2723,6 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         const imgCfg = configManager.getImageConfig();
         return {
             paragraphs: getParagraphsForFloor(mesId),
-            maxSlots: imgCfg?.prompt?.maxSlots || 3,
             defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
         };
     };
@@ -2743,10 +2733,9 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             $statusLine.text('当前文本为空（可贴入 <image> 标签、点击「填入示例」或「+ 新增槽位」）').css('color', '');
             return { rawText, parsed: { slots: [], warnings: [], errors: [] } };
         }
-        const { paragraphs, maxSlots, defaultSize } = getParseParams();
+        const { paragraphs, defaultSize } = getParseParams();
         const parsed = parseImagePlanText(rawText, {
             paragraphs,
-            maxSlots,
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
             resolveCharacterRef: resolveCharacterRefForParser,

@@ -22,8 +22,7 @@
             <button id="np-add-from-inspect" class="btn-primary" data-nav="parse" disabled>添加为预设</button>
             <button id="np-chat-scan" class="btn-secondary" data-nav="vibe" title="扫描当前聊天，确定提示词与聊天/角色的对应关系">扫描聊天</button>
             <button id="np-img-manage" class="btn-secondary" data-nav="vibe">管理模式</button>
-            <button id="np-char-preview-lib" class="btn-secondary" data-nav="characters" title="预览当前激活角色的 [charlib] 注入目录">预览目录</button>
-            <button id="np-char-bindings-btn" class="btn-secondary" data-nav="characters" title="查看与重映射角色卡/聊天绑定">绑定管理</button>
+            <button id="np-char-sub-aside-toggle" class="btn-secondary" data-nav="characters" title="展开/收起生图角色列表">角色列表</button>
             <button id="np-char-fields-btn" class="btn-secondary" data-nav="characters">字段管理</button>
             <button id="np-char-save" class="btn-secondary" data-nav="characters" disabled>保存</button>
             <button id="np-imgcfg-save" class="btn-secondary" data-nav="img-settings" disabled>保存</button>
@@ -197,6 +196,9 @@
                             <input type="search" class="reader-char-search" id="np-char-host-search" placeholder="搜索角色卡…" />
                         </div>
                         <div class="md-list" id="np-char-host-list"></div>
+                        <div class="np-char-host-foot">
+                            <button type="button" class="btn-secondary np-char-host-bind-btn" id="np-char-bindings-btn" title="查看、清理与重映射悬空的角色卡/聊天绑定">绑定管理</button>
+                        </div>
                     </aside>
                     <!-- 右：作用域头栏 + [中：生图角色栏 / 右：角色详情] -->
                     <section class="md-main">
@@ -207,7 +209,7 @@
                             <select class="manage-chat-select" id="np-char-chat-select" hidden></select>
                             <button type="button" class="btn-secondary np-char-head-btn" id="np-char-clear-chat-override" hidden title="清除当前聊天独立覆盖，恢复继承角色卡默认激活">恢复默认</button>
                             <span class="np-char-bind-pill" id="np-char-active-pill"></span>
-                            <button type="button" class="btn-secondary np-char-head-btn np-char-sub-toggle" id="np-char-sub-aside-toggle" title="展开/收起生图角色列表">角色列表 ▾</button>
+                            <button type="button" class="btn-secondary np-char-head-btn" id="np-char-preview-lib" title="预览当前激活角色的 [charlib] 注入目录">预览目录</button>
                         </div>
                         <div class="md-sub-body">
                             <!-- 中：生图角色列表（可展开收起，参考图文阅读器目录/时间线栏） -->
@@ -342,11 +344,7 @@
                                     <label>规划提示词组（从提示词库按组多选，与模块设置一致）</label>
                                     <div id="np-imgcfg-prompt-groups"></div>
                                 </div>
-                                <div class="form-group">
-                                    <label for="np-imgcfg-max-slots">单层最大槽位</label>
-                                    <input type="number" id="np-imgcfg-max-slots" min="1" max="10" step="1" />
-                                </div>
-                                <div class="form-group">
+                                <div class="form-group form-full-width">
                                     <label for="np-imgcfg-recent-floors">注入正文楼层数</label>
                                     <input type="number" id="np-imgcfg-recent-floors" min="0" max="20" step="1" title="1=仅当前目标楼层；N=最近N层；0=全部历史" />
                                     <small style="font-size:11px;opacity:0.72;">1 = 仅当前楼层，0 = 全部历史；未用模块时可调大到 2~5</small>

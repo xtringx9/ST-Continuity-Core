@@ -11,6 +11,8 @@ export const NAI_MODES = ['direct', 'proxy', 'st'];
 export const NAI_DEFAULT_ENDPOINT = 'https://image.novelai.net';
 
 export const NAI_MODELS = [
+    { value: 'nai-diffusion-5-full', label: 'NAI Diffusion V5 Full' },
+    { value: 'nai-diffusion-5-curated', label: 'NAI Diffusion V5 Curated' },
     { value: 'nai-diffusion-4-5-full', label: 'NAI Diffusion V4.5 Full' },
     { value: 'nai-diffusion-4-5-curated', label: 'NAI Diffusion V4.5 Curated' },
     { value: 'nai-diffusion-4-full', label: 'NAI Diffusion V4 Full' },
@@ -65,7 +67,6 @@ export const DEFAULT_IMAGE_CONFIG = {
     prompt: {
         promptGroupIds: [],
         defaultGroupSeeded: false,
-        maxSlots: 3,
         recentFloors: 1,
         moduleFilterMode: 'selected',
         selectedModules: [],
@@ -256,7 +257,6 @@ export function normalizeImageConfig(raw) {
             defaultGroupSeeded: typeof rawPrompt.defaultGroupSeeded === 'boolean'
                 ? rawPrompt.defaultGroupSeeded
                 : defaults.prompt.defaultGroupSeeded,
-            maxSlots: clampInt(rawPrompt.maxSlots, 1, 10, defaults.prompt.maxSlots),
             recentFloors: clampInt(rawPrompt.recentFloors, 0, 20, defaults.prompt.recentFloors),
             moduleFilterMode: filterMode,
             selectedModules: normalizeStringList(rawPrompt.selectedModules),

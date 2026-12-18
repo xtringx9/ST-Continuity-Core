@@ -352,7 +352,10 @@ aside.module-list-panel {
 }
 
 /* 左栏工具条：搜索框 30px 高、6px 圆角；添加按钮做成与输入框同高的方形图标按钮 */
-.list-toolbar input[type="text"] {
+.list-toolbar input[type="text"],
+.list-toolbar input[type="search"],
+.md-toolbar input[type="text"],
+.md-toolbar input[type="search"] {
     flex: 1;
     min-width: 0;
     height: 30px;
@@ -366,7 +369,10 @@ aside.module-list-panel {
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.list-toolbar input[type="text"]:focus {
+.list-toolbar input[type="text"]:focus,
+.list-toolbar input[type="search"]:focus,
+.md-toolbar input[type="text"]:focus,
+.md-toolbar input[type="search"]:focus {
     outline: none;
     border-color: var(--accent-color, #2563eb);
     box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
@@ -1244,6 +1250,27 @@ button:disabled,
  * 也用 IframeDialog，按 shell 维护约定把核心弹窗样式搬到此处共享。
  * changes-summary 专属样式（.iframe-dialog-body h4/ul/li 等）仍留 module-editor。
  */
+dialog.iframe-dialog-native {
+    border: none;
+    padding: 0;
+    margin: auto;
+    background: transparent;
+    max-width: min(94vw, 560px);
+    width: min(92vw, 520px);
+    max-height: 85vh;
+    overflow: visible;
+    outline: none;
+}
+
+dialog.iframe-dialog-native::backdrop {
+    background-color: rgba(0, 0, 0, 0.6);
+}
+
+dialog.iframe-dialog-native .iframe-dialog-content {
+    width: 100%;
+    max-height: 80vh;
+}
+
 .iframe-dialog-overlay {
     position: fixed;
     top: 0;

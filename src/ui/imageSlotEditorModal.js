@@ -109,6 +109,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 <button type="button" class="menu_button interactable ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
             </div>
         </div>
+        <div class="ccore-slot-popup-scroll">
         <div class="ccore-slot-section">
             <div class="ccore-slot-section-title"><span>段落定位</span></div>
             <div class="ccore-slot-grid-2">
@@ -173,6 +174,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             <summary style="cursor:pointer;font-size:12px;font-weight:600;">查看最终组装提示词预览</summary>
             <pre data-el="preview-pre"></pre>
         </details>
+        </div>
     `;
 
     const $q = (sel) => root.querySelector(sel);
@@ -745,12 +747,10 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
 
     let handledExternally = false;
     const popup = new Popup(root, POPUP_TYPE.CONFIRM, '', {
-        wide: true,
-        large: true,
-        allowVerticalScrolling: true,
         okButton: '保存',
         cancelButton: '取消',
     });
+    popup.dlg?.classList.add('ccore-slot-popup-dlg');
 
     $q('[data-act="save-generate"]').addEventListener('click', () => {
         if (!persistDraft()) return;
@@ -814,7 +814,6 @@ export function openImagePlanImportModal(mesId) {
     const active = getActiveImagePlan(mesId, outerSwipeId);
     const paragraphs = getParagraphsForMessage(mesId);
     const imgCfg = configManager.getImageConfig();
-    const maxSlots = imgCfg?.prompt?.maxSlots || 3;
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
 
     const buildSampleText = () => {
@@ -841,6 +840,7 @@ export function openImagePlanImportModal(mesId) {
                 ${active ? '<button type="button" class="menu_button interactable" data-act="save-overwrite">覆盖当前方案</button>' : ''}
             </div>
         </div>
+        <div class="ccore-slot-popup-scroll">
         <div class="ccore-slot-section">
             <div class="ccore-slot-section-title">
                 <span>&lt;image&gt;...&lt;/image&gt; 规划文本</span>
@@ -857,6 +857,7 @@ export function openImagePlanImportModal(mesId) {
             </div>
             <pre data-el="parse-preview"></pre>
         </div>
+        </div>
     `;
 
     const ta = root.querySelector('[data-field="raw-plan"]');
@@ -868,7 +869,6 @@ export function openImagePlanImportModal(mesId) {
         const rawText = String(ta.value || '');
         const parsed = parseImagePlanText(rawText, {
             paragraphs,
-            maxSlots,
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
             resolveCharacterRef: resolveCharacterRefForParser,
@@ -923,12 +923,10 @@ export function openImagePlanImportModal(mesId) {
 
     let handledExternally = false;
     const popup = new Popup(root, POPUP_TYPE.CONFIRM, '', {
-        wide: true,
-        large: true,
-        allowVerticalScrolling: true,
         okButton: '保存为新方案',
         cancelButton: '取消',
     });
+    popup.dlg?.classList.add('ccore-slot-popup-dlg');
 
     root.querySelector('[data-act="save-overwrite"]')?.addEventListener('click', () => {
         if (commitImport('overwrite')) {

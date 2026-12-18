@@ -396,12 +396,9 @@ function buildSlotImageWrap(ctx) {
     imgEl.className = 'ccore-inline-image-img';
     imgEl.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (supportsHoverFine()) return;
         const cur = wrap._ccoreCtx;
         if (!cur) return;
-        if (supportsHoverFine()) {
-            openImageLightbox(cur.slot, cur.activeImg.imageId);
-            return;
-        }
         const slotKey = `${cur.mesId}:${cur.slot.slotId}`;
         const nextOpen = !wrap.classList.contains('is-controls-open');
         wrap.classList.toggle('is-controls-open', nextOpen);
@@ -411,7 +408,7 @@ function buildSlotImageWrap(ctx) {
     imgEl.addEventListener('error', () => showMissingImagePill(wrap));
     wrap.appendChild(imgEl);
 
-    // 底部透明操作栏（左：收藏红心；中：多图 ‹ 1/N ›；右：重绘 / 编辑 / 预览 / 删图）
+    // 底部透明操作栏（左：收藏红心；中：多图 ‹ 1/N ›；右：重绘 / 编辑 / 删图）；大图预览按钮单独置于右上角
     const bar = document.createElement('div');
     bar.className = 'ccore-img-bar-bottom';
 
@@ -500,14 +497,6 @@ function buildSlotImageWrap(ctx) {
         },
     }));
     rightGroup.appendChild(buildCcPillButton({
-        iconClass: 'fa-solid fa-expand',
-        title: '查看大图预览',
-        onClick: () => {
-            const cur = wrap._ccoreCtx;
-            if (cur) openImageLightbox(cur.slot, cur.activeImg.imageId);
-        },
-    }));
-    rightGroup.appendChild(buildCcPillButton({
         iconClass: 'fa-solid fa-trash-can',
         title: '删除当前这张图片',
         className: 'danger',
@@ -528,6 +517,19 @@ function buildSlotImageWrap(ctx) {
 
     bar.append(leftGroup, midGroup, rightGroup);
     wrap.appendChild(bar);
+
+    // 右上角独立大图预览按钮（与左上角状态标互不重叠；桌面 hover / 触屏点图展开时显示）
+    const topRightBar = document.createElement('div');
+    topRightBar.className = 'ccore-img-bar-tr';
+    topRightBar.appendChild(buildCcPillButton({
+        iconClass: 'fa-solid fa-expand',
+        title: '查看大图预览',
+        onClick: () => {
+            const cur = wrap._ccoreCtx;
+            if (cur) openImageLightbox(cur.slot, cur.activeImg.imageId);
+        },
+    }));
+    wrap.appendChild(topRightBar);
 
     patchSlotImageWrap(wrap, ctx);
     return wrap;

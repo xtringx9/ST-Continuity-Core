@@ -5,6 +5,7 @@ export class IframeDialog {
     constructor(doc) {
         this.doc = doc; // The iframe's document
         this.dialogElement = null;
+        this._isNativeDialog = false;
     }
 
     /**
@@ -21,8 +22,13 @@ export class IframeDialog {
         this.close();
         this.onClose = typeof onClose === 'function' ? onClose : null;
 
-        const dialogHTML = `
-            <div class="iframe-dialog-overlay">
+        const hasOpenModalDialog = Boolean(this.doc?.querySelector('dialog[open]'));
+        this._isNativeDialog = hasOpenModalDialog;
+
+        if (hasOpenModalDialog) {
+            const dlg = this.doc.createElement('dialog');
+            dlg.className = 'iframe-dialog-native';
+            dlg.innerHTML = `
                 <div class="iframe-dialog-content">
                     <div class="iframe-dialog-header">
                         <h3 class="iframe-dialog-title">${title}</h3>
@@ -31,16 +37,31 @@ export class IframeDialog {
                     <div class="iframe-dialog-body">
                         ${content}
                     </div>
-                    <div class="iframe-dialog-footer">
-                        <!-- Buttons will be added here -->
+                    <div class="iframe-dialog-footer"></div>
+                </div>
+            `;
+            this.dialogElement = dlg;
+        } else {
+            const dialogHTML = `
+                <div class="iframe-dialog-overlay">
+                    <div class="iframe-dialog-content">
+                        <div class="iframe-dialog-header">
+                            <h3 class="iframe-dialog-title">${title}</h3>
+                            <button class="iframe-dialog-close">✕</button>
+                        </div>
+                        <div class="iframe-dialog-body">
+                            ${content}
+                        </div>
+                        <div class="iframe-dialog-footer">
+                            <!-- Buttons will be added here -->
+                        </div>
                     </div>
                 </div>
-            </div>
-        `;
-
-        const template = this.doc.createElement('template');
-        template.innerHTML = dialogHTML;
-        this.dialogElement = template.content.firstElementChild;
+            `;
+            const template = this.doc.createElement('template');
+            template.innerHTML = dialogHTML;
+            this.dialogElement = template.content.firstElementChild;
+        }
 
         const footer = this.dialogElement.querySelector('.iframe-dialog-footer');
         if (buttons && buttons.length > 0) {
@@ -82,10 +103,19 @@ export class IframeDialog {
             downOnOverlay = false;
         });
 
+        this.dialogElement.addEventListener('cancel', (e) => {
+            if (!this._isNativeDialog) return;
+            e.preventDefault();
+            this.close();
+        });
+
         this.doc.body.appendChild(this.dialogElement);
 
-        // Animate in
-        setTimeout(() => this.dialogElement.classList.add('show'), 10);
+        if (this._isNativeDialog && typeof this.dialogElement.showModal === 'function') {
+            this.dialogElement.showModal();
+        } else {
+            setTimeout(() => this.dialogElement?.classList.add('show'), 10);
+        }
     }
 
     close() {
@@ -93,14 +123,20 @@ export class IframeDialog {
         this.onClose = null;
         if (onClose) onClose();
         if (this.dialogElement) {
-            this.dialogElement.classList.remove('show');
-            // Allow animation to finish before removing
-            setTimeout(() => {
-                if (this.dialogElement && this.dialogElement.parentNode) {
-                    this.dialogElement.parentNode.removeChild(this.dialogElement);
-                }
-                this.dialogElement = null;
-            }, 300);
+            const el = this.dialogElement;
+            this.dialogElement = null;
+            if (this._isNativeDialog) {
+                this._isNativeDialog = false;
+                try { if (el.open) el.close(); } catch { /* 忽略 */ }
+                el.remove();
+            } else {
+                el.classList.remove('show');
+                setTimeout(() => {
+                    if (el.parentNode) {
+                        el.parentNode.removeChild(el);
+                    }
+                }, 300);
+            }
         }
     }
 }

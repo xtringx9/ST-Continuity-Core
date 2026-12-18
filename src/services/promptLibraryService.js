@@ -307,7 +307,6 @@ export async function ensureDefaultImagePromptGroup() {
             let targetGroup = libGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME && (g.prompts || []).length > 0) || null;
             if (!targetGroup) {
                 const defaultContent = buildDefaultImagePlanPrompt({
-                    maxSlots: promptCfg.maxSlots || 3,
                     defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
                     includeCharLibGuide: true,
                 });
