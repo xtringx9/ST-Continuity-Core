@@ -1,6 +1,7 @@
 // 生成内容配置模板 - 定义生成内容（小剧场、角色心理等）的JSON配置结构
 // 独立于 module_config，存储在 extension_settings[extensionName]['generator_config']
 import { normalizeGeneratorAsync, normalizeIdArray } from './asyncConfigTemplate.js';
+import { isSpecialGenerator } from '../core/floorVersionModel.js';
 
 export const GENERATOR_CONFIG_CONSTANTS = {
     version: '1.0.0',
@@ -139,6 +140,8 @@ export function validateGeneratorConfig(config) {
 
         if (!gen.name) {
             errors.push(`${prefix}: 缺少name字段`);
+        } else if (isSpecialGenerator(gen.name)) {
+            errors.push(`${prefix}: name "${gen.name}" 为系统保留名称`);
         } else if (names.has(gen.name)) {
             errors.push(`${prefix}: name "${gen.name}" 重复`);
         } else {

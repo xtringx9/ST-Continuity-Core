@@ -9,7 +9,7 @@ import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageCon
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
-import { FLOOR_MODULES_UPDATED_EVENT, readAllGeneratorContents } from "./floorModuleStore.js";
+import { FLOOR_MODULES_UPDATED_EVENT, readAllGeneratorContents, migrateAllChatGenerators } from "./floorModuleStore.js";
 import { migrateAllLegacyFloorData } from "../shared/floorBridge.js";
 import { CHAT_MODULE_ENTRIES_UPDATED_EVENT } from "./chatModuleEntryStore.js";
 import { incrementalModulesChanged } from "./pipeline/incrementalModuleCompare.js";
@@ -121,6 +121,12 @@ export class EventHandler {
                 // 旧版本每 swipe 会把 ccore 深拷进 swipe_info，切 swipe 还会回滚顶层，故搬到顶层独立键。
                 // 切聊天加载时对整份 chat 迁移一次（幂等，bagOf 读时也兜底迁移）。
                 migrateAllLegacyFloorData();
+                if (isInChatPage()) {
+                    const migrated = migrateAllChatGenerators({ notify: false });
+                    if (migrated.floors > 0) {
+                        infoLog(`[Migrate] 切聊天自动静默迁移完成：${migrated.floors} 个楼层、${migrated.nodes} 个节点（${migrated.versions} 条旧版本，${migrated.metaNodes} 处旧 meta）`);
+                    }
+                }
                 // 编辑缓存按聊天隔离，切聊天清空
                 _editTextCache.clear();
                 // occurrence 缓存：切聊天清空全部（CHAT_CHANGED 触发时已是新聊天 key，
@@ -593,7 +599,7 @@ export class EventHandler {
             if (!configManager.isExtensionEnabled()) return;
             // 纯生成内容（generator 非 modules）写入不影响模块管线与正文内模块样式，
             // 跳过整层模块刷新，避免保存时卡顿。
-            if (e?.detail?.kind === 'generator') return;
+            if (e?.detail?.kind && e.detail.kind !== 'modules') return;
             const mesId = e?.detail?.mesId;
             debugLog('[Module Cache]楼层模块数据变更，刷新缓存:', e?.detail);
             moduleCacheManager.updateModuleCacheDebounced(true);

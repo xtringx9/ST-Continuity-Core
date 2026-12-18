@@ -19,8 +19,7 @@
 //   - 与 variableBridge 的区别：本模块类型完全保真（对象/数组原样存取），适合存
 //     结构化内部数据；variableBridge 走 ST 原生变量（文本/数字导向、会被强制转换）。
 
-import { chat } from '../../../../../../script.js';
-import { saveChatDebounced } from '../../../../../../script.js';
+import { chat, saveChatDebounced, saveChatConditional } from '../../../../../../script.js';
 import { debugLog } from '../utils/logger.js';
 
 /** 楼层数据袋在消息**顶层**的命名空间 key（勿裸写 'ccore'） */
@@ -204,4 +203,11 @@ export function del(floor, key, { save = true } = {}) {
  */
 export function save() {
     saveChatDebounced();
+}
+
+/**
+ * 立即持久化当前聊天改动（用于显式手动迁移等需要立即可靠落盘的操作）。
+ */
+export async function saveNow() {
+    return await saveChatConditional();
 }

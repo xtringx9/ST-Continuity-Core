@@ -1,103 +1,82 @@
 // floorModuleStore.js
-// 异步模式生成内容的楼层级存取收口（F 一期 + swipe 套 swipe 二期）。
+// 异步模式生成内容的楼层级存取收口（统一版本对象格式 + swipe 套 swipe）。
 //
 // 数据落点：chat[floor].ccore（**消息顶层独立键**，经 floorBridge；历史曾用 extra.ccore）
 //   结构：
 //     generators[genName][outerSwipeId] = {
 //         swipe_id: innerSwipeId,                  // 当前激活的生成内容版本（内层 swipe）
-//         swipes: { [innerSwipeId]: text }          // 该外层 swipe 下的全部版本
+//         swipes: {
+//             [innerSwipeId]: {                    // 自包含版本对象（版本内容与元信息/配图同生共死）
+//                 text: '生成文本内容',
+//                 promptIds?: ['...'],
+//                 floorAnchor?: '...',
+//                 floorAnchorFloor?: 12,
+//                 refs?: [ ... ],
+//                 externalRefs?: [ ... ],
+//                 createdAt?: 1734500000000,
+//                 images?: ImagePlanBucket
+//             }
+//         }
 //     }
 //   说明：
-//     - genName = 'modules'（模块）或 generator.name（小剧场/角色心理等非模块生成内容）
+//     - genName = 'modules'（模块）、'images'（正文配图）或 generator.name（小剧场/角色心理等普通番外）
 //     - outerSwipeId = 对应正文 chat[floor].swipe_id；innerSwipeId = 同一 generator 的多版本
-//     - active 指针内嵌在 swipe 节点内（方案 A：随消息/复制迁移不悬空）
-//     - swipes 沿用 ST 概念（ST 正文即 chat[floor].swipes），语义对齐
+//     - 读取时平滑兼容旧格式（swipes[innerId] 为纯 string + 平行 meta 表），提供显式手动迁移入口
 //     - 复用 floorBridge（FLOOR_NS='ccore'），不直接操作 extra。
-//     - 落点在顶层键而非 extra.ccore：ST 只对 extra 做 swipe 深拷/覆盖，不触碰 chat[floor].ccore，
-//       使模块数据成为单一事实源，不随 swipe_info 复制、不被切 swipe 回滚。
 //
-// 本模块是写侧唯一入口：任何写入/删除后都应调用 notifyFloorModulesUpdated(mesId)，
+// 本模块是写侧唯一入口：任何写入/删除后都应调用 notifyFloorModulesUpdated(mesId, kind)，
 // eventHandler 统一监听并刷新模块缓存（机制 A，收口一处）。
 
 import * as floorBridge from '../shared/floorBridge.js';
 import { chat } from '../../../../../../script.js';
 import { errorLog, debugLog } from '../utils/logger.js';
+import {
+    GENERATORS_KEY,
+    CONTENT_KEY,
+    ACTIVE_KEY,
+    META_KEY,
+    MODULE_GEN_NAME,
+    IMAGE_GEN_NAME,
+    SPECIAL_GENERATOR_NAMES,
+    isSpecialGenerator,
+    kindOfGenerator,
+    isVersionObject,
+    extractVersionText,
+    extractVersionMeta,
+    normalizeVersionEntry,
+    writeVersionTextOnNode,
+    writeVersionMetaOnNode,
+    writeVersionObjectOnNode,
+    appendVersionOnNode,
+    deleteVersionOnNode,
+    mergeGeneratorBag,
+    readGeneratorTextFromMessage,
+    inspectLegacyGeneratorData,
+    migrateGeneratorNode,
+} from './floorVersionModel.js';
 
-/** floor 数据袋内生成内容存储 key */
-export const GENERATORS_KEY = 'generators';
-
-/** 版本集合 key（swipe 节点内，沿用 ST 概念：chat[floor].swipes） */
-export const CONTENT_KEY = 'swipes';
-
-/** 激活版本指针 key（swipe 节点内，沿用 ST 概念：chat[floor].swipe_id 即当前激活 swipe 索引） */
-export const ACTIVE_KEY = 'swipe_id';
-
-/** 版本元信息 key（swipe 节点内）：{ [innerSwipeId]: { promptIds: string[] } }，随节点整体搬运 */
-export const META_KEY = 'meta';
+export {
+    GENERATORS_KEY,
+    CONTENT_KEY,
+    ACTIVE_KEY,
+    META_KEY,
+    MODULE_GEN_NAME,
+    IMAGE_GEN_NAME,
+    SPECIAL_GENERATOR_NAMES,
+    isSpecialGenerator,
+    isVersionObject,
+    extractVersionText,
+    extractVersionMeta,
+    normalizeVersionEntry,
+    writeVersionTextOnNode,
+    writeVersionMetaOnNode,
+    deleteVersionOnNode,
+    readGeneratorTextFromMessage,
+    migrateGeneratorNode,
+};
 
 /** 事件名：楼层模块数据变更 */
 export const FLOOR_MODULES_UPDATED_EVENT = 'ccore-floor-modules-updated';
-
-// 旧结构兼容迁移已注释（2026-08-17）：正式结构定为 generators[genName][outerSwipe] = { swipe_id, swipes }，
-// 不再迁移 modulesBySwipe / 13f9e91 纯版本表 / generatorActive 独立层。如需恢复迁移，取消下方注释。
-// /** 兼容旧 key：F 一期 modulesBySwipe = { [swipeId]: raw }（最旧结构） */
-// const LEGACY_MODULES_BY_SWIPE_KEY = 'modulesBySwipe';
-// /** 兼容旧 key：13f9e91 独立激活层 generatorActive[genName][outerSwipe] = innerSwipe */
-// const LEGACY_ACTIVE_KEY = 'generatorActive';
-// function migrateLegacyStructures(mesId) {
-//     const bag = floorBridge.get(mesId, GENERATORS_KEY);
-//     const genBag = bag && typeof bag === 'object' ? bag : {};
-//     // 1) 最旧 modulesBySwipe → generators.modules[swipe].swipes
-//     const legacyModules = floorBridge.get(mesId, LEGACY_MODULES_BY_SWIPE_KEY);
-//     if (legacyModules && typeof legacyModules === 'object') {
-//         if (!genBag.modules || typeof genBag.modules !== 'object' || !genBag.modules[Object.keys(legacyModules)[0]]?.[CONTENT_KEY]) {
-//             const modules = genBag.modules && typeof genBag.modules === 'object' ? genBag.modules : {};
-//             for (const [swipeId, raw] of Object.entries(legacyModules)) {
-//                 if (raw) modules[swipeId] = { swipe_id: 0, swipes: { '0': raw } };
-//             }
-//             genBag.modules = modules;
-//         }
-//         floorBridge.del(mesId, LEGACY_MODULES_BY_SWIPE_KEY);
-//     }
-//     // 2) 13f9e91 纯版本表 → 包一层 swipes
-//     let changed = false;
-//     for (const genName of Object.keys(genBag)) {
-//         const gen = genBag[genName];
-//         if (!gen || typeof gen !== 'object') continue;
-//         for (const oKey of Object.keys(gen)) {
-//             const node = gen[oKey];
-//             if (!node || typeof node !== 'object') continue;
-//             if (node[CONTENT_KEY] === undefined) {
-//                 const isPureVersions = Object.values(node).every(v => typeof v === 'string');
-//                 if (isPureVersions) {
-//                     gen[oKey] = { swipe_id: undefined, swipes: { ...node } };
-//                     changed = true;
-//                 }
-//             }
-//         }
-//     }
-//     // 3) 独立 generatorActive 层 → 合并进节点 swipe_id
-//     const legacyActive = floorBridge.get(mesId, LEGACY_ACTIVE_KEY);
-//     if (legacyActive && typeof legacyActive === 'object') {
-//         for (const [genName, outerMap] of Object.entries(legacyActive)) {
-//             if (!outerMap || typeof outerMap !== 'object') continue;
-//             const gen = genBag[genName];
-//             if (!gen || typeof gen !== 'object') continue;
-//             for (const [oKey, innerSwipe] of Object.entries(outerMap)) {
-//                 const node = gen[oKey];
-//                 if (node && typeof node === 'object') {
-//                     node.swipe_id = Number(innerSwipe);
-//                     changed = true;
-//                 }
-//             }
-//         }
-//         floorBridge.del(mesId, LEGACY_ACTIVE_KEY);
-//     }
-//     if (changed || legacyModules) {
-//         floorBridge.set(mesId, GENERATORS_KEY, genBag);
-//         debugLog(`[floorModuleStore] 楼层 ${mesId} 旧存储结构已迁移到节点格式（swipe_id + swipes）`);
-//     }
-// }
 
 /**
  * 取得某楼层某 generator 的存储袋（genName → { outerSwipeId: node }）。
@@ -122,7 +101,7 @@ function genBagOf(mesId, genName, { create = false } = {}) {
 }
 
 /**
- * 取得某楼层某 generator 指定外层 swipe 下的节点（{ active, swipes }）。
+ * 取得某楼层某 generator 指定外层 swipe 下的节点（{ swipe_id, swipes }）。
  * 若节点不存在则按需创建（create=true）。
  * @param {number} mesId
  * @param {string} genName
@@ -148,7 +127,7 @@ function nodeOf(mesId, genName, outerSwipeId, { create = false } = {}) {
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
- * @returns {object|null} { innerSwipeId: text }
+ * @returns {object|null} { innerSwipeId: versionObjOrText }
  */
 function versionsOf(mesId, genName, outerSwipeId) {
     const node = nodeOf(mesId, genName, outerSwipeId);
@@ -161,15 +140,21 @@ function persistGen(mesId, genName, gen) {
     floorBridge.set(mesId, GENERATORS_KEY, { ...(floorBridge.get(mesId, GENERATORS_KEY) || {}), [genName]: gen });
 }
 
+/** Object.prototype.hasOwnProperty 简化 */
+function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 // ============================================================
-// 版本读写
+// 版本读写（文本 / 元信息 / 完整版本对象）
 // ============================================================
 
 /**
- * 写入某楼层某 generator 指定外层 swipe + 内层 swipe 的文本（覆盖该版本）。
+ * 写入某楼层某 generator 指定外层 swipe + 内层 swipe 的文本（带写保护：保留同级 images、createdAt 与元信息）。
+ * 若原版本为旧字符串 + 平行 meta，会自动平滑升级为统一版本对象。
  * 写后触发 FLOOR_MODULES_UPDATED_EVENT。
  * @param {number} mesId 楼层索引
- * @param {string} genName 'modules' 或 generator.name
+ * @param {string} genName 'modules'、'images' 或 generator.name
  * @param {number|string} outerSwipeId 外层 swipe（对应正文 swipe_id）
  * @param {number|string} innerSwipeId 内层 swipe（生成内容版本）
  * @param {string} text 内容文本
@@ -183,14 +168,15 @@ export function writeGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId
         return false;
     }
     const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
-    node[CONTENT_KEY][String(innerSwipeId)] = text;
+    if (!writeVersionTextOnNode(node, innerSwipeId, text)) return false;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return true;
 }
 
 /**
  * 读取某楼层某 generator 指定外层 swipe + 内层 swipe 的文本；无则返回 ''。
+ * 兼容新格式版本对象与旧格式字符串。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -200,7 +186,71 @@ export function writeGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId
 export function readGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId) {
     const versions = versionsOf(mesId, genName, outerSwipeId);
     if (!versions) return '';
-    return versions[String(innerSwipeId)] || '';
+    return extractVersionText(versions[String(innerSwipeId)]);
+}
+
+/**
+ * 读取某楼层某 generator 指定版本的完整版本对象（归一化后的浅拷贝，兼容旧格式）；不存在返回 null。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @param {number|string} innerSwipeId
+ * @returns {object|null}
+ */
+export function readGeneratorVersion(mesId, genName, outerSwipeId, innerSwipeId) {
+    const node = nodeOf(mesId, genName, outerSwipeId);
+    const versions = node?.[CONTENT_KEY];
+    const key = String(innerSwipeId);
+    if (!versions || !hasOwn(versions, key)) return null;
+    const legacyMeta = isVersionObject(node?.[META_KEY]?.[key]) ? node[META_KEY][key] : null;
+    return normalizeVersionEntry(versions[key], legacyMeta);
+}
+
+/**
+ * 写入某楼层某 generator 指定版本的完整版本对象（供 ImagePlan / 番外内嵌配图写入）。
+ * 写后触发 FLOOR_MODULES_UPDATED_EVENT。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @param {number|string} innerSwipeId
+ * @param {object} versionObj
+ * @returns {boolean}
+ */
+export function writeGeneratorVersion(mesId, genName, outerSwipeId, innerSwipeId, versionObj) {
+    if (mesId === undefined || mesId === null || !isVersionObject(versionObj)) return false;
+    const gen = genBagOf(mesId, genName, { create: true });
+    if (!gen) {
+        errorLog(`[floorModuleStore] 写入版本对象失败：楼层 ${mesId} 无效`);
+        return false;
+    }
+    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    if (!writeVersionObjectOnNode(node, innerSwipeId, versionObj)) return false;
+    persistGen(mesId, genName, gen);
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
+    return true;
+}
+
+/**
+ * 追加一个完整版本对象（innerSwipeId = 当前最大 + 1），并设为当前激活版本。
+ * @param {number} mesId
+ * @param {string} genName
+ * @param {number|string} outerSwipeId
+ * @param {object} versionObj
+ * @returns {number} 新版本 innerSwipeId；失败返回 -1
+ */
+export function appendGeneratorVersion(mesId, genName, outerSwipeId, versionObj) {
+    if (mesId === undefined || mesId === null || !isVersionObject(versionObj)) return -1;
+    const gen = genBagOf(mesId, genName, { create: true });
+    if (!gen) {
+        errorLog(`[floorModuleStore] 追加版本对象失败：楼层 ${mesId} 无效`);
+        return -1;
+    }
+    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const nextId = appendVersionOnNode(node, versionObj);
+    if (nextId < 0) return -1;
+    persistGen(mesId, genName, gen);
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
+    return nextId;
 }
 
 /**
@@ -220,7 +270,7 @@ export function getGeneratorVersionIds(mesId, genName, outerSwipeId) {
 }
 
 /**
- * 列出某楼层某外层 swipe 下所有非模块生成内容及其版本 id（升序）。
+ * 列出某楼层某外层 swipe 下所有普通生成内容及其版本 id（升序），自动过滤特殊 generator（modules / images）。
  * 用于「引用」候选池：弹窗里手动选来源与版本。
  * @param {number} mesId
  * @param {number|string} outerSwipeId
@@ -231,7 +281,7 @@ export function listGeneratorsAtFloor(mesId, outerSwipeId) {
     if (!bag || typeof bag !== 'object') return [];
     const out = [];
     for (const genName of Object.keys(bag)) {
-        if (genName === 'modules') continue;
+        if (isSpecialGenerator(genName)) continue;
         const versions = versionsOf(mesId, genName, outerSwipeId);
         if (!versions) continue;
         const versionIds = Object.keys(versions)
@@ -247,6 +297,7 @@ export function listGeneratorsAtFloor(mesId, outerSwipeId) {
 
 /**
  * 读取某版本的元信息（来源提示词等）；没有则返回 null。
+ * 兼容新格式版本对象内联字段与旧格式平行 node.meta。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -255,13 +306,12 @@ export function listGeneratorsAtFloor(mesId, outerSwipeId) {
  */
 export function readGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId) {
     const node = nodeOf(mesId, genName, outerSwipeId);
-    const metas = node?.[META_KEY];
-    if (!metas || typeof metas !== 'object') return null;
-    return metas[String(innerSwipeId)] || null;
+    return extractVersionMeta(node, innerSwipeId);
 }
 
 /**
- * 覆盖某版本的元信息（版本不存在则不写）。用于番外的「来源重映射」。
+ * 覆盖某版本的元信息（版本不存在则不写），保留版本对象上的 text/createdAt/images 等同级字段。
+ * 用于番外的「来源重映射」与楼层/指向补录。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -273,19 +323,16 @@ export function writeGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId, m
     if (!meta || typeof meta !== 'object') return false;
     const node = nodeOf(mesId, genName, outerSwipeId);
     if (!node) return false;
-    const versions = node[CONTENT_KEY];
-    if (!Object.prototype.hasOwnProperty.call(versions, String(innerSwipeId))) return false;
-    if (!node[META_KEY] || typeof node[META_KEY] !== 'object') node[META_KEY] = {};
-    node[META_KEY][String(innerSwipeId)] = meta;
+    if (!writeVersionMetaOnNode(node, innerSwipeId, meta)) return false;
     const gen = genBagOf(mesId, genName);
     if (!gen) return false;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return true;
 }
 
 /**
- * 读取某楼层某 generator 指定外层 swipe 的全部版本。
+ * 读取某楼层某 generator 指定外层 swipe 的全部版本文本。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -296,14 +343,15 @@ export function readAllGeneratorContents(mesId, genName, outerSwipeId, { include
     const versions = versionsOf(mesId, genName, outerSwipeId);
     if (!versions) return {};
     const out = {};
-    for (const [innerSwipeId, text] of Object.entries(versions)) {
+    for (const [innerSwipeId, entry] of Object.entries(versions)) {
+        const text = extractVersionText(entry);
         if (includeEmpty || text) out[innerSwipeId] = text;
     }
     return out;
 }
 
 /**
- * 列出某楼层已存在的生成内容名（不含 'modules'）。
+ * 列出某楼层已存在的普通生成内容名（不含特殊 generator：'modules' / 'images'）。
  * 含已从配置删除、但仍有历史内容的名称——总览面板据此能看到"全部"生成内容。
  * @param {number} mesId
  * @returns {string[]} 生成内容名数组
@@ -311,48 +359,13 @@ export function readAllGeneratorContents(mesId, genName, outerSwipeId, { include
 export function listGeneratorNames(mesId) {
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') return [];
-    return Object.keys(bag).filter(n => n !== 'modules');
-}
-
-/**
- * 合并两个 generator 数据袋：外层 swipe 缺则补；同名外层 swipe 下，
- * 内层版本接在目标已有最大 id 之后，激活指针保留目标原有值。
- * @param {Object} target
- * @param {Object} source
- * @returns {Object}
- */
-function mergeGeneratorBag(target, source) {
-    const out = { ...target };
-    for (const [outerSwipeId, srcNode] of Object.entries(source || {})) {
-        if (!srcNode || typeof srcNode !== 'object') continue;
-        const dstNode = out[outerSwipeId];
-        if (!dstNode || typeof dstNode !== 'object') {
-            out[outerSwipeId] = srcNode;
-            continue;
-        }
-        const dstSwipes = { ...(dstNode[CONTENT_KEY] || {}) };
-        const dstMeta = { ...(dstNode[META_KEY] || {}) };
-        const srcMeta = srcNode[META_KEY] && typeof srcNode[META_KEY] === 'object' ? srcNode[META_KEY] : {};
-        let maxId = Object.keys(dstSwipes)
-            .map(Number)
-            .filter(Number.isFinite)
-            .reduce((max, n) => Math.max(max, n), -1);
-        for (const [oldId, text] of Object.entries(srcNode[CONTENT_KEY] || {})) {
-            maxId += 1;
-            dstSwipes[String(maxId)] = text;
-            // 版本重编号 → 元信息跟着改 key（否则来源会对到别的版本上）
-            if (srcMeta[oldId]) dstMeta[String(maxId)] = srcMeta[oldId];
-        }
-        out[outerSwipeId] = { ...dstNode, [CONTENT_KEY]: dstSwipes };
-        if (Object.keys(dstMeta).length > 0) out[outerSwipeId][META_KEY] = dstMeta;
-    }
-    return out;
+    return Object.keys(bag).filter(n => !isSpecialGenerator(n));
 }
 
 /**
  * 把某个生成内容的存储 key 从 oldName 重命名为 newName（当前聊天全部楼层）。
  * 用于配置里的 name 改过之后、历史数据仍挂在旧 key 上的场景。
- * 目标 key 已存在时走合并，不覆盖已有内容。
+ * 目标 key 已存在时走合并，不覆盖已有内容；特殊 generator 名称禁止重命名。
  * @param {string} oldName 存储里的旧 key
  * @param {string} newName 配置里的新 name
  * @returns {{floors:number, merged:number}} 迁移楼层数 / 发生合并的楼层数
@@ -360,7 +373,9 @@ function mergeGeneratorBag(target, source) {
 export function renameGeneratorKey(oldName, newName) {
     const from = String(oldName ?? '');
     const to = String(newName ?? '');
-    if (!from || !to || from === to) return { floors: 0, merged: 0 };
+    if (!from || !to || from === to || isSpecialGenerator(from) || isSpecialGenerator(to)) {
+        return { floors: 0, merged: 0 };
+    }
 
     const chatArr = Array.isArray(chat) ? chat : [];
     let floors = 0;
@@ -382,7 +397,7 @@ export function renameGeneratorKey(oldName, newName) {
         }
 
         floorBridge.set(mesId, GENERATORS_KEY, nextBag);
-        notifyFloorModulesUpdated(mesId);
+        notifyFloorModulesUpdated(mesId, 'generator');
         floors += 1;
     }
 
@@ -392,11 +407,12 @@ export function renameGeneratorKey(oldName, newName) {
 
 /**
  * 追加一个新版本（innerSwipeId = 当前最大 + 1），并设为当前激活版本。
+ * 存储为统一版本对象格式，不再写平行 node.meta。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
  * @param {string} text
- * @param {{promptIds?: string[], floorAnchor?: string|number, floorAnchorFloor?: number, refs?: Array<{generatorName:string, mesId:number, outerSwipeId?:number, versionId:number|string, versionIndex?:number}>}|null} [meta] 版本元信息（来源提示词 / module_data 楼层锚点及其解析楼层 / 引用的番外坐标）；未传则清掉该 id 上可能残留的旧 meta
+ * @param {{promptIds?: string[], floorAnchor?: string|number, floorAnchorFloor?: number, refs?: Array<{generatorName:string, mesId:number, outerSwipeId?:number, versionId:number|string, versionIndex?:number}>, externalRefs?: Array}|null} [meta] 版本元信息
  * @returns {number} 新版本 innerSwipeId；失败返回 -1
  */
 export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta = null) {
@@ -407,27 +423,15 @@ export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta 
         return -1;
     }
     const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
-    const versions = node[CONTENT_KEY];
-    // 找出当前最大内层 id（支持数字字符串），新版本 = max + 1
-    const existingIds = Object.keys(versions)
-        .map(Number)
-        .filter(n => Number.isFinite(n));
-    const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0;
-    versions[nextId] = text;
-    node.swipe_id = nextId;
-    // id 会被复用（删掉最大版本后再追加）→ 先清旧 meta，避免新版本顶着上一个版本的来源
-    if (node[META_KEY] && typeof node[META_KEY] === 'object') delete node[META_KEY][nextId];
-    if (meta && typeof meta === 'object') {
-        if (!node[META_KEY] || typeof node[META_KEY] !== 'object') node[META_KEY] = {};
-        node[META_KEY][nextId] = meta;
-    }
+    const nextId = appendVersionOnNode(node, text, meta);
+    if (nextId < 0) return -1;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return nextId;
 }
 
 /**
- * 覆盖当前激活版本（若无激活版本则覆盖 0）。
+ * 覆盖当前激活版本（若无激活版本则覆盖 0），保留同级 images / meta / createdAt。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -440,7 +444,7 @@ export function overwriteGeneratorContent(mesId, genName, outerSwipeId, text) {
 }
 
 /**
- * 删除某楼层某 generator 指定外层 swipe + 内层 swipe 的版本。
+ * 删除某楼层某 generator 指定外层 swipe + 内层 swipe 的版本（连带内联元信息与 images）。
  * @param {number} mesId
  * @param {string} genName
  * @param {number|string} outerSwipeId
@@ -453,18 +457,9 @@ export function deleteGeneratorContent(mesId, genName, outerSwipeId, innerSwipeI
     const oKey = String(outerSwipeId);
     const node = gen[oKey];
     if (!node || typeof node !== 'object' || node[CONTENT_KEY] === undefined) return false;
-    const versions = node[CONTENT_KEY];
-    if (!Object.prototype.hasOwnProperty.call(versions, String(innerSwipeId))) return false;
-    delete versions[String(innerSwipeId)];
-    // 元信息与版本同生共死（否则 id 复用时会读到上一个版本的来源）
-    if (node[META_KEY] && typeof node[META_KEY] === 'object') delete node[META_KEY][String(innerSwipeId)];
-    // 若删除的是激活版本，回退到剩余最大版本
-    if (String(node.swipe_id) === String(innerSwipeId)) {
-        const remaining = Object.keys(versions).map(Number).filter(n => Number.isFinite(n));
-        node.swipe_id = remaining.length > 0 ? Math.max(...remaining) : 0;
-    }
+    if (!deleteVersionOnNode(node, innerSwipeId)) return false;
     persistGen(mesId, genName, gen);
-    notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return true;
 }
 
@@ -509,9 +504,10 @@ export function setActiveGeneratorSwipe(mesId, genName, outerSwipeId, innerSwipe
     const gen = genBagOf(mesId, genName, { create: true });
     if (!gen) return false;
     const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
-    node.swipe_id = String(innerSwipeId);
+    const n = Number(innerSwipeId);
+    node[ACTIVE_KEY] = Number.isFinite(n) ? n : innerSwipeId;
     persistGen(mesId, genName, gen);
-    if (notify) notifyFloorModulesUpdated(mesId, genName === 'modules' ? 'modules' : 'generator');
+    if (notify) notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return true;
 }
 
@@ -526,8 +522,8 @@ export function setActiveGeneratorSwipe(mesId, genName, outerSwipeId, innerSwipe
  * @returns {string}
  */
 export function readFloorModules(mesId, swipeId) {
-    const active = getActiveGeneratorSwipe(mesId, 'modules', swipeId);
-    return readGeneratorContent(mesId, 'modules', swipeId, active);
+    const active = getActiveGeneratorSwipe(mesId, MODULE_GEN_NAME, swipeId);
+    return readGeneratorContent(mesId, MODULE_GEN_NAME, swipeId, active);
 }
 
 /**
@@ -538,8 +534,8 @@ export function readFloorModules(mesId, swipeId) {
  * @returns {boolean}
  */
 export function writeFloorModules(mesId, swipeId, rawText) {
-    const active = getActiveGeneratorSwipe(mesId, 'modules', swipeId);
-    return writeGeneratorContent(mesId, 'modules', swipeId, active, rawText);
+    const active = getActiveGeneratorSwipe(mesId, MODULE_GEN_NAME, swipeId);
+    return writeGeneratorContent(mesId, MODULE_GEN_NAME, swipeId, active, rawText);
 }
 
 /**
@@ -549,12 +545,12 @@ export function writeFloorModules(mesId, swipeId, rawText) {
  */
 export function readAllFloorModules(mesId) {
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
-    const modules = bag?.modules;
+    const modules = bag?.[MODULE_GEN_NAME];
     if (!modules || typeof modules !== 'object') return {};
     const out = {};
     for (const [outerSwipeId, node] of Object.entries(modules)) {
         if (!node || typeof node !== 'object' || node[CONTENT_KEY] === undefined) continue;
-        const text = readGeneratorContent(mesId, 'modules', outerSwipeId, getActiveGeneratorSwipe(mesId, 'modules', outerSwipeId));
+        const text = readGeneratorContent(mesId, MODULE_GEN_NAME, outerSwipeId, getActiveGeneratorSwipe(mesId, MODULE_GEN_NAME, outerSwipeId));
         if (text) out[outerSwipeId] = text;
     }
     return out;
@@ -566,9 +562,13 @@ export function readAllFloorModules(mesId) {
  * @param {number|string} swipeId
  */
 export function deleteFloorModules(mesId, swipeId) {
-    const active = getActiveGeneratorSwipe(mesId, 'modules', swipeId);
-    deleteGeneratorContent(mesId, 'modules', swipeId, active);
+    const active = getActiveGeneratorSwipe(mesId, MODULE_GEN_NAME, swipeId);
+    deleteGeneratorContent(mesId, MODULE_GEN_NAME, swipeId, active);
 }
+
+// ============================================================
+// 外层 swipe 节点同步操作
+// ============================================================
 
 /**
  * 删除某楼层某一「外层 swipe 索引（whole outer swipe）」在所有 generator 下的节点，并把后续外层节点 **key 前移**上来。
@@ -612,11 +612,6 @@ export function deleteOuterSwipeNode(mesId, targetOuterSwipeId, { notify = true 
     return true;
 }
 
-/** Object.prototype.hasOwnProperty 简化 */
-function hasOwn(obj, key) {
-    return Object.prototype.hasOwnProperty.call(obj, key);
-}
-
 /**
  * 在某楼层某一「外层 swipe 索引」（whole outer swipe）之前插入一个**空白节点**，并把该索引及后续外层节点 **key 后移**一位。
  * 用途：正文删除了某个 swipe 后，floor 里对应索引的节点缺失；手动补一个空白占位节点，
@@ -633,9 +628,8 @@ export function insertOuterSwipeNode(mesId, beforeOuterSwipeId, { notify = true 
     if (!bag || typeof bag !== 'object') {
         // 无 generators 袋：创建一个仅含空节点的袋
         const newBag = {};
-        const genName = 'modules'; // 至少为模块建一个空外层节点占位
         const emptyNode = { swipe_id: 0, swipes: {} };
-        newBag[genName] = { [String(beforeOuterSwipeId)]: emptyNode };
+        newBag[MODULE_GEN_NAME] = { [String(beforeOuterSwipeId)]: emptyNode };
         floorBridge.set(mesId, GENERATORS_KEY, newBag);
         if (notify) notifyFloorModulesUpdated(mesId);
         return true;
@@ -673,12 +667,100 @@ export function insertOuterSwipeNode(mesId, beforeOuterSwipeId, { notify = true 
     return true;
 }
 
+// ============================================================
+// 显式旧格式迁移（swipes + 平行 meta → 统一版本对象）
+// ============================================================
+
+/**
+ * 检查聊天消息数组中待迁移的旧格式楼层数据统计（只读，不修改数据）。
+ * @param {Array} [messages=chat]
+ * @returns {{totalFloors: number, legacyFloors: number, legacyNodes: number, legacyVersions: number, legacyMetaNodes: number}}
+ */
+export function inspectLegacyChatGenerators(messages = chat) {
+    return inspectLegacyGeneratorData(messages);
+}
+
+/**
+ * 显式迁移单个楼层的 generators 为统一版本对象格式并移除顶层 meta（幂等）。
+ * @param {number} mesId
+ * @param {{save?: boolean, notify?: boolean}} [opts]
+ * @returns {{changed: boolean, nodes: number, versions: number, metaNodes: number}}
+ */
+export function migrateFloorGenerators(mesId, { save = true, notify = true } = {}) {
+    const bag = floorBridge.get(mesId, GENERATORS_KEY);
+    if (!bag || typeof bag !== 'object') {
+        return { changed: false, nodes: 0, versions: 0, metaNodes: 0 };
+    }
+
+    let changed = false;
+    let nodes = 0;
+    let versions = 0;
+    let metaNodes = 0;
+    const nextBag = { ...bag };
+
+    for (const [genName, gen] of Object.entries(bag)) {
+        if (!gen || typeof gen !== 'object') continue;
+        let genChanged = false;
+        const nextGen = { ...gen };
+        for (const [outerKey, node] of Object.entries(gen)) {
+            const res = migrateGeneratorNode(node);
+            if (!res.changed) continue;
+            nextGen[outerKey] = res.node;
+            genChanged = true;
+            changed = true;
+            nodes += 1;
+            versions += res.convertedVersions;
+            if (res.removedMeta) metaNodes += 1;
+        }
+        if (genChanged) {
+            nextBag[genName] = nextGen;
+        }
+    }
+
+    if (!changed) {
+        return { changed: false, nodes: 0, versions: 0, metaNodes: 0 };
+    }
+
+    floorBridge.set(mesId, GENERATORS_KEY, nextBag, { save });
+    if (notify) notifyFloorModulesUpdated(mesId, 'generator');
+    return { changed: true, nodes, versions, metaNodes };
+}
+
+/**
+ * 显式迁移当前聊天全部楼层的旧格式 generators 为统一版本对象格式（幂等）。
+ * 批量写回后触发一次防抖保存（调用方可再 await floorBridge.saveNow() 立即落盘）。
+ * @param {{notify?: boolean}} [opts]
+ * @returns {{floors: number, nodes: number, versions: number, metaNodes: number}}
+ */
+export function migrateAllChatGenerators({ notify = true } = {}) {
+    const chatArr = Array.isArray(chat) ? chat : [];
+    const summary = { floors: 0, nodes: 0, versions: 0, metaNodes: 0 };
+
+    for (let mesId = 0; mesId < chatArr.length; mesId++) {
+        const res = migrateFloorGenerators(mesId, { save: false, notify: false });
+        if (!res.changed) continue;
+        summary.floors += 1;
+        summary.nodes += res.nodes;
+        summary.versions += res.versions;
+        summary.metaNodes += res.metaNodes;
+    }
+
+    if (summary.floors > 0) {
+        floorBridge.save();
+        if (notify) notifyFloorModulesUpdated(undefined, 'generator');
+    }
+
+    debugLog(`[floorModuleStore] 显式迁移完成：${summary.floors} 个楼层、${summary.nodes} 个节点（${summary.versions} 条旧版本，${summary.metaNodes} 处旧 meta）`);
+    return summary;
+}
+
 /**
  * 通知缓存层「某楼层模块数据已变更」（机制 A 收口）。
  * 将来若换机制（如直接调 moduleCacheManager），只改此函数。
- * @param {number} mesId
+ * @param {number|undefined} mesId
+ * @param {'modules'|'images'|'generator'} [kind='modules']
  */
-export function notifyFloorModulesUpdated(mesId, kind = 'modules') {
+export function notifyFloorModulesUpdated(mesId, kind = MODULE_GEN_NAME) {
     try {
         window.dispatchEvent(new CustomEvent(FLOOR_MODULES_UPDATED_EVENT, {
             detail: { mesId, kind },

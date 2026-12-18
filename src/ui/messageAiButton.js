@@ -14,7 +14,7 @@ import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRen
 import { showToast } from '../shared/Toast.js';
 import { IframeDialog } from '../shared/IframeDialog.js';
 import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
-import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor } from '../core/floorModuleStore.js';
+import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator } from '../core/floorModuleStore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -1595,8 +1595,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     const openRefsPicker = async () => {
         const targetFloor = Number.isFinite(Number(meta?.mesId)) ? Math.trunc(Number(meta.mesId)) : maxFloor;
         const targetOuter = chat?.[targetFloor]?.swipe_id ?? 0;
-        // 默认引用来源选当前正在生成的生成内容（模块没有番外，留空交给列表首个）
-        const currentGenName = meta?.genName && meta.genName !== 'modules' ? meta.genName : '';
+        // 默认引用来源选当前正在生成的生成内容（模块/配图等特殊 generator 没有番外，留空交给列表首个）
+        const currentGenName = meta?.genName && !isSpecialGenerator(meta.genName) ? meta.genName : '';
 
         // 有序引用列表：番外来源行与外部引用（跨聊天 module_data / 角色资料）行按添加顺序混排
         const $rows = $('<div>')

@@ -49,7 +49,7 @@ import { getAvatarThumbUrl, getAvatarFullUrl } from '../../shared/characterBridg
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
 import configManager from '../../singleton/configManager.js';
 import { generateWithPromptDialog } from '../../ui/messageAiButton.js';
-import { listGeneratorsAtFloor } from '../../core/floorModuleStore.js';
+import { listGeneratorsAtFloor, isSpecialGenerator } from '../../core/floorModuleStore.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
 import { showToast } from '../../shared/Toast.js';
@@ -1772,7 +1772,7 @@ let genMenuEl = null;
 function getEnabledGenerators() {
     const cfg = configManager.getGeneratorConfig?.();
     const list = Array.isArray(cfg?.generators) ? cfg.generators : [];
-    return list.filter(g => g && g.enabled !== false && g.name && g.name !== 'modules');
+    return list.filter(g => g && g.enabled !== false && g.name && !isSpecialGenerator(g.name));
 }
 
 function closeGenMenu() {

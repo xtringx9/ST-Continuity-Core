@@ -8,6 +8,7 @@ import { normalizeAsyncConfig, defaultAsyncConfig, normalizeModuleAsync } from '
 // 此处 re-export，供 promptInjector / 编辑器 UI 按原路径引用。
 export { DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject };
 import { normalizeGeneratorConfig, DEFAULT_GENERATOR_CONFIG_VALUES } from '../config/generatorConfigTemplate.js';
+import { isSpecialGenerator } from '../core/floorVersionModel.js';
 import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/phoneConfigTemplate.js';
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
 import { normalizeNaiPresetConfig, DEFAULT_NAI_PRESET_CONFIG } from '../config/naiPresetConfigTemplate.js';
@@ -1585,7 +1586,7 @@ class ConfigManager {
      */
     getGenerators(needAll = false) {
         const config = this.getGeneratorConfig();
-        const generators = config.generators || [];
+        const generators = (config.generators || []).filter(g => g && !isSpecialGenerator(g.name));
         if (needAll) return generators;
         return generators.filter(g => g.enabled !== false);
     }

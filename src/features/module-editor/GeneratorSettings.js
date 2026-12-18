@@ -12,6 +12,7 @@ import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
+import { isSpecialGenerator } from '../../core/floorModuleStore.js';
 import * as promptStore from '../../singleton/promptLibraryStore.js';
 import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
 
@@ -696,6 +697,8 @@ function validateGenerators() {
             errors.push(`${prefix}: ${translate('ccore_gen_error_name_empty')}`);
         } else if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(gen.name)) {
             errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_format')}`);
+        } else if (isSpecialGenerator(gen.name)) {
+            errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_reserved') || '为系统保留名称，不能用作生成内容标识'}`);
         } else if (names.has(gen.name)) {
             errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_duplicate')}`);
         } else {

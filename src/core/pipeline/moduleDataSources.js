@@ -14,7 +14,7 @@
 import { chat } from '../../../../../../../script.js';
 import { extractModulesFromChat, parseNestedModules } from '../moduleExtractor.js';
 // import configManager from '../../singleton/configManager.js'; // 已停用：asyncChat 恒激活后本文件无使用点
-import { readFloorModules } from '../floorModuleStore.js';
+import { readFloorModules, readGeneratorTextFromMessage } from '../floorModuleStore.js';
 import { getChatModuleEntryConfig, getChatModuleEntries, CHAT_MODULE_ENTRIES_KEY } from '../chatModuleEntryStore.js';
 import { FLOOR_NS } from '../../shared/floorBridge.js';
 import { debugLog } from '../../utils/logger.js';
@@ -312,23 +312,12 @@ registerModuleDataSource('chatMeta', {
 
 /**
  * 从消息对象读取楼层模块原文（与 floorModuleStore.readFloorModules 同结构，但不走全局 chat）。
- * 兼容历史落点 extra.ccore。
+ * 兼容新版本对象与旧字符串，兼容历史落点 extra.ccore。
  * @param {object} message 消息对象
  * @returns {string}
  */
 function readFloorModulesFromMessage(message) {
-    const generators = message?.ccore?.generators ?? message?.extra?.ccore?.generators;
-    const modules = generators?.modules;
-    if (!modules || typeof modules !== 'object') return '';
-    const outerKey = String(message?.swipe_id ?? 0);
-    const node = modules[outerKey];
-    if (!node || typeof node !== 'object' || !node.swipes || typeof node.swipes !== 'object') return '';
-    let inner = node.swipe_id;
-    if (inner === undefined || inner === null || !Object.prototype.hasOwnProperty.call(node.swipes, String(inner))) {
-        const ids = Object.keys(node.swipes).map(Number).filter(Number.isFinite);
-        inner = ids.length ? Math.max(...ids) : 0;
-    }
-    return node.swipes[String(inner)] || '';
+    return readGeneratorTextFromMessage(message);
 }
 
 /**

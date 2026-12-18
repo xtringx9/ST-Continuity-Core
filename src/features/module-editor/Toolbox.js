@@ -1,6 +1,7 @@
 import { translate } from '../../../../../../i18n.js';
 import { debugLog, infoLog, warnLog, errorLog } from '../../utils/logger.js';
 import { showToast } from '../../shared/Toast.js';
+import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { withProgress } from '../../shared/progressOverlay.js';
 import { mountModulePickList } from '../../shared/ModulePickList.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
@@ -23,6 +24,9 @@ import { migrateWorldBookModulesToChatEntries } from '../../core/chatModuleEntry
 import { getOccurrenceStats, getChatCacheKey, outputOccurrenceCache, getOccurrence, setOccurrence } from '../../core/occurrenceCache.js';
 import { rebuildFrom } from '../../core/rebuildProcessor.js';
 import { outputSnapshots, getSnapshotStats, clearSnapshots } from '../../core/snapshotStore.js';
+import { isInChatPage } from '../../core/contextBottomUI.js';
+import { inspectLegacyChatGenerators, migrateAllChatGenerators } from '../../core/floorModuleStore.js';
+import { saveNow as saveFloorChatNow } from '../../shared/floorBridge.js';
 
 /**
  * 渲染工具箱界面
@@ -763,6 +767,47 @@ function bindDebugButtons(doc) {
             infoLog('[Debug] 无废弃配置键需要清理。');
         }
     });
+
+    // 3.2 显式手动迁移旧版楼层生成数据（swipes + 平行 meta → 统一版本对象）
+    const btnMigrateFloor = doc.getElementById('btn-migrate-floor-generators');
+    if (btnMigrateFloor) {
+        const newBtn = btnMigrateFloor.cloneNode(true);
+        newBtn.textContent = translate('ccore_btn_migrate_floor_generators') || '迁移旧版楼层数据';
+        btnMigrateFloor.parentNode.replaceChild(newBtn, btnMigrateFloor);
+        newBtn.addEventListener('click', async () => {
+            if (!isInChatPage()) {
+                showToast('请先打开一个聊天后再执行迁移', 'warning');
+                return;
+            }
+            const stats = inspectLegacyChatGenerators();
+            if (stats.legacyFloors === 0) {
+                showToast('当前聊天已是最新统一版本对象格式，无需迁移', 'info');
+                return;
+            }
+            const confirmed = await confirmWithDialog(doc, {
+                title: '迁移旧版楼层生成数据',
+                message: `检测到当前聊天有 ${stats.legacyFloors} 个楼层、${stats.legacyNodes} 个数据节点（${stats.legacyVersions} 条旧文本版本，${stats.legacyMetaNodes} 处平行 meta）可升级为统一版本对象格式。`,
+                hint: '⚠️ 建议先导出/备份当前聊天记录后再执行迁移。迁移会把旧版 swipes 与平行 meta 合并为自包含版本对象并移除顶层 meta，过程幂等且不改动正文内容。',
+                confirmText: '确认迁移',
+            });
+            if (!confirmed) return;
+
+            newBtn.disabled = true;
+            try {
+                const res = migrateAllChatGenerators();
+                if (res.floors > 0) {
+                    await saveFloorChatNow();
+                }
+                infoLog('[Migrate] 楼层生成数据迁移完成:', res);
+                showToast(`迁移完成：已升级 ${res.floors} 个楼层、${res.nodes} 个节点（转换 ${res.versions} 条旧版本，清理 ${res.metaNodes} 处旧 meta）`, 'success');
+            } catch (err) {
+                errorLog('[Migrate] 楼层生成数据迁移失败:', err);
+                showToast(`迁移失败：${err.message || '未知错误'}`, 'error');
+            } finally {
+                newBtn.disabled = false;
+            }
+        });
+    }
 
     // 4. 打印当前用户 Handle
     const btnDebugUserHandle = doc.getElementById('btn-debug-user-handle');

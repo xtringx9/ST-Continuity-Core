@@ -14,6 +14,7 @@ import { parseNestedModules } from '../../core/moduleExtractor.js';
 import { normalizeRawModule } from '../../core/pipeline/normalizeRawStep.js';
 import { attachTimeToState, completeTimeToState } from '../../core/pipeline/timeCompletionStep.js';
 import { parseTimeDetailed, completeTimeDataWithStandard } from '../../utils/timeParser.js';
+import { readGeneratorTextFromMessage, MODULE_GEN_NAME } from '../../core/floorVersionModel.js';
 
 const PARSERS = { parseTimeDetailed, completeTimeDataWithStandard };
 const DEFAULT_TIMELINE_MODULES = ['sum'];
@@ -37,23 +38,12 @@ function configMatchesName(config, names) {
 
 /**
  * 读取楼层已存的模块原文（异步存储落点）；无则返回 ''。
- * 历史聊天从文件加载的消息同样带 ccore（顶层键随消息序列化）。
+ * 历史聊天从文件加载的消息同样带 ccore（顶层键随消息序列化），兼容新版本对象与旧字符串。
  * @param {object} mes 消息对象
  * @returns {string}
  */
 function readStoredModulesText(mes) {
-    const generators = mes?.ccore?.generators ?? mes?.extra?.ccore?.generators;
-    const modules = generators?.modules;
-    if (!modules || typeof modules !== 'object') return '';
-    const outerKey = String(mes.swipe_id ?? 0);
-    const node = modules[outerKey] ?? modules[0];
-    if (!node || typeof node !== 'object' || !node.swipes || typeof node.swipes !== 'object') return '';
-    let inner = node.swipe_id;
-    if (inner === undefined || inner === null || !Object.prototype.hasOwnProperty.call(node.swipes, String(inner))) {
-        const ids = Object.keys(node.swipes).map(Number).filter(Number.isFinite);
-        inner = ids.length ? Math.max(...ids) : 0;
-    }
-    return node.swipes[String(inner)] || '';
+    return readGeneratorTextFromMessage(mes, MODULE_GEN_NAME, { fallbackOuterZero: true });
 }
 
 /** 取变量文本值（缺失 → ''） */

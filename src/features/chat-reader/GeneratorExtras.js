@@ -29,7 +29,20 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
-import { renameGeneratorKey, FLOOR_MODULES_UPDATED_EVENT, writeGeneratorContent, deleteGeneratorContent, writeGeneratorMeta, appendGeneratorContent } from '../../core/floorModuleStore.js';
+import {
+    renameGeneratorKey,
+    FLOOR_MODULES_UPDATED_EVENT,
+    writeGeneratorContent,
+    deleteGeneratorContent,
+    writeGeneratorMeta,
+    appendGeneratorContent,
+    isSpecialGenerator,
+    extractVersionText,
+    extractVersionMeta,
+    writeVersionTextOnNode,
+    writeVersionMetaOnNode,
+    deleteVersionOnNode,
+} from '../../core/floorModuleStore.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
 import { getCharacterChatsCached, invalidateStaleCurrentChatCache, saveLastReaderTab } from './ChatReader.js';
@@ -849,7 +862,7 @@ function collectEntries(messages) {
         if (!bag || typeof bag !== 'object') continue;
         const outer = String(msg.swipe_id ?? 0);
         for (const genName of Object.keys(bag)) {
-            if (genName === 'modules') continue;
+            if (isSpecialGenerator(genName)) continue;
             const node = bag[genName]?.[outer];
             const versions = node?.swipes;
             if (!versions || typeof versions !== 'object') continue;
@@ -866,7 +879,6 @@ function collectEntries(messages) {
             if (index < 0) index = ids.length - 1;
 
             const cfg = genConfigs.get(genName);
-            const metas = node.meta && typeof node.meta === 'object' ? node.meta : null;
             out.push({
                 key: `${mesId}::${genName}`,
                 mesId,
@@ -879,8 +891,8 @@ function collectEntries(messages) {
                 prompts: cfg ? resolveGeneratorPromptCandidates(cfg) : [],
                 versions: ids.map((id) => ({
                     id,
-                    text: versions[String(id)],
-                    meta: metas?.[String(id)] || null,
+                    text: extractVersionText(versions[String(id)]),
+                    meta: extractVersionMeta(node, id),
                 })),
                 index,
             });
@@ -1508,7 +1520,7 @@ function historyNode(mesId, genName, outerSwipeId, { create = false } = {}) {
     let node = bag[genName][key];
     if (!node || typeof node !== 'object') {
         if (!create) return null;
-        node = { swipe_id: Number(outerSwipeId) || 0, swipes: {}, meta: {} };
+        node = { swipe_id: 0, swipes: {} };
         bag[genName][key] = node;
     }
     if (!node.swipes || typeof node.swipes !== 'object') node.swipes = {};
@@ -1594,7 +1606,7 @@ function startVersionEdit() {
             showToast('保存失败：楼层数据异常', 'error');
             return;
         }
-        node.swipes[String(t.version.id)] = text;
+        writeVersionTextOnNode(node, t.version.id, text);
         const ok = await persistHistory();
         if (!ok) return;
         isEditing = false;
@@ -1634,16 +1646,9 @@ async function deleteCurrentVersion() {
     }
     // 历史聊天：就地删除并写回聊天文件
     const node = historyNode(t.entry.mesId, t.entry.genName, t.entry.outer);
-    const key = String(t.version.id);
-    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+    if (!deleteVersionOnNode(node, t.version.id)) {
         showToast('删除失败：版本不存在', 'error');
         return;
-    }
-    delete node.swipes[key];
-    if (node.meta && typeof node.meta === 'object') delete node.meta[key];
-    if (String(node.swipe_id) === key) {
-        const ids = Object.keys(node.swipes).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-        node.swipe_id = ids.length ? ids[ids.length - 1] : 0;
     }
     if (!await persistHistory()) return;
     showToast('已删除该版本', 'success');
@@ -1786,14 +1791,11 @@ function openSourceRemap(entry, version) {
                     }
                     // 历史聊天：写回聊天文件
                     const node = historyNode(entry.mesId, entry.genName, entry.outer);
-                    const key = String(version.id);
-                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+                    const prevMeta = extractVersionMeta(node, version.id) || {};
+                    if (!writeVersionMetaOnNode(node, version.id, { ...prevMeta, promptIds: [checked.value] })) {
                         showToast('重映射失败：版本不存在', 'error');
                         return;
                     }
-                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
-                    const prevMeta = (node.meta[key] && typeof node.meta[key] === 'object') ? node.meta[key] : {};
-                    node.meta[key] = { ...prevMeta, promptIds: [checked.value] };
                     if (!await persistHistory()) return;
                     dlg.close();
                     showToast('已更新来源', 'success');
@@ -1934,13 +1936,10 @@ function openVersionMetaEdit() {
                         return;
                     }
                     const node = historyNode(entry.mesId, entry.genName, entry.outer);
-                    const key = String(version.id);
-                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+                    if (!writeVersionMetaOnNode(node, version.id, nextMeta)) {
                         showToast('写入失败：版本不存在', 'error');
                         return;
                     }
-                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
-                    node.meta[key] = nextMeta;
                     if (!await persistHistory()) return;
                     dlg.close();
                     showToast('已更新楼层记录', 'success');
@@ -1970,7 +1969,7 @@ function openVersionRefsEdit() {
     const meta = (version.meta && typeof version.meta === 'object') ? version.meta : {};
     const existing = Array.isArray(meta.refs) ? meta.refs : [];
     const versionNo = entry.versions.findIndex(v => v.id === version.id) + 1;
-    const gens = configManager.getGenerators(true).filter(g => g?.name);
+    const gens = configManager.getGenerators(true).filter(g => g?.name && !isSpecialGenerator(g.name));
 
     const dlg = new IframeDialog(doc);
 
@@ -1994,7 +1993,7 @@ function openVersionRefsEdit() {
             .map(Number)
             .filter(Number.isFinite)
             .sort((a, b) => a - b)
-            .filter(id => versions[String(id)]);
+            .filter(id => !!extractVersionText(versions[String(id)]));
         if (ids.length === 0) return null;
         const activeId = ids.includes(Number(node.swipe_id)) ? Number(node.swipe_id) : ids[ids.length - 1];
         return { ids, activeId };
@@ -2111,13 +2110,10 @@ function openVersionRefsEdit() {
                         return;
                     }
                     const node = historyNode(entry.mesId, entry.genName, entry.outer);
-                    const key = String(version.id);
-                    if (!node || !Object.prototype.hasOwnProperty.call(node.swipes, key)) {
+                    if (!writeVersionMetaOnNode(node, version.id, nextMeta)) {
                         showToast('写入失败：版本不存在', 'error');
                         return;
                     }
-                    if (!node.meta || typeof node.meta !== 'object') node.meta = {};
-                    node.meta[key] = nextMeta;
                     if (!await persistHistory()) return;
                     dlg.close();
                     showToast(refs.length > 0 ? '已更新版本指向' : '已清除版本指向', 'success');
