@@ -17,12 +17,12 @@ import { listAvailablePresets } from '../../services/image/presetResolver.js';
 import { generateAndSaveImage } from '../../services/image/imageProvider.js';
 import { generateImageConfigChangesSummary } from '../../services/image/imageConfigDiff.js';
 import {
-    TEST_IMAGE_PREFIX,
+    IMAGE_TEST_FOLDER,
     generateImageId,
     fetchImageBlobUrl,
     deleteImage,
     listImages,
-    clearImagesByFilter,
+    clearImageFolder,
 } from '../../shared/imageBridge.js';
 import {
     ready as promptLibraryReady,
@@ -736,6 +736,7 @@ async function handleRunTestGenerate() {
             },
             {
                 imageConfig: normalizedCfg,
+                folder: IMAGE_TEST_FOLDER,
                 imageId: generateImageId('test_img'),
                 signal: controller.signal,
             },
@@ -806,82 +807,31 @@ async function handleDeleteTestImage() {
     }
 }
 
-async function runClearTestImages(predicate) {
-    const res = await clearImagesByFilter(predicate);
-    if (lastTestSavedPath) {
-        const stillExists = (await listImages().catch(() => [])).some(i => i.path === lastTestSavedPath);
-        if (!stillExists) clearPreviewCard();
-    }
-    const msg = res.failed > 0
-        ? `已清理 ${res.deleted} 张图片，失败 ${res.failed} 张`
-        : `已清空 ${res.deleted} 张图片`;
-    setTestStatus(msg, res.failed > 0 ? 'warning' : 'success');
-    showToast(doc, msg, res.failed > 0 ? 'warning' : 'success');
-}
-
 async function handleClearTestImages() {
     try {
-        const all = await listImages();
-        if (all.length === 0) {
-            showToast(doc, '当前没有已保存的测试图', 'info');
+        const testItems = await listImages({ folder: IMAGE_TEST_FOLDER });
+        if (testItems.length === 0) {
+            showToast(doc, `当前没有已保存的测试图（user/images/${IMAGE_TEST_FOLDER}/ 为空）`, 'info');
             return;
         }
 
-        const testItems = all.filter(item => item.filename.startsWith(TEST_IMAGE_PREFIX));
-        const otherItems = all.filter(item => !item.filename.startsWith(TEST_IMAGE_PREFIX));
-
-        if (otherItems.length === 0) {
-            const confirmed = await confirmWithDialog(doc, {
-                title: '清空测试图',
-                message: `确定删除目录中的全部 ${testItems.length} 张测试图（${TEST_IMAGE_PREFIX}*）吗？`,
-                hint: '此操作不可恢复。',
-                confirmText: '清空',
-            });
-            if (!confirmed) return;
-            await runClearTestImages(item => item.filename.startsWith(TEST_IMAGE_PREFIX));
-            return;
-        }
-
-        const action = await new Promise((resolve) => {
-            const dlg = new IframeDialog(doc);
-            let settled = false;
-            const finish = (val) => {
-                if (settled) return;
-                settled = true;
-                resolve(val);
-            };
-            const buttons = [
-                { text: '取消', className: 'btn-primary', onClick: () => { finish('cancel'); dlg.close(); } },
-            ];
-            if (testItems.length > 0) {
-                buttons.push({
-                    text: `仅清空测试图 (${testItems.length})`,
-                    className: 'btn-secondary',
-                    onClick: () => { finish('test'); dlg.close(); },
-                });
-            }
-            buttons.push({
-                text: `清空全部 (${all.length})`,
-                className: 'btn-danger',
-                onClick: () => { finish('all'); dlg.close(); },
-            });
-
-            dlg.open({
-                title: '清空测试图',
-                content: `
-                    <p>找到 <b>${testItems.length}</b> 张测试图（<code>${TEST_IMAGE_PREFIX}*</code>），目录中另有 <b>${otherItems.length}</b> 张其他图片（含早期未带前缀的测试图）。</p>
-                    <p style="opacity:0.75">请选择清理范围，删除后不可恢复。</p>
-                `,
-                onClose: () => finish('cancel'),
-                buttons,
-            });
+        const confirmed = await confirmWithDialog(doc, {
+            title: '清空测试图',
+            message: `确定清空测试图目录（<code>user/images/${IMAGE_TEST_FOLDER}/</code>）中的全部 <b>${testItems.length}</b> 张图片吗？`,
+            hint: '仅清理测试目录，不影响正式配图目录（ccore_images），删除后不可恢复。',
+            confirmText: '清空',
         });
+        if (!confirmed) return;
 
-        if (action === 'test') {
-            await runClearTestImages(item => item.filename.startsWith(TEST_IMAGE_PREFIX));
-        } else if (action === 'all') {
-            await runClearTestImages(() => true);
+        const res = await clearImageFolder(IMAGE_TEST_FOLDER);
+        if (lastTestSavedPath && lastTestSavedPath.includes(`/${IMAGE_TEST_FOLDER}/`)) {
+            clearPreviewCard();
         }
+        const msg = res.failed > 0
+            ? `已清理 ${res.deleted} 张测试图，失败 ${res.failed} 张`
+            : `已清空 ${res.deleted} 张测试图`;
+        setTestStatus(msg, res.failed > 0 ? 'warning' : 'success');
+        showToast(doc, msg, res.failed > 0 ? 'warning' : 'success');
     } catch (err) {
         errorLog('[ImageGenSettings] 清空测试图失败:', err);
         showToast(doc, `清空失败：${err?.message || err}`, 'error');

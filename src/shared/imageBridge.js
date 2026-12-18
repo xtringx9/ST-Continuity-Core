@@ -10,7 +10,12 @@ import { debugLog, errorLog } from '../utils/logger.js';
 
 const LOG_TAG = '[ImageBridge]';
 
-export const IMAGE_STORAGE_FOLDER = 'ccore_images';
+export const IMAGE_FOLDERS = Object.freeze({
+    images: 'ccore_images',
+    test: 'ccore_test',
+});
+export const IMAGE_STORAGE_FOLDER = IMAGE_FOLDERS.images;
+export const IMAGE_TEST_FOLDER = IMAGE_FOLDERS.test;
 export const TEST_IMAGE_PREFIX = 'test_img_';
 
 /**
@@ -291,4 +296,13 @@ export async function clearImagesByFilter(predicate, { folder = IMAGE_STORAGE_FO
         deleted,
         failed,
     };
+}
+
+/**
+ * 清空指定单层图片目录（默认清空测试图目录 ccore_test）
+ * @param {string} [folder=IMAGE_TEST_FOLDER]
+ * @returns {Promise<{ total: number, deleted: number, failed: number }>}
+ */
+export async function clearImageFolder(folder = IMAGE_TEST_FOLDER) {
+    return clearImagesByFilter(() => true, { folder });
 }
