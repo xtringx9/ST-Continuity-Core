@@ -1,0 +1,282 @@
+// 文生图配置模板 - 定义 image_config 的 JSON schema、校验、规范化与默认值
+// 独立顶层键，存储在 extension_settings[extensionName]['image_config']
+
+export const IMAGE_CONFIG_KEY = 'image_config';
+
+export const IMAGE_CONFIG_CONSTANTS = {
+    version: '1.0.0',
+};
+
+export const NAI_MODES = ['direct', 'proxy', 'st'];
+export const NAI_DEFAULT_ENDPOINT = 'https://image.novelai.net';
+
+export const NAI_MODELS = [
+    { value: 'nai-diffusion-4-5-full', label: 'NAI Diffusion V4.5 Full' },
+    { value: 'nai-diffusion-4-5-curated', label: 'NAI Diffusion V4.5 Curated' },
+    { value: 'nai-diffusion-4-full', label: 'NAI Diffusion V4 Full' },
+    { value: 'nai-diffusion-4-curated-preview', label: 'NAI Diffusion V4 Curated' },
+    { value: 'nai-diffusion-3', label: 'NAI Diffusion V3' },
+    { value: 'nai-diffusion-furry-3', label: 'NAI Diffusion Furry V3' },
+];
+
+export const NAI_SAMPLERS = [
+    'k_euler_ancestral',
+    'k_euler',
+    'k_dpmpp_2s_ancestral',
+    'k_dpmpp_2m',
+    'k_dpmpp_2m_sde',
+    'k_dpmpp_sde',
+    'ddim_v3',
+];
+
+export const NAI_NOISE_SCHEDULES = [
+    'karras',
+    'native',
+    'exponential',
+    'polyexponential',
+];
+
+export const NAI_SIZE_PRESETS = [
+    { value: '832x1216', label: '竖图 832×1216 (Portrait)' },
+    { value: '1216x832', label: '横图 1216×832 (Landscape)' },
+    { value: '1024x1024', label: '方图 1024×1024 (Square)' },
+    { value: '512x768', label: '竖图 512×768 (Small)' },
+    { value: '768x512', label: '横图 768×512 (Small)' },
+    { value: '640x640', label: '方图 640×640 (Small)' },
+];
+
+export const DEFAULT_IMAGE_CONFIG = {
+    version: IMAGE_CONFIG_CONSTANTS.version,
+    enabled: false,
+    provider: 'nai',
+    nai: {
+        mode: 'direct',
+        endpoint: NAI_DEFAULT_ENDPOINT,
+        apiKey: '',
+        profiles: [],
+        model: 'nai-diffusion-4-5-full',
+        defaultSize: '832x1216',
+        steps: 28,
+        scale: 5,
+        sampler: 'k_euler_ancestral',
+        noiseSchedule: 'karras',
+        defaultPresetId: '',
+    },
+    prompt: {
+        promptEntryId: '',
+        systemPrompt: '',
+        maxSlots: 3,
+    },
+    display: {
+        autoRender: true,
+        maxWidth: 420,
+    },
+};
+
+/**
+ * 创建深拷贝后的默认文生图配置，避免共享嵌套对象引用
+ * @returns {Object}
+ */
+export function createDefaultImageConfig() {
+    return {
+        version: DEFAULT_IMAGE_CONFIG.version,
+        enabled: DEFAULT_IMAGE_CONFIG.enabled,
+        provider: DEFAULT_IMAGE_CONFIG.provider,
+        nai: {
+            ...DEFAULT_IMAGE_CONFIG.nai,
+            profiles: [],
+        },
+        prompt: {
+            ...DEFAULT_IMAGE_CONFIG.prompt,
+        },
+        display: {
+            ...DEFAULT_IMAGE_CONFIG.display,
+        },
+    };
+}
+
+/**
+ * 生成 NAI 连接档案唯一 id
+ * @returns {string}
+ */
+export function createNaiProfileId() {
+    return `npf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * 解析并规范化画幅尺寸字符串（对齐到 64 的倍数并夹紧在 [64, 2048]）
+ * @param {string} sizeStr
+ * @param {{ width: number, height: number }} [fallback]
+ * @returns {{ width: number, height: number }}
+ */
+export function parseImageSize(sizeStr, fallback = { width: 832, height: 1216 }) {
+    const safeFallback = {
+        width: Number.isFinite(fallback?.width) ? fallback.width : 832,
+        height: Number.isFinite(fallback?.height) ? fallback.height : 1216,
+    };
+    if (typeof sizeStr !== 'string') return safeFallback;
+    const match = sizeStr.trim().match(/^(\d+)\s*[xX×]\s*(\d+)$/);
+    if (!match) return safeFallback;
+
+    const alignDim = (raw) => {
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num <= 0) return null;
+        const clamped = Math.max(64, Math.min(2048, num));
+        const aligned = Math.round(clamped / 64) * 64;
+        return Math.max(64, Math.min(2048, aligned));
+    };
+
+    const width = alignDim(match[1]);
+    const height = alignDim(match[2]);
+    if (!width || !height) return safeFallback;
+    return { width, height };
+}
+
+function clampInt(val, min, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function clampFloat(val, min, max, fallback, decimals = 2) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    const clamped = Math.max(min, Math.min(max, n));
+    const factor = 10 ** decimals;
+    return Math.round(clamped * factor) / factor;
+}
+
+function normalizeProfiles(rawProfiles) {
+    if (!Array.isArray(rawProfiles)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of rawProfiles) {
+        if (!item || typeof item !== 'object') continue;
+        const name = String(item.name ?? '').trim();
+        if (!name) continue;
+        let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : createNaiProfileId();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const mode = NAI_MODES.includes(item.mode) ? item.mode : 'direct';
+        const endpoint = String(item.endpoint ?? '').trim() || NAI_DEFAULT_ENDPOINT;
+        const apiKey = String(item.apiKey ?? '').trim();
+        out.push({ id, name, mode, endpoint, apiKey });
+    }
+    return out;
+}
+
+/**
+ * 规范化文生图配置，补全缺失字段并夹紧越界数值
+ * @param {Object} raw
+ * @returns {Object}
+ */
+export function normalizeImageConfig(raw) {
+    const defaults = createDefaultImageConfig();
+    if (!raw || typeof raw !== 'object') return defaults;
+
+    const rawNai = raw.nai && typeof raw.nai === 'object' ? raw.nai : {};
+    const rawPrompt = raw.prompt && typeof raw.prompt === 'object' ? raw.prompt : {};
+    const rawDisplay = raw.display && typeof raw.display === 'object' ? raw.display : {};
+
+    const parsedSize = parseImageSize(rawNai.defaultSize, { width: 832, height: 1216 });
+    const endpoint = String(rawNai.endpoint ?? '').trim() || defaults.nai.endpoint;
+    const model = String(rawNai.model ?? '').trim() || defaults.nai.model;
+    const sampler = String(rawNai.sampler ?? '').trim() || defaults.nai.sampler;
+    const noiseSchedule = String(rawNai.noiseSchedule ?? '').trim() || defaults.nai.noiseSchedule;
+
+    return {
+        version: IMAGE_CONFIG_CONSTANTS.version,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults.enabled,
+        provider: String(raw.provider ?? '').trim() || defaults.provider,
+        nai: {
+            mode: NAI_MODES.includes(rawNai.mode) ? rawNai.mode : defaults.nai.mode,
+            endpoint,
+            apiKey: String(rawNai.apiKey ?? '').trim(),
+            profiles: normalizeProfiles(rawNai.profiles),
+            model,
+            defaultSize: `${parsedSize.width}x${parsedSize.height}`,
+            steps: clampInt(rawNai.steps, 1, 50, defaults.nai.steps),
+            scale: clampFloat(rawNai.scale, 0, 30, defaults.nai.scale, 2),
+            sampler,
+            noiseSchedule,
+            defaultPresetId: String(rawNai.defaultPresetId ?? '').trim(),
+        },
+        prompt: {
+            promptEntryId: String(rawPrompt.promptEntryId ?? '').trim(),
+            systemPrompt: typeof rawPrompt.systemPrompt === 'string' ? rawPrompt.systemPrompt : '',
+            maxSlots: clampInt(rawPrompt.maxSlots, 1, 10, defaults.prompt.maxSlots),
+        },
+        display: {
+            autoRender: typeof rawDisplay.autoRender === 'boolean' ? rawDisplay.autoRender : defaults.display.autoRender,
+            maxWidth: clampInt(rawDisplay.maxWidth, 120, 1200, defaults.display.maxWidth),
+        },
+    };
+}
+
+/**
+ * 校验文生图配置
+ * @param {Object} config
+ * @returns {{ isValid: boolean, errors: string[], warnings: string[] }}
+ */
+export function validateImageConfig(config) {
+    const errors = [];
+    const warnings = [];
+
+    if (!config || typeof config !== 'object') {
+        errors.push('配置对象为空或无效');
+        return { isValid: false, errors, warnings };
+    }
+
+    const nai = config.nai;
+    if (!nai || typeof nai !== 'object') {
+        errors.push('缺少 nai 配置对象');
+        return { isValid: false, errors, warnings };
+    }
+
+    if (nai.mode !== undefined && !NAI_MODES.includes(nai.mode)) {
+        errors.push(`nai.mode 无效: ${nai.mode}`);
+    }
+
+    if (nai.mode !== 'st') {
+        const ep = String(nai.endpoint ?? '').trim();
+        if (!ep) {
+            errors.push('接口地址（endpoint）不能为空');
+        } else {
+            try {
+                const u = new URL(ep);
+                if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+                    errors.push('接口地址必须使用 http 或 https 协议');
+                }
+            } catch {
+                errors.push('接口地址不是合法的 URL');
+            }
+        }
+    }
+
+    if (nai.defaultSize !== undefined) {
+        const m = String(nai.defaultSize).trim().match(/^(\d+)\s*[xX×]\s*(\d+)$/);
+        if (!m) {
+            errors.push('默认画幅格式应为 宽x高（如 832x1216）');
+        } else {
+            const w = Number(m[1]);
+            const h = Number(m[2]);
+            if (w < 64 || w > 2048 || h < 64 || h > 2048) {
+                warnings.push('画幅宽高建议在 64~2048 之间，保存时将自动夹紧并按 64 对齐');
+            } else if (w % 64 !== 0 || h % 64 !== 0) {
+                warnings.push('NAI 宽高需为 64 的倍数，保存时将自动对齐');
+            }
+        }
+    }
+
+    const steps = Number(nai.steps);
+    if (!Number.isFinite(steps) || steps < 1 || steps > 50) {
+        errors.push('采样步数（steps）须在 1~50 之间');
+    }
+
+    const scale = Number(nai.scale);
+    if (!Number.isFinite(scale) || scale < 0 || scale > 30) {
+        errors.push('引导系数（CFG / scale）须在 0~30 之间');
+    }
+
+    return { isValid: errors.length === 0, errors, warnings };
+}

@@ -2306,3 +2306,304 @@
     background: var(--accent-color, #2563eb) !important;
     color: #fff !important;
 }
+
+/* ============ 生图设置视图 ============ */
+
+.np-imgcfg-wrap {
+    padding: 14px;
+    max-width: 860px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.np-imgcfg-wrap .cc-form-section {
+    margin-bottom: 0;
+}
+
+.np-imgcfg-wrap .form-group input[type="password"] {
+    flex: 1;
+    width: 100%;
+    padding: 4px 8px;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-size: 13px;
+    font-family: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.np-imgcfg-wrap .form-group input[type="password"]:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+.np-imgcfg-wrap .form-group input:disabled,
+.np-imgcfg-wrap .form-group select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.np-imgcfg-switch-row {
+    justify-content: space-between;
+}
+
+.np-imgcfg-switch-row .toggle-switch {
+    margin-left: 0;
+}
+
+.np-imgcfg-profile-row {
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.np-imgcfg-profile-row button {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 10px;
+    white-space: nowrap;
+}
+
+.np-imgcfg-apikey-row {
+    gap: 6px;
+}
+
+.np-imgcfg-apikey-row button {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 10px;
+    white-space: nowrap;
+}
+
+.np-imgcfg-hint {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    background: var(--bg-panel, #f9fafb);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-imgcfg-warn {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.1);
+    color: #b45309;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+[data-theme="dark"] .np-imgcfg-warn {
+    color: #fbbf24;
+}
+
+.np-imgcfg-test-actions {
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.np-imgcfg-test-actions .btn-primary,
+.np-imgcfg-test-actions .btn-secondary {
+    padding: 6px 14px;
+    font-size: 13px;
+}
+
+.np-imgcfg-test-status {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, #f9fafb);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-imgcfg-test-status.is-loading {
+    border-color: var(--accent-color, #2563eb);
+    color: var(--accent-color, #2563eb);
+}
+
+.np-imgcfg-test-status.is-success {
+    border-color: var(--success-color, #22c55e);
+    color: var(--success-color, #22c55e);
+}
+
+.np-imgcfg-test-status.is-warning {
+    border-color: #f59e0b;
+    color: #b45309;
+}
+
+.np-imgcfg-test-status.is-error {
+    border-color: var(--danger-color, #ef4444);
+    color: var(--danger-color, #ef4444);
+}
+
+[data-theme="dark"] .np-imgcfg-test-status.is-warning {
+    color: #fbbf24;
+}
+
+.np-imgcfg-test-result {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, #f9fafb);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.np-imgcfg-test-img-wrap {
+    display: flex;
+    justify-content: center;
+    background: var(--bg-app, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    border-radius: 6px;
+    padding: 8px;
+}
+
+.np-imgcfg-test-img {
+    max-width: 100%;
+    max-height: 460px;
+    object-fit: contain;
+    border-radius: 4px;
+    cursor: zoom-in;
+    display: block;
+}
+
+.np-imgcfg-test-meta {
+    font-size: 12px;
+    color: var(--text-secondary, #4b5563);
+    line-height: 1.5;
+    word-break: break-all;
+}
+
+.np-imgcfg-test-details summary {
+    font-size: 12px;
+    color: var(--accent-color, #2563eb);
+    cursor: pointer;
+    user-select: none;
+}
+
+.np-imgcfg-test-prompts-dump {
+    margin: 6px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-primary, #111827);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.np-imgcfg-test-result-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+/* 顶栏生图设置保存按钮（对齐 ModuleEditor #header-save-btn） */
+#np-imgcfg-save {
+    min-width: 60px;
+    text-align: center;
+    border-width: 1px;
+    border-style: solid;
+}
+
+#np-imgcfg-save.btn-primary {
+    border-color: var(--accent-color, #2563eb);
+}
+
+#np-imgcfg-save.saved,
+#np-imgcfg-save.saved:disabled {
+    background-color: #4CAF50;
+    border-color: #4CAF50;
+    color: #fff;
+    opacity: 1;
+}
+
+/* ChangesSummary 弹窗正文排版（与 module-editor 一致） */
+.iframe-dialog-body h4 {
+    color: var(--accent-color, #2563eb);
+    margin-top: 10px;
+    margin-bottom: 5px;
+    font-size: 13px;
+}
+
+.iframe-dialog-body h4:first-child {
+    margin-top: 0;
+}
+
+.iframe-dialog-body ul {
+    list-style-type: none;
+    padding-left: 14px;
+    margin: 4px 0 8px;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.iframe-dialog-body li {
+    margin-bottom: 4px;
+    font-size: 13px;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.iframe-dialog-body details {
+    margin-left: 8px;
+    margin-bottom: 4px;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.iframe-dialog-body summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.change-old {
+    color: var(--danger-color, #ef4444);
+    text-decoration: line-through;
+    opacity: 0.8;
+}
+
+.change-new {
+    color: var(--success-color, #22c55e);
+    font-weight: 600;
+}
+
+.change-deleted {
+    color: var(--danger-color, #ef4444);
+}
+
+@media (max-width: 768px) {
+    .np-imgcfg-wrap {
+        padding: 10px;
+    }
+
+    .np-imgcfg-wrap .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .np-imgcfg-wrap .form-full-width,
+    .np-imgcfg-wrap .form-section-title {
+        grid-column: span 1;
+    }
+
+    .np-imgcfg-profile-row {
+        flex-wrap: wrap;
+    }
+}

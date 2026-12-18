@@ -23,6 +23,7 @@ import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/them
 import { initImageManager, renderImageManagerOnDemand } from './ImageManager.js';
 import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
+import { initImageGenSettings, refreshImageGenSettings } from './ImageGenSettings.js';
 
 let doc = null;
 let presets = [];          // 当前预设列表（configManager.getNaiPresets() 的副本）
@@ -71,6 +72,7 @@ export function initNaiPresetSwitcher(iframeDocument) {
     initImageManager(doc);
     initImageFavorites(doc);
     initReadMode(doc);
+    initImageGenSettings(doc);
     // 跨 tab 联动：图片管理红心切换 → 刷新收藏 tab；收藏 tab 取消 → 刷新图片管理红心
     window.__refreshImageFavTab = () => refreshImageFavorites(doc);
     window.__refreshImageManagerFavs = () => {
@@ -113,6 +115,7 @@ export function syncNaiPresetData(iframeDocument) {
         errorLog('[智绘姬NAI预设切换] 打开时重读配置失败:', e);
     }
     renderAll();
+    try { refreshImageGenSettings(doc); } catch (e) { /* 忽略 */ }
     // 若抽屉上次停在「图片管理」tab（keepAlive 保持激活状态），打开抽屉时也要刷新一次，
     // 否则用户需手动再点一次 tab 才看到新图。refreshImageManagerIfActive 内部会判定
     // 当前激活 tab 不是 view-vibe 就直接跳过——非图片 tab 仍不渲染，不影响其他功能。
@@ -193,6 +196,12 @@ function bindNavTabs() {
             if (target === 'view-read') {
                 try { refreshReadMode(); } catch (e) {
                     errorLog('[智绘姬NAI预设切换] 阅读模式渲染失败:', e);
+                }
+            }
+            // 切到「生图设置」tab 时刷新预设与提示词列表
+            if (target === 'view-img-settings') {
+                try { refreshImageGenSettings(doc); } catch (e) {
+                    errorLog('[智绘姬NAI预设切换] 生图设置刷新失败:', e);
                 }
             }
         });

@@ -22,6 +22,7 @@
             <button id="np-add-from-inspect" class="btn-primary" data-nav="parse" disabled>添加为预设</button>
             <button id="np-chat-scan" class="btn-secondary" data-nav="vibe" title="扫描当前聊天，确定提示词与聊天/角色的对应关系">扫描聊天</button>
             <button id="np-img-manage" class="btn-secondary" data-nav="vibe">管理模式</button>
+            <button id="np-imgcfg-save" class="btn-secondary" data-nav="img-settings" disabled>保存</button>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
     </header>
@@ -43,6 +44,9 @@
             </div>
             <div class="nav-item" data-target="view-parse">
                 <span class="nav-text" data-i18n="ccore_nai_tab_parse">解析</span>
+            </div>
+            <div class="nav-item" data-target="view-img-settings">
+                <span class="nav-text" data-i18n="ccore_nai_tab_img_settings">生图设置</span>
             </div>
             <div class="nav-item" data-target="view-tools">
                 <span class="nav-text" data-i18n="ccore_nai_tab_tools">工具箱</span>
@@ -173,6 +177,195 @@
                     <input type="file" id="np-inspect-file" accept="image/*" style="display:none;" />
 
                     <div class="np-inspect-result" id="np-inspect-result"></div>
+                </div>
+            </div>
+
+            <!-- 视图：生图设置 -->
+            <div id="view-img-settings" class="view-section">
+                <div class="detail-content">
+                    <div class="np-imgcfg-wrap">
+                        <!-- 1. 基础设置 -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">基础设置</div>
+                            <div class="form-grid">
+                                <div class="form-group np-imgcfg-switch-row">
+                                    <label for="np-imgcfg-enabled">启用文生图</label>
+                                    <label class="toggle-switch" title="开启后将在 Cc 菜单显示文生图相关入口">
+                                        <input type="checkbox" id="np-imgcfg-enabled" />
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-provider">生图后端</label>
+                                    <select id="np-imgcfg-provider">
+                                        <option value="nai">NovelAI (NAI)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 2. NAI 连接配置 -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">NAI 连接配置</div>
+                            <div class="form-group np-imgcfg-profile-row">
+                                <label for="np-imgcfg-profile">连接档案</label>
+                                <select id="np-imgcfg-profile">
+                                    <option value="">— 选择已保存档案 —</option>
+                                </select>
+                                <button type="button" id="np-imgcfg-profile-save" class="btn-secondary">存为档案</button>
+                                <button type="button" id="np-imgcfg-profile-del" class="btn-secondary" disabled>删除档案</button>
+                            </div>
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label for="np-imgcfg-mode">接入模式</label>
+                                    <select id="np-imgcfg-mode">
+                                        <option value="direct">浏览器直连 (direct)</option>
+                                        <option value="proxy">酒馆 CORS 代理 (proxy)</option>
+                                        <option value="st">酒馆内置接口 (st)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-endpoint">接口地址</label>
+                                    <input type="text" id="np-imgcfg-endpoint" placeholder="https://image.novelai.net" />
+                                </div>
+                                <div class="form-group form-full-width np-imgcfg-apikey-row">
+                                    <label for="np-imgcfg-apikey">API Token</label>
+                                    <input type="password" id="np-imgcfg-apikey" autocomplete="off" placeholder="pst-..." />
+                                    <button type="button" id="np-imgcfg-apikey-toggle" class="btn-secondary">显示</button>
+                                </div>
+                            </div>
+                            <div id="np-imgcfg-mode-hint" class="np-imgcfg-hint"></div>
+                        </div>
+
+                        <!-- 3. 默认生图参数 -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">默认生图参数</div>
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label for="np-imgcfg-model">模型</label>
+                                    <select id="np-imgcfg-model"></select>
+                                </div>
+                                <div class="form-group" id="np-imgcfg-model-custom-wrap" style="display:none;">
+                                    <label for="np-imgcfg-model-custom">自定义模型</label>
+                                    <input type="text" id="np-imgcfg-model-custom" placeholder="例如 nai-diffusion-5-full" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-size">默认画幅</label>
+                                    <select id="np-imgcfg-size"></select>
+                                </div>
+                                <div class="form-group" id="np-imgcfg-size-custom-wrap" style="display:none;">
+                                    <label for="np-imgcfg-size-custom">自定义尺寸</label>
+                                    <input type="text" id="np-imgcfg-size-custom" placeholder="宽x高，如 896x1152" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-steps">步数 (Steps)</label>
+                                    <input type="number" id="np-imgcfg-steps" min="1" max="50" step="1" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-scale">引导系数 (CFG)</label>
+                                    <input type="number" id="np-imgcfg-scale" min="0" max="30" step="0.5" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-sampler">采样器</label>
+                                    <select id="np-imgcfg-sampler"></select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-noise">噪声调度</label>
+                                    <select id="np-imgcfg-noise"></select>
+                                </div>
+                                <div class="form-group form-full-width">
+                                    <label for="np-imgcfg-preset">默认画风预设</label>
+                                    <select id="np-imgcfg-preset">
+                                        <option value="">（不使用画风预设）</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div id="np-imgcfg-preset-warn" class="np-imgcfg-warn" style="display:none;"></div>
+                        </div>
+
+                        <!-- 4. 规划提示词与显示 -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">规划提示词与显示</div>
+                            <div class="form-grid">
+                                <div class="form-group form-full-width">
+                                    <label for="np-imgcfg-prompt-entry">提示词库条目</label>
+                                    <select id="np-imgcfg-prompt-entry">
+                                        <option value="">（不使用提示词库条目，仅使用下方系统提示词）</option>
+                                    </select>
+                                </div>
+                                <div class="form-group form-stacked form-full-width">
+                                    <label for="np-imgcfg-system-prompt">自定义规划系统提示词</label>
+                                    <textarea id="np-imgcfg-system-prompt" rows="3" placeholder="留空则使用默认规划指令（后续 M2 接入正文配图规划）"></textarea>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-max-slots">单层最大槽位</label>
+                                    <input type="number" id="np-imgcfg-max-slots" min="1" max="10" step="1" />
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-max-width">图片最大显示宽度 (px)</label>
+                                    <input type="number" id="np-imgcfg-max-width" min="120" max="1200" step="10" />
+                                </div>
+                                <div class="form-group np-imgcfg-switch-row form-full-width">
+                                    <label for="np-imgcfg-auto-render">行内自动渲染图片卡片</label>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="np-imgcfg-auto-render" />
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 5. 测试出图（单图闭环验证） -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">测试出图（单图闭环）</div>
+                            <div class="form-grid">
+                                <div class="form-group form-stacked form-full-width">
+                                    <label for="np-imgcfg-test-prompt">正向提示词</label>
+                                    <textarea id="np-imgcfg-test-prompt" rows="3" placeholder="输入英文 tag，如 1girl, solo, silver hair, sunlight, outdoors">1girl, solo, silver hair, blue eyes, sunlight, detailed background, upper body</textarea>
+                                </div>
+                                <div class="form-group form-stacked form-full-width">
+                                    <label for="np-imgcfg-test-neg">额外负向提示词（可选）</label>
+                                    <textarea id="np-imgcfg-test-neg" rows="2" placeholder="将与所选画风预设的通用负面拼接；留空则仅用预设负面"></textarea>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-test-preset">临时画风预设</label>
+                                    <select id="np-imgcfg-test-preset">
+                                        <option value="__DEFAULT__">跟随默认画风预设</option>
+                                        <option value="">不使用画风预设</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-test-size">临时画幅</label>
+                                    <select id="np-imgcfg-test-size">
+                                        <option value="">跟随默认画幅</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-test-seed">Seed（留空随机）</label>
+                                    <input type="number" id="np-imgcfg-test-seed" min="0" step="1" placeholder="随机" />
+                                </div>
+                                <div class="form-group np-imgcfg-test-actions">
+                                    <button type="button" id="np-imgcfg-test-clear-all" class="btn-secondary">🧹 清空测试图</button>
+                                    <button type="button" id="np-imgcfg-test-abort" class="btn-secondary" style="display:none;">中止</button>
+                                    <button type="button" id="np-imgcfg-test-run" class="btn-primary">🎨 测试出图</button>
+                                </div>
+                            </div>
+                            <div id="np-imgcfg-test-status" class="np-imgcfg-test-status" style="display:none;"></div>
+                            <div id="np-imgcfg-test-result" class="np-imgcfg-test-result" style="display:none;">
+                                <div class="np-imgcfg-test-img-wrap">
+                                    <img id="np-imgcfg-test-img" class="np-imgcfg-test-img" alt="测试生成结果" />
+                                </div>
+                                <div id="np-imgcfg-test-meta" class="np-imgcfg-test-meta"></div>
+                                <details class="np-imgcfg-test-details">
+                                    <summary>查看最终组装提示词</summary>
+                                    <pre id="np-imgcfg-test-prompts-dump" class="np-imgcfg-test-prompts-dump"></pre>
+                                </details>
+                                <div class="np-imgcfg-test-result-actions">
+                                    <button type="button" id="np-imgcfg-test-delete" class="btn-secondary">🗑 删除此测试图</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 

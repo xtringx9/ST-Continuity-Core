@@ -12,6 +12,7 @@ import { isSpecialGenerator } from '../core/floorVersionModel.js';
 import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/phoneConfigTemplate.js';
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
 import { normalizeNaiPresetConfig, DEFAULT_NAI_PRESET_CONFIG } from '../config/naiPresetConfigTemplate.js';
+import { IMAGE_CONFIG_KEY, createDefaultImageConfig, normalizeImageConfig } from '../config/imageConfigTemplate.js';
 import { normalizeChatToolsConfig, DEFAULT_CHAT_TOOLS_VALUES, CHAT_TOOLS_KEY, normalizeTextMemo } from '../config/chatToolsConfigTemplate.js';
 
 // 扩展基本信息
@@ -135,6 +136,8 @@ class ConfigManager {
         this.characterBindingAutoSaveTimeout = null;
         this.naiPresetConfig = null; // 智绘姬NAI预设切换·预设数据（独立顶层键 nai_preset_config）
         this.isNaiPresetConfigLoaded = false;
+        this.imageConfig = null; // 文生图配置缓存（独立顶层键 image_config）
+        this.isImageConfigLoaded = false;
         this.chatToolsConfig = null; // 聊天/阅读工具配置缓存（独立顶层键 chat_tools）
         this.isChatToolsConfigLoaded = false;
         this.autoSaveTimeout = null; // 自动保存的超时ID
@@ -640,6 +643,7 @@ class ConfigManager {
         this.loadCharacterBindingConfig();
         this.loadChatToolsConfig();
         this.loadNaiPresetConfig();
+        this.loadImageConfig();
         this.isLoaded = true;
 
         // 执行所有注册的加载完成回调
@@ -1522,10 +1526,13 @@ class ConfigManager {
             const validTopLevelKeys = new Set([
                 EXTENSION_CONFIG_KEY,
                 MODULE_CONFIG_KEY,
+                ASYNC_CONFIG_KEY,
                 GENERATOR_CONFIG_KEY,
                 PHONE_CONFIG_KEY,
                 CHARACTER_BINDING_KEY,
                 NAI_PRESET_CONFIG_KEY,
+                IMAGE_CONFIG_KEY,
+                CHAT_TOOLS_KEY,
             ]);
 
             const removed = [];
@@ -1556,6 +1563,7 @@ class ConfigManager {
             moduleConfig: configManager.moduleConfig,
             generatorConfig: configManager.generatorConfig,
             phoneConfig: configManager.phoneConfig,
+            imageConfig: configManager.imageConfig,
         });
         // 2) 直接打印 extension_settings[extensionName] 的完整落盘内容（最权威，含 phone_config 等所有键）
         if (typeof extension_settings !== 'undefined' && extension_settings[extensionName]) {
@@ -1859,6 +1867,97 @@ class ConfigManager {
             return true;
         } catch (error) {
             errorLog('保存预设配置失败:', error);
+            return false;
+        }
+    }
+
+    // ===== 文生图配置（image_config，独立顶层键）=====
+
+    /**
+     * 加载文生图配置到内存缓存
+     */
+    loadImageConfig() {
+        try {
+            debugLog(`开始加载文生图配置，配置键名: ${IMAGE_CONFIG_KEY}`);
+            const node = extension_settings[extensionName];
+            if (node && node[IMAGE_CONFIG_KEY] && typeof node[IMAGE_CONFIG_KEY] === 'object') {
+                this.imageConfig = normalizeImageConfig(node[IMAGE_CONFIG_KEY]);
+                this.isImageConfigLoaded = true;
+                debugLog('文生图配置已从扩展设置加载到内存缓存');
+                return;
+            }
+            this.imageConfig = createDefaultImageConfig();
+            this.isImageConfigLoaded = true;
+            debugLog('使用默认文生图配置初始化内存缓存');
+        } catch (error) {
+            errorLog('加载文生图配置失败:', error);
+            this.imageConfig = createDefaultImageConfig();
+            this.isImageConfigLoaded = true;
+        }
+    }
+
+    /**
+     * 获取文生图配置（懒加载安全）
+     * @returns {Object}
+     */
+    getImageConfig() {
+        if (!this.isImageConfigLoaded) {
+            this.loadImageConfig();
+        }
+        return this.imageConfig || createDefaultImageConfig();
+    }
+
+    /**
+     * 判断文生图功能总开关是否开启
+     * @returns {boolean}
+     */
+    isImageGenerationEnabled() {
+        return this.getImageConfig()?.enabled === true;
+    }
+
+    /**
+     * 写入并立即落盘文生图配置
+     * @param {Object} newConfig
+     * @returns {boolean}
+     */
+    setImageConfig(newConfig) {
+        if (!ENABLE_DEV_SAVE_GUARD) {
+            infoLog('[DEV_GUARD] 当前为开发模式，setImageConfig 阻止保存。');
+            return false;
+        }
+        this.imageConfig = normalizeImageConfig(newConfig || {});
+        const saved = this.saveImageConfigNow();
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-image-config-changed'));
+        } catch (e) {
+            debugLog('广播文生图配置变更事件失败:', e);
+        }
+        return saved;
+    }
+
+    /**
+     * 立即保存文生图配置到存储
+     * @returns {boolean}
+     */
+    saveImageConfigNow() {
+        if (!ENABLE_DEV_SAVE_GUARD) {
+            infoLog('[DEV_GUARD] 当前为开发模式，已阻止文生图配置保存。');
+            return false;
+        }
+        try {
+            if (!this.isImageConfigLoaded) {
+                this.loadImageConfig();
+            }
+            this.imageConfig = normalizeImageConfig(this.imageConfig);
+            if (!extension_settings[extensionName]) {
+                extension_settings[extensionName] = {};
+            }
+            extension_settings[extensionName][IMAGE_CONFIG_KEY] = this.imageConfig;
+            saveSettings();
+            debugLog('文生图配置已保存');
+            return true;
+        } catch (error) {
+            errorLog('保存文生图配置失败:', error);
             return false;
         }
     }
