@@ -32,6 +32,7 @@ import configManager from '../singleton/configManager.js';
 import { debugLog, infoLog, errorLog, warnLog } from '../utils/logger.js';
 import { SECRET_KEYS, secret_state, readSecretState } from '../../../../../secrets.js';
 import { rotateSecretQuiet } from './secretRotator.js';
+import { computePipelineVisibleFloorWindow } from './image/imagePipelineWindowCore.js';
 
 const LOG_TAG = 'AiCaller';
 
@@ -774,12 +775,27 @@ export const aiCaller = {
         //   - 目标楼层为非 user 消息 → 保留紧邻的下一条（通常为 user 后续输入），隐藏 truncateToMesId+2 .. 末尾
         //   - 边界：目标楼层为非 user 且为最后一层 → 无后续楼层可保留，不隐藏；组装后生成指令直接走兜底 push
         let forceFallbackPush = false;
-        // 组装前搜索「最新 user 消息」的上界（与不隐藏楼层保持一致）：
-        //   - 目标楼层为 user → 到 truncateToMesId（目标楼层本身即最新 user）
-        //   - 目标楼层为非 user 且非末层 → 到 truncateToMesId+1（保留的下一层通常为 user 后续输入，纳入搜索）
-        //   - 目标楼层为非 user 且末层 → 走兜底 push，不依赖 lastUserMes（保持 truncateToMesId 即可）
         let lastUserSearchUpper = (typeof truncateToMesId === 'number' && truncateToMesId >= 0) ? truncateToMesId : -1;
-        if (typeof truncateToMesId === 'number' && truncateToMesId >= 0 && Array.isArray(chat)) {
+        const recentFloors = Number(options.recentFloors) || 0;
+        const floorWindow = recentFloors > 0
+            ? computePipelineVisibleFloorWindow(chat, truncateToMesId, recentFloors)
+            : null;
+
+        if (floorWindow?.bounded && Array.isArray(chat)) {
+            forceFallbackPush = floorWindow.forceFallbackPush;
+            lastUserSearchUpper = floorWindow.lastUserSearchUpper;
+            for (const idx of floorWindow.hideBeforeIndices) {
+                if (!chat[idx]) continue;
+                hiddenBackup.push({ index: idx, wasSystem: !!chat[idx].is_system });
+                chat[idx].is_system = true;
+            }
+            for (let i = floorWindow.hideAfterStart; i < chat.length; i++) {
+                if (!chat[i]) continue;
+                hiddenBackup.push({ index: i, wasSystem: !!chat[i].is_system });
+                chat[i].is_system = true;
+            }
+            debugLog(LOG_TAG, `pipeline 按最近 ${recentFloors} 层裁剪可见楼层：保留 [${floorWindow.keepIndices.join(',')}]，临时隐藏 ${hiddenBackup.length} 层`);
+        } else if (typeof truncateToMesId === 'number' && truncateToMesId >= 0 && Array.isArray(chat)) {
             const targetMsg = chat[truncateToMesId];
             const targetIsUser = targetMsg ? (!!targetMsg.is_user || targetMsg.role === 'user') : false;
             let hideStart = truncateToMesId + 1;

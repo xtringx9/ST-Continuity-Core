@@ -222,17 +222,22 @@ assert(formatImagePlanSummary({ slots: parsedMulti.slots }).includes('s1 · 段�
 const defaultPromptRes = resolveImagePlanningPromptCore({
     maxSlots: 4,
     defaultSize: '1216x832',
-    presetNames: ['油画风', '赛璐璐'],
 });
-assert(defaultPromptRes.usedDefault === true && defaultPromptRes.prompt.includes('4') && defaultPromptRes.prompt.includes('1216x832') && defaultPromptRes.prompt.includes('油画风'), 'resolveImagePlanningPromptCore 默认提示词展开全部占位符');
+assert(
+    defaultPromptRes.usedDefault === true
+    && defaultPromptRes.prompt.includes('4')
+    && defaultPromptRes.prompt.includes('1216x832')
+    && defaultPromptRes.prompt.includes('source#')
+    && !defaultPromptRes.prompt.includes('可用画风预设'),
+    'resolveImagePlanningPromptCore 默认提示词展开占位符、包含 NAI V4 速查且不含画风预设列表',
+);
 
 const combinedPromptRes = resolveImagePlanningPromptCore({
-    entryContent: '条目指令：最大 {{ccore_image_max_slots}} 张，预设 {{ccore_image_presets}}',
+    entryContent: '条目指令：最大 {{ccore_image_max_slots}} 张，默认尺寸 {{ccore_image_default_size}}',
     entryRole: 'system',
-    systemPrompt: '补充：默认尺寸 {{ccore_image_default_size}}',
+    systemPrompt: '补充：视角 {{ccore_image_default_size}}',
     maxSlots: 2,
     defaultSize: '1024x1024',
-    presetNames: ['油画风'],
 });
 assert(
     combinedPromptRes.usedDefault === false

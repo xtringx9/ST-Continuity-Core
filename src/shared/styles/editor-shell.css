@@ -1700,6 +1700,68 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     margin-left: 4px;
 }
 
+/* === 三栏可折叠共享结构（editor-shell 通用：左 ST 角色树 + 右顶部头 + 中二级列表栏 + 详情区）=== */
+.md-split.aside-collapsed .md-aside {
+    display: none;
+}
+
+.md-aside-toggle {
+    padding: 0 4px;
+    font-size: 15px;
+    flex-shrink: 0;
+}
+
+.md-sub-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border-light, #f3f4f6);
+    flex-shrink: 0;
+    background: var(--bg-app, #fff);
+    flex-wrap: wrap;
+}
+
+.md-sub-label {
+    max-width: 28%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-primary, #111827);
+    white-space: nowrap;
+}
+
+.md-sub-head .manage-chat-select {
+    flex: 1 1 140px;
+    min-width: 0;
+    margin: 0;
+    padding: 3px 6px;
+    width: auto;
+    height: 26px;
+    font-size: 12px;
+}
+
+.md-sub-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+.md-sub-aside {
+    flex: 0 0 256px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-right: 1px solid var(--border-light, #f3f4f6);
+    background: var(--bg-panel, #f9fafb);
+}
+
+.md-sub-aside[hidden] {
+    display: none;
+}
+
 /* === 通用分页条（所有 editor 共享） ===
  * 结构：« / ‹ / 页码按钮（含省略号）/ › / »，纯符号，含义放 title。
  * 用法：
@@ -1866,19 +1928,26 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     /* 默认显示左栏、隐藏右栏（按视图分别判断，避免一个视图的详情态影响另一个视图） */
     body:not(.mobile-view-detail-manage) #reader-view-manage .md-main,
     body:not(.mobile-view-detail-read) #reader-view-read .md-main,
-    body:not(.mobile-view-detail-extras) #reader-view-extras .md-main {
+    body:not(.mobile-view-detail-extras) #reader-view-extras .md-main,
+    body:not(.mobile-view-detail-characters) #view-characters .md-main {
         display: none;
+    }
+
+    .md-aside-toggle {
+        display: none !important;
     }
 
     body.mobile-view-detail-manage #reader-view-manage .md-aside,
     body.mobile-view-detail-read #reader-view-read .md-aside,
-    body.mobile-view-detail-extras #reader-view-extras .md-aside {
+    body.mobile-view-detail-extras #reader-view-extras .md-aside,
+    body.mobile-view-detail-characters #view-characters .md-aside {
         display: none;
     }
 
     body.mobile-view-detail-manage #reader-view-manage .md-main,
     body.mobile-view-detail-read #reader-view-read .md-main,
-    body.mobile-view-detail-extras #reader-view-extras .md-main {
+    body.mobile-view-detail-extras #reader-view-extras .md-main,
+    body.mobile-view-detail-characters #view-characters .md-main {
         display: flex;
         flex-direction: column;
     }
@@ -1886,7 +1955,8 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     /* 移动端：详情头部「返回角色列表」图标（与绑定页同款 .btn-back-icon + .mobile-only） */
     body.mobile-view-detail-manage #reader-view-manage .mobile-only,
     body.mobile-view-detail-read #reader-view-read .mobile-only,
-    body.mobile-view-detail-extras #reader-view-extras .mobile-only {
+    body.mobile-view-detail-extras #reader-view-extras .mobile-only,
+    body.mobile-view-detail-characters #view-characters .mobile-only {
         display: flex !important;
     }
 }

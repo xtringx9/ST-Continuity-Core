@@ -101,19 +101,32 @@ function diffProfiles(oldProfiles = [], newProfiles = []) {
     return items;
 }
 
+function formatPromptGroupIds(ids = [], lookup = null) {
+    const list = Array.isArray(ids) ? ids : [];
+    if (list.length === 0) return '(未选择)';
+    return list.map(id => resolveLookupName(id, lookup)).join('、');
+}
+
+function formatModuleFilterMode(mode, selectedModules = []) {
+    if (mode === 'none') return '不注入模块';
+    if (mode === 'all') return '全部模块（跟随常规）';
+    const mods = Array.isArray(selectedModules) ? selectedModules : [];
+    return mods.length > 0 ? `仅指定模块（${mods.join('、')}）` : '仅指定模块（未选）';
+}
+
 /**
  * 生成文生图设置的变更摘要 HTML
  * @param {Object} originalConfig
  * @param {Object} draftConfig
  * @param {Object} [options]
  * @param {Map<string,string>|Object} [options.presetNameById]
- * @param {Map<string,string>|Object} [options.promptNameById]
+ * @param {Map<string,string>|Object} [options.promptGroupNameById]
  * @returns {{ html: string, hasChanges: boolean, count: number }}
  */
 export function generateImageConfigChangesSummary(originalConfig, draftConfig, options = {}) {
     const orig = normalizeImageConfig(originalConfig);
     const next = normalizeImageConfig(draftConfig);
-    const { presetNameById, promptNameById } = options;
+    const { presetNameById, promptGroupNameById } = options;
 
     const sections = [];
     let count = 0;
@@ -168,17 +181,32 @@ export function generateImageConfigChangesSummary(originalConfig, draftConfig, o
     );
     if (genItems.length > 0) sections.push({ title: '默认生图参数', items: genItems });
 
-    // 4. 规划提示词与显示
+    // 4. 规划提示词与上下文显示
     const dispItems = [];
+    if (JSON.stringify(orig.prompt.promptGroupIds) !== JSON.stringify(next.prompt.promptGroupIds)) {
+        count++;
+        dispItems.push(`<li><strong>规划提示词组:</strong> <span class="change-old">${escapeHtml(formatPromptGroupIds(orig.prompt.promptGroupIds, promptGroupNameById))}</span> → <span class="change-new">${escapeHtml(formatPromptGroupIds(next.prompt.promptGroupIds, promptGroupNameById))}</span></li>`);
+    }
+    pushField(dispItems, '单层最大槽位', orig.prompt.maxSlots, next.prompt.maxSlots, v => escapeHtml(String(v)));
     pushField(
         dispItems,
-        '提示词库条目',
-        orig.prompt.promptEntryId,
-        next.prompt.promptEntryId,
-        v => escapeHtml(resolveLookupName(v, promptNameById)),
+        '注入正文楼层数',
+        orig.prompt.recentFloors,
+        next.prompt.recentFloors,
+        v => escapeHtml(v === 0 ? '全部历史 (0)' : `最近 ${v} 层`),
     );
-    pushField(dispItems, '自定义规划系统提示词', orig.prompt.systemPrompt, next.prompt.systemPrompt);
-    pushField(dispItems, '单层最大槽位', orig.prompt.maxSlots, next.prompt.maxSlots, v => escapeHtml(String(v)));
+    const origModDesc = formatModuleFilterMode(orig.prompt.moduleFilterMode, orig.prompt.selectedModules);
+    const nextModDesc = formatModuleFilterMode(next.prompt.moduleFilterMode, next.prompt.selectedModules);
+    pushField(dispItems, '模块快照注入', origModDesc, nextModDesc, v => escapeHtml(v));
+    pushField(dispItems, '规划期屏蔽模块写作规则', orig.prompt.suppressModulePrompt, next.prompt.suppressModulePrompt, v => escapeHtml(formatBool(v)));
+    pushField(dispItems, '异步配置跟随全局', orig.async.followGlobal, next.async.followGlobal, v => escapeHtml(formatBool(v)));
+    if (orig.async.presetName !== next.async.presetName) {
+        count++;
+        dispItems.push(`<li><strong>规划 ST 预设:</strong> <span class="change-old">${escapeHtml(orig.async.presetName || '(跟随当前/默认)')}</span> → <span class="change-new">${escapeHtml(next.async.presetName || '(跟随当前/默认)')}</span></li>`);
+    }
+    pushField(dispItems, '使用独立 API', orig.async.useIndependentApi, next.async.useIndependentApi, v => escapeHtml(formatBool(v)));
+    pushField(dispItems, '生成前弹窗选择提示词', orig.async.askPromptBeforeGenerate, next.async.askPromptBeforeGenerate, v => escapeHtml(formatBool(v)));
+    pushField(dispItems, '显示生成调试面板', orig.async.showDebug, next.async.showDebug, v => escapeHtml(formatBool(v)));
     pushField(dispItems, '行内自动渲染卡片', orig.display.autoRender, next.display.autoRender, v => escapeHtml(formatBool(v)));
     pushField(dispItems, '图片最大显示宽度 (px)', orig.display.maxWidth, next.display.maxWidth, v => escapeHtml(String(v)));
     if (dispItems.length > 0) sections.push({ title: '规划提示词与显示', items: dispItems });

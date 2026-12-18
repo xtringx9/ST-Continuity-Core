@@ -18,13 +18,15 @@ import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPr
 import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator, IMAGE_GEN_NAME, getGeneratorVersionIds } from '../core/floorModuleStore.js';
 import { getTextPromptGroups, ready as promptLibraryReady, findPromptInLibrary, resolvePromptRole } from '../singleton/promptLibraryStore.js';
 import { resolveImagePlanningPromptCore } from '../services/image/imagePlanPromptCore.js';
-import { listAvailablePresets, resolvePreset } from '../services/image/presetResolver.js';
+import { resolvePreset } from '../services/image/presetResolver.js';
+import imageCharacterStore from '../singleton/imageCharacterStore.js';
+import { buildActiveCharLibText, resolveCharacterRefForParser } from '../services/image/characterResolver.js';
 import { normalizeImagePlan } from '../services/image/imagePlanModel.js';
 import { parseImagePlanText, serializeImagePlanToTags } from '../services/image/imagePlanParser.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
 import { createEmptyImagePlanVersion, readImagePlanVersion, writeImagePlanVersion, saveImagePlan, deleteImagePlan, addSlotToPlanVersion, getOuterSwipeId } from '../services/image/imagePlanStore.js';
 import { deletePlanDiskImages } from '../services/image/slotImageService.js';
-import { openImageSlotEditor } from './imageSlotEditorModal.js';
+import { ensureInlineImageCss, openImageSlotEditor } from './imageSlotEditorModal.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -33,7 +35,7 @@ import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeA
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
 import { resolveAsyncConfig, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
-import { getGeneratorPopupGroups, getModulePopupGroups, resolveDefaultModulePrompt, libraryPromptToCandidate } from '../services/promptLibraryService.js';
+import { getGeneratorPopupGroups, getModulePopupGroups, getImagePopupGroups, resolveDefaultModulePrompt, resolveDefaultImagePrompt, ensureDefaultImagePromptGroup } from '../services/promptLibraryService.js';
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
@@ -2307,9 +2309,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         }
     }
 
-    // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器覆写）
+    // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器/配图覆写）
     const isImage = generatorName === IMAGE_GEN_NAME;
-    const asyncConfig = resolveAsyncConfig(isImage ? 'global' : generatorName);
+    const asyncConfig = resolveAsyncConfig(generatorName);
     const isModule = generatorName === 'modules';
     const useIndependentApi = asyncConfig.useIndependentApi || false;
     let customApi = null;
@@ -2343,23 +2345,23 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         moduleDefaultPromptId = defaultCand?.promptId || '';
         options.pipelineModifier = defaultCand?.content || defaultCand?.prompt || '';
     } else if (isImage) {
-        await promptLibraryReady();
+        await Promise.all([promptLibraryReady(), imageCharacterStore.ready()]);
+        await ensureDefaultImagePromptGroup();
         const imgCfg = configManager.getImageConfig();
         const promptCfg = imgCfg?.prompt || {};
-        const entryId = String(promptCfg.promptEntryId || '').trim();
-        const foundEntry = entryId ? findPromptInLibrary(entryId) : null;
-        const entryContent = foundEntry?.prompt?.content || '';
-        const entryRole = foundEntry ? resolvePromptRole(foundEntry.prompt, foundEntry.group) : '';
-        const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
+        const defaultCand = resolveDefaultImagePrompt();
+        const entryContent = defaultCand?.content || defaultCand?.prompt || '';
+        const entryRole = defaultCand?.role || '';
+        const charLibText = buildActiveCharLibText();
         const resolved = resolveImagePlanningPromptCore({
             entryContent,
             entryRole,
-            systemPrompt: promptCfg.systemPrompt || '',
+            systemPrompt: '',
             maxSlots: promptCfg.maxSlots || 3,
             defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
-            presetNames,
+            charLibText,
         });
-        moduleDefaultPromptId = foundEntry?.prompt?.id || '';
+        moduleDefaultPromptId = defaultCand?.promptId || '';
         options.pipelineModifier = resolved.prompt;
         options.rawSystemPrompt = resolved.prompt;
         options.fallbackPromptRole = resolved.role || 'user';
@@ -2380,13 +2382,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             promptGroups = getModulePopupGroups();
         } else if (isImage) {
             await promptLibraryReady();
-            promptGroups = getTextPromptGroups().map(g => ({
-                id: g.id,
-                name: g.name,
-                role: g.role || 'user',
-                type: g.type,
-                prompts: (g.prompts || []).map(p => libraryPromptToCandidate(p, g)),
-            }));
+            await ensureDefaultImagePromptGroup();
+            promptGroups = getImagePopupGroups();
         } else {
             promptGroups = getGeneratorPopupGroups(generatorName);
         }
@@ -2688,6 +2685,7 @@ function getParagraphsForFloor(mesId) {
  * 正文配图专用内联编辑器（与其它 generator 保持一致的 inline 版本切换 / 新建 / 删除 / 保存体验）
  */
 function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe }) {
+    ensureInlineImageCss();
     let ids = getGeneratorVersionIds(mesId, IMAGE_GEN_NAME, outerSwipeId);
     let currentIndex = ids.indexOf(getActiveGeneratorSwipe(mesId, IMAGE_GEN_NAME, outerSwipeId));
     if (currentIndex === -1) currentIndex = ids.length > 0 ? ids.length - 1 : -1;
@@ -2717,8 +2715,8 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             </div>
             <div class="ccore-img-edit-toolbar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:11px;">
                 <div class="ccore-img-edit-slots" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-right:auto;"></div>
-                <button type="button" class="ccore-img-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;" title="在当前方案下新增一个图形化配图槽位">+ 新增槽位</button>
-                <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;" title="按当前正文段落填入 <image> 示例标签">填入示例</button>
+                <button type="button" class="ccore-img-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="在当前方案下新增一个图形化配图槽位">+ 新增槽位</button>
+                <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="按当前正文段落填入 <image> 示例标签">填入示例</button>
             </div>
             <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <image>...</image> 与 [scene|...]/[char|...] 标签；或点击上方「+ 新增槽位」图形化添加" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
             <div class="ccore-img-edit-status" style="margin-top:4px;font-size:11px;opacity:0.78;line-height:1.35;"></div>
@@ -2751,6 +2749,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             maxSlots,
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+            resolveCharacterRef: resolveCharacterRefForParser,
         });
         const notes = [...(parsed.warnings || []), ...(parsed.errors || [])];
         if (parsed.slots.length > 0) {
@@ -2773,7 +2772,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             const imgCount = Array.isArray(slot.images) ? slot.images.length : 0;
             const $chip = $('<button type="button">')
                 .addClass('menu_button interactable')
-                .css({ cursor: 'pointer', fontSize: '11px', padding: '2px 6px', lineHeight: '1.2', margin: 0 })
+                .css({ cursor: 'pointer', fontSize: '11px', padding: '2px 6px', lineHeight: '1.2', margin: 0, width: 'auto', whiteSpace: 'nowrap' })
                 .attr('title', `点击编辑槽位 ${slot.slotId}（${imgCount} 张图）`)
                 .text(`${slot.slotId} · ${imgCount}图`);
             $chip.on('click', (e) => {

@@ -29,6 +29,9 @@
     line-height: 1;
     box-sizing: border-box;
     opacity: 0.78;
+    white-space: nowrap;
+    width: auto;
+    flex-shrink: 0;
     transition: opacity 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
     user-select: none;
     -webkit-user-select: none;
@@ -55,6 +58,9 @@
     opacity: 0.8;
     transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
     box-sizing: border-box;
+    white-space: nowrap;
+    width: auto;
+    flex-shrink: 0;
     user-select: none;
     -webkit-user-select: none;
 }

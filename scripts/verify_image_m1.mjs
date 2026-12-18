@@ -342,7 +342,7 @@ nextDiffCfg.nai.mode = 'proxy';
 nextDiffCfg.nai.apiKey = 'pst-super-secret-999';
 nextDiffCfg.nai.steps = 32;
 nextDiffCfg.nai.defaultPresetId = 'np_1';
-nextDiffCfg.prompt.promptEntryId = 'p_100';
+nextDiffCfg.prompt.promptGroupIds = ['pg_100'];
 nextDiffCfg.display.maxWidth = 500;
 nextDiffCfg.nai.profiles = [
     { id: 'pf1', name: '官网', mode: 'direct', endpoint: 'https://image.novelai.net', apiKey: 'pst-new-secret-333' },
@@ -351,12 +351,12 @@ nextDiffCfg.nai.profiles = [
 
 const diffSummary = generateImageConfigChangesSummary(baseDiffCfg, nextDiffCfg, {
     presetNameById: new Map([['np_1', '油画风']]),
-    promptNameById: new Map([['p_100', '正文配图规则']]),
+    promptGroupNameById: new Map([['pg_100', '生图']]),
 });
 
 assert(diffSummary.hasChanges === true && diffSummary.count === 10, '精确统计 10 项配置与档案变更');
 assert(diffSummary.html.includes('<h4>基础设置</h4>') && diffSummary.html.includes('<h4>NAI 连接配置</h4>'), '变更摘要包含按分组标题');
-assert(diffSummary.html.includes('油画风 (np_1)') && diffSummary.html.includes('正文配图规则 (p_100)'), '变更摘要映射可读预设名与提示词名');
+assert(diffSummary.html.includes('油画风 (np_1)') && diffSummary.html.includes('生图 (pg_100)'), '变更摘要映射可读预设名与提示词组名');
 assert(diffSummary.html.includes('新增档案「新增反代」') && diffSummary.html.includes('修改档案「官网」') && diffSummary.html.includes('删除档案'), '变更摘要覆盖档案增删改');
 assert(
     !diffSummary.html.includes('pst-super-secret-999')

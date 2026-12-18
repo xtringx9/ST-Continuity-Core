@@ -16,7 +16,6 @@ import {
 import { listAvailablePresets } from '../../services/image/presetResolver.js';
 import { generateAndSaveImage } from '../../services/image/imageProvider.js';
 import { generateImageConfigChangesSummary } from '../../services/image/imageConfigDiff.js';
-import { buildDefaultImagePlanPrompt } from '../../services/image/imagePlanPromptCore.js';
 import {
     IMAGE_TEST_FOLDER,
     generateImageId,
@@ -26,9 +25,14 @@ import {
     clearImageFolder,
 } from '../../shared/imageBridge.js';
 import {
+    PROMPT_LIBRARY_EVENT,
     ready as promptLibraryReady,
     getTextPromptGroups,
 } from '../../singleton/promptLibraryStore.js';
+import { ensureDefaultImagePromptGroup } from '../../services/promptLibraryService.js';
+import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
+import { openai_setting_names } from '../../../../../../openai.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
@@ -50,6 +54,11 @@ let workingProfiles = [];
 let activeTestController = null;
 let lastTestBlobUrl = '';
 let lastTestSavedPath = '';
+let workingPromptGroupIds = [];
+let workingSelectedModules = [];
+let promptGroupPicker = null;
+let modulePicker = null;
+let promptLibListenerBound = false;
 
 function $(id) {
     return doc ? doc.getElementById(id) : null;
@@ -251,40 +260,103 @@ function renderPresetOptions(selectedPresetId) {
     }
 }
 
-function renderPromptEntryOptions(selectedEntryId) {
-    const sel = $('np-imgcfg-prompt-entry');
+function renderPromptGroupPicker(selectedGroupIds) {
+    const container = $('np-imgcfg-prompt-groups');
+    if (!container) return;
+
+    if (selectedGroupIds !== undefined) {
+        workingPromptGroupIds = Array.isArray(selectedGroupIds) ? [...selectedGroupIds] : [];
+    }
+
+    promptGroupPicker = mountPromptGroupPicker(doc, container, {
+        groups: getTextPromptGroups(),
+        promptGroupIds: workingPromptGroupIds,
+        emptyText: '未选择提示词组（留空则使用内置默认正文配图规则）',
+        title: '选择配图规划提示词组',
+        onChange: (state) => {
+            workingPromptGroupIds = Array.isArray(state?.promptGroupIds) ? [...state.promptGroupIds] : [];
+            checkForChanges();
+        },
+    });
+}
+
+function renderModulePicker(selectedModules) {
+    const wrap = $('np-imgcfg-module-pick-wrap');
+    if (!wrap) return;
+
+    if (selectedModules !== undefined) {
+        workingSelectedModules = Array.isArray(selectedModules) ? [...selectedModules] : [];
+    }
+
+    const mode = $('np-imgcfg-module-filter-mode')?.value || 'selected';
+    wrap.style.display = mode === 'selected' ? '' : 'none';
+
+    const modules = configManager.getModules() || [];
+    const selectedSet = new Set(workingSelectedModules);
+    const items = modules.map(m => ({
+        name: m.name,
+        displayName: m.displayName || m.name,
+        enabled: m.enabled !== false,
+        checked: selectedSet.has(m.name),
+    }));
+
+    // 保留已被选但配置里暂未列出的模块名（防误删）
+    for (const name of workingSelectedModules) {
+        if (!items.some(it => it.name === name)) {
+            items.push({ name, displayName: name, enabled: false, checked: true });
+        }
+    }
+
+    modulePicker = mountModulePickList(doc, wrap, {
+        title: '选择要注入的模块快照（留空则不注入任何模块）',
+        items,
+        search: true,
+        showEnabledButton: true,
+        emptyText: '当前未配置任何模块（可直接调大上方注入楼层数补充前情）',
+    });
+}
+
+function renderAsyncPresetOptions(selectedPresetName) {
+    const sel = $('np-imgcfg-async-preset');
     if (!sel) return;
-
-    const targetId = selectedEntryId !== undefined ? selectedEntryId : sel.value;
-    const groups = getTextPromptGroups();
-    sel.innerHTML = '<option value="">（不使用提示词库条目，仅使用下方系统提示词）</option>';
-
-    for (const group of groups) {
-        const prompts = Array.isArray(group.prompts) ? group.prompts : [];
-        if (prompts.length === 0) continue;
-        const optgroup = doc.createElement('optgroup');
-        optgroup.label = group.name || '未命名分组';
-        for (const p of prompts) {
-            const opt = doc.createElement('option');
-            opt.value = p.id;
-            opt.textContent = p.label || '(未命名条目)';
-            optgroup.appendChild(opt);
-        }
-        sel.appendChild(optgroup);
+    const targetVal = selectedPresetName !== undefined ? selectedPresetName : sel.value;
+    const names = Object.keys(openai_setting_names || {});
+    sel.innerHTML = '<option value="">（使用当前 ST 预设）</option>'
+        + names.map(n => `<option value="${String(n).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">${String(n).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('');
+    if (targetVal && !names.includes(targetVal)) {
+        const ghost = doc.createElement('option');
+        ghost.value = targetVal;
+        ghost.textContent = `${targetVal}（外部已缺失）`;
+        sel.appendChild(ghost);
     }
+    sel.value = targetVal || '';
+}
 
-    if (targetId) {
-        const exists = Array.from(sel.options).some(o => o.value === targetId);
-        if (!exists) {
-            const ghost = doc.createElement('option');
-            ghost.value = targetId;
-            ghost.textContent = `${targetId}（条目已缺失）`;
-            sel.appendChild(ghost);
-        }
-        sel.value = targetId;
-    } else {
-        sel.value = '';
-    }
+function updateAsyncVisibility() {
+    const followGlobal = $('np-imgcfg-async-follow-global')?.checked !== false;
+    const overrideWrap = $('np-imgcfg-async-override-wrap');
+    if (overrideWrap) overrideWrap.style.display = followGlobal ? 'none' : '';
+
+    const indApi = Boolean($('np-imgcfg-async-ind-api')?.checked);
+    const apiWrap = $('np-imgcfg-async-api-wrap');
+    if (apiWrap) apiWrap.style.display = (!followGlobal && indApi) ? '' : 'none';
+}
+
+function applyAsyncFields(asyncCfg) {
+    const a = asyncCfg || {};
+    if ($('np-imgcfg-async-follow-global')) $('np-imgcfg-async-follow-global').checked = a.followGlobal !== false;
+    renderAsyncPresetOptions(a.presetName || '');
+    if ($('np-imgcfg-async-ask')) $('np-imgcfg-async-ask').checked = Boolean(a.askPromptBeforeGenerate);
+    if ($('np-imgcfg-async-debug')) $('np-imgcfg-async-debug').checked = a.showDebug !== false;
+    if ($('np-imgcfg-async-push-user')) $('np-imgcfg-async-push-user').checked = Boolean(a.pushUserMessageAsLast);
+    if ($('np-imgcfg-async-ind-api')) $('np-imgcfg-async-ind-api').checked = Boolean(a.useIndependentApi);
+    if ($('np-imgcfg-async-api-url')) $('np-imgcfg-async-api-url').value = a.customApi?.apiurl || '';
+    if ($('np-imgcfg-async-api-key')) $('np-imgcfg-async-api-key').value = a.customApi?.key || '';
+    if ($('np-imgcfg-async-api-model')) $('np-imgcfg-async-api-model').value = a.customApi?.model || '';
+    if ($('np-imgcfg-async-api-source')) $('np-imgcfg-async-api-source').value = a.customApi?.source || 'openai';
+    if ($('np-imgcfg-async-api-temp')) $('np-imgcfg-async-api-temp').value = String(a.customApi?.temperature ?? 0.3);
+    if ($('np-imgcfg-async-api-tokens')) $('np-imgcfg-async-api-tokens').value = String(a.customApi?.max_tokens ?? 0);
+    updateAsyncVisibility();
 }
 
 function fillFormFromConfig(cfg) {
@@ -352,11 +424,17 @@ function fillFormFromConfig(cfg) {
         noiseEl.value = c.nai.noiseSchedule;
     }
 
-    const sysPromptEl = $('np-imgcfg-system-prompt');
-    if (sysPromptEl) sysPromptEl.value = c.prompt.systemPrompt || '';
-
     const maxSlotsEl = $('np-imgcfg-max-slots');
     if (maxSlotsEl) maxSlotsEl.value = String(c.prompt.maxSlots);
+
+    const recentFloorsEl = $('np-imgcfg-recent-floors');
+    if (recentFloorsEl) recentFloorsEl.value = String(c.prompt.recentFloors ?? 1);
+
+    const filterModeEl = $('np-imgcfg-module-filter-mode');
+    if (filterModeEl) filterModeEl.value = c.prompt.moduleFilterMode || 'selected';
+
+    const suppressEl = $('np-imgcfg-suppress-module-prompt');
+    if (suppressEl) suppressEl.checked = c.prompt.suppressModulePrompt !== false;
 
     const maxWidthEl = $('np-imgcfg-max-width');
     if (maxWidthEl) maxWidthEl.value = String(c.display.maxWidth);
@@ -365,7 +443,9 @@ function fillFormFromConfig(cfg) {
     if (autoRenderEl) autoRenderEl.checked = c.display.autoRender !== false;
 
     renderPresetOptions(c.nai.defaultPresetId);
-    renderPromptEntryOptions(c.prompt.promptEntryId);
+    renderPromptGroupPicker(c.prompt.promptGroupIds);
+    renderModulePicker(c.prompt.selectedModules);
+    applyAsyncFields(c.async);
     updateModeUi();
     updateCustomFieldsVisibility();
 }
@@ -399,9 +479,31 @@ function collectDraftFromForm() {
             defaultPresetId: $('np-imgcfg-preset')?.value || '',
         },
         prompt: {
-            promptEntryId: $('np-imgcfg-prompt-entry')?.value || '',
-            systemPrompt: $('np-imgcfg-system-prompt')?.value || '',
+            promptGroupIds: [...workingPromptGroupIds],
+            defaultGroupSeeded: Boolean(originalConfig?.prompt?.defaultGroupSeeded ?? configManager.getImageConfig()?.prompt?.defaultGroupSeeded),
             maxSlots: Number($('np-imgcfg-max-slots')?.value),
+            recentFloors: Number($('np-imgcfg-recent-floors')?.value),
+            moduleFilterMode: $('np-imgcfg-module-filter-mode')?.value || 'selected',
+            selectedModules: ($('np-imgcfg-module-filter-mode')?.value || 'selected') === 'selected' && modulePicker
+                ? modulePicker.getSelected()
+                : [...workingSelectedModules],
+            suppressModulePrompt: $('np-imgcfg-suppress-module-prompt')?.checked !== false,
+        },
+        async: {
+            followGlobal: $('np-imgcfg-async-follow-global')?.checked !== false,
+            presetName: $('np-imgcfg-async-preset')?.value || '',
+            useIndependentApi: Boolean($('np-imgcfg-async-ind-api')?.checked),
+            customApi: {
+                apiurl: ($('np-imgcfg-async-api-url')?.value || '').trim(),
+                key: ($('np-imgcfg-async-api-key')?.value || '').trim(),
+                model: ($('np-imgcfg-async-api-model')?.value || '').trim(),
+                source: $('np-imgcfg-async-api-source')?.value || 'openai',
+                temperature: Number($('np-imgcfg-async-api-temp')?.value),
+                max_tokens: Number($('np-imgcfg-async-api-tokens')?.value),
+            },
+            showDebug: $('np-imgcfg-async-debug')?.checked !== false,
+            pushUserMessageAsLast: Boolean($('np-imgcfg-async-push-user')?.checked),
+            askPromptBeforeGenerate: Boolean($('np-imgcfg-async-ask')?.checked),
         },
         display: {
             autoRender: Boolean($('np-imgcfg-auto-render')?.checked),
@@ -454,13 +556,11 @@ function buildDiffLookupMaps() {
     for (const p of listAvailablePresets()) {
         presetNameById.set(p.id, p.name);
     }
-    const promptNameById = new Map();
+    const promptGroupNameById = new Map();
     for (const g of getTextPromptGroups()) {
-        for (const p of (g.prompts || [])) {
-            promptNameById.set(p.id, p.label || '(未命名条目)');
-        }
+        promptGroupNameById.set(g.id, g.name || '(未命名组)');
     }
-    return { presetNameById, promptNameById };
+    return { presetNameById, promptGroupNameById };
 }
 
 function restoreOriginal() {
@@ -493,10 +593,10 @@ function confirmAndSave() {
     }
 
     const normalizedDraft = normalizeImageConfig(draft);
-    const { presetNameById, promptNameById } = buildDiffLookupMaps();
+    const { presetNameById, promptGroupNameById } = buildDiffLookupMaps();
     const summary = generateImageConfigChangesSummary(originalConfig, normalizedDraft, {
         presetNameById,
-        promptNameById,
+        promptGroupNameById,
     });
 
     if (!summary.hasChanges) {
@@ -862,17 +962,46 @@ function bindChangeTracking() {
         'np-imgcfg-sampler',
         'np-imgcfg-noise',
         'np-imgcfg-preset',
-        'np-imgcfg-prompt-entry',
-        'np-imgcfg-system-prompt',
         'np-imgcfg-max-slots',
+        'np-imgcfg-recent-floors',
+        'np-imgcfg-module-filter-mode',
+        'np-imgcfg-suppress-module-prompt',
         'np-imgcfg-max-width',
         'np-imgcfg-auto-render',
+        'np-imgcfg-async-follow-global',
+        'np-imgcfg-async-preset',
+        'np-imgcfg-async-ask',
+        'np-imgcfg-async-debug',
+        'np-imgcfg-async-push-user',
+        'np-imgcfg-async-ind-api',
+        'np-imgcfg-async-api-url',
+        'np-imgcfg-async-api-key',
+        'np-imgcfg-async-api-model',
+        'np-imgcfg-async-api-source',
+        'np-imgcfg-async-api-temp',
+        'np-imgcfg-async-api-tokens',
     ];
     for (const id of trackedIds) {
         const el = $(id);
         if (!el) continue;
         el.addEventListener('input', checkForChanges);
         el.addEventListener('change', checkForChanges);
+    }
+
+    const pickWrap = $('np-imgcfg-module-pick-wrap');
+    if (pickWrap) {
+        pickWrap.addEventListener('change', () => {
+            if (modulePicker) workingSelectedModules = modulePicker.getSelected();
+            checkForChanges();
+        });
+        pickWrap.addEventListener('click', (e) => {
+            if (e.target.closest('button[data-act]')) {
+                setTimeout(() => {
+                    if (modulePicker) workingSelectedModules = modulePicker.getSelected();
+                    checkForChanges();
+                }, 0);
+            }
+        });
     }
 }
 
@@ -913,18 +1042,49 @@ function bindEvents() {
         renderPresetOptions($('np-imgcfg-preset')?.value || '');
     });
 
-    $('np-imgcfg-fill-default-prompt')?.addEventListener('click', () => {
-        const ta = $('np-imgcfg-system-prompt');
-        if (!ta) return;
-        const maxSlots = Number($('np-imgcfg-max-slots')?.value) || 3;
-        const sizeSelVal = $('np-imgcfg-size')?.value || '832x1216';
-        const defaultSize = sizeSelVal === CUSTOM_VALUE
-            ? (($('np-imgcfg-size-custom')?.value || '').trim() || '832x1216')
-            : sizeSelVal;
-        const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
-        ta.value = buildDefaultImagePlanPrompt({ maxSlots, defaultSize, presetNames });
+    $('np-imgcfg-open-promptlib')?.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('ccore:open-prompt-library'));
+    });
+
+    $('np-imgcfg-module-filter-mode')?.addEventListener('change', () => {
+        const wrap = $('np-imgcfg-module-pick-wrap');
+        if (wrap) {
+            wrap.style.display = ($('np-imgcfg-module-filter-mode')?.value || 'selected') === 'selected' ? '' : 'none';
+        }
         checkForChanges();
-        showToast(doc, '已填入默认规划提示词模板，可按需修改后点击「保存」', 'info');
+    });
+
+    let wasFollowingGlobal = true;
+    $('np-imgcfg-async-follow-global')?.addEventListener('focus', () => {
+        wasFollowingGlobal = $('np-imgcfg-async-follow-global')?.checked !== false;
+    });
+    $('np-imgcfg-async-follow-global')?.addEventListener('change', (e) => {
+        const nowFollowing = Boolean(e.target.checked);
+        if (wasFollowingGlobal && !nowFollowing) {
+            const g = configManager.getGlobalAsyncConfig() || {};
+            applyAsyncFields({
+                followGlobal: false,
+                presetName: g.presetName || '',
+                useIndependentApi: Boolean(g.useIndependentApi),
+                customApi: g.customApi || {},
+                showDebug: g.showDebug !== false,
+                pushUserMessageAsLast: Boolean(g.pushUserMessageAsLast),
+                askPromptBeforeGenerate: Boolean(g.askPromptBeforeGenerate),
+            });
+        } else {
+            updateAsyncVisibility();
+        }
+        wasFollowingGlobal = nowFollowing;
+        checkForChanges();
+    });
+
+    $('np-imgcfg-async-ind-api')?.addEventListener('change', () => {
+        updateAsyncVisibility();
+        checkForChanges();
+    });
+
+    $('np-imgcfg-async-preset')?.addEventListener('focus', () => {
+        renderAsyncPresetOptions();
     });
 
     $('np-imgcfg-test-run')?.addEventListener('click', handleRunTestGenerate);
@@ -967,12 +1127,28 @@ export function initImageGenSettings(iframeDocument) {
     checkForChanges();
 
     promptLibraryReady()
+        .then(() => ensureDefaultImagePromptGroup())
         .then(() => {
             if (!doc) return;
-            renderPromptEntryOptions();
+            if (!hasUnsavedChanges()) {
+                originalConfig = cloneNormalized(configManager.getImageConfig());
+                originalConfigJson = JSON.stringify(originalConfig);
+                fillFormFromConfig(originalConfig);
+            } else {
+                renderPromptGroupPicker();
+            }
             checkForChanges();
         })
         .catch(() => { /* 忽略提示词库读取失败 */ });
+
+    if (!promptLibListenerBound) {
+        promptLibListenerBound = true;
+        window.addEventListener(PROMPT_LIBRARY_EVENT, () => {
+            if (!doc) return;
+            renderPromptGroupPicker();
+            checkForChanges();
+        });
+    }
 }
 
 /**
@@ -993,6 +1169,7 @@ export function refreshImageGenSettings(iframeDocument) {
         checkForChanges();
     } else {
         renderPresetOptions();
-        renderPromptEntryOptions();
+        renderPromptGroupPicker();
+        renderModulePicker();
     }
 }

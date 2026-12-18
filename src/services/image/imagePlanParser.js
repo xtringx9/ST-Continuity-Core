@@ -115,7 +115,7 @@ function splitTagTokens(str) {
     return [...new Set(str.split(',').map(s => s.trim()).filter(Boolean))];
 }
 
-function parseCharEntry(kv, warnings, blockIndex) {
+function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef) {
     const refName = (kv.ref || kv.char || kv.name || '').trim();
     const tags = (kv.tags || kv.prompt || '').trim();
     const uc = (kv.uc || kv.neg || kv.negative || '').trim();
@@ -130,9 +130,26 @@ function parseCharEntry(kv, warnings, blockIndex) {
         const viewRaw = (kv.view || 'front').trim().toLowerCase();
         const upperRaw = (kv.upper || 'sfw').trim().toLowerCase();
         const lowerRaw = (kv.lower || 'sfw').trim().toLowerCase();
+        let resolvedCharId = '';
+        let resolvedName = refName;
+        if (typeof resolveCharacterRef === 'function') {
+            const resolved = resolveCharacterRef(refName);
+            if (resolved && typeof resolved === 'object') {
+                if (resolved.missing) {
+                    warnings.push(`第 ${blockIndex} 张图引用的角色「${refName}」未在角色库中找到，将仅使用本幕 tags`);
+                } else {
+                    if (typeof resolved.charId === 'string' && resolved.charId.trim()) {
+                        resolvedCharId = resolved.charId.trim();
+                    }
+                    if (typeof resolved.name === 'string' && resolved.name.trim()) {
+                        resolvedName = resolved.name.trim();
+                    }
+                }
+            }
+        }
         ref = {
-            charId: '',
-            name: refName,
+            charId: resolvedCharId,
+            name: resolvedName,
             view: CHAR_VIEWS.includes(viewRaw) ? viewRaw : 'front',
             upper: CHAR_STATES.includes(upperRaw) ? upperRaw : 'sfw',
             lower: CHAR_STATES.includes(lowerRaw) ? lowerRaw : 'sfw',
@@ -216,6 +233,7 @@ function extractImageBlocks(rawText) {
  * @param {number} [options.maxSlots=3]
  * @param {string} [options.defaultSize='832x1216']
  * @param {(presetNameOrId: string) => (string|{ id?: string, missing?: boolean }|null)} [options.resolvePresetId]
+ * @param {(refName: string) => ({ charId?: string, name?: string, missing?: boolean }|null)} [options.resolveCharacterRef]
  * @returns {{ slots: Array, warnings: string[], errors: string[], blockCount: number }}
  */
 export function parseImagePlanText(rawText, options = {}) {
@@ -261,7 +279,7 @@ export function parseImagePlanText(rawText, options = {}) {
         const sceneKv = parsePipeKeyValues(sceneTag.inner, SCENE_KNOWN_KEYS);
         const charTags = tags.filter(t => t.tagName === 'char');
         const characters = charTags
-            .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo))
+            .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo, options.resolveCharacterRef))
             .filter(Boolean);
 
         const sceneTags = (sceneKv.tags || sceneKv.scene || sceneKv.prompt || '').trim();

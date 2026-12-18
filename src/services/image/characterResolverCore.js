@@ -1,0 +1,338 @@
+// src/services/image/characterResolverCore.js
+// M3 角色库三维度匹配、字段芯片联动、[charlib|...] 目录生成与词条展开（零 ST 依赖）。
+
+import { joinPromptParts } from './presetResolverCore.js';
+import { DIM_OPTIONS } from './imageCharacterModel.js';
+
+function normalizeDims(rawRef) {
+    const viewRaw = String(rawRef?.view || 'front').trim().toLowerCase();
+    const upperRaw = String(rawRef?.upper || 'sfw').trim().toLowerCase();
+    const lowerRaw = String(rawRef?.lower || 'sfw').trim().toLowerCase();
+    return {
+        view: DIM_OPTIONS.view.includes(viewRaw) ? viewRaw : 'front',
+        upper: DIM_OPTIONS.upper.includes(upperRaw) ? upperRaw : 'sfw',
+        lower: DIM_OPTIONS.lower.includes(lowerRaw) ? lowerRaw : 'sfw',
+    };
+}
+
+/**
+ * 判定字段的 when 条件是否命中指定三维度
+ * （某维度数组为空 = 任意值皆匹配）
+ * @param {Object} when
+ * @param {{ view?: string, upper?: string, lower?: string }} dims
+ * @returns {boolean}
+ */
+export function matchFieldWhen(when, dims = {}) {
+    const w = when && typeof when === 'object' ? when : {};
+    const d = normalizeDims(dims);
+    for (const dim of ['view', 'upper', 'lower']) {
+        const allowed = Array.isArray(w[dim]) ? w[dim] : [];
+        if (allowed.length > 0 && !allowed.includes(d[dim])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * 获取某字段在某角色上的生效默认值（角色 defaultOverrides 优先于字段全局 default）
+ * @param {Object} field
+ * @param {Object} character
+ * @returns {'on'|'off'}
+ */
+export function getEffectiveFieldDefault(field, character) {
+    const override = character?.defaultOverrides?.[field?.id];
+    if (override === 'on' || override === 'off') return override;
+    return field?.default === 'off' ? 'off' : 'on';
+}
+
+/**
+ * 在角色库中查找角色（优先级：charId > name 忽略大小写 > aliases 忽略大小写）
+ * @param {Object} store
+ * @param {Object|string} refOrName
+ * @returns {Object|null}
+ */
+export function findCharacterInStore(store, refOrName) {
+    const chars = Array.isArray(store?.characters) ? store.characters : [];
+    if (chars.length === 0 || !refOrName) return null;
+
+    let charId = '';
+    let name = '';
+    if (typeof refOrName === 'string') {
+        name = refOrName.trim();
+    } else if (typeof refOrName === 'object') {
+        charId = typeof refOrName.charId === 'string' ? refOrName.charId.trim() : '';
+        name = typeof refOrName.name === 'string' ? refOrName.name.trim() : '';
+    }
+
+    if (charId) {
+        const byId = chars.find(c => c && c.id === charId);
+        if (byId) return byId;
+    }
+
+    if (name) {
+        const target = name.toLowerCase();
+        const byName = chars.find(c => c && String(c.name || '').trim().toLowerCase() === target);
+        if (byName) return byName;
+
+        const byAlias = chars.find(c => (
+            Array.isArray(c?.aliases)
+            && c.aliases.some(a => String(a || '').trim().toLowerCase() === target)
+        ));
+        if (byAlias) return byAlias;
+    }
+
+    return null;
+}
+
+/**
+ * 将 add/drop 中的 id 或 key token 映射到字段定义
+ * @param {string} token
+ * @param {Array<Object>} fields
+ * @returns {Object|null}
+ */
+export function matchTokenToField(token, fields = []) {
+    const clean = String(token ?? '').trim();
+    if (!clean) return null;
+    const list = Array.isArray(fields) ? fields : [];
+    const byId = list.find(f => f && f.id === clean);
+    if (byId) return byId;
+    const lower = clean.toLowerCase();
+    return list.find(f => f && String(f.key || '').trim().toLowerCase() === lower) || null;
+}
+
+function buildFieldIdSet(tokens, fields) {
+    const ids = new Set();
+    if (!Array.isArray(tokens)) return ids;
+    for (const tok of tokens) {
+        const matched = matchTokenToField(tok, fields);
+        if (matched?.id) ids.add(matched.id);
+    }
+    return ids;
+}
+
+/**
+ * 计算角色全部非空字段在给定三维度与 add/drop 下的生效状态（严格 3 步优先级）
+ * @param {Object} character
+ * @param {Array<Object>} fields
+ * @param {Object} [ref]
+ * @returns {Array<{ field: Object, value: string, whenMatched: boolean, effectiveDefault: 'on'|'off', baselineOn: boolean, inAdd: boolean, inDrop: boolean, active: boolean, reason: 'baseline'|'added'|'dropped'|'off' }>}
+ */
+export function computeCharacterFieldStates(character, fields = [], ref = {}) {
+    if (!character || typeof character !== 'object') return [];
+    const sortedFields = [...(Array.isArray(fields) ? fields : [])]
+        .filter(Boolean)
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+
+    const dims = normalizeDims(ref);
+    const addIds = buildFieldIdSet(ref?.add, sortedFields);
+    const dropIds = buildFieldIdSet(ref?.drop, sortedFields);
+    const charFields = character.fields && typeof character.fields === 'object' ? character.fields : {};
+
+    const states = [];
+    for (const field of sortedFields) {
+        const value = String(charFields[field.id] ?? '').trim();
+        if (!value) continue;
+
+        const whenMatched = matchFieldWhen(field.when, dims);
+        const effectiveDefault = getEffectiveFieldDefault(field, character);
+        const baselineOn = whenMatched && effectiveDefault === 'on';
+        const inAdd = addIds.has(field.id);
+        const inDrop = dropIds.has(field.id);
+
+        // 3 步计算：条件基线 → 显式追加 add → 显式排除 drop
+        const active = (baselineOn || inAdd) && !inDrop;
+        let reason = 'off';
+        if (inDrop) reason = 'dropped';
+        else if (inAdd && !baselineOn) reason = 'added';
+        else if (baselineOn) reason = 'baseline';
+
+        states.push({
+            field,
+            value,
+            whenMatched,
+            effectiveDefault,
+            baselineOn,
+            inAdd,
+            inDrop,
+            active,
+            reason,
+        });
+    }
+    return states;
+}
+
+/**
+ * 槽位编辑弹窗芯片点击联动：更新 ref.add / ref.drop 并自动清理冗余项
+ * @param {Object} ref
+ * @param {Object} field
+ * @param {Object} character
+ * @param {Array<Object>} fields
+ * @param {boolean} nextActive
+ * @returns {Object}
+ */
+export function toggleFieldInCharRef(ref, field, character, fields, nextActive) {
+    if (!ref || !field) return ref;
+    const dims = normalizeDims(ref);
+    const whenMatched = matchFieldWhen(field.when, dims);
+    const effectiveDefault = getEffectiveFieldDefault(field, character);
+    const baselineOn = whenMatched && effectiveDefault === 'on';
+
+    const matchesTarget = (tok) => {
+        const clean = String(tok ?? '').trim();
+        if (!clean) return false;
+        if (clean === field.id) return true;
+        return clean.toLowerCase() === String(field.key || '').trim().toLowerCase();
+    };
+
+    const nextAdd = (Array.isArray(ref.add) ? ref.add : []).filter(t => !matchesTarget(t));
+    const nextDrop = (Array.isArray(ref.drop) ? ref.drop : []).filter(t => !matchesTarget(t));
+
+    const tokenToStore = String(field.key || field.id).trim();
+    if (nextActive && !baselineOn && tokenToStore) {
+        nextAdd.push(tokenToStore);
+    } else if (!nextActive && baselineOn && tokenToStore) {
+        nextDrop.push(tokenToStore);
+    }
+
+    return {
+        ...ref,
+        view: dims.view,
+        upper: dims.upper,
+        lower: dims.lower,
+        add: [...new Set(nextAdd)],
+        drop: [...new Set(nextDrop)],
+    };
+}
+
+function sanitizePipeValue(text) {
+    return String(text ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[|\[\]]/g, '')
+        .trim();
+}
+
+/**
+ * 生成单个角色给规划 AI 看的极简目录项（[charlib|name:...|alias:...|on:...|off:...]）
+ * 仅列非空字段 key，按默认维度 front/sfw/sfw 与单角色 defaultOverrides 区分 on 与 off。
+ * @param {Object} character
+ * @param {Array<Object>} fields
+ * @returns {string}
+ */
+export function buildCharLibEntry(character, fields = []) {
+    if (!character || typeof character !== 'object') return '';
+    const safeName = sanitizePipeValue(character.name || '');
+    if (!safeName) return '';
+
+    const states = computeCharacterFieldStates(character, fields, {
+        view: 'front',
+        upper: 'sfw',
+        lower: 'sfw',
+        add: [],
+        drop: [],
+    });
+
+    const onKeys = [];
+    const offKeys = [];
+    for (const st of states) {
+        const key = sanitizePipeValue(st.field.key || st.field.id);
+        if (!key) continue;
+        if (st.baselineOn) onKeys.push(key);
+        else offKeys.push(key);
+    }
+
+    const parts = ['charlib', `name:${safeName}`];
+    const cleanAliases = (Array.isArray(character.aliases) ? character.aliases : [])
+        .map(sanitizePipeValue)
+        .filter(Boolean);
+    if (cleanAliases.length > 0) {
+        parts.push(`alias:${cleanAliases.join(',')}`);
+    }
+    if (onKeys.length > 0) {
+        parts.push(`on:${onKeys.join(',')}`);
+    }
+    if (offKeys.length > 0) {
+        parts.push(`off:${offKeys.join(',')}`);
+    }
+
+    return `[${parts.join('|')}]`;
+}
+
+/**
+ * 生成激活角色的极简 [charlib|...] 目录（无激活角色返回 ''）
+ * @param {Array<Object>} characters
+ * @param {Array<Object>} fields
+ * @returns {string}
+ */
+export function buildCharLibDirectory(characters = [], fields = []) {
+    if (!Array.isArray(characters) || characters.length === 0) return '';
+    return characters
+        .map(ch => buildCharLibEntry(ch, fields))
+        .filter(Boolean)
+        .join('\n');
+}
+
+/**
+ * 展开槽位中的单个角色条目（接入 promptAssemblerCore.characterResolverFn）
+ * @param {Object} charEntry
+ * @param {Object} store
+ * @returns {{ prompt: string, uc: string, pos: string, missing: boolean, warning: string, matchedCharId: string, matchedCharName: string, fieldStates: Array }}
+ */
+export function resolveCharacterEntryCore(charEntry, store) {
+    const sceneTags = String(charEntry?.tags ?? '').trim();
+    const sceneUc = String(charEntry?.uc ?? '').trim();
+    const pos = String(charEntry?.pos ?? '').trim();
+
+    if (!charEntry?.ref) {
+        return {
+            prompt: sceneTags,
+            uc: sceneUc,
+            pos,
+            missing: false,
+            warning: '',
+            matchedCharId: '',
+            matchedCharName: '',
+            fieldStates: [],
+        };
+    }
+
+    const character = findCharacterInStore(store, charEntry.ref);
+    if (!character) {
+        const refLabel = String(charEntry.ref.name || charEntry.ref.charId || '未命名').trim();
+        return {
+            prompt: sceneTags,
+            uc: sceneUc,
+            pos,
+            missing: true,
+            warning: `角色库中未找到角色「${refLabel}」，当前仅使用本幕手写词条`,
+            matchedCharId: '',
+            matchedCharName: '',
+            fieldStates: [],
+        };
+    }
+
+    const fields = Array.isArray(store?.fields) ? store.fields : [];
+    const fieldStates = computeCharacterFieldStates(character, fields, charEntry.ref);
+
+    const posParts = [];
+    const negParts = [];
+    for (const st of fieldStates) {
+        if (!st.active) continue;
+        if (st.field.role === 'negative') negParts.push(st.value);
+        else posParts.push(st.value);
+    }
+
+    const prompt = joinPromptParts([...posParts, sceneTags]);
+    const uc = joinPromptParts([...negParts, sceneUc]);
+
+    return {
+        prompt,
+        uc,
+        pos,
+        missing: false,
+        warning: '',
+        matchedCharId: character.id,
+        matchedCharName: character.name,
+        fieldStates,
+    };
+}

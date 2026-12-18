@@ -41,6 +41,8 @@ export class EntryButton {
         // 任务计数角标（大 Cc 总任务数）
         this._taskBadgeListener = null;
         this._badgeBtn = null;
+        this._openPromptLibListener = null;
+        this._pendingEditorTab = '';
     }
 
     /**
@@ -98,6 +100,11 @@ export class EntryButton {
 
         // 获取配置
         const config = configManager.getExtensionConfig();
+        if (this._openPromptLibListener) {
+            window.removeEventListener('ccore:open-prompt-library', this._openPromptLibListener);
+        }
+        this._openPromptLibListener = () => this._openModuleEditorAtTab('view-prompt-library');
+        window.addEventListener('ccore:open-prompt-library', this._openPromptLibListener);
 
         // 如果插件未启用：通常完全不显示。
         // 例外：各「界面增强/独立功能」独立开启时，仍在其原位置显示独立按钮（不依赖插件总开关）。
@@ -157,12 +164,18 @@ export class EntryButton {
             window.removeEventListener('ccore-pending-cleared', this._taskBadgeListener);
             this._taskBadgeListener = null;
         }
+        if (this._openPromptLibListener) {
+            window.removeEventListener('ccore:open-prompt-library', this._openPromptLibListener);
+            this._openPromptLibListener = null;
+        }
         if (this._fabLayoutListener) {
             window.removeEventListener('resize', this._fabLayoutListener);
             window.removeEventListener('orientationchange', this._fabLayoutListener);
             this._fabLayoutListener = null;
         }
         this._badgeBtn = null;
+        this._openPromptLibListener = null;
+        this._pendingEditorTab = '';
     }
 
     /**
@@ -750,6 +763,17 @@ export class EntryButton {
     /**
      * 处理点击事件（打开编辑器）
      */
+    _openModuleEditorAtTab(targetView) {
+        this._pendingEditorTab = targetView || '';
+        this._ensureOnlyOneModal('editor');
+        this._handleClick();
+        if (this.editorIframe?.contentDocument && this._pendingEditorTab) {
+            const tab = this._pendingEditorTab;
+            this._pendingEditorTab = '';
+            this.editorIframe.contentDocument.querySelector(`.main-nav .nav-item[data-target="${tab}"]`)?.click();
+        }
+    }
+
     _handleClick() {
         // 构建 HTML 文件的完整路径
         const pageUrl = `${this.extensionPath}/src/features/module-editor/index.html`;
@@ -768,6 +792,11 @@ export class EntryButton {
                     const closeBtn = doc.getElementById('close-btn');
                     if (closeBtn) {
                         closeBtn.addEventListener('click', () => this.editorModal.close());
+                    }
+                    if (this._pendingEditorTab) {
+                        const tab = this._pendingEditorTab;
+                        this._pendingEditorTab = '';
+                        doc.querySelector(`.main-nav .nav-item[data-target="${tab}"]`)?.click();
                     }
                 }
             }

@@ -22,6 +22,10 @@
             <button id="np-add-from-inspect" class="btn-primary" data-nav="parse" disabled>添加为预设</button>
             <button id="np-chat-scan" class="btn-secondary" data-nav="vibe" title="扫描当前聊天，确定提示词与聊天/角色的对应关系">扫描聊天</button>
             <button id="np-img-manage" class="btn-secondary" data-nav="vibe">管理模式</button>
+            <button id="np-char-preview-lib" class="btn-secondary" data-nav="characters" title="预览当前激活角色的 [charlib] 注入目录">预览目录</button>
+            <button id="np-char-bindings-btn" class="btn-secondary" data-nav="characters" title="查看与重映射角色卡/聊天绑定">绑定管理</button>
+            <button id="np-char-fields-btn" class="btn-secondary" data-nav="characters">字段管理</button>
+            <button id="np-char-save" class="btn-secondary" data-nav="characters" disabled>保存</button>
             <button id="np-imgcfg-save" class="btn-secondary" data-nav="img-settings" disabled>保存</button>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
@@ -44,6 +48,9 @@
             </div>
             <div class="nav-item" data-target="view-parse">
                 <span class="nav-text" data-i18n="ccore_nai_tab_parse">解析</span>
+            </div>
+            <div class="nav-item" data-target="view-characters">
+                <span class="nav-text" data-i18n="ccore_nai_tab_characters">角色库</span>
             </div>
             <div class="nav-item" data-target="view-img-settings">
                 <span class="nav-text" data-i18n="ccore_nai_tab_img_settings">生图设置</span>
@@ -180,6 +187,45 @@
                 </div>
             </div>
 
+            <!-- 视图：角色库（三栏可折叠：ST 角色卡树 + 生图角色列表 + 详情编辑） -->
+            <div id="view-characters" class="view-section">
+                <div class="np-char-error-banner" id="np-char-error-banner" style="display:none;"></div>
+                <div class="md-split" id="np-char-split">
+                    <!-- 左：ST 角色卡树（顶部固定「全局」） -->
+                    <aside class="md-aside" id="np-char-card-aside">
+                        <div class="md-toolbar">
+                            <input type="search" class="reader-char-search" id="np-char-host-search" placeholder="搜索角色卡…" />
+                        </div>
+                        <div class="md-list" id="np-char-host-list"></div>
+                    </aside>
+                    <!-- 右：作用域头栏 + [中：生图角色栏 / 右：角色详情] -->
+                    <section class="md-main">
+                        <div class="md-sub-head" id="np-char-sub-head">
+                            <button type="button" class="btn-back-icon mobile-only" id="np-char-mobile-back" title="返回角色卡列表">❮</button>
+                            <button type="button" class="btn-back-icon md-aside-toggle" id="np-char-card-aside-toggle" title="收起/展开角色卡栏">❮</button>
+                            <span class="md-sub-label" id="np-char-scope-label">全局角色库</span>
+                            <select class="manage-chat-select" id="np-char-chat-select" hidden></select>
+                            <button type="button" class="btn-secondary np-char-head-btn" id="np-char-clear-chat-override" hidden title="清除当前聊天独立覆盖，恢复继承角色卡默认激活">恢复默认</button>
+                            <span class="np-char-bind-pill" id="np-char-active-pill"></span>
+                            <button type="button" class="btn-secondary np-char-head-btn np-char-sub-toggle" id="np-char-sub-aside-toggle" title="展开/收起生图角色列表">角色列表 ▾</button>
+                        </div>
+                        <div class="md-sub-body">
+                            <!-- 中：生图角色列表（可展开收起，参考图文阅读器目录/时间线栏） -->
+                            <aside class="md-sub-aside np-char-list-panel" id="np-char-sub-aside">
+                                <div class="list-toolbar np-char-sub-toolbar">
+                                    <input type="text" id="np-char-search" placeholder="搜索角色名或别称…" />
+                                    <button type="button" id="np-char-new" title="新建生图角色">+</button>
+                                </div>
+                                <div class="np-char-filter-bar" id="np-char-filter-bar"></div>
+                                <div class="list-content np-char-list-scroll" id="np-char-list"></div>
+                            </aside>
+                            <!-- 右：生图角色详情编辑 -->
+                            <div class="detail-content np-char-detail-panel" id="np-char-detail"></div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+
             <!-- 视图：生图设置 -->
             <div id="view-img-settings" class="view-section">
                 <div class="detail-content">
@@ -283,37 +329,136 @@
                             <div id="np-imgcfg-preset-warn" class="np-imgcfg-warn" style="display:none;"></div>
                         </div>
 
-                        <!-- 4. 规划提示词与显示 -->
+                        <!-- 4. 规划提示词、上下文与异步配置 -->
                         <div class="cc-form-section">
-                            <div class="form-section-title">规划提示词与显示</div>
+                            <div class="form-section-title cc-section-head">
+                                <span>规划提示词与上下文</span>
+                                <span class="cc-section-head-actions">
+                                    <button type="button" id="np-imgcfg-open-promptlib" class="btn-secondary">打开提示词库</button>
+                                </span>
+                            </div>
                             <div class="form-grid">
-                                <div class="form-group form-full-width">
-                                    <label for="np-imgcfg-prompt-entry">提示词库条目</label>
-                                    <select id="np-imgcfg-prompt-entry">
-                                        <option value="">（不使用提示词库条目，仅使用下方系统提示词）</option>
-                                    </select>
-                                </div>
                                 <div class="form-group form-stacked form-full-width">
-                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                                        <label for="np-imgcfg-system-prompt">自定义规划系统提示词</label>
-                                        <button type="button" id="np-imgcfg-fill-default-prompt" class="btn-secondary" style="padding:3px 8px;font-size:11px;">填入默认模板</button>
-                                    </div>
-                                    <textarea id="np-imgcfg-system-prompt" rows="4" placeholder="留空则使用内置默认正文配图规划指令"></textarea>
+                                    <label>规划提示词组（从提示词库按组多选，与模块设置一致）</label>
+                                    <div id="np-imgcfg-prompt-groups"></div>
                                 </div>
                                 <div class="form-group">
                                     <label for="np-imgcfg-max-slots">单层最大槽位</label>
                                     <input type="number" id="np-imgcfg-max-slots" min="1" max="10" step="1" />
                                 </div>
                                 <div class="form-group">
+                                    <label for="np-imgcfg-recent-floors">注入正文楼层数</label>
+                                    <input type="number" id="np-imgcfg-recent-floors" min="0" max="20" step="1" title="1=仅当前目标楼层；N=最近N层；0=全部历史" />
+                                    <small style="font-size:11px;opacity:0.72;">1 = 仅当前楼层，0 = 全部历史；未用模块时可调大到 2~5</small>
+                                </div>
+                                <div class="form-group">
+                                    <label for="np-imgcfg-module-filter-mode">模块快照注入</label>
+                                    <select id="np-imgcfg-module-filter-mode">
+                                        <option value="selected">仅注入指定模块（推荐）</option>
+                                        <option value="none">不注入任何模块</option>
+                                        <option value="all">全部模块（跟随常规配置）</option>
+                                    </select>
+                                </div>
+                                <div class="form-group np-imgcfg-switch-row">
+                                    <label for="np-imgcfg-suppress-module-prompt" title="生图规划期屏蔽 CONTINUITY_PROMPT/ORDER/GUIDE，避免模块输出规则干扰 <image> 格式">规划期屏蔽模块写作规则</label>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="np-imgcfg-suppress-module-prompt" />
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <div class="form-group form-stacked form-full-width" id="np-imgcfg-module-pick-wrap" style="display:none;"></div>
+                                <div class="form-group">
                                     <label for="np-imgcfg-max-width">图片最大显示宽度 (px)</label>
                                     <input type="number" id="np-imgcfg-max-width" min="120" max="1200" step="10" />
                                 </div>
-                                <div class="form-group np-imgcfg-switch-row form-full-width">
+                                <div class="form-group np-imgcfg-switch-row">
                                     <label for="np-imgcfg-auto-render">行内自动渲染图片卡片</label>
                                     <label class="toggle-switch">
                                         <input type="checkbox" id="np-imgcfg-auto-render" />
                                         <span class="slider"></span>
                                     </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4.5 规划管线与异步配置 -->
+                        <div class="cc-form-section">
+                            <div class="form-section-title">规划管线与异步配置</div>
+                            <div class="form-grid">
+                                <div class="form-group np-imgcfg-switch-row form-full-width">
+                                    <label for="np-imgcfg-async-follow-global">异步配置跟随全局默认（ST预设/调试面板/弹窗选择/独立API）</label>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="np-imgcfg-async-follow-global" />
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div id="np-imgcfg-async-override-wrap" style="display:none;margin-top:8px;">
+                                <div class="form-grid">
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-preset">规划 ST 预设</label>
+                                        <select id="np-imgcfg-async-preset">
+                                            <option value="">（使用当前 ST 预设）</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group np-imgcfg-switch-row">
+                                        <label for="np-imgcfg-async-ask">生成前弹窗选择提示词</label>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="np-imgcfg-async-ask" />
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group np-imgcfg-switch-row">
+                                        <label for="np-imgcfg-async-debug">显示生成调试面板（需确认保存）</label>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="np-imgcfg-async-debug" />
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group np-imgcfg-switch-row">
+                                        <label for="np-imgcfg-async-push-user">指令以 User 末条消息传入</label>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="np-imgcfg-async-push-user" />
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group np-imgcfg-switch-row form-full-width">
+                                        <label for="np-imgcfg-async-ind-api">使用独立 LLM API（不影响主聊天接口）</label>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="np-imgcfg-async-ind-api" />
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div id="np-imgcfg-async-api-wrap" class="form-grid" style="display:none;margin-top:8px;">
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-url">API URL</label>
+                                        <input type="text" id="np-imgcfg-async-api-url" placeholder="https://api.openai.com/v1" />
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-key">API Key</label>
+                                        <input type="password" id="np-imgcfg-async-api-key" autocomplete="off" placeholder="sk-..." />
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-model">模型名</label>
+                                        <input type="text" id="np-imgcfg-async-api-model" placeholder="gpt-4o / claude-..." />
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-source">API 类型</label>
+                                        <select id="np-imgcfg-async-api-source">
+                                            <option value="openai">OpenAI</option>
+                                            <option value="claude">Claude</option>
+                                            <option value="custom">Custom</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-temp">Temperature</label>
+                                        <input type="number" id="np-imgcfg-async-api-temp" min="0" max="2" step="0.1" />
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="np-imgcfg-async-api-tokens">Max Tokens (0=不限)</label>
+                                        <input type="number" id="np-imgcfg-async-api-tokens" min="0" max="128000" step="1" />
+                                    </div>
                                 </div>
                             </div>
                         </div>

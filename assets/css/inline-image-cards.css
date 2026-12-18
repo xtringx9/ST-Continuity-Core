@@ -389,3 +389,165 @@ dialog.ccore-img-lightbox::backdrop {
     max-height: 180px;
     overflow-y: auto;
 }
+
+/* M3 槽位编辑弹窗：角色库选择 + 三维度分段按钮 + 非空字段芯片（零 backdrop-filter） */
+.ccore-m3-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.ccore-m3-select-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ccore-m3-select-row label {
+    font-size: 11px;
+    opacity: 0.85;
+    white-space: nowrap;
+}
+
+.ccore-m3-select-row select {
+    flex: 1 1 180px;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.38));
+    background: rgba(0, 0, 0, 0.22);
+    color: inherit;
+    font-size: 12px;
+}
+
+.ccore-m3-dims {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+}
+
+.ccore-m3-dim {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+}
+
+.ccore-m3-dim-label {
+    opacity: 0.8;
+    white-space: nowrap;
+}
+
+.ccore-m3-seg {
+    display: inline-flex;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    overflow: hidden;
+}
+
+.ccore-m3-seg button {
+    padding: 3px 8px;
+    font-size: 11px;
+    border: none;
+    border-right: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+    width: auto;
+    flex: 0 0 auto;
+}
+
+.ccore-m3-seg button:last-child {
+    border-right: none;
+}
+
+.ccore-m3-seg button.active {
+    background: rgba(59, 130, 246, 0.45);
+    color: #fff;
+    font-weight: 600;
+}
+
+.ccore-m3-chips-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    opacity: 0.82;
+}
+
+.ccore-m3-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.ccore-m3-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    opacity: 0.68;
+    cursor: pointer;
+    white-space: nowrap;
+    width: auto;
+    flex: 0 0 auto;
+}
+
+.ccore-m3-chip.is-on {
+    opacity: 1;
+    background: rgba(37, 99, 235, 0.28);
+    border-color: rgba(96, 165, 250, 0.7);
+}
+
+.ccore-m3-chip.is-added {
+    background: rgba(16, 185, 129, 0.28);
+    border-color: rgba(52, 211, 153, 0.75);
+}
+
+.ccore-m3-chip.is-dropped {
+    opacity: 0.75;
+    border-style: dashed;
+    border-color: rgba(248, 113, 113, 0.7);
+    text-decoration: line-through;
+}
+
+.ccore-m3-chip-uc {
+    font-size: 9px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: rgba(239, 68, 68, 0.26);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+}
+
+/* 覆盖 ST 全局 .menu_button { width: min-content }，避免配图编辑区/槽位弹窗中的中文按钮竖排 */
+.ccore-edit-area .menu_button,
+.ccore-img-edit-toolbar .menu_button,
+.ccore-img-edit-slots .menu_button,
+.ccore-slot-popup-root .menu_button,
+.ccore-slot-popup-root button.menu_button {
+    width: auto !important;
+    min-width: 0;
+    flex: 0 0 auto;
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap !important;
+    word-break: keep-all;
+    writing-mode: horizontal-tb;
+    line-height: 1.25;
+}

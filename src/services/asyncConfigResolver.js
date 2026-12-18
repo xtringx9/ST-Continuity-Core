@@ -3,6 +3,7 @@
 // 生成内容没有独立异步开关（是否出现沿用 generator.enabled）；模块开关取 module_config.async.enabled。
 
 import configManager from '../singleton/configManager.js';
+import { IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
 import { resolveDefaultPromptGroup as resolveDefaultPromptGroupFromLibrary } from './promptLibraryService.js';
 
 /** followGlobal=false 时可被 scope 覆写的字段（raw 两段与 snapshotInterval 始终跟随全局） */
@@ -22,6 +23,7 @@ const OVERRIDE_FIELDS = [
  */
 export function getScopeAsyncBlock(scope) {
     if (!scope || scope === 'modules') return configManager.getModuleAsyncConfig();
+    if (scope === IMAGE_GEN_NAME) return configManager.getImageConfig()?.async || null;
     const gen = configManager.getGeneratorByName(scope);
     return gen?.async || null;
 }

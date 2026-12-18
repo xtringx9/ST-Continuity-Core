@@ -13,6 +13,19 @@ import { getOuterSwipeId, getActiveImagePlan, saveImagePlan, readImagePlanVersio
 import { assembleSlotPrompt, generateSlotImage, deletePlanDiskImages } from '../services/image/slotImageService.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { showToast } from '../shared/Toast.js';
+import {
+    ready as charStoreReady,
+    isImageCharacterStoreLoaded,
+    getImageCharacterStore,
+    getActiveCharacters,
+} from '../singleton/imageCharacterStore.js';
+import { DIM_OPTIONS } from '../services/image/imageCharacterModel.js';
+import {
+    findCharacterInStore,
+    computeCharacterFieldStates,
+    toggleFieldInCharRef,
+} from '../services/image/characterResolverCore.js';
+import { resolveCharacterRefForParser } from '../services/image/characterResolver.js';
 
 const INLINE_IMAGE_CSS_ID = 'ccore-inline-image-css';
 const GRID_COLS = ['A', 'B', 'C', 'D', 'E'];
@@ -81,6 +94,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     const draft = normalizeSlot(JSON.parse(JSON.stringify(sourceSlot)), { defaultSize });
     const paragraphs = getParagraphsForMessage(mesId);
     const presets = listAvailablePresets();
+    let storeLoadTriggered = false;
 
     const root = document.createElement('div');
     root.className = 'ccore-slot-popup-root';
@@ -283,9 +297,248 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             preview.characters.forEach((c, i) => {
                 lines.push(`角色${i + 1} [${c.pos}${c.refName ? ` · ${c.refName}` : ''}]: ${c.prompt || '(空)'}`);
                 if (c.uc) lines.push(`  └ UC: ${c.uc}`);
+                if (c.warning) lines.push(`  └ ⚠ ${c.warning}`);
             });
         }
         $q('[data-el="preview-pre"]').textContent = lines.join('\n');
+    };
+
+    const syncCardRefHeader = (card, ch) => {
+        const headLeft = card.querySelector('[data-el="char-head-left"]');
+        if (headLeft) {
+            headLeft.querySelector('[data-el="ref-pill"]')?.remove();
+            if (ch.ref) {
+                const pill = document.createElement('span');
+                pill.className = 'ccore-slot-ref-pill';
+                pill.setAttribute('data-el', 'ref-pill');
+                pill.innerHTML = `🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button>`;
+                pill.querySelector('[data-char-act="unlink-ref"]')?.addEventListener('click', () => {
+                    ch.ref = null;
+                    renderCharList();
+                });
+                headLeft.appendChild(pill);
+            }
+        }
+        const tagsLabel = card.querySelector('[data-el="tags-label"]');
+        const tagsInput = card.querySelector('[data-char-field="tags"]');
+        if (tagsLabel) {
+            tagsLabel.textContent = ch.ref ? '本幕动作/衣着/表情 (自动与角色库拼接)' : '角色正向提示词 (tags)';
+        }
+        if (tagsInput) {
+            tagsInput.placeholder = ch.ref ? 'tactical vest, gentle smile, sitting' : '1girl, silver hair, standing';
+        }
+    };
+
+    const renderCharM3Controls = (mountEl, ch, card) => {
+        if (!mountEl) return;
+        mountEl.innerHTML = '';
+
+        if (!isImageCharacterStoreLoaded() && !storeLoadTriggered) {
+            storeLoadTriggered = true;
+            charStoreReady().then(() => renderCharList()).catch(() => {});
+        }
+
+        const store = getImageCharacterStore();
+        const allChars = Array.isArray(store.characters) ? store.characters : [];
+        const activeInfo = getActiveCharacters();
+        const activeIds = new Set(activeInfo.charIds || []);
+        const matchedChar = ch.ref ? findCharacterInStore(store, ch.ref) : null;
+        if (ch.ref && matchedChar) {
+            ch.ref.charId = matchedChar.id;
+            ch.ref.name = matchedChar.name;
+        }
+
+        const box = document.createElement('div');
+        box.className = 'ccore-m3-box';
+
+        // 1. 角色库选择下拉
+        const selectRow = document.createElement('div');
+        selectRow.className = 'ccore-m3-select-row';
+        const selLabel = document.createElement('label');
+        selLabel.textContent = '绑定角色库';
+        const charSel = document.createElement('select');
+        charSel.setAttribute('data-char-m3', 'char-select');
+
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = '不使用角色库（纯手写外貌 tags）';
+        charSel.appendChild(noneOpt);
+
+        const activeChars = allChars.filter(c => activeIds.has(c.id));
+        const otherChars = allChars.filter(c => !activeIds.has(c.id));
+
+        if (activeChars.length > 0) {
+            const grp = document.createElement('optgroup');
+            grp.label = '当前激活角色';
+            for (const c of activeChars) {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = c.aliases?.length ? `${c.name} (${c.aliases[0]})` : c.name;
+                grp.appendChild(opt);
+            }
+            charSel.appendChild(grp);
+        }
+
+        if (otherChars.length > 0) {
+            const grp = document.createElement('optgroup');
+            grp.label = activeChars.length > 0 ? '其他角色库角色' : '角色库';
+            for (const c of otherChars) {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                const aliasPart = c.aliases?.length ? ` (${c.aliases[0]})` : '';
+                const groupPart = c.group ? `[${c.group}] ` : '';
+                opt.textContent = `${groupPart}${c.name}${aliasPart}`;
+                grp.appendChild(opt);
+            }
+            charSel.appendChild(grp);
+        }
+
+        if (ch.ref && !matchedChar) {
+            const ghostVal = `__MISSING__:${ch.ref.charId || ch.ref.name}`;
+            const ghostOpt = document.createElement('option');
+            ghostOpt.value = ghostVal;
+            ghostOpt.textContent = `${ch.ref.name || ch.ref.charId}（角色库未找到）`;
+            charSel.appendChild(ghostOpt);
+            charSel.value = ghostVal;
+        } else {
+            charSel.value = matchedChar ? matchedChar.id : '';
+        }
+
+        charSel.addEventListener('change', () => {
+            const val = charSel.value;
+            if (!val) {
+                ch.ref = null;
+            } else if (!val.startsWith('__MISSING__:')) {
+                const target = allChars.find(c => c.id === val);
+                if (target) {
+                    const prevView = ch.ref?.view || 'front';
+                    const prevUpper = ch.ref?.upper || 'sfw';
+                    const prevLower = ch.ref?.lower || 'sfw';
+                    ch.ref = {
+                        charId: target.id,
+                        name: target.name,
+                        view: DIM_OPTIONS.view.includes(prevView) ? prevView : 'front',
+                        upper: DIM_OPTIONS.upper.includes(prevUpper) ? prevUpper : 'sfw',
+                        lower: DIM_OPTIONS.lower.includes(prevLower) ? prevLower : 'sfw',
+                        add: [],
+                        drop: [],
+                    };
+                }
+            }
+            syncCardRefHeader(card, ch);
+            renderCharM3Controls(mountEl, ch, card);
+            refreshPreview();
+        });
+
+        selectRow.append(selLabel, charSel);
+        box.appendChild(selectRow);
+
+        if (ch.ref && !matchedChar) {
+            const warn = document.createElement('div');
+            warn.className = 'ccore-slot-warn';
+            warn.textContent = `⚠ 角色库中未找到「${ch.ref.name || ch.ref.charId}」，生图时仅使用本幕手写 tags/uc；可重新选择或点击「×」解除绑定。`;
+            box.appendChild(warn);
+        }
+
+        // 2. 三维度分段按钮
+        if (ch.ref) {
+            const dimsRow = document.createElement('div');
+            dimsRow.className = 'ccore-m3-dims';
+            const dimMeta = [
+                { key: 'view', label: '视角', map: { front: '正面', side: '侧面', back: '背面' } },
+                { key: 'upper', label: '上身', map: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
+                { key: 'lower', label: '下身', map: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
+            ];
+
+            for (const dm of dimMeta) {
+                const dimWrap = document.createElement('div');
+                dimWrap.className = 'ccore-m3-dim';
+                const lbl = document.createElement('span');
+                lbl.className = 'ccore-m3-dim-label';
+                lbl.textContent = dm.label;
+                const seg = document.createElement('div');
+                seg.className = 'ccore-m3-seg';
+
+                for (const optVal of DIM_OPTIONS[dm.key]) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = dm.map[optVal] || optVal;
+                    btn.classList.toggle('active', ch.ref[dm.key] === optVal);
+                    btn.addEventListener('click', () => {
+                        ch.ref[dm.key] = optVal;
+                        syncCardRefHeader(card, ch);
+                        renderCharM3Controls(mountEl, ch, card);
+                        refreshPreview();
+                    });
+                    seg.appendChild(btn);
+                }
+
+                dimWrap.append(lbl, seg);
+                dimsRow.appendChild(dimWrap);
+            }
+            box.appendChild(dimsRow);
+        }
+
+        // 3. 非空字段勾选芯片（实时联动 add/drop）
+        if (ch.ref && matchedChar) {
+            const states = computeCharacterFieldStates(matchedChar, store.fields, ch.ref);
+            const chipsHead = document.createElement('div');
+            chipsHead.className = 'ccore-m3-chips-head';
+            const headSpan = document.createElement('span');
+            const activeCnt = states.filter(s => s.active).length;
+            headSpan.textContent = states.length > 0
+                ? `角色字段勾选 (${activeCnt}/${states.length} 启用，点击切换 add/drop)`
+                : '该角色暂无已填写的非空字段（可在工作台「角色库」填写）';
+            chipsHead.appendChild(headSpan);
+
+            if ((ch.ref.add?.length || 0) > 0 || (ch.ref.drop?.length || 0) > 0) {
+                const resetBtn = document.createElement('button');
+                resetBtn.type = 'button';
+                resetBtn.className = 'menu_button interactable';
+                resetBtn.style.cssText = 'padding:1px 6px;font-size:10px;';
+                resetBtn.textContent = '重置勾选';
+                resetBtn.addEventListener('click', () => {
+                    ch.ref.add = [];
+                    ch.ref.drop = [];
+                    renderCharM3Controls(mountEl, ch, card);
+                    refreshPreview();
+                });
+                chipsHead.appendChild(resetBtn);
+            }
+            box.appendChild(chipsHead);
+
+            if (states.length > 0) {
+                const chipsWrap = document.createElement('div');
+                chipsWrap.className = 'ccore-m3-chips';
+                for (const st of states) {
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'ccore-m3-chip';
+                    if (st.active) chip.classList.add('is-on');
+                    else chip.classList.add('is-off');
+                    if (st.reason === 'added') chip.classList.add('is-added');
+                    if (st.reason === 'dropped') chip.classList.add('is-dropped');
+
+                    const prefix = st.reason === 'added' ? '+ ' : (st.reason === 'dropped' ? '− ' : '');
+                    const ucBadge = st.field.role === 'negative' ? '<span class="ccore-m3-chip-uc">UC</span>' : '';
+                    chip.innerHTML = `${escapeHtml(prefix + st.field.label)}${ucBadge}`;
+                    const reasonLabel = st.reason === 'added'
+                        ? '已显式追加 (add)'
+                        : (st.reason === 'dropped' ? '已显式排除 (drop)' : (st.active ? '条件基线启用' : '默认/条件未启用'));
+                    chip.title = `[${st.field.key}] ${reasonLabel}\n${st.value}`;
+
+                    chip.addEventListener('click', () => {
+                        ch.ref = toggleFieldInCharRef(ch.ref, st.field, matchedChar, store.fields, !st.active);
+                        renderCharM3Controls(mountEl, ch, card);
+                        refreshPreview();
+                    });
+                    chipsWrap.appendChild(chip);
+                }
+                box.appendChild(chipsWrap);
+            }
+        }
+
+        mountEl.appendChild(box);
     };
 
     const renderCharList = () => {
@@ -314,7 +567,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             card.className = 'ccore-slot-char-card';
 
             const refInfo = ch.ref
-                ? `<span class="ccore-slot-ref-pill" title="M3 角色库绑定将在后续阶段启用联动">🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button></span>`
+                ? `<span class="ccore-slot-ref-pill" data-el="ref-pill">🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button></span>`
                 : '';
 
             let gridHtml = '';
@@ -326,9 +579,11 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 }
             }
 
+            const tagsLabelText = ch.ref ? '本幕动作/衣着/表情 (自动与角色库拼接)' : '角色正向提示词 (tags)';
+
             card.innerHTML = `
                 <div class="ccore-slot-char-head">
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" data-el="char-head-left">
                         <strong>角色 ${idx + 1}</strong>
                         ${refInfo}
                     </div>
@@ -346,8 +601,8 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                     </div>
                     <div class="ccore-slot-char-fields">
                         <div class="ccore-slot-field">
-                            <label>角色正向提示词 (tags)</label>
-                            <textarea rows="2" data-char-field="tags" placeholder="1girl, silver hair, standing">${escapeHtml(ch.tags || '')}</textarea>
+                            <label data-el="tags-label">${tagsLabelText}</label>
+                            <textarea rows="2" data-char-field="tags" placeholder="${ch.ref ? 'tactical vest, gentle smile, sitting' : '1girl, silver hair, standing'}">${escapeHtml(ch.tags || '')}</textarea>
                         </div>
                         <div class="ccore-slot-field">
                             <label>角色额外负面 (uc)</label>
@@ -356,6 +611,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                     </div>
                 </div>
             `;
+
+            const m3Mount = card.querySelector('.ccore-slot-char-m3-mount');
+            renderCharM3Controls(m3Mount, ch, card);
 
             card.querySelector('[data-char-act="remove"]').addEventListener('click', () => {
                 draft.prompt.characters.splice(idx, 1);
@@ -460,7 +718,15 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 size: draft.prompt.size,
                 presetId: draft.prompt.presetId,
                 characters: draft.prompt.characters.map(c => ({
-                    ref: c.ref ? { ...c.ref } : null,
+                    ref: c.ref ? {
+                        charId: String(c.ref.charId || ''),
+                        name: String(c.ref.name || ''),
+                        view: c.ref.view || 'front',
+                        upper: c.ref.upper || 'sfw',
+                        lower: c.ref.lower || 'sfw',
+                        add: Array.isArray(c.ref.add) ? [...c.ref.add] : [],
+                        drop: Array.isArray(c.ref.drop) ? [...c.ref.drop] : [],
+                    } : null,
                     pos: c.pos,
                     tags: String(c.tags || '').trim(),
                     uc: String(c.uc || '').trim(),
@@ -605,6 +871,7 @@ export function openImagePlanImportModal(mesId) {
             maxSlots,
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+            resolveCharacterRef: resolveCharacterRefForParser,
         });
 
         const msgs = [...(parsed.errors || []), ...(parsed.warnings || [])];

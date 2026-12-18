@@ -63,9 +63,29 @@ export const DEFAULT_IMAGE_CONFIG = {
         defaultPresetId: '',
     },
     prompt: {
-        promptEntryId: '',
-        systemPrompt: '',
+        promptGroupIds: [],
+        defaultGroupSeeded: false,
         maxSlots: 3,
+        recentFloors: 1,
+        moduleFilterMode: 'selected',
+        selectedModules: [],
+        suppressModulePrompt: true,
+    },
+    async: {
+        followGlobal: true,
+        presetName: '',
+        useIndependentApi: false,
+        customApi: {
+            apiurl: '',
+            key: '',
+            model: '',
+            source: 'openai',
+            temperature: 0.3,
+            max_tokens: 0,
+        },
+        showDebug: true,
+        pushUserMessageAsLast: false,
+        askPromptBeforeGenerate: false,
     },
     display: {
         autoRender: true,
@@ -88,6 +108,12 @@ export function createDefaultImageConfig() {
         },
         prompt: {
             ...DEFAULT_IMAGE_CONFIG.prompt,
+            promptGroupIds: [],
+            selectedModules: [],
+        },
+        async: {
+            ...DEFAULT_IMAGE_CONFIG.async,
+            customApi: { ...DEFAULT_IMAGE_CONFIG.async.customApi },
         },
         display: {
             ...DEFAULT_IMAGE_CONFIG.display,
@@ -165,6 +191,25 @@ function normalizeProfiles(rawProfiles) {
     return out;
 }
 
+function normalizeStringList(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    return [...new Set(rawList.map(item => String(item ?? '').trim()).filter(Boolean))];
+}
+
+function normalizeCustomApi(rawApi, fallbackApi) {
+    const src = rawApi && typeof rawApi === 'object' ? rawApi : {};
+    const def = fallbackApi || DEFAULT_IMAGE_CONFIG.async.customApi;
+    const source = src.source === 'claude' || src.source === 'custom' ? src.source : 'openai';
+    return {
+        apiurl: String(src.apiurl ?? def.apiurl ?? '').trim(),
+        key: String(src.key ?? def.key ?? '').trim(),
+        model: String(src.model ?? def.model ?? '').trim(),
+        source,
+        temperature: clampFloat(src.temperature, 0, 2, def.temperature ?? 0.3, 2),
+        max_tokens: clampInt(src.max_tokens, 0, 128000, def.max_tokens ?? 0),
+    };
+}
+
 /**
  * 规范化文生图配置，补全缺失字段并夹紧越界数值
  * @param {Object} raw
@@ -176,6 +221,7 @@ export function normalizeImageConfig(raw) {
 
     const rawNai = raw.nai && typeof raw.nai === 'object' ? raw.nai : {};
     const rawPrompt = raw.prompt && typeof raw.prompt === 'object' ? raw.prompt : {};
+    const rawAsync = raw.async && typeof raw.async === 'object' ? raw.async : {};
     const rawDisplay = raw.display && typeof raw.display === 'object' ? raw.display : {};
 
     const parsedSize = parseImageSize(rawNai.defaultSize, { width: 832, height: 1216 });
@@ -183,6 +229,10 @@ export function normalizeImageConfig(raw) {
     const model = String(rawNai.model ?? '').trim() || defaults.nai.model;
     const sampler = String(rawNai.sampler ?? '').trim() || defaults.nai.sampler;
     const noiseSchedule = String(rawNai.noiseSchedule ?? '').trim() || defaults.nai.noiseSchedule;
+
+    const filterMode = ['none', 'selected', 'all'].includes(rawPrompt.moduleFilterMode)
+        ? rawPrompt.moduleFilterMode
+        : defaults.prompt.moduleFilterMode;
 
     return {
         version: IMAGE_CONFIG_CONSTANTS.version,
@@ -202,9 +252,36 @@ export function normalizeImageConfig(raw) {
             defaultPresetId: String(rawNai.defaultPresetId ?? '').trim(),
         },
         prompt: {
-            promptEntryId: String(rawPrompt.promptEntryId ?? '').trim(),
-            systemPrompt: typeof rawPrompt.systemPrompt === 'string' ? rawPrompt.systemPrompt : '',
+            promptGroupIds: normalizeStringList(rawPrompt.promptGroupIds),
+            defaultGroupSeeded: typeof rawPrompt.defaultGroupSeeded === 'boolean'
+                ? rawPrompt.defaultGroupSeeded
+                : defaults.prompt.defaultGroupSeeded,
             maxSlots: clampInt(rawPrompt.maxSlots, 1, 10, defaults.prompt.maxSlots),
+            recentFloors: clampInt(rawPrompt.recentFloors, 0, 20, defaults.prompt.recentFloors),
+            moduleFilterMode: filterMode,
+            selectedModules: normalizeStringList(rawPrompt.selectedModules),
+            suppressModulePrompt: typeof rawPrompt.suppressModulePrompt === 'boolean'
+                ? rawPrompt.suppressModulePrompt
+                : defaults.prompt.suppressModulePrompt,
+        },
+        async: {
+            followGlobal: typeof rawAsync.followGlobal === 'boolean'
+                ? rawAsync.followGlobal
+                : defaults.async.followGlobal,
+            presetName: String(rawAsync.presetName ?? '').trim(),
+            useIndependentApi: typeof rawAsync.useIndependentApi === 'boolean'
+                ? rawAsync.useIndependentApi
+                : defaults.async.useIndependentApi,
+            customApi: normalizeCustomApi(rawAsync.customApi, defaults.async.customApi),
+            showDebug: typeof rawAsync.showDebug === 'boolean'
+                ? rawAsync.showDebug
+                : defaults.async.showDebug,
+            pushUserMessageAsLast: typeof rawAsync.pushUserMessageAsLast === 'boolean'
+                ? rawAsync.pushUserMessageAsLast
+                : defaults.async.pushUserMessageAsLast,
+            askPromptBeforeGenerate: typeof rawAsync.askPromptBeforeGenerate === 'boolean'
+                ? rawAsync.askPromptBeforeGenerate
+                : defaults.async.askPromptBeforeGenerate,
         },
         display: {
             autoRender: typeof rawDisplay.autoRender === 'boolean' ? rawDisplay.autoRender : defaults.display.autoRender,

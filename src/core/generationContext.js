@@ -20,6 +20,8 @@ let generationContextMode = null;     // 'async-alone' | 'async-body' | null
 let generationContextModuleDataAnchor = null; // number | 'latest' | 'current' | null（module_data 显式锚点，覆盖生成期截断）
 let generationContextExtraRefs = [];  // [{ generatorName, mesId, versionId }]（本次生成引用的番外坐标）
 let generationContextExternalRefs = []; // [{ kind:'moduleData'|'charProfile', charName, chatFile, items? }]（跨聊天/角色资料引用）
+let generationContextSuppressFormalPrompt = false;
+let generationContextModuleFilterNames = null;
 
 /**
  * 设置生成期上下文截止楼层（含该层）。
@@ -146,7 +148,19 @@ export function getGenerationContextExternalRefs() {
 }
 
 /** 清除生成期上下文（生成完成/失败后调用） */
+export function setGenerationContextSuppressFormalPrompt(suppress) { generationContextSuppressFormalPrompt = Boolean(suppress); }
+export function isGenerationContextFormalPromptSuppressed() { return generationContextSuppressFormalPrompt; }
+export function setGenerationContextModuleFilterNames(names) {
+    generationContextModuleFilterNames = Array.isArray(names)
+        ? [...new Set(names.map(n => String(n ?? '').trim()).filter(Boolean))]
+        : null;
+}
+export function getGenerationContextModuleFilterNames() {
+    return Array.isArray(generationContextModuleFilterNames) ? [...generationContextModuleFilterNames] : null;
+}
 export function clearGenerationContext() {
+    generationContextSuppressFormalPrompt = false;
+    generationContextModuleFilterNames = null;
     generationContextEndFloor = null;
     generationContextMode = null;
     generationContextModuleDataAnchor = null;

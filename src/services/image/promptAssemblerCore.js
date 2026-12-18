@@ -39,6 +39,7 @@ export function assembleSlotPromptCore(slot, options = {}) {
 
     const rawChars = Array.isArray(promptCfg.characters) ? promptCfg.characters : [];
     const characters = [];
+    const previewMeta = [];
     for (const ch of rawChars) {
         if (!ch || typeof ch !== 'object') continue;
         if (typeof options.characterResolverFn === 'function') {
@@ -46,12 +47,17 @@ export function assembleSlotPromptCore(slot, options = {}) {
             const charPrompt = String(resolvedChar.prompt ?? ch.tags ?? '').trim();
             const charUc = String(resolvedChar.uc ?? ch.uc ?? '').trim();
             const charPos = String(resolvedChar.pos ?? ch.pos ?? '').trim();
-            if (charPrompt || charUc) {
+            if (charPrompt || charUc || resolvedChar.missing) {
                 characters.push({
                     pos: charPos,
                     prompt: charPrompt,
                     uc: charUc,
                     ref: ch.ref || null,
+                });
+                previewMeta.push({
+                    matchedCharName: String(resolvedChar.matchedCharName || '').trim(),
+                    missing: Boolean(resolvedChar.missing),
+                    warning: String(resolvedChar.warning || '').trim(),
                 });
             }
         } else {
@@ -63,6 +69,11 @@ export function assembleSlotPromptCore(slot, options = {}) {
                     prompt: charPrompt,
                     uc: charUc,
                     ref: ch.ref || null,
+                });
+                previewMeta.push({
+                    matchedCharName: '',
+                    missing: false,
+                    warning: '',
                 });
             }
         }
@@ -92,11 +103,13 @@ export function assembleSlotPromptCore(slot, options = {}) {
         presetWarning: presetInfo?.missing ? (presetInfo.reason || `画风预设不可用: ${presetInfo.name}`) : '',
         positive: resolvedPositive || joinPromptParts([scenePrompt]),
         negative: resolvedNegative || joinPromptParts([sceneNeg]),
-        characters: characters.map(c => ({
+        characters: characters.map((c, idx) => ({
             pos: c.pos || '自动',
             prompt: c.prompt,
             uc: c.uc,
-            refName: c.ref?.name || c.ref?.charId || '',
+            refName: previewMeta[idx]?.matchedCharName || c.ref?.name || c.ref?.charId || '',
+            missing: Boolean(previewMeta[idx]?.missing),
+            warning: previewMeta[idx]?.warning || '',
         })),
     };
 

@@ -6,7 +6,7 @@ import { debugLog, errorLog, infoLog, isDebugLogsEnabled } from "../utils/logger
 import { extension_settings } from "../../../../../extensions.js";
 import { replaceVariables } from "../utils/variableReplacer.js";
 import { showToast } from "../shared/Toast.js";
-import { getGenerationContextEndFloor, getGenerationContextMode, getGenerationContextModuleDataAnchor } from "../core/generationContext.js";
+import { getGenerationContextEndFloor, getGenerationContextMode, getGenerationContextModuleDataAnchor, isGenerationContextFormalPromptSuppressed, getGenerationContextModuleFilterNames } from "../core/generationContext.js";
 
 /**
  * 三态提示词模式：
@@ -64,7 +64,7 @@ const DEFAULT_INSERTION_SETTINGS = {
  * @param {'sync'|'async-body'|'async-alone'} [mode] 三态模式；缺省按当前上下文推导
  * @returns {string}
  */
-export function generateFormalPrompt(mode) {
+export function generateFormalPrompt(mode) { if (isGenerationContextFormalPromptSuppressed()) { debugLog('[Macro]生成期已屏蔽 CONTINUITY_PROMPT'); return ''; }
     try {
         const modules = configManager.getModules() || [];
         const effectiveMode = mode || getPromptMode();
@@ -264,7 +264,7 @@ export function generateModuleFormat(module, needIdentifier = true, showDisplayN
     return result;
 }
 
-export function generateUsageGuide(mode) {
+export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSuppressed()) { debugLog('[Macro]生成期已屏蔽 USAGE_GUIDE'); return ''; }
     try {
         // 异步单独生成（Cc 生成 after_body）完全不需要 USAGE_GUIDE——它是指导 AI 把模块数据用在正文内的
         const effectiveMode = mode || getPromptMode();
@@ -465,7 +465,7 @@ export function generateUsageGuide(mode) {
 //     }
 // }
 
-export function generateModuleOrderPrompt(mode) {
+export function generateModuleOrderPrompt(mode) { if (isGenerationContextFormalPromptSuppressed()) { debugLog('[Macro]生成期已屏蔽 CONTINUITY_ORDER'); return ''; }
     try {
         const globalSettings = configManager.getGlobalSettings();
         const moduleUpdateTag = globalSettings.moduleUpdateTag || "module_update";
@@ -861,7 +861,18 @@ function extractModuleDataForPrompt(skipEmpty = false, anchorFloor = null, filte
         }
     }
     // 提取全部聊天记录的所有模块数据（一次性获取）
-    const moduleFilters = getContextBottomFilteredModuleConfigs(filters); // 只提取符合条件的模块
+    let effectiveFilters = filters;
+    if (!effectiveFilters) {
+        const ctxModuleNames = getGenerationContextModuleFilterNames();
+        if (Array.isArray(ctxModuleNames)) {
+            if (ctxModuleNames.length === 0) {
+                debugLog('[生成上下文] moduleData 宏按生成配置已屏蔽注入');
+                return null;
+            }
+            effectiveFilters = { names: ctxModuleNames };
+        }
+    }
+    const moduleFilters = getContextBottomFilteredModuleConfigs(effectiveFilters); // 只提取符合条件的模块
     const selectedModuleNames = moduleFilters.map(config => config.name);
 
     // 一次性获取所有模块数据

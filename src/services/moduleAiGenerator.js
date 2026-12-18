@@ -9,19 +9,21 @@ import { aiCaller } from './aiCaller.js';
 import configManager from '../singleton/configManager.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
-import { resolveGeneratorPromptCandidates, resolveDefaultModulePrompt, findPromptCandidateById } from './promptLibraryService.js';
+import { resolveGeneratorPromptCandidates, resolveDefaultModulePrompt, resolveDefaultImagePrompt, ensureDefaultImagePromptGroup, findPromptCandidateById } from './promptLibraryService.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
 import promptLibraryStore from '../singleton/promptLibraryStore.js';
-import { listAvailablePresets, resolvePreset } from './image/presetResolver.js';
+import { resolvePreset } from './image/presetResolver.js';
+import imageCharacterStore from '../singleton/imageCharacterStore.js';
+import { buildActiveCharLibText, resolveCharacterRefForParser } from './image/characterResolver.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from './image/paragraphAnchor.js';
 import { parseImagePlanText, formatImagePlanSummary } from './image/imagePlanParser.js';
 import { resolveImagePlanningPromptCore, expandImagePlanPlaceholders } from './image/imagePlanPromptCore.js';
 import { normalizeImagePlan } from './image/imagePlanModel.js';
-import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
+import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, setGenerationContextSuppressFormalPrompt, setGenerationContextModuleFilterNames, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
 
@@ -43,13 +45,15 @@ let genContextOpSeq = 0;
 let genContextOwner = null;
 
 /** 开始 async-alone 生成期上下文，返回本操作的唯一 ID。 */
-function _beginGenContext(truncateToMesId, moduleDataAnchor = null) {
+function _beginGenContext(truncateToMesId, moduleDataAnchor = null, { suppressFormalPrompt = false, moduleFilterNames = null } = {}) {
     const opId = ++genContextOpSeq;
     genContextOwner = opId;
     setGenerationContextEndFloor(truncateToMesId - 1);
     setGenerationContextMode('async-alone');
     // 弹窗生成选定的 module_data 锚点（null=按原逻辑走生成期截断）
     setGenerationContextModuleDataAnchor(moduleDataAnchor);
+    setGenerationContextSuppressFormalPrompt(Boolean(suppressFormalPrompt));
+    setGenerationContextModuleFilterNames(moduleFilterNames);
     return opId;
 }
 
@@ -374,6 +378,7 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
         maxSlots,
         defaultSize,
         resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+        resolveCharacterRef: resolveCharacterRefForParser,
     });
 
     const plan = normalizeImagePlan({
@@ -895,6 +900,10 @@ export const moduleAiGenerator = {
         /** 本次生效的提示词消息角色（弹窗显式选择 > 提示词条目/组 role > user） */
         let effectivePromptRole = fallbackPromptRole || '';
 
+        let imageRecentFloors = 0;
+        let imageSuppressFormalPrompt = false;
+        let imageModuleFilterNames = null;
+
         if (!isModule && !isImage) {
             // 其他生成内容：从 generator_config 查找提示词
             generator = configManager.getGeneratorByName(generatorName);
@@ -1004,32 +1013,42 @@ export const moduleAiGenerator = {
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
         } else if (isImage) {
-            // 正文配图规划：结合 promptLibraryStore 与 image_config.prompt，默认关注当前楼层
-            await promptLibraryStore.ready();
+            // 正文配图规划：统一从提示词库启用组取默认条目，按配置裁剪楼层与模块快照
+            await Promise.all([promptLibraryStore.ready(), imageCharacterStore.ready()]);
+            await ensureDefaultImagePromptGroup();
             const imgCfg = configManager.getImageConfig();
             const promptCfg = imgCfg?.prompt || {};
             const maxSlots = promptCfg.maxSlots || 3;
             const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
-            const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
+            const charLibText = buildActiveCharLibText();
 
-            const entryId = String(promptCfg.promptEntryId || '').trim();
-            const foundEntry = entryId ? promptLibraryStore.findPromptInLibrary(entryId) : null;
-            const entryContent = foundEntry?.prompt?.content || '';
-            const entryRole = foundEntry ? promptLibraryStore.resolvePromptRole(foundEntry.prompt, foundEntry.group) : '';
+            imageRecentFloors = Number.isFinite(Number(promptCfg.recentFloors)) ? Math.max(0, Math.trunc(Number(promptCfg.recentFloors))) : 1;
+            imageSuppressFormalPrompt = promptCfg.suppressModulePrompt !== false;
+            if (promptCfg.moduleFilterMode === 'none') {
+                imageModuleFilterNames = [];
+            } else if (promptCfg.moduleFilterMode === 'selected') {
+                imageModuleFilterNames = Array.isArray(promptCfg.selectedModules) ? [...promptCfg.selectedModules] : [];
+            } else {
+                imageModuleFilterNames = null;
+            }
+
+            const defaultCand = resolveDefaultImagePrompt();
+            const entryContent = defaultCand?.content || defaultCand?.prompt || '';
+            const entryRole = defaultCand?.role || '';
 
             const resolvedPlanPrompt = resolveImagePlanningPromptCore({
                 entryContent,
                 entryRole,
-                systemPrompt: promptCfg.systemPrompt || '',
+                systemPrompt: '',
                 maxSlots,
                 defaultSize,
-                presetNames,
+                charLibText,
             });
 
             if (Array.isArray(selectedPromptIds)) {
                 promptIds = selectedPromptIds.filter(Boolean);
-            } else if (foundEntry?.prompt?.id) {
-                promptIds = [foundEntry.prompt.id];
+            } else if (defaultCand?.promptId) {
+                promptIds = [defaultCand.promptId];
             }
 
             if (!hasExplicitModuleDataAnchor) {
@@ -1038,18 +1057,21 @@ export const moduleAiGenerator = {
 
             if (mode === 'raw') {
                 const rawSrc = effectiveRawSystemPrompt || resolvedPlanPrompt.prompt;
-                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { maxSlots, defaultSize, presetNames });
+                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { maxSlots, defaultSize, charLibText });
             } else {
                 const pipeSrc = effectivePipelineModifier || resolvedPlanPrompt.prompt;
-                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { maxSlots, defaultSize, presetNames });
+                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { maxSlots, defaultSize, charLibText });
             }
             if (!fallbackPromptRole) {
                 effectivePromptRole = resolvedPlanPrompt.role || 'user';
             }
             debugLog(LOG_TAG, '正文配图规划提示词已解析', {
-                entryId: entryId || '(无)',
+                promptId: defaultCand?.promptId || '(内置默认)',
                 usedDefault: resolvedPlanPrompt.usedDefault,
                 role: effectivePromptRole,
+                recentFloors: imageRecentFloors,
+                moduleFilterMode: promptCfg.moduleFilterMode,
+                suppressFormalPrompt: imageSuppressFormalPrompt,
             });
         } else {
             // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
@@ -1136,6 +1158,7 @@ export const moduleAiGenerator = {
                 pushAsLastUser,
                 customApi,
                 responseLength,
+                ...(imageRecentFloors > 0 ? { recentFloors: imageRecentFloors } : {}),
                 // 指定 ST OpenAI 预设（dryRun 组装时临时使用；空=用当前预设）
                 ...(effectivePresetName ? { presetName: effectivePresetName } : {}),
                 // 提示词 role（弹窗显式传入 > 条目/组生效 role）
@@ -1160,7 +1183,10 @@ export const moduleAiGenerator = {
         /** @type {number|null} */
         let genContextOpId = null;
         if (isPipeline) {
-            genContextOpId = _beginGenContext(truncateToMesId, effectiveModuleDataAnchor);
+            genContextOpId = _beginGenContext(truncateToMesId, effectiveModuleDataAnchor, {
+                suppressFormalPrompt: imageSuppressFormalPrompt,
+                moduleFilterNames: imageModuleFilterNames,
+            });
             debugLog(LOG_TAG, `设置生成上下文截止楼层 ${truncateToMesId - 1} + 模式 async-alone（宏 moduleData 截断 + 三态分流），opId=${genContextOpId}`);
         }
 
