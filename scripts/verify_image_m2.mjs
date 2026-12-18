@@ -230,7 +230,7 @@ assert(
 );
 
 const combinedPromptRes = resolveImagePlanningPromptCore({
-    entryContent: '条目指令：建议 {{ccore_image_max_slots}} 张，默认尺寸 {{ccore_image_default_size}}',
+    entryContent: '条目指令：建议 {{ccore_image_max_slots}} 张，默认尺寸 {{ccore_image_default_size}}，旧宏 {{ccore_image_presets}}',
     entryRole: 'system',
     systemPrompt: '补充：视角 {{ccore_image_default_size}}',
     defaultSize: '1024x1024',
@@ -238,9 +238,10 @@ const combinedPromptRes = resolveImagePlanningPromptCore({
 assert(
     combinedPromptRes.usedDefault === false
     && combinedPromptRes.role === 'system'
-    && combinedPromptRes.prompt.includes('建议 3 张')
+    && combinedPromptRes.prompt.includes('{{ccore_image_max_slots}}')
+    && combinedPromptRes.prompt.includes('{{ccore_image_presets}}')
     && combinedPromptRes.prompt.includes('1024x1024'),
-    'resolveImagePlanningPromptCore 组合提示词库条目与系统提示词并兼容旧占位符',
+    'resolveImagePlanningPromptCore 组合提示词库条目与系统提示词并仅展开有效宏（不再替换已移除的 max_slots/presets）',
 );
 assert(expandImagePlanPlaceholders('{{ccore_image_charlib}}', { charLibText: '[charlib|name:A]' }) === '[charlib|name:A]', 'expandImagePlanPlaceholders 预留 charlib 占位符');
 

@@ -1,8 +1,14 @@
 // src/services/image/presetResolver.js
-// 画风预设解析器（ST 薄包装）：隔离外部预设数据源与本地预设配置，供生图管线与 UI 使用。
+// 画风预设解析器（ST 薄包装）：默认只从本插件提示词库 `type: 'image'` 组读取，彻底与外部预设解耦；
+// 若调用方显式传 legacy deps（测试或智绘姬对比场景），仍兼容回退 presetResolverCore。
 
 import { extension_settings } from '../../../../../../extensions.js';
 import configManager from '../../singleton/configManager.js';
+import promptLibraryStore from '../../singleton/promptLibraryStore.js';
+import {
+    flattenLibraryImagePresets,
+    resolveLibraryImagePreset,
+} from './imagePresetCore.js';
 import {
     CHATU8_SETTINGS_KEY,
     EXT_PRESET_ID_PREFIX,
@@ -19,7 +25,11 @@ export {
     applyPresetToPrompts,
 };
 
-function readPresetSources(deps = {}) {
+function hasLegacySources(deps = {}) {
+    return deps && (deps.localPresets !== undefined || deps.externalYushe !== undefined);
+}
+
+function readLegacyPresetSources(deps = {}) {
     const localPresets = Array.isArray(deps.localPresets)
         ? deps.localPresets
         : configManager.getNaiPresets();
@@ -40,13 +50,17 @@ function readPresetSources(deps = {}) {
 }
 
 /**
- * 列出所有可用画风预设（合并本地预设与外部预设数据源）
+ * 列出所有可用画风预设（默认仅列出本插件提示词库 `type: 'image'` 组）
  * @param {{ deps?: Object }} [options]
  * @returns {Array<{ id: string, name: string, tags: string[], favorite: boolean, available: boolean, prefix: string, suffix: string, negative: string }>}
  */
 export function listAvailablePresets(options = {}) {
-    const { localPresets, externalYushe } = readPresetSources(options.deps);
-    return mergePresetList(localPresets, externalYushe);
+    if (hasLegacySources(options.deps)) {
+        const { localPresets, externalYushe } = readLegacyPresetSources(options.deps);
+        return mergePresetList(localPresets, externalYushe);
+    }
+    const lib = options.deps?.library || promptLibraryStore.getPromptLibrary();
+    return flattenLibraryImagePresets(lib);
 }
 
 /**
@@ -56,20 +70,36 @@ export function listAvailablePresets(options = {}) {
  * @returns {{ status: 'none'|'ok'|'missing', id: string, name: string, prefix: string, suffix: string, negative: string, missing: boolean, reason: string }}
  */
 export function resolvePreset(presetRef, options = {}) {
-    const { localPresets, externalYushe, defaultPresetId } = readPresetSources(options.deps);
+    const defaultPresetId = options.deps?.defaultPresetId !== undefined
+        ? options.deps.defaultPresetId
+        : (configManager.getImageConfig()?.nai?.defaultPresetId || '');
+
+    if (hasLegacySources(options.deps)) {
+        const { localPresets, externalYushe } = readLegacyPresetSources(options.deps);
+        if (presetRef === false || presetRef === null) {
+            return resolvePresetFromSources('', { localPresets, externalYushe, defaultPresetId: '' });
+        }
+        const fallbackDefault = options.fallbackToDefault !== false ? defaultPresetId : '';
+        return resolvePresetFromSources(presetRef, {
+            localPresets,
+            externalYushe,
+            defaultPresetId: fallbackDefault,
+        });
+    }
+
+    const lib = options.deps?.library || promptLibraryStore.getPromptLibrary();
     if (presetRef === false || presetRef === null) {
-        return resolvePresetFromSources('', { localPresets, externalYushe, defaultPresetId: '' });
+        return resolveLibraryImagePreset('', { library: lib, defaultPresetId: '' });
     }
     const fallbackDefault = options.fallbackToDefault !== false ? defaultPresetId : '';
-    return resolvePresetFromSources(presetRef, {
-        localPresets,
-        externalYushe,
+    return resolveLibraryImagePreset(presetRef, {
+        library: lib,
         defaultPresetId: fallbackDefault,
     });
 }
 
 /**
- * 读取外部预设源当前激活的预设名
+ * 读取外部预设源当前激活的预设名（供智绘姬切换模式读取）
  * @returns {string}
  */
 export function getExternalActivePresetName() {

@@ -8,6 +8,7 @@ import { DIM_OPTIONS, normalizeCharacterEntry } from '../../services/image/image
 import { resolveCharacterEntryCore } from '../../services/image/characterResolverCore.js';
 import { joinPromptParts } from '../../services/image/presetResolverCore.js';
 import { listAvailablePresets } from '../../services/image/presetResolver.js';
+import { ready as promptLibraryReady, isPromptLibraryLoaded } from '../../singleton/promptLibraryStore.js';
 import { generateImage } from '../../services/image/imageProvider.js';
 import { IMAGE_FOLDERS, generateImageId, uploadImage } from '../../shared/imageBridge.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
@@ -211,6 +212,18 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
     const promptEl = dialog.querySelector('[data-el="prompt"]');
     const negEl = dialog.querySelector('[data-el="negative"]');
     const presetEl = dialog.querySelector('[data-el="preset"]');
+    if (!isPromptLibraryLoaded() && presetEl) {
+        promptLibraryReady().then(() => {
+            const prev = presetEl.value || FOLLOW_DEFAULT_PRESET;
+            const list = listAvailablePresets();
+            presetEl.innerHTML = [
+                `<option value="${FOLLOW_DEFAULT_PRESET}">跟随全局默认预设</option>`,
+                `<option value="${NO_PRESET}">不使用画风预设</option>`,
+                ...list.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.available === false ? ' (不可用)' : ''}</option>`),
+            ].join('');
+            presetEl.value = Array.from(presetEl.options).some(o => o.value === prev) ? prev : FOLLOW_DEFAULT_PRESET;
+        }).catch(() => {});
+    }
     const sizeEl = dialog.querySelector('[data-el="size"]');
     const seedEl = dialog.querySelector('[data-el="seed"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
@@ -399,7 +412,14 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
         try {
             const generated = await generateImage(
                 { prompt, negative, size, presetId, seed },
-                { imageConfig, signal: controller.signal },
+                {
+                    imageConfig,
+                    signal: controller.signal,
+                    recordMeta: {
+                        source: 'avatar',
+                        sourceLabel: `角色头像 · ${character?.name || '未命名'}`,
+                    },
+                },
             );
             const fmt = generated.format || 'png';
             const dataUrl = `data:image/${fmt};base64,${generated.base64}`;

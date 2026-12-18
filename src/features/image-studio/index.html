@@ -16,6 +16,8 @@
         <div class="header-title" data-i18n="ccore_nai_preset_title">文生图工作台</div>
         <div class="header-actions">
             <!-- 顶栏按钮按当前 tab 切换显隐：data-nav 标记所属页面 -->
+            <button id="np-preset-source-toggle" class="btn-secondary" data-nav="preset" title="切换画风预设管理数据源" style="display:none;">源：提示词库</button>
+            <button id="np-preset-new" class="btn-primary" data-nav="preset">+ 新建预设</button>
             <button id="np-import-tags" class="btn-secondary" data-nav="preset">导入标签</button>
             <button id="np-export-tags" class="btn-secondary" data-nav="preset">导出标签</button>
             <button id="np-inspect-copy" class="btn-secondary" data-nav="parse" disabled>复制全部</button>
@@ -64,6 +66,7 @@
             <!-- 视图：预设 -->
             <div id="view-preset" class="view-section active">
                 <div class="np-toolbar">
+                    <select id="np-preset-group-filter" class="np-preset-group-filter" title="按生图预设组筛选"><option value="">全部预设组</option></select>
                     <input type="text" id="np-search" class="np-search" placeholder="搜索名称或标签…" />
                     <button id="np-sort" class="btn-sort" title="排序方式"></button>
                     <button id="np-random" class="btn-secondary" style="padding:6px 12px; font-size:13px;" title="在当前筛选范围内随机应用一个预设">🎲 随机</button>
@@ -321,14 +324,7 @@
                                     <label for="np-imgcfg-noise">噪声调度</label>
                                     <select id="np-imgcfg-noise"></select>
                                 </div>
-                                <div class="form-group form-full-width">
-                                    <label for="np-imgcfg-preset">默认画风预设</label>
-                                    <select id="np-imgcfg-preset">
-                                        <option value="">（不使用画风预设）</option>
-                                    </select>
-                                </div>
                             </div>
-                            <div id="np-imgcfg-preset-warn" class="np-imgcfg-warn" style="display:none;"></div>
                         </div>
 
                         <!-- 4. 规划提示词、上下文与异步配置 -->
@@ -526,6 +522,7 @@
                             <button id="np-print-config" class="btn-secondary" data-i18n="ccore_nai_print_config">打印配置</button>
                             <button id="np-print-chatu8" class="btn-secondary">打印智绘姬预设</button>
                             <button id="np-import-chatu8-chars" class="btn-secondary">从智绘姬导入角色</button>
+                            <button id="np-import-chatu8-presets" class="btn-secondary">从智绘姬导入预设</button>
                             <button id="np-backdate-defaults" class="btn-secondary">回填默认预设日期</button>
                         </div>
                         <div id="np-tools-result" class="np-tools-result"></div>
@@ -608,6 +605,10 @@
     <div class="modal-mask" id="np-add-mask" style="display:none;">
         <div class="modal">
             <div class="np-modal-title">从解析结果添加预设</div>
+            <div class="np-form-row" id="np-add-group-row" style="display:none;">
+                <label>目标生图预设组</label>
+                <select id="np-add-group" class="np-input"></select>
+            </div>
             <div class="np-form-row">
                 <label>名称</label>
                 <input type="text" id="np-add-name" class="np-input" placeholder="预设名称" />

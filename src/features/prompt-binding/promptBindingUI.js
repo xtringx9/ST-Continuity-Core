@@ -8,6 +8,7 @@ import { eventSource, event_types } from '../../../../../../../script.js';
 import { getPromptBinding, setPromptBinding, applyBindingsToPromptManager, WB_BIND_MODE } from './promptBindingState.js';
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 
 // 控件样式（注入到页面 <style> 一次）
 const CC_PM_BIND_STYLES = `
@@ -29,29 +30,29 @@ const CC_PM_BIND_STYLES = `
     cursor: pointer;
     font-size: 14px;
     line-height: 1;
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
     transition: color 0.15s ease;
 }
 .cc-pm-bind-toggle:hover {
-    color: var(--SmartThemeQuoteColor, #6cf);
+    color: var(--ccore-host-accent);
 }
 .cc-pm-bind-toggle[data-mode="on"] {
-    color: var(--SmartThemeSuccessColor, #5c5) !important;
+    color: var(--ccore-host-success) !important;
 }
 .cc-pm-bind-toggle[data-mode="on"]:hover {
-    color: var(--SmartThemeSuccessColor, #5c5) !important;
+    color: var(--ccore-host-success) !important;
 }
 .cc-pm-bind-toggle[data-mode="off"] {
-    color: var(--SmartThemeDangerColor, #f88) !important;
+    color: var(--ccore-host-danger) !important;
 }
 .cc-pm-bind-toggle[data-mode="off"]:hover {
-    color: var(--SmartThemeDangerColor, #f88) !important;
+    color: var(--ccore-host-danger) !important;
 }
 .cc-pm-bind-toggle[data-mode="inherit"] {
-    color: var(--SmartThemeDimColor, #8a8a8a) !important;
+    color: var(--ccore-host-text-dim) !important;
 }
 .cc-pm-bind-toggle[data-mode="inherit"]:hover {
-    color: var(--SmartThemeQuoteColor, #6cf) !important;
+    color: var(--ccore-host-accent) !important;
 }
 .cc-pm-bind-menu {
     position: absolute;
@@ -61,8 +62,8 @@ const CC_PM_BIND_STYLES = `
     display: none;
     flex-direction: row;
     gap: 4px;
-    background: var(--SmartThemeBlurTintColor, #1a1a1a);
-    border: 1px solid var(--SmartThemeQuoteColor, #444);
+    background: var(--ccore-host-bg);
+    border: 1px solid var(--ccore-host-accent);
     border-radius: 6px;
     padding: 4px;
     z-index: 2147483647;
@@ -76,16 +77,16 @@ const CC_PM_BIND_STYLES = `
     border: none;
     cursor: pointer;
     font-size: 14px;
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
     padding: 2px 4px;
     border-radius: 4px;
 }
 .cc-pm-bind-menu button:hover {
-    color: var(--SmartThemeQuoteColor, #6cf);
+    color: var(--ccore-host-accent);
     background: rgba(255,255,255,0.06);
 }
 .cc-pm-bind-menu button.cc-pm-active {
-    color: var(--SmartThemeEmColor, #6cf);
+    color: var(--ccore-host-accent);
 }
 .prompt_manager_prompt.cc-pm-entry-open {
     position: relative;
@@ -272,6 +273,7 @@ function injectAllControls() {
 }
 
 export function initPromptBindingUI() {
+    ensureHostUiCss();
     if ($('#cc-pm-bind-style').length === 0) {
         $('<style>').attr('id', 'cc-pm-bind-style').text(CC_PM_BIND_STYLES).appendTo('head');
     }

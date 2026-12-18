@@ -40,10 +40,14 @@ const STATUS_LABELS = {
  * @param {object} r 记录 { status, note }
  */
 function statusLabelFor(r) {
+    if (r?.context?.kind === 'image' && r?.status === 'saved') {
+        return '已完成';
+    }
     const base = STATUS_LABELS[r?.status] || r?.status || '';
     if (r?.status === 'saved' && r?.note) {
-        const mode = r.note === 'overwrite' ? '覆盖' : '追加';
-        return `${base}(${mode})`;
+        if (r.note === 'overwrite') return `${base}(覆盖)`;
+        if (r.note === 'append') return `${base}(追加)`;
+        return `${base}(${r.note})`;
     }
     return base;
 }
@@ -104,7 +108,7 @@ let detailTokenSeq = 0;
  * @param {object} record 记录
  */
 async function fillSectionTokens(container, record) {
-    if (!container) return;
+    if (!container || record?.context?.kind === 'image') return;
     const seq = ++detailTokenSeq;
     const d = record?.debugData || {};
     const pairs = [
@@ -132,9 +136,14 @@ async function fillSectionTokens(container, record) {
  * @param {number} mesId
  * @param {number} [swipeId] ST 正文内部 swipe_id（0 起），无则省略
  */
-function floorLabel(mesId, swipeId) {
+function floorLabel(mesId, swipeId, context = null) {
+    const hasFloor = mesId !== null && mesId !== undefined && mesId !== '' && !Number.isNaN(Number(mesId));
+    if (!hasFloor) {
+        return context?.sourceLabel || '工作台';
+    }
     const base = `#${mesId}`;
-    return swipeId !== undefined && swipeId !== null ? `${base} · swipe ${swipeId + 1}` : base;
+    const withSwipe = swipeId !== undefined && swipeId !== null ? `${base} · swipe ${swipeId + 1}` : base;
+    return context?.sourceLabel ? `${withSwipe} · ${context.sourceLabel}` : withSwipe;
 }
 
 /**
@@ -341,7 +350,7 @@ function bindPanel(doc) {
             card.innerHTML = `
                 <div class="ccore-records-card-head">
                     <span class="ccore-records-status">${statusLabel}</span>
-                    <span class="ccore-records-meta">${charName} / ${chatName} / ${floorLabel(r.mesId, r.swipeId)}</span>
+                    <span class="ccore-records-meta">${charName} / ${chatName} / ${floorLabel(r.mesId, r.swipeId, r.context)}</span>
                     <span class="ccore-records-time">${time}</span>
                 </div>
                 <div class="ccore-records-card-body">
@@ -372,6 +381,7 @@ function bindPanel(doc) {
                         generatorName: r.generatorName,
                         mesId: r.mesId,
                         swipeId: r.swipeId,
+                        context: r.context || {},
                         debugData: r.debugData || {},
                     });
                 } else {
@@ -401,7 +411,7 @@ function bindPanel(doc) {
 
         // 顶栏：返回 + 状态徽章（pending/已处理均显示）+ 角色/聊天/楼层；底栏：记录时间
         updateHeader('detail', {
-            text: `${charName} / ${chatName} / ${floorLabel(record.mesId, record.swipeId)}`,
+            text: `${charName} / ${chatName} / ${floorLabel(record.mesId, record.swipeId, record.context)}`,
             badge: { label: statusLabel, type: record.status },
         });
         if (footerTimeEl) footerTimeEl.textContent = time;
@@ -588,7 +598,7 @@ function matchesFilters(r, f) {
     if (f.gen && r.generatorName !== f.gen) return false;
     if (f.char && c !== f.char) return false;
     if (f.chat && ch !== f.chat) return false;
-    if (f.floor !== '' && Number(r.mesId) !== Number(f.floor)) return false;
+    if (f.floor !== '' && (r.mesId === null || r.mesId === undefined || Number(r.mesId) !== Number(f.floor))) return false;
     if (f.status !== 'all' && r.status !== f.status) return false;
     return true;
 }
@@ -742,11 +752,11 @@ function hideCurrentContent() {
 showRunningDetail = (running) => {
     state.running = running;
     state.currentId = null;
-    const { taskKey, generatorName, mesId, swipeId, debugData } = running;
+    const { taskKey, generatorName, mesId, swipeId, context, debugData } = running;
     if (!panelDoc) return;
 
     updateHeader('running', {
-        text: `${generatorName || 'modules'} / ${floorLabel(mesId, swipeId)} · 生成中`,
+        text: `${generatorName || 'modules'} / ${floorLabel(mesId, swipeId, context)} · 生成中`,
         badge: { label: '生成中', type: 'running' },
     });
     if (footerTimeEl) footerTimeEl.textContent = '';
@@ -770,7 +780,7 @@ showRunningDetail = (running) => {
 
     const bodyEl = panelDoc.getElementById('ccore-records-detail-body');
     const bottomEl = panelDoc.getElementById('ccore-records-detail-bottom');
-    renderDetailSections(bodyEl, bottomEl, { debugData: runningMap.get(taskKey) || debugData }, { tokens: false });
+    renderDetailSections(bodyEl, bottomEl, { context, debugData: runningMap.get(taskKey) || debugData }, { tokens: false });
 
     panelDoc.getElementById('ccore-records-list').style.display = 'none';
     panelDoc.getElementById('ccore-records-detail').style.display = 'flex';
@@ -794,7 +804,7 @@ export function updateRunningRecord(taskKey, debugData) {
     if (panelDoc && state.running?.taskKey === taskKey) {
         const bodyEl = panelDoc.getElementById('ccore-records-detail-body');
         // 只更新「完整响应」section 的 pre（不触碰其他 section 的 DOM/折叠状态）
-        const sec = _findSection(bodyEl, '完整响应');
+        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
         const pre = sec?.querySelector('pre');
         if (pre && pre.textContent !== String(debugData?.response ?? '')) {
             pre.textContent = debugData?.response || '(空)';
@@ -829,7 +839,7 @@ function _findSection(bodyEl, target) {
  */
 function _makeStickyHandler(bodyEl) {
     return () => {
-        const sec = _findSection(bodyEl, '完整响应');
+        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
         const pre = sec?.querySelector('pre');
         stickyBottom = _isAtBottom(bodyEl) && (!pre || _isAtBottom(pre));
     };
@@ -848,7 +858,7 @@ function _bindStickyScroll(bodyEl) {
         _stickyBound.add(bodyEl);
         bodyEl.addEventListener('scroll', _makeStickyHandler(bodyEl));
     }
-    const sec = _findSection(bodyEl, '完整响应');
+    const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
     const pre = sec?.querySelector('pre');
     if (pre && !pre.dataset.ccStickyBound) {
         pre.dataset.ccStickyBound = '1';
@@ -907,17 +917,26 @@ export function notifyGenerationCompleted(info = {}) {
 function buildDetailBody(record) {
     const d = record.debugData || {};
     const sections = [];
+    const isImage = record?.context?.kind === 'image';
     const hasError = !!d.error;
 
-    // 发送内容（默认折叠；有错误时强制展开；未捕获到提示词时占位）
+    // 发送内容（文本默认折叠、出错展开；图片生图展示实际脱敏 NAI 请求 JSON 且默认展开）
     const sentText = sentTextOf(d);
     const sentMeta = sentText === '(未捕获到)' ? '' : `${sentText.length} 字符`;
-    sections.push(section('发送内容', sentText, { collapsed: !hasError, meta: sentMeta, tokenKey: 'sent' }));
+    sections.push(section(isImage ? 'NAI 请求体 (JSON)' : '发送内容', sentText, {
+        collapsed: isImage ? false : !hasError,
+        meta: sentMeta,
+        tokenKey: 'sent',
+    }));
 
-    // 完整响应（默认展开）
+    // 完整响应 / 生成结果摘要（默认展开）
     const respText = d.response || '';
     const respMeta = d.response ? `${String(d.response).length} 字符` : '';
-    sections.push(section('完整响应', respText || '(空)', { collapsed: false, meta: respMeta, tokenKey: 'response' }));
+    sections.push(section(isImage ? '生成结果摘要' : '完整响应', respText || '(空)', {
+        collapsed: false,
+        meta: respMeta,
+        tokenKey: 'response',
+    }));
 
     return sections.join('');
 }
@@ -955,6 +974,13 @@ function buildDetailBottom(record) {
     if (api.apiurl) apiLines.push(`URL: ${api.apiurl}`);
     if (api.temperature !== undefined) apiLines.push(`温度: ${api.temperature}`);
     if (api.max_tokens) apiLines.push(`Max Tokens: ${api.max_tokens}`);
+    if (api.size) apiLines.push(`画幅: ${api.size}`);
+    if (api.steps !== undefined) apiLines.push(`步数: ${api.steps}`);
+    if (api.scale !== undefined) apiLines.push(`CFG Scale: ${api.scale}`);
+    if (api.sampler) apiLines.push(`采样器: ${api.sampler}`);
+    if (api.noiseSchedule) apiLines.push(`噪点调度: ${api.noiseSchedule}`);
+    if (api.preset) apiLines.push(`画风预设: ${api.preset}`);
+    if (api.seed !== undefined && api.seed !== null) apiLines.push(`Seed: ${api.seed}`);
     if (apiLines.length === 0) apiLines.push('(无)');
     sections.push(section('API 信息', apiLines.join('\n'), { collapsed: false }));
 

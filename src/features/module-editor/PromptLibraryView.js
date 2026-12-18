@@ -15,6 +15,16 @@ import {
     mergeImportedPromptGroups,
 } from './PromptLibraryImportExport.js';
 import { openPromptEditDialog, parsePromptImportText, pasteIntoTextarea, canReadClipboard } from './PromptEditDialog.js';
+import { openImagePresetEditDialog } from '../../shared/ImagePresetEditorDialog.js';
+import {
+    IMAGE_PRESET_PROVIDERS,
+    collectTagsByGroupCategory,
+    normalizeImagePresetPrompt,
+} from '../../services/image/imagePresetCore.js';
+import {
+    resolvePresetPreviewSrc,
+    cleanupOrphanPresetPreviews,
+} from '../../services/image/imagePresetPreview.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { generatePromptLibraryChangesSummary } from './PromptLibraryChangesSummary.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
@@ -125,11 +135,14 @@ function countGroupReferences(groupId) {
     let n = configManager.getGenerators(true).filter(g => (g.promptGroupIds || []).includes(groupId)).length;
     const moduleAsync = configManager.getModuleAsyncConfig?.() || {};
     if ((moduleAsync.promptGroupIds || []).includes(groupId)) n++;
-    const imageEntryId = configManager.getImageConfig?.()?.prompt?.promptEntryId || '';
-    if (imageEntryId) {
-        const g = store.getPromptGroupById(groupId);
-        if ((g?.prompts || []).some(p => p.id === imageEntryId)) n++;
-    }
+    const imgCfg = configManager.getImageConfig?.() || {};
+    const imageEntryId = imgCfg?.prompt?.promptEntryId || '';
+    const imgPromptGroups = Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : [];
+    const defaultPresetId = imgCfg?.nai?.defaultPresetId || '';
+    const g = store.getPromptGroupById(groupId);
+    if (imgPromptGroups.includes(groupId)) n++;
+    if (imageEntryId && (g?.prompts || []).some(p => p.id === imageEntryId)) n++;
+    if (defaultPresetId && (g?.prompts || []).some(p => p.id === defaultPresetId)) n++;
     return n;
 }
 
@@ -246,6 +259,7 @@ function renderGroupDetail() {
         lastDetailGroupId = group.id;
     }
     const isText = store.isTextGroupType(group.type);
+    const isImage = store.isImageGroupType(group.type);
     const groupName = group.name || '未命名提示词组';
 
     detailEl.innerHTML = `
@@ -256,7 +270,7 @@ function renderGroupDetail() {
                     <span class="sticky-module-name" title="${escapeHtml(groupName)}">${escapeHtml(groupName)}</span>
                     <button id="btn-delete-prompt-group" class="btn-delete-small" title="删除提示词组">🗑️</button>
                 </div>
-                <div class="detail-tab-item active">提示词</div>
+                <div class="detail-tab-item active">${isImage ? '图像预设' : '提示词'}</div>
             </div>
             <div class="promptlib-group-meta">
                 <label class="promptlib-meta-field">
@@ -274,6 +288,13 @@ function renderGroupDetail() {
                     <span>默认提示词</span>
                     <div id="promptlib-group-default"></div>
                 </div>` : ''}
+                ${isImage ? `
+                <label class="promptlib-meta-field">
+                    <span>默认后端</span>
+                    <select id="promptlib-group-provider">
+                        ${IMAGE_PRESET_PROVIDERS.map(pv => `<option value="${pv}" ${(group.provider || 'nai') === pv ? 'selected' : ''}>${pv.toUpperCase()}</option>`).join('')}
+                    </select>
+                </label>` : ''}
             </div>
             ${isText ? `
             <div class="promptlib-qr-settings">
@@ -293,7 +314,7 @@ function renderGroupDetail() {
             </div>` : ''}
             <div class="prompts-section">
                 <h3>
-                    <span>${escapeHtml(translate('ccore_gen_title_prompts'))}</span>
+                    <span>${escapeHtml(isImage ? '预设列表' : translate('ccore_gen_title_prompts'))}</span>
                     <span class="variable-count" id="promptlib-prompt-count"></span>
                     <select class="cc-prompt-sort" id="promptlib-sort" title="${escapeHtml(translate('ccore_gen_sort_title'))}">
                         <option value="default" ${promptSortMode === 'default' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_default'))}</option>
@@ -303,9 +324,9 @@ function renderGroupDetail() {
                     </select>
                     <button type="button" class="btn-secondary" id="promptlib-manage-tags">${escapeHtml(translate('ccore_gen_tag_manage_btn'))}</button>
                     <div class="cc-prompt-import-bar">
-                        <textarea id="promptlib-import-input" rows="1" placeholder="${escapeHtml(translate('ccore_gen_prompt_import_ph'))}"></textarea>
-                        ${canReadClipboard() ? `<button type="button" class="btn-secondary cc-prompt-parse-btn" id="promptlib-import-paste" title="${escapeHtml(translate('ccore_gen_prompt_paste_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_paste'))}</button>` : ''}
-                        <button type="button" class="btn-secondary cc-prompt-add-btn" id="promptlib-add-prompt">+ ${escapeHtml(translate('ccore_gen_btn_add_prompt'))}</button>
+                        ${isImage ? '' : `<textarea id="promptlib-import-input" rows="1" placeholder="${escapeHtml(translate('ccore_gen_prompt_import_ph'))}"></textarea>`}
+                        ${(!isImage && canReadClipboard()) ? `<button type="button" class="btn-secondary cc-prompt-parse-btn" id="promptlib-import-paste" title="${escapeHtml(translate('ccore_gen_prompt_paste_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_paste'))}</button>` : ''}
+                        <button type="button" class="btn-secondary cc-prompt-add-btn" id="promptlib-add-prompt">+ ${escapeHtml(isImage ? '新增图像预设' : translate('ccore_gen_btn_add_prompt'))}</button>
                     </div>
                 </h3>
                 <div class="prompt-tag-filter" id="promptlib-tag-filter" hidden></div>
@@ -343,6 +364,15 @@ function renderGroupDetail() {
                 if (g) g.role = role;
             });
         } catch (err) { errorLog('[PromptLibrary] 改角色失败:', err); }
+    });
+    doc.getElementById('promptlib-group-provider')?.addEventListener('change', (e) => {
+        const provider = IMAGE_PRESET_PROVIDERS.includes(e.target.value) ? e.target.value : 'nai';
+        try {
+            mutateDraft((lib) => {
+                const g = lib.groups.find(x => x.id === group.id);
+                if (g) g.provider = provider;
+            });
+        } catch (err) { errorLog('[PromptLibrary] 改图像后端失败:', err); }
     });
     doc.getElementById('promptlib-group-qr-mode')?.addEventListener('change', (e) => {
         const mode = e.target.value === 'items' || e.target.value === 'group' ? e.target.value : 'none';
@@ -414,8 +444,8 @@ function renderGroupDetail() {
         renderPromptList(group);
     });
 
-    // 标签管理
-    doc.getElementById('promptlib-manage-tags')?.addEventListener('click', openTagManager);
+    // 标签管理（严格按当前组大类隔离：文本组标签池 vs 图像预设标签池）
+    doc.getElementById('promptlib-manage-tags')?.addEventListener('click', () => openTagManager(group));
 
     // 导入框粘贴 + 新增提示词
     const importInput = doc.getElementById('promptlib-import-input');
@@ -619,13 +649,17 @@ function renderPromptList(group) {
                 .map(t => `<span class="prompt-tag">${escapeHtml(t)}</span>`)
                 .join('');
             const labelText = prompt.label || `#${index + 1}`;
-            const isDefault = !!prompt.id && prompt.id === effectiveDefaultId;
+            const isDefault = store.isTextGroupType(group.type) && !!prompt.id && prompt.id === effectiveDefaultId;
+            const thumbSrc = store.isImageGroupType(group.type) ? resolvePresetPreviewSrc(prompt.previewImageRef) : '';
+            const favMark = store.isImageGroupType(group.type) && prompt.favorite ? '<span class="prompt-default-badge" title="已收藏">♥</span>' : '';
             item.innerHTML = `
                 <div class="prompt-header">
                     ${selectionMode ? `<input type="checkbox" class="prompt-select-chk" ${isSelected ? 'checked' : ''} tabindex="-1" aria-label="选择提示词">` : ''}
                     ${manualSortEnabled ? `<span class="drag-handle promptlib-drag-handle" title="拖拽调整顺序">⋮⋮</span>` : ''}
+                    ${thumbSrc ? `<img src="${escapeHtml(thumbSrc)}" alt="" style="width:20px;height:20px;object-fit:cover;border-radius:3px;flex:0 0 auto;" />` : ''}
                     <span class="prompt-label-text" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</span>
                     ${isDefault ? `<span class="prompt-default-badge" title="组内默认提示词">默认</span>` : ''}
+                    ${favMark}
                     ${tagsHtml ? `<span class="prompt-tags">${tagsHtml}</span>` : ''}
                     <span class="prompt-meta">${escapeHtml(promptCharsLabel(prompt.content))}</span>
                 </div>
@@ -700,11 +734,22 @@ function renderPromptList(group) {
 
 /* ===================== 提示词增删改 ===================== */
 
-function collectAllLibraryTags() {
-    return collectPromptTags(getDraftGroups().flatMap(g => g.prompts || []));
+function collectAllLibraryTags(groupType = 'simple') {
+    const category = store.isImageGroupType(groupType) ? 'image' : 'text';
+    return collectTagsByGroupCategory(getDraftGroups(), category);
 }
 
 function createPromptObject(groupType, data, existing = null) {
+    if (store.isImageGroupType(groupType)) {
+        const now = Date.now();
+        return normalizeImagePresetPrompt({
+            ...(existing || {}),
+            ...data,
+            id: existing?.id || store.createLibraryPromptId(),
+            createdAt: existing?.createdAt || data?.createdAt || now,
+            updatedAt: now,
+        }, { createIdFn: store.createLibraryPromptId });
+    }
     const base = {
         ...(existing || {}),
         id: existing?.id || store.createLibraryPromptId(),
@@ -733,6 +778,33 @@ function createPromptObject(groupType, data, existing = null) {
 }
 
 function addPrompt(group) {
+    if (store.isImageGroupType(group.type)) {
+        openImagePresetEditDialog(doc, {
+            prompt: { label: '', content: '', fixedPromptEnd: '', negativePrompt: '', tags: [], provider: group.provider || 'nai' },
+            groupId: group.id,
+            groupOptions: [{ id: group.id, name: group.name || '画风预设' }],
+            allTags: collectAllLibraryTags('image'),
+            isEdit: false,
+            onSave: (data) => {
+                try {
+                    mutateDraft((lib) => {
+                        const g = lib.groups.find(x => x.id === group.id);
+                        if (!g) return;
+                        g.prompts = Array.isArray(g.prompts) ? g.prompts : [];
+                        const created = createPromptObject(g.type, data);
+                        g.prompts.push(created);
+                        g.tagCatalog = [...new Set([...(g.tagCatalog || []), ...(data.tags || [])])];
+                    });
+                    promptTagFilter = '';
+                    showToast('已新增图像预设', 'success');
+                } catch (err) {
+                    showToast(`新增失败：${err.message || err}`, 'error');
+                }
+            },
+        });
+        return;
+    }
+
     const importInput = doc.getElementById('promptlib-import-input');
     const parsed = parsePromptImportText(importInput?.value || '');
     if (parsed && importInput) importInput.value = '';
@@ -740,7 +812,7 @@ function addPrompt(group) {
         groupType: group.type,
         groupRole: group.role || 'user',
         prompt: parsed || { label: '', content: '', tags: [] },
-        allTags: collectAllLibraryTags(),
+        allTags: collectAllLibraryTags(group.type),
         isEdit: false,
         onSave: (data) => {
             try {
@@ -763,23 +835,63 @@ function addPrompt(group) {
     });
 }
 
-function getMoveTargetGroups(currentGroupId) {
+function getMoveTargetGroups(currentGroupId, sourceType = 'simple') {
+    const isImg = store.isImageGroupType(sourceType);
     return getDraftGroups()
-        .filter(g => g.id !== currentGroupId && store.isTextGroupType(g.type))
+        .filter(g => g.id !== currentGroupId && (isImg ? store.isImageGroupType(g.type) : store.isTextGroupType(g.type)))
         .map(g => ({ id: g.id, name: g.name || '未命名提示词组', type: g.type }));
 }
 
 function openEditPromptDialogFor(group, prompt) {
-    const groupOptions = store.isTextGroupType(group.type)
-        ? [{ id: group.id, name: group.name || '未命名提示词组', type: group.type }, ...getMoveTargetGroups(group.id)]
-        : [];
+    const isImg = store.isImageGroupType(group.type);
+    const groupOptions = [{ id: group.id, name: group.name || '未命名提示词组', type: group.type }, ...getMoveTargetGroups(group.id, group.type)];
+
+    if (isImg) {
+        openImagePresetEditDialog(doc, {
+            prompt,
+            groupId: group.id,
+            groupOptions,
+            allTags: collectAllLibraryTags('image'),
+            isEdit: true,
+            onSave: (data) => {
+                let movedToName = '';
+                try {
+                    mutateDraft((lib) => {
+                        const src = lib.groups.find(x => x.id === group.id);
+                        const p = src?.prompts?.find(x => x.id === prompt.id);
+                        if (!src || !p) return;
+                        const targetGroupId = data.groupId || src.id;
+                        if (targetGroupId === src.id) {
+                            Object.assign(p, createPromptObject(src.type, data, p));
+                            src.tagCatalog = [...new Set([...(src.tagCatalog || []), ...(data.tags || [])])];
+                            return;
+                        }
+                        const target = lib.groups.find(x => x.id === targetGroupId && store.isImageGroupType(x.type));
+                        if (!target) return;
+                        const moved = createPromptObject(target.type, data, p);
+                        src.prompts = (src.prompts || []).filter(x => x.id !== prompt.id);
+                        target.prompts = Array.isArray(target.prompts) ? target.prompts : [];
+                        target.prompts.push(moved);
+                        target.tagCatalog = [...new Set([...(target.tagCatalog || []), ...(data.tags || [])])];
+                        movedToName = target.name || '未命名图像预设组';
+                    });
+                    if (movedToName) showToast(`已移动到「${movedToName}」`, 'success');
+                } catch (err) {
+                    showToast(`保存失败：${err.message || err}`, 'error');
+                }
+            },
+            onDelete: () => deletePrompt(group, prompt),
+        });
+        return;
+    }
+
     openPromptEditDialog(doc, {
         groupType: group.type,
         groupRole: group.role || 'user',
         groupId: group.id,
         groupOptions,
         prompt,
-        allTags: collectAllLibraryTags(),
+        allTags: collectAllLibraryTags(group.type),
         isEdit: true,
         onSave: (data) => {
             let movedToName = '';
@@ -830,15 +942,16 @@ function moveSelectedPrompts(group) {
         showToast('请先选择要移动的提示词', 'warning');
         return;
     }
-    const targets = getMoveTargetGroups(group.id);
+    const targets = getMoveTargetGroups(group.id, group.type);
     if (!targets.some(t => t.id === moveTargetGroupId)) moveTargetGroupId = targets[0]?.id || '';
     const ids = new Set(selectedPromptIds);
     let movedCount = 0;
     let targetName = '';
+    const isImg = store.isImageGroupType(group.type);
     try {
         mutateDraft((lib) => {
             const src = lib.groups.find(x => x.id === group.id);
-            const target = lib.groups.find(x => x.id === moveTargetGroupId && store.isTextGroupType(x.type));
+            const target = lib.groups.find(x => x.id === moveTargetGroupId && (isImg ? store.isImageGroupType(x.type) : store.isTextGroupType(x.type)));
             if (!src || !target || src.id === target.id) return;
             const sourcePrompts = Array.isArray(src.prompts) ? src.prompts : [];
             const moving = sourcePrompts.filter(p => ids.has(p.id));
@@ -869,11 +982,11 @@ function moveSelectedPrompts(group) {
 function renderBatchControls(group) {
     const el = doc?.getElementById('promptlib-batch-controls');
     if (!el) return;
-    if (!group || !store.isTextGroupType(group.type)) {
+    if (!group || (!store.isTextGroupType(group.type) && !store.isImageGroupType(group.type))) {
         el.innerHTML = '';
         return;
     }
-    const targets = getMoveTargetGroups(group.id);
+    const targets = getMoveTargetGroups(group.id, group.type);
     if (!selectionMode) {
         el.innerHTML = `<button type="button" class="btn-secondary cc-prompt-batch-btn" id="promptlib-batch-move">批量移动</button>`;
         el.querySelector('#promptlib-batch-move')?.addEventListener('click', () => {
@@ -882,7 +995,7 @@ function renderBatchControls(group) {
                 showToast('当前提示词组没有可移动的提示词', 'warning');
                 return;
             }
-            const freshTargets = getMoveTargetGroups(group.id);
+            const freshTargets = getMoveTargetGroups(group.id, freshGroup.type);
             if (!freshTargets.length) {
                 showToast('没有其他可移动到的提示词组', 'warning');
                 return;
@@ -1008,14 +1121,25 @@ function describeAffected(refs) {
     return lines.join('\n');
 }
 
-/* ===================== 标签管理（全库） ===================== */
+/* ===================== 标签管理（按文本 / 图像预设大类隔离） ===================== */
 
-function openTagManager() {
+function openTagManager(group = null) {
+    const isImgCat = store.isImageGroupType(group?.type);
+    const sameCategory = (g) => (isImgCat ? store.isImageGroupType(g?.type) : store.isTextGroupType(g?.type));
+
     const countUsages = () => {
         const map = new Map();
-        getDraftGroups().forEach(g => (g.prompts || []).forEach(p => {
-            [...new Set(p.tags || [])].forEach(t => map.set(t, (map.get(t) || 0) + 1));
-        }));
+        getDraftGroups().filter(sameCategory).forEach((g) => {
+            if (isImgCat && Array.isArray(g.tagCatalog)) {
+                g.tagCatalog.forEach((t) => {
+                    const clean = String(t ?? '').trim();
+                    if (clean && !map.has(clean)) map.set(clean, 0);
+                });
+            }
+            (g.prompts || []).forEach((p) => {
+                [...new Set(p.tags || [])].forEach(t => map.set(t, (map.get(t) || 0) + 1));
+            });
+        });
         return map;
     };
 
@@ -1039,7 +1163,7 @@ function openTagManager() {
     };
 
     dlg.open({
-        title: translate('ccore_gen_tag_manage_title'),
+        title: `${translate('ccore_gen_tag_manage_title')}（${isImgCat ? '图像预设' : '文本提示词'}）`,
         content: `<div class="cc-tag-manage"><div class="cc-tag-manage-list" id="${LIST_ID}"></div></div>`,
         buttons: [
             { text: translate('ccore_btn_close'), className: 'btn-secondary', onClick: (d) => d.close() },
@@ -1072,9 +1196,14 @@ function openTagManager() {
             if (!confirmed) return;
             try {
                 mutateDraft((lib) => {
-                    lib.groups.forEach(g => (g.prompts || []).forEach(p => {
-                        if (Array.isArray(p.tags)) p.tags = p.tags.filter(t => t !== tag);
-                    }));
+                    lib.groups.filter(sameCategory).forEach((g) => {
+                        if (isImgCat && Array.isArray(g.tagCatalog)) {
+                            g.tagCatalog = g.tagCatalog.filter(t => t !== tag);
+                        }
+                        (g.prompts || []).forEach((p) => {
+                            if (Array.isArray(p.tags)) p.tags = p.tags.filter(t => t !== tag);
+                        });
+                    });
                 });
             } catch (err) { errorLog('[PromptLibrary] 删除标签失败:', err); }
             if (promptTagFilter === tag) promptTagFilter = '';
@@ -1115,11 +1244,16 @@ function openTagManager() {
             }
             try {
                 mutateDraft((lib) => {
-                    lib.groups.forEach(g => (g.prompts || []).forEach(p => {
-                        if (Array.isArray(p.tags) && p.tags.includes(tag)) {
-                            p.tags = [...new Set(p.tags.map(t => (t === tag ? newTag : t)))];
+                    lib.groups.filter(sameCategory).forEach((g) => {
+                        if (isImgCat && Array.isArray(g.tagCatalog) && g.tagCatalog.includes(tag)) {
+                            g.tagCatalog = [...new Set(g.tagCatalog.map(t => (t === tag ? newTag : t)))];
                         }
-                    }));
+                        (g.prompts || []).forEach((p) => {
+                            if (Array.isArray(p.tags) && p.tags.includes(tag)) {
+                                p.tags = [...new Set(p.tags.map(t => (t === tag ? newTag : t)))];
+                            }
+                        });
+                    });
                 });
             } catch (err) { errorLog('[PromptLibrary] 重命名标签失败:', err); }
             if (promptTagFilter === tag) promptTagFilter = newTag;
@@ -1154,13 +1288,13 @@ function openAddGroupDialog() {
                     <select id="promptlib-new-group-type">
                         <option value="generator" selected>完整提示词（含来源/楼层记忆/引用）</option>
                         <option value="simple">简单提示词（文本 + 角色/标签）</option>
+                        <option value="image">图像预设（NAI / SD / ComfyUI）</option>
                     </select>
                 </div>
                 <div class="form-group">
                     <label>组名</label>
                     <input type="text" id="promptlib-new-group-name" placeholder="新建提示词组">
                 </div>
-                <div style="font-size:12px;opacity:0.7;">图像预设（image）类型已预留，后续开放。</div>
             </div>
         `,
         buttons: [
@@ -1169,22 +1303,34 @@ function openAddGroupDialog() {
                 text: '创建',
                 className: 'btn-primary',
                 onClick: () => {
-                    const type = dlg.dialogElement?.querySelector('#promptlib-new-group-type')?.value === 'generator' ? 'generator' : 'simple';
+                    const rawType = dlg.dialogElement?.querySelector('#promptlib-new-group-type')?.value;
+                    const type = rawType === 'generator' || rawType === 'image' ? rawType : 'simple';
                     const name = (dlg.dialogElement?.querySelector('#promptlib-new-group-name')?.value || '').trim() || '新建提示词组';
                     let newId = '';
                     try {
                         mutateDraft((lib) => {
                             newId = store.createPromptGroupId();
-                            lib.groups.push({
-                                id: newId,
-                                name,
-                                type,
-                                role: 'user',
-                                defaultPromptId: '',
-                                quickReplyMode: 'none',
-                                quickReplyClickAction: 'insert',
-                                prompts: [],
-                            });
+                            if (type === 'image') {
+                                lib.groups.push({
+                                    id: newId,
+                                    name,
+                                    type: 'image',
+                                    provider: 'nai',
+                                    tagCatalog: [],
+                                    prompts: [],
+                                });
+                            } else {
+                                lib.groups.push({
+                                    id: newId,
+                                    name,
+                                    type,
+                                    role: 'user',
+                                    defaultPromptId: '',
+                                    quickReplyMode: 'none',
+                                    quickReplyClickAction: 'insert',
+                                    prompts: [],
+                                });
+                            }
                         });
                         selectedGroupId = newId;
                         dlg.close();
@@ -1240,15 +1386,29 @@ function confirmAndSavePromptLibrary() {
     });
 }
 
+function collectPreviewPathsFromLib(lib) {
+    const paths = [];
+    for (const g of (lib?.groups || [])) {
+        if (!store.isImageGroupType(g?.type)) continue;
+        for (const p of (g.prompts || [])) {
+            const path = String(p?.previewImageRef?.path || '').trim();
+            if (path) paths.push(path);
+        }
+    }
+    return paths;
+}
+
 async function doSavePromptLibraryDraft(summary) {
     if (isSavingDraft) return;
     isSavingDraft = true;
     updateSaveButtonState();
+    const prevPreviewPaths = collectPreviewPathsFromLib(savedSnapshot);
     try {
         const saved = await store.commitPromptLibraryDocument(getDraftLibrary());
         draftLibrary = cloneJson(saved);
         savedSnapshot = cloneJson(saved);
         draftDirty = false;
+        cleanupOrphanPresetPreviews(prevPreviewPaths, saved).catch(() => {});
         if ((summary.deletedGroupIds || []).length || (summary.deletedPromptIds || []).length) {
             try {
                 cleanupPromptReferences({ groupIds: summary.deletedGroupIds || [], promptIds: summary.deletedPromptIds || [] });
@@ -1267,10 +1427,12 @@ async function doSavePromptLibraryDraft(summary) {
     }
 }
 
-/** 撤销所有未保存的提示词库修改：恢复为上次保存的快照 */
+/** 撤销所有未保存的提示词库修改：恢复为上次保存的快照（并回收本次新建但未保存的临时预览图） */
 function revertPromptLibraryDraft() {
+    const tempDraftPaths = collectPreviewPathsFromLib(draftLibrary);
     draftLibrary = cloneJson(savedSnapshot) || { schemaVersion: 1, updatedAt: 0, groups: [] };
     draftDirty = false;
+    cleanupOrphanPresetPreviews(tempDraftPaths, store.getPromptLibrary()).catch(() => {});
     exitSelectionMode();
     updateSaveButtonState();
     renderAll();

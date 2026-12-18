@@ -159,6 +159,13 @@ export async function generateSlotImagesBatch(mesId, outerSwipeId, planSwipeId, 
             const saved = await generateAndSaveImage(request, {
                 folder: IMAGE_FOLDERS.images,
                 signal: controller.signal,
+                recordMeta: {
+                    source: 'slot',
+                    mesId,
+                    swipeId: outerSwipeId,
+                    slotId,
+                    sourceLabel: `槽位 ${slotId}`,
+                },
             });
 
             const imageRecord = {

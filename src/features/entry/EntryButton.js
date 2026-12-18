@@ -11,6 +11,7 @@ import { getPendingCount, getRunningCount } from '../../services/moduleAiGenerat
 import { openPhoneModeModal } from '../../features/phone/phoneMode.js';
 import { eventSource, event_types } from '../../../../../../../script.js';
 import { getTheme } from '../../shared/themeScheme.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 import { makeDraggable, applyFloatingPosition, rememberFloatingPosition, keepFloatingOnTop } from '../../shared/floatingDrag.js';
 
 // 编辑器主题配色（与浮动 Cc 按钮的 [data-theme] 规则保持一致）
@@ -60,7 +61,6 @@ export class EntryButton {
         btn.querySelector('.ccore-entry-task-badge')?.remove();
         const badge = document.createElement('span');
         badge.className = 'ccore-entry-task-badge';
-        badge.style.cssText = 'position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;border-radius:8px;background:var(--SmartThemeQuoteColor,#C9762E);color:#fff;font-size:10px;line-height:16px;text-align:center;font-weight:bold;display:none;pointer-events:none;z-index:10000;padding:0 4px;box-sizing:border-box;';
         btn.appendChild(badge);
 
         const update = () => {
@@ -95,7 +95,7 @@ export class EntryButton {
         this.remove();
 
         // 加载模态框所需的 CSS
-        this._loadModalCSS();
+        ensureHostUiCss(); this._loadModalCSS();
         this._injectButtonStyles();
 
         // 获取配置
@@ -195,28 +195,12 @@ export class EntryButton {
         btn.id = this.embeddedId;
 
         // 使用 ST 的通用按钮类名，保持外观一致性
-        btn.className = 'mes_text_paste';
+        btn.className = 'mes_text_paste ccore-host-sendbar-btn';
         btn.title = 'Continuity 菜单';
 
         // 简单的图标样式
         btn.innerHTML = 'Cc';
-        Object.assign(btn.style, {
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '13px',
-            fontWeight: 'bold',
-            marginLeft: '5px',
-            order: '9999', // 确保排在最后
-            border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-            borderRadius: '6px',
-            width: '30px',
-            height: '30px',
-            boxSizing: 'border-box',
-            userSelect: 'none',
-            webkitUserSelect: 'none',
-        });
+        btn.style.order = '9999'; // 样式由 ccore-host-ui.css .ccore-host-sendbar-btn 统一控制
 
         btn.addEventListener('click', () => {
             this._toggleMenu(btn);
@@ -389,24 +373,10 @@ export class EntryButton {
 
         const btn = document.createElement('div');
         btn.id = id;
-        btn.className = 'mes_text_paste';
+        btn.className = 'mes_text_paste ccore-host-sendbar-btn';
         btn.title = title;
         btn.innerHTML = `<i class="fa-solid ${iconClass}"></i>`;
-        Object.assign(btn.style, {
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '13px',
-            fontWeight: 'bold',
-            marginLeft: '5px',
-            order: '9999',
-            border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-            borderRadius: '6px',
-            width: '30px',
-            height: '30px',
-            boxSizing: 'border-box'
-        });
+        btn.style.order = '9999';
         btn.addEventListener('click', onClick);
         targetContainer.appendChild(btn);
     }
@@ -465,10 +435,10 @@ export class EntryButton {
                 left: 10px;
                 width: 30px;
                 height: 30px;
-                border-radius: 6px;
-                background-color: var(--smart-background, #202123);
-                color: var(--smart-text-color, #fff);
-                border: 2px solid var(--smart-border-color, rgba(128,128,128,0.5));
+                border-radius: var(--ccore-host-radius, 6px);
+                background-color: var(--ccore-host-bg, #202123);
+                color: var(--ccore-host-text, #fff);
+                border: 2px solid var(--ccore-host-cc-border);
                 box-shadow: 0 2px 5px rgba(0,0,0,0.2);
                 display: flex;
                 align-items: center;
@@ -541,8 +511,8 @@ export class EntryButton {
             display: 'flex',
             gap: '0',
             // 容器边框：与触发器边框样式一致，按钮作为整体
-            border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-            borderRadius: '6px',
+            border: '2px solid var(--ccore-host-cc-border)',
+            borderRadius: 'var(--ccore-host-radius)',
             padding: '0',
             height: '30px', // 显式锁死，对齐触发器
             boxSizing: 'border-box',
@@ -590,27 +560,11 @@ export class EntryButton {
             btn.dataset.action = item.action;
             btn.dataset.title = item.title;
             btn.innerHTML = `<i class="fa-solid ${item.icon}"></i>`;
-            Object.assign(btn.style, {
-                width: '26px',
-                height: '26px',
-                // 无边框：由父容器统一边框
-                borderRadius: '4px',
-                // ⚠️ 不设 color：让图标继承父容器（#leftSendForm）文本色，与 Cc 触发器 / messageAiButton 图标一致。
-                // 之前用 var(--smart-text-color, #fff) 是 ST 非标准变量，部分主题未定义 → fallback #fff，
-                // 浅色主题下图标变白不可见，导致"不同主题颜色不一致"。
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '14px',
-                boxSizing: 'border-box',
-                transition: 'background-color 0.2s',
-            });
-
             // 事件常驻绑定：点击/hover 时按当前禁用状态实时判断，
             // 使得进入聊天后无需重建菜单即可生效。
             btn.addEventListener('mouseenter', () => {
                 if (btn.dataset.disabled === 'true') return;
-                btn.style.backgroundColor = 'var(--smart-border-color, rgba(128,128,128,0.3))';
+                btn.style.backgroundColor = 'var(--ccore-host-hover-bg)';
             });
             btn.addEventListener('mouseleave', () => {
                 btn.style.backgroundColor = '';

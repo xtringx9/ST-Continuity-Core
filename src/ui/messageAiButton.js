@@ -55,6 +55,18 @@ function isNarrowViewport() {
         && window.matchMedia(NARROW_MEDIA_QUERY).matches;
 }
 
+function createStyledPopup(content, type, title, options = {}, extraClasses = []) {
+    ensureHostUiCss();
+    const popup = new Popup(content, type, title, options);
+    if (popup.dlg) {
+        popup.dlg.classList.add('ccore-st-popup');
+        for (const cls of (Array.isArray(extraClasses) ? extraClasses : [extraClasses])) {
+            if (cls) popup.dlg.classList.add(cls);
+        }
+    }
+    return popup;
+}
+
 // 按钮状态
 const STATE = {
     IDLE: 'idle',
@@ -93,6 +105,7 @@ export function addAiButtonToMessage(messageId) {
     if(!isInChatPage()) return;
     // 中转判断：不可见则不加（批量函数负责清理已存在的）
     if (!isMessageAiButtonVisible()) return;
+    ensureHostUiCss();
     try {
         const messageBlock = $(`.mes[mesid="${messageId}"]`);
         if (!messageBlock.length) return;
@@ -117,39 +130,13 @@ export function addAiButtonToMessage(messageId) {
                 alignItems: 'center',
             });
 
-        // 创建 Cc 触发器，使用 Cc 文字图标
-        // 注意：不再用 mes_button class（顶部按钮栏样式），改用浮动定位
         const button = $('<div>')
             .attr('title', BUTTON_TITLE)
             .attr('data-i18n', `[title]${BUTTON_TITLE}`)
             .addClass(`${BUTTON_CLASS} interactable`)
             .attr('tabindex', '0')
             .attr('role', 'button')
-            .css({
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '11px',
-                fontWeight: 'bold',
-                lineHeight: '1',
-                width: '22px',
-                height: '22px',
-                border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-                borderRadius: '6px',
-                boxSizing: 'border-box',
-                cursor: 'pointer',
-                opacity: 0.5,
-                transition: 'opacity 0.2s, background-color 0.3s, border-color 0.3s, color 0.3s',
-                userSelect: 'none',
-                webkitUserSelect: 'none', // 文本 "Cc"，避免拖动时变成选择文字
-            })
             .text('Cc');
-
-        // hover 时变明显（仿 swipe 按钮 opacity 行为，但比 swipe 的 0.3 更明显）
-        button.hover(
-            function () { $(this).css('opacity', 1); },
-            function () { $(this).css('opacity', 0.5); }
-        );
 
         // 楼层任务数显示（混合方案：有任务时按钮文字显示数字，无任务恢复 Cc）
         button.attr('data-mesid', messageId);
@@ -442,7 +429,7 @@ async function onInsertOuterSwipeAll(mesId) {
             $('<p>').text(`确定在Swipe #${Number(outerSwipeId) + 1} 之前插入一个空白位置吗？`),
             $('<p style="opacity:0.7;font-size:0.9em;">').text('插入后，当前及后面的全部异步生成内容都会后移一位。此操作不可恢复。'),
         );
-        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
             okButton: '插入',
             cancelButton: '取消',
         }).show();
@@ -477,7 +464,7 @@ async function onDeleteOuterSwipeAll(mesId) {
             $('<p>').text(`确定删除Swipe #${Number(outerSwipeId) + 1} 的全部异步生成内容吗？`),
             $('<p style="opacity:0.7;font-size:0.9em;">').text('将删除该Swipe的全部异步生成内容，并把后续Swipe的异步生成内容前移。此操作不可恢复。'),
         );
-        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
             okButton: '删除',
             cancelButton: '取消',
         }).show();
@@ -618,7 +605,7 @@ function createVersionSwitcher(mesId, genName) {
             .css({
                 cursor: 'pointer',
                 padding: '0 3px',
-                color: 'var(--smart-body-text-color, inherit)',
+                color: 'var(--ccore-host-text)',
                 fontWeight: 'bold',
             })
             .on('click', (e) => {
@@ -955,9 +942,9 @@ function createDialogHost(hostDoc) {
  * @param {string} okText
  * @returns {Promise<boolean>}
  */
-function openHostConfirm(host, $body, title, okText) {
+function openHostConfirm(host, $body, title, okText, popupClass = '') {
     if (!host.isIframe) {
-        return new Popup($body, POPUP_TYPE.CONFIRM, title, { okButton: okText, cancelButton: '取消' })
+        return createStyledPopup($body, POPUP_TYPE.CONFIRM, title, { okButton: okText, cancelButton: '取消' }, popupClass ? [popupClass] : [])
             .show()
             .then(result => result === POPUP_RESULT.AFFIRMATIVE);
     }
@@ -1245,9 +1232,9 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             cursor: 'pointer',
             userSelect: 'none',
             border: active
-                ? '1px solid var(--SmartThemeEmColor, rgba(128,128,128,0.9))'
-                : '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
-            background: active ? 'var(--SmartThemeQuoteColor, rgba(128,128,128,0.35))' : 'transparent',
+                ? '1px solid var(--ccore-host-accent-border)'
+                : '1px solid var(--ccore-host-border)',
+            background: active ? 'var(--ccore-host-accent-soft)' : 'transparent',
             color: 'inherit',
             fontWeight: active ? '600' : '400',
         });
@@ -1272,7 +1259,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
                 padding: '6px',
                 maxHeight: '132px',
                 overflowY: 'auto',
-                border: '1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5))',
+                border: '1px solid var(--ccore-host-border)',
                 borderRadius: '6px',
             });
         }
@@ -2217,7 +2204,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 弹窗挂载后（能量到真实高度）再对齐一次结果池高度
     setTimeout(syncResultHeight, 60);
     try {
-        const ok = await openHostConfirm(host, $body, '生成提示词', '生成');
+        const ok = await openHostConfirm(host, $body, '生成提示词', '生成', 'ccore-prompt-ask-popup');
         if (!ok) return null;
         // 记住本次标签筛选与所选提示词（下次打开同场景弹窗自动恢复）
         _writePromptDialogMemo(memoScope, {
@@ -2691,8 +2678,8 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
     };
 
     const $editArea = $(`
-        <div class="ccore-edit-area" data-ccore-gen="${IMAGE_GEN_NAME}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--smart-border-color,rgba(128,128,128,0.5));border-radius:5px;">
-            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--smart-body-text-color,inherit);min-height:24px;">
+        <div class="ccore-edit-area" data-ccore-gen="${IMAGE_GEN_NAME}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--ccore-host-border);border-radius:5px;">
+            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--ccore-host-text);min-height:24px;">
                 <span class="ccore-edit-ver-outer" style="opacity:0.6;margin-right:auto;">#${mesId} · ${outerSwipeDisplay} · 配图</span>
                 <span class="ccore-edit-ver-prev" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="上一个版本">‹</span>
                 <span class="ccore-edit-ver-label" data-ccore-ver-label style="padding:0 2px;min-width:20px;text-align:center;">0\u200b/\u200b0</span>
@@ -2870,7 +2857,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
                     .append($diskCb, document.createTextNode(`同时删除磁盘上关联的 ${imageCount} 张图片文件`)),
             );
         }
-        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
             okButton: '删除',
             cancelButton: '取消',
         }).show();
@@ -3076,10 +3063,10 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
                 const $body = $('<div>').append(
                     $('<p>').text('当前编辑器有未保存的改动，切换编辑器将丢弃该改动。是否继续？'),
                 );
-                const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
-                    okButton: '丢弃并切换',
-                    cancelButton: '取消',
-                }).show();
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
+            okButton: '丢弃并切换',
+            cancelButton: '取消',
+        }).show();
                 if (result !== POPUP_RESULT.AFFIRMATIVE) return;
             } catch (err) {
                 errorLog(LOG_TAG, '替换编辑器确认弹窗失败:', err);
@@ -3130,8 +3117,8 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
     //（ST 编辑态逻辑会连坐控制 .mes_edit_buttons 显隐，script.js 点编辑显示、取消隐藏，会误伤我们的按钮）。
     // 内联覆盖小尺寸：缩小 padding / font-size，保持版本栏细高。
     const $editArea = $(`
-        <div class="ccore-edit-area" data-ccore-gen="${generatorName}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--smart-border-color,rgba(128,128,128,0.5));border-radius:5px;">
-            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--smart-body-text-color,inherit);min-height:24px;">
+        <div class="ccore-edit-area" data-ccore-gen="${generatorName}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--ccore-host-border);border-radius:5px;">
+            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--ccore-host-text);min-height:24px;">
                 <span class="ccore-edit-ver-outer" style="opacity:0.6;margin-right:auto;">#${mesId} · ${outerSwipeDisplay}</span>
                 <span class="ccore-edit-ver-prev" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="上一个版本">‹</span>
                 <span class="ccore-edit-ver-label" data-ccore-ver-label style="padding:0 2px;min-width:20px;text-align:center;">0\u200b/\u200b0</span>
@@ -3214,7 +3201,7 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
             const $body = $('<div>').append(
                 $('<p>').text(`确定删除版本 ${delIdx + 1}（共 ${ids.length} 个）吗？此操作不可恢复。`),
             );
-            const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
+            const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
                 okButton: '删除',
                 cancelButton: '取消',
             }).show();
@@ -3477,7 +3464,7 @@ function confirmAndCloseOpenEditorsOnSwipe() {
         const $body = $('<div>').append(
             $('<p>').text('切换正文 swipe 前，该编辑器有未保存的改动，可保存或丢弃后关闭。'),
         );
-        new Popup($body, POPUP_TYPE.CONFIRM, '', {
+        createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
             okButton: '保存并关闭',
             cancelButton: '丢弃并关闭',
         }).show().then(res => {

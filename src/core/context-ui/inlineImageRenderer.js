@@ -33,6 +33,7 @@ const FINE_HOVER_QUERY = '(hover: hover) and (pointer: fine)';
 let initialized = false;
 let chatObserver = null;
 let observerTimer = null;
+const observerPendingIds = new Set();
 let scheduleTimer = null;
 let pendingAll = false;
 const pendingMesIds = new Set();
@@ -181,20 +182,13 @@ function buildEmptySlotElement({ mesId, outerSwipeId, planSwipeId, slot, runtime
 
     if (isGenerating) {
         const label = runtime.progressText || '生成中…';
-        const statusSpan = document.createElement('span');
-        statusSpan.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:2px 4px;';
-        statusSpan.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${escapeHtml(label)}</span>`;
-        pill.appendChild(statusSpan);
         pill.appendChild(buildCcPillButton({
-            iconClass: 'fa-solid fa-xmark',
-            title: '中止生图',
-            className: 'danger',
+            iconClass: 'fa-solid fa-spinner fa-spin',
+            label,
+            title: '正在生图（点击中止）',
             onClick: () => abortSlotGeneration(mesId, outerSwipeId, planSwipeId, slot.slotId),
         }));
-        return pill;
-    }
-
-    if (hasError) {
+    } else if (hasError) {
         pill.appendChild(buildCcPillButton({
             iconClass: 'fa-solid fa-triangle-exclamation',
             label: '重试',
@@ -340,44 +334,30 @@ function patchSlotImageWrap(wrap, ctx) {
         }
     }
 
-    // 3. 左上角生成中 / 错误提示
-    const oldStatus = wrap.querySelector('.ccore-img-status-tl');
-    if (oldStatus) oldStatus.remove();
-
+    // 3. 将生成中 / 打断 / 报错统一合并到「重绘」按钮，移出图片时顺滑缩回右下角
     const isGenerating = runtime.status === 'generating';
     const hasError = runtime.status === 'error' && !!runtime.error;
+    wrap.classList.toggle('is-generating', isGenerating);
+    wrap.classList.toggle('is-error', !isGenerating && hasError);
 
-    if (isGenerating) {
-        const tl = document.createElement('div');
-        tl.className = 'ccore-img-status-tl';
-        const span = document.createElement('span');
-        span.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
-        span.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${escapeHtml(runtime.progressText || '生成中…')}</span>`;
-        tl.appendChild(span);
-        tl.appendChild(buildCcPillButton({
-            iconClass: 'fa-solid fa-xmark',
-            title: '中止生图',
-            className: 'danger',
-            onClick: () => {
-                const cur = wrap._ccoreCtx;
-                if (cur) abortSlotGeneration(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId);
-            },
-        }));
-        wrap.appendChild(tl);
-    } else if (hasError) {
-        const tl = document.createElement('div');
-        tl.className = 'ccore-img-status-tl';
-        tl.appendChild(buildCcPillButton({
-            iconClass: 'fa-solid fa-triangle-exclamation',
-            label: '重试',
-            title: `生图失败（点击重试）：${runtime.error}`,
-            className: 'danger',
-            onClick: () => {
-                const cur = wrap._ccoreCtx;
-                if (cur) generateSlotImage(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId);
-            },
-        }));
-        wrap.appendChild(tl);
+    const regenBtn = wrap.querySelector('[data-act="regen"]');
+    if (regenBtn) {
+        if (isGenerating) {
+            regenBtn.dataset.state = 'generating';
+            regenBtn.classList.remove('danger');
+            regenBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+            regenBtn.title = `${runtime.progressText || '正在生图…'}（点击中止）`;
+        } else if (hasError) {
+            regenBtn.dataset.state = 'error';
+            regenBtn.classList.add('danger');
+            regenBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
+            regenBtn.title = `生图失败（点击重试）：${runtime.error}`;
+        } else {
+            regenBtn.dataset.state = 'idle';
+            regenBtn.classList.remove('danger');
+            regenBtn.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i>';
+            regenBtn.title = '再生成 1 张追加到此槽位';
+        }
     }
 }
 
@@ -394,6 +374,8 @@ function buildSlotImageWrap(ctx) {
 
     const imgEl = document.createElement('img');
     imgEl.className = 'ccore-inline-image-img';
+    imgEl.loading = 'lazy';
+    imgEl.decoding = 'async';
     imgEl.addEventListener('click', (e) => {
         e.stopPropagation();
         if (supportsHoverFine()) return;
@@ -480,23 +462,34 @@ function buildSlotImageWrap(ctx) {
 
     const rightGroup = document.createElement('div');
     rightGroup.className = 'ccore-img-bar-group';
-    rightGroup.appendChild(buildCcPillButton({
+    const regenBtn = buildCcPillButton({
         iconClass: 'fa-solid fa-arrows-rotate',
         title: '再生成 1 张追加到此槽位',
         onClick: () => {
             const cur = wrap._ccoreCtx;
-            if (cur) generateSlotImage(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId);
+            if (!cur) return;
+            if (cur.runtime?.status === 'generating') {
+                abortSlotGeneration(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId);
+            } else {
+                generateSlotImage(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId);
+            }
         },
-    }));
-    rightGroup.appendChild(buildCcPillButton({
+    });
+    regenBtn.setAttribute('data-act', 'regen');
+    rightGroup.appendChild(regenBtn);
+
+    const editBtn = buildCcPillButton({
         iconClass: 'fa-solid fa-pen-to-square',
         title: '编辑配图槽位',
         onClick: () => {
             const cur = wrap._ccoreCtx;
             if (cur) openImageSlotEditor({ mesId: cur.mesId, outerSwipeId: cur.outerSwipeId, planSwipeId: cur.planSwipeId, slotId: cur.slot.slotId });
         },
-    }));
-    rightGroup.appendChild(buildCcPillButton({
+    });
+    editBtn.setAttribute('data-act', 'edit');
+    rightGroup.appendChild(editBtn);
+
+    const delBtn = buildCcPillButton({
         iconClass: 'fa-solid fa-trash-can',
         title: '删除当前这张图片',
         className: 'danger',
@@ -505,31 +498,37 @@ function buildSlotImageWrap(ctx) {
             if (!cur) return;
             const body = document.createElement('div');
             body.textContent = '确定永久删除当前这张图片吗？';
-            const res = await new Popup(body, POPUP_TYPE.CONFIRM, '', {
+            const delPopup = new Popup(body, POPUP_TYPE.CONFIRM, '', {
                 okButton: '删除',
                 cancelButton: '取消',
-            }).show();
+            });
+            delPopup.dlg?.classList.add('ccore-st-popup');
+            const res = await delPopup.show();
             if (res !== POPUP_RESULT.AFFIRMATIVE) return;
             await deleteSlotSingleImage(cur.mesId, cur.outerSwipeId, cur.planSwipeId, cur.slot.slotId, cur.activeImg.imageId, { deleteDiskFile: true });
             showToast('已删除图片', 'success');
         },
-    }));
+    });
+    delBtn.setAttribute('data-act', 'delete');
+    rightGroup.appendChild(delBtn);
 
     bar.append(leftGroup, midGroup, rightGroup);
     wrap.appendChild(bar);
 
-    // 右上角独立大图预览按钮（与左上角状态标互不重叠；桌面 hover / 触屏点图展开时显示）
-    const topRightBar = document.createElement('div');
-    topRightBar.className = 'ccore-img-bar-tr';
-    topRightBar.appendChild(buildCcPillButton({
+    // 顶部通栏渐变黑影 + 右上角独立大图预览按钮
+    const topBar = document.createElement('div');
+    topBar.className = 'ccore-img-bar-top';
+    const expandBtn = buildCcPillButton({
         iconClass: 'fa-solid fa-expand',
         title: '查看大图预览',
         onClick: () => {
             const cur = wrap._ccoreCtx;
             if (cur) openImageLightbox(cur.slot, cur.activeImg.imageId);
         },
-    }));
-    wrap.appendChild(topRightBar);
+    });
+    expandBtn.setAttribute('data-act', 'expand');
+    topBar.appendChild(expandBtn);
+    wrap.appendChild(topBar);
 
     patchSlotImageWrap(wrap, ctx);
     return wrap;
@@ -746,10 +745,16 @@ function setupInlineImageObserver() {
         }
         if (affectedIds.length === 0) return;
 
+        for (const id of affectedIds) {
+            observerPendingIds.add(id);
+        }
+
         if (observerTimer) clearTimeout(observerTimer);
         observerTimer = setTimeout(() => {
             observerTimer = null;
-            for (const id of affectedIds) {
+            const ids = [...observerPendingIds];
+            observerPendingIds.clear();
+            for (const id of ids) {
                 renderInlineImagesForMessage(id);
             }
         }, 200);

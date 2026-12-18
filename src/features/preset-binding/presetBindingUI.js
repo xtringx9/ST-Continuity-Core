@@ -7,6 +7,7 @@ import { eventSource, event_types } from '../../../../../../../script.js';
 import { translate } from '../../../../../../i18n.js';
 import { getPresetBinding, setPresetBinding, getCurrentPreset } from './presetBindingState.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 
 // 按钮样式（注入到页面 <style> 一次）
 const CC_PRESET_BIND_STYLES = `
@@ -14,16 +15,16 @@ const CC_PRESET_BIND_STYLES = `
     margin-left: 6px;
 }
 #cc-preset-bind[data-bound="true"] {
-    color: var(--SmartThemeSuccessColor, #5c5) !important;
+    color: var(--ccore-host-success) !important;
 }
 #cc-preset-bind[data-bound="true"]:hover {
-    color: var(--SmartThemeSuccessColor, #5c5) !important;
+    color: var(--ccore-host-success) !important;
 }
 #cc-preset-bind[data-bound="false"] {
-    color: var(--SmartThemeDimColor, #8a8a8a) !important;
+    color: var(--ccore-host-text-dim) !important;
 }
 #cc-preset-bind[data-bound="false"]:hover {
-    color: var(--SmartThemeQuoteColor, #6cf) !important;
+    color: var(--ccore-host-accent) !important;
 }
 `;
 
@@ -85,6 +86,7 @@ async function onToggleClick() {
 }
 
 export function initPresetBindingUI() {
+    ensureHostUiCss();
     if ($('#cc-preset-bind-style').length === 0) {
         $('<style>').attr('id', 'cc-preset-bind-style').text(CC_PRESET_BIND_STYLES).appendTo('head');
     }

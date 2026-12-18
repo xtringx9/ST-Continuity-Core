@@ -11,8 +11,13 @@ import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/im
 import { parseImagePlanText, formatImagePlanSummary } from '../services/image/imagePlanParser.js';
 import { getOuterSwipeId, getActiveImagePlan, saveImagePlan, readImagePlanVersion, updateSlotInPlan, removeSlotFromPlan } from '../services/image/imagePlanStore.js';
 import { assembleSlotPrompt, generateSlotImage, deletePlanDiskImages } from '../services/image/slotImageService.js';
+import { parseNaiGridPos, buildNaiDirectPayload, buildStNaiPayload } from '../services/image/naiPayload.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { showToast } from '../shared/Toast.js';
+import {
+    ready as promptLibraryReady,
+    isPromptLibraryLoaded,
+} from '../singleton/promptLibraryStore.js';
 import {
     ready as charStoreReady,
     isImageCharacterStoreLoaded,
@@ -93,8 +98,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
     const draft = normalizeSlot(JSON.parse(JSON.stringify(sourceSlot)), { defaultSize });
     const paragraphs = getParagraphsForMessage(mesId);
-    const presets = listAvailablePresets();
+    let presets = listAvailablePresets();
     let storeLoadTriggered = false;
+    let promptLibLoadTriggered = false;
 
     const root = document.createElement('div');
     root.className = 'ccore-slot-popup-root';
@@ -110,31 +116,6 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             </div>
         </div>
         <div class="ccore-slot-popup-scroll">
-        <div class="ccore-slot-section">
-            <div class="ccore-slot-section-title"><span>段落定位</span></div>
-            <div class="ccore-slot-grid-2">
-                <div class="ccore-slot-field">
-                    <label>插入位置</label>
-                    <select data-field="at">
-                        <option value="after"${draft.anchor.at !== 'before' ? ' selected' : ''}>段落之后</option>
-                        <option value="before"${draft.anchor.at === 'before' ? ' selected' : ''}>段落之前</option>
-                    </select>
-                </div>
-                <div class="ccore-slot-field">
-                    <label>选择段落（兜底索引）</label>
-                    <select data-field="para"></select>
-                </div>
-                <div class="ccore-slot-field">
-                    <label>原文定位片段 (quote)</label>
-                    <input type="text" data-field="quote" value="${escapeHtml(draft.anchor.quote)}" placeholder="留空则按所选段落索引定位" />
-                </div>
-                <div class="ccore-slot-field">
-                    <label>同名片段序号 (occurrence, 从0起)</label>
-                    <input type="number" data-field="occurrence" min="0" step="1" value="${escapeHtml(String(draft.anchor.occurrence ?? 0))}" />
-                </div>
-            </div>
-        </div>
-
         <div class="ccore-slot-section">
             <div class="ccore-slot-section-title"><span>场景画面与出图参数</span></div>
             <div class="ccore-slot-grid-2">
@@ -173,6 +154,35 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         <details class="ccore-slot-section ccore-slot-preview">
             <summary style="cursor:pointer;font-size:12px;font-weight:600;">查看最终组装提示词预览</summary>
             <pre data-el="preview-pre"></pre>
+            <details class="ccore-slot-preview" style="margin-top:6px;">
+                <summary style="cursor:pointer;font-size:11px;opacity:0.85;">查看实际 NAI 请求体 JSON（发送给生图接口的真实结构）</summary>
+                <pre data-el="preview-json-pre"></pre>
+            </details>
+        </details>
+
+        <details class="ccore-slot-section ccore-slot-anchor-details">
+            <summary data-el="anchor-summary" style="cursor:pointer;font-size:12px;font-weight:600;">段落定位</summary>
+            <div class="ccore-slot-grid-2" style="margin-top:6px;">
+                <div class="ccore-slot-field">
+                    <label>插入位置</label>
+                    <select data-field="at">
+                        <option value="after"${draft.anchor.at !== 'before' ? ' selected' : ''}>段落之后</option>
+                        <option value="before"${draft.anchor.at === 'before' ? ' selected' : ''}>段落之前</option>
+                    </select>
+                </div>
+                <div class="ccore-slot-field">
+                    <label>选择段落（兜底索引）</label>
+                    <select data-field="para"></select>
+                </div>
+                <div class="ccore-slot-field">
+                    <label>原文定位片段 (quote)</label>
+                    <input type="text" data-field="quote" value="${escapeHtml(draft.anchor.quote)}" placeholder="留空则按所选段落索引定位" />
+                </div>
+                <div class="ccore-slot-field">
+                    <label>同名片段序号 (occurrence, 从0起)</label>
+                    <input type="number" data-field="occurrence" min="0" step="1" value="${escapeHtml(String(draft.anchor.occurrence ?? 0))}" />
+                </div>
+            </div>
         </details>
         </div>
     `;
@@ -218,35 +228,49 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     // 填充预设下拉
     const presetSel = $q('[data-field="preset"]');
     const presetWarnEl = $q('[data-el="preset-warn"]');
-    const presetOptions = [
-        { value: '', label: '跟随默认画风预设' },
-        { value: PRESET_NONE_SENTINEL, label: '不使用画风预设' },
-    ];
-    for (const p of presets) {
-        presetOptions.push({
-            value: p.id,
-            label: p.available ? p.name : `${p.name}（外部已缺失）`,
-        });
-    }
-    for (const optCfg of presetOptions) {
-        const opt = document.createElement('option');
-        opt.value = optCfg.value;
-        opt.textContent = optCfg.label;
-        presetSel.appendChild(opt);
-    }
-
-    if (draft.prompt.presetId && draft.prompt.presetId !== PRESET_NONE_SENTINEL) {
-        const matched = presets.find(p => p.id === draft.prompt.presetId || p.name === draft.prompt.presetId);
-        if (matched) {
-            draft.prompt.presetId = matched.id;
-        } else {
-            const ghost = document.createElement('option');
-            ghost.value = draft.prompt.presetId;
-            ghost.textContent = `${draft.prompt.presetId}（已失联）`;
-            presetSel.appendChild(ghost);
+    const populatePresetOptions = () => {
+        presets = listAvailablePresets();
+        const prevVal = presetSel.value || draft.prompt.presetId || '';
+        presetSel.innerHTML = '';
+        const presetOptions = [
+            { value: '', label: '跟随默认画风预设' },
+            { value: PRESET_NONE_SENTINEL, label: '不使用画风预设' },
+        ];
+        for (const p of presets) {
+            presetOptions.push({
+                value: p.id,
+                label: p.available ? p.name : `${p.name}（外部已缺失）`,
+            });
         }
+        for (const optCfg of presetOptions) {
+            const opt = document.createElement('option');
+            opt.value = optCfg.value;
+            opt.textContent = optCfg.label;
+            presetSel.appendChild(opt);
+        }
+
+        if (prevVal && prevVal !== PRESET_NONE_SENTINEL) {
+            const matched = presets.find(p => p.id === prevVal || p.name === prevVal);
+            if (matched) {
+                draft.prompt.presetId = matched.id;
+            } else {
+                const ghost = document.createElement('option');
+                ghost.value = prevVal;
+                ghost.textContent = `${prevVal}（已失联）`;
+                presetSel.appendChild(ghost);
+            }
+        }
+        presetSel.value = draft.prompt.presetId || '';
+    };
+    populatePresetOptions();
+
+    if (!isPromptLibraryLoaded() && !promptLibLoadTriggered) {
+        promptLibLoadTriggered = true;
+        promptLibraryReady().then(() => {
+            populatePresetOptions();
+            refreshPreview();
+        }).catch(() => {});
     }
-    presetSel.value = draft.prompt.presetId || '';
 
     const syncPresetWarning = () => {
         const val = presetSel.value;
@@ -286,7 +310,18 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     const refreshPreview = () => {
         syncDraftFromTopFields();
         syncPresetWarning();
-        const { preview } = assembleSlotPrompt(draft);
+        const latestCfg = configManager.getImageConfig();
+        const naiCfg = latestCfg?.nai || {};
+        const { request, preview } = assembleSlotPrompt(draft, { imageConfig: latestCfg });
+
+        const anchorSumEl = $q('[data-el="anchor-summary"]');
+        if (anchorSumEl) {
+            const posText = `第 ${draft.anchor.para + 1} 段${draft.anchor.at === 'before' ? '前' : '后'}`;
+            const quoteTrim = String(draft.anchor.quote || '').trim();
+            const quoteShort = quoteTrim ? ` · "${quoteTrim.slice(0, 12)}${quoteTrim.length > 12 ? '…' : ''}"` : '';
+            anchorSumEl.textContent = `段落定位（${posText}${quoteShort}）`;
+        }
+
         const lines = [
             `画幅: ${preview.size} | 预设: ${preview.presetName}`,
             `正向: ${preview.positive || '(空)'}`,
@@ -297,12 +332,39 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         }
         if (preview.characters.length > 0) {
             preview.characters.forEach((c, i) => {
-                lines.push(`角色${i + 1} [${c.pos}${c.refName ? ` · ${c.refName}` : ''}]: ${c.prompt || '(空)'}`);
+                const rawPos = request.characters[i]?.pos || '';
+                const parsedCoord = parseNaiGridPos(rawPos);
+                const coordLabel = parsedCoord.explicit
+                    ? `${rawPos} -> (${parsedCoord.x}, ${parsedCoord.y})`
+                    : 'auto (未指定坐标)';
+                lines.push(`Char #${i + 1} [${coordLabel}${c.refName ? ` · ${c.refName}` : ''}]: ${c.prompt || '(空)'}`);
                 if (c.uc) lines.push(`  └ UC: ${c.uc}`);
                 if (c.warning) lines.push(`  └ ⚠ ${c.warning}`);
             });
         }
         $q('[data-el="preview-pre"]').textContent = lines.join('\n');
+
+        const jsonPre = $q('[data-el="preview-json-pre"]');
+        if (jsonPre) {
+            const dims = parseImageSize(request.size || defaultSize);
+            const payloadArgs = {
+                prompt: preview.positive === '(空)' ? '' : preview.positive,
+                negative: preview.negative === '(空)' ? '' : preview.negative,
+                model: naiCfg.model || 'nai-diffusion-4-5-full',
+                width: dims.width,
+                height: dims.height,
+                steps: Number(naiCfg.steps) || 28,
+                scale: Number(naiCfg.scale) || 5,
+                sampler: naiCfg.sampler || 'k_euler_ancestral',
+                noiseSchedule: naiCfg.noiseSchedule || 'karras',
+                seed: 0,
+                characters: request.characters,
+            };
+            const payloadObj = naiCfg.mode === 'st'
+                ? buildStNaiPayload(payloadArgs)
+                : buildNaiDirectPayload(payloadArgs);
+            jsonPre.textContent = JSON.stringify(payloadObj, null, 2);
+        }
     };
 
     const syncCardRefHeader = (card, ch) => {
@@ -758,7 +820,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         okButton: '保存',
         cancelButton: '取消',
     });
-    popup.dlg?.classList.add('ccore-slot-popup-dlg');
+    popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
 
     $q('[data-act="save-generate"]').addEventListener('click', () => {
         if (!persistDraft()) return;
@@ -784,10 +846,12 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             wrap.appendChild(label);
         }
 
-        const res = await new Popup(wrap, POPUP_TYPE.CONFIRM, '', {
+        const confirmPopup = new Popup(wrap, POPUP_TYPE.CONFIRM, '', {
             okButton: '删除槽位',
             cancelButton: '取消',
-        }).show();
+        });
+        confirmPopup.dlg?.classList.add('ccore-st-popup');
+        const res = await confirmPopup.show();
         if (res !== POPUP_RESULT.AFFIRMATIVE) return;
 
         if (deleteDiskCb?.checked && latestSlot) {
@@ -934,7 +998,7 @@ export function openImagePlanImportModal(mesId) {
         okButton: '保存为新方案',
         cancelButton: '取消',
     });
-    popup.dlg?.classList.add('ccore-slot-popup-dlg');
+    popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
 
     root.querySelector('[data-act="save-overwrite"]')?.addEventListener('click', () => {
         if (commitImport('overwrite')) {

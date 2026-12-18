@@ -73,9 +73,7 @@ export function expandImagePlanPlaceholders(template, {
     const safeSize = String(defaultSize || '832x1216').trim() || '832x1216';
 
     return template
-        .replace(/\{\{\s*ccore_image_max_slots\s*\}\}/gi, '3')
         .replace(/\{\{\s*ccore_image_default_size\s*\}\}/gi, safeSize)
-        .replace(/\{\{\s*ccore_image_presets\s*\}\}/gi, '')
         .replace(/\{\{\s*ccore_image_charlib\s*\}\}/gi, String(charLibText || ''));
 }
 

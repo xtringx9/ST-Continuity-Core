@@ -27,6 +27,7 @@
 
 import { promptManager } from '../../../../../../openai.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 import configManager from '../../singleton/configManager.js';
 import { escapeHtmlEntities as escapeHtml } from '../../utils/textConverter.js';
 
@@ -95,7 +96,7 @@ const STYLES = `
     font-size: 13px;
     padding-right: 24px;
 }
-#${CC_SEARCH_ID} .cc-pm-search-input:focus { outline: none; border-color: var(--SmartThemeQuoteColor, #6cf); }
+#${CC_SEARCH_ID} .cc-pm-search-input:focus { outline: none; border-color: var(--ccore-host-accent); }
 #${CC_SEARCH_ID} .cc-pm-search-clear {
     position: absolute;
     right: 5px;
@@ -107,12 +108,12 @@ const STYLES = `
     padding: 0;
     font-size: 13px;
     line-height: 1;
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
 }
-#${CC_SEARCH_ID} .cc-pm-search-clear:hover { color: var(--SmartThemeQuoteColor, #6cf); }
+#${CC_SEARCH_ID} .cc-pm-search-clear:hover { color: var(--ccore-host-accent); }
 #${CC_SEARCH_ID} .cc-pm-search-count {
     font-size: 11px;
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
     white-space: nowrap;
 }
 /* —— 搜索工具条按钮：统一用原生 menu_button 观感 + 可见填充（ButtonFill） —— */
@@ -120,28 +121,28 @@ const STYLES = `
     cursor: pointer;
     font-size: 13px;
     line-height: 1;
-    color: var(--SmartThemeBodyColor);
+    color: var(--ccore-host-text);
     width: 22px;
     height: 22px;
     padding: 0;
     margin: 0 !important;
     background-color: var(--ButtonFill, var(--SmartThemeBlurTintColor));
-    border: 1px solid var(--SmartThemeBorderColor);
+    border: 1px solid var(--ccore-host-border);
     border-radius: 4px;
     flex: 0 0 auto;
 }
 #${CC_SEARCH_ID} .cc-pm-search-btn:disabled { opacity: 0.4; cursor: default; }
 #${CC_SEARCH_ID} .cc-pm-search-btn:not(:disabled):hover {
     /* 覆盖 ST menu_button hover 的 var(--white30a)，保持可见不半透明 */
-    color: var(--SmartThemeQuoteColor, #6cf);
-    border-color: var(--SmartThemeQuoteColor, #6cf);
+    color: var(--ccore-host-accent);
+    border-color: var(--ccore-host-accent);
     background-color: var(--ButtonFill, var(--SmartThemeBlurTintColor)) !important;
 }
 #${CC_SEARCH_ID} .cc-pm-search-results {
     display: none;
     max-height: 180px;
     overflow-y: auto;
-    border: 1px solid var(--SmartThemeBorderColor);
+    border: 1px solid var(--ccore-host-border);
     border-radius: 4px;
     background: var(--ButtonFill, var(--SmartThemeBlurTintColor));
 }
@@ -159,7 +160,7 @@ const STYLES = `
     text-overflow: ellipsis;
 }
 #${CC_SEARCH_ID} .cc-pm-search-result-item:hover { background: var(--black30a); border-left-color: var(--SmartThemeQuoteColor, #6cf); }
-#${CC_SEARCH_ID} .cc-pm-search-result-item .cc-pm-hit-badge { color: var(--SmartThemeDimColor, #8a8a8a); font-size: 11px; }
+#${CC_SEARCH_ID} .cc-pm-search-result-item .cc-pm-hit-badge { color: var(--ccore-host-text-dim); font-size: 11px; }
 
 /* 列表条目高亮：命中浅色描边，当前项加深 + 背景 */
 .completion_prompt_manager_prompt.${CC_HIT_CLASS} {
@@ -590,6 +591,7 @@ function ensureStyles() {
 
 // ---- UI 生命周期 ----
 export function initPromptEntrySearchUI() {
+    ensureHostUiCss();
     ensureStyles();
     heartbeatTimer = setInterval(onTick, 500);
     onTick();

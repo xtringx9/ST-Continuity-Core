@@ -148,6 +148,131 @@ function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeI
     _emitRunningTaskChanged();
 }
 
+/**
+ * 外部生成流程（如 NAI 文生图）开始时登记一条运行中记录（支持工作台无楼层场景）
+ * @param {Object} [params]
+ * @returns {string} runId
+ */
+export function beginExternalGenerationRecord({
+    generatorName = 'NAI生图',
+    mesId = null,
+    swipeId = null,
+    chatKey = '',
+    sourceLabel = '',
+    kind = 'image',
+    debugData = {},
+} = {}) {
+    const runId = _nextRunId();
+    let resolvedChatKey = String(chatKey || '').trim();
+    if (!resolvedChatKey || resolvedChatKey === '::' || resolvedChatKey === 'unknown') {
+        const current = _getChatKey();
+        resolvedChatKey = (current && current !== '::' && current !== 'unknown') ? current : '工作台::文生图';
+    }
+    const normalizedMesId = (mesId === null || mesId === undefined || Number.isNaN(Number(mesId)))
+        ? null
+        : Number(mesId);
+    runningTasks.set(runId, {
+        chatKey: resolvedChatKey,
+        mesId: normalizedMesId,
+        generatorName: String(generatorName || 'NAI生图'),
+        taskKey: runId,
+        swipeId: swipeId ?? null,
+        startedAt: Date.now(),
+        kind: String(kind || 'image'),
+        sourceLabel: String(sourceLabel || ''),
+        debugData: debugData && typeof debugData === 'object' ? { ...debugData } : {},
+    });
+    _emitRunningTaskChanged();
+    return runId;
+}
+
+/**
+ * 更新外部生成记录（支持运行中增量刷新与已落盘记录补写保存路径）
+ * @param {string} idOrRunId
+ * @param {Object} [partialDebugData]
+ */
+export function updateExternalGenerationRecord(idOrRunId, partialDebugData = {}) {
+    if (!idOrRunId || !partialDebugData || typeof partialDebugData !== 'object') return;
+    const running = runningTasks.get(idOrRunId);
+    if (running) {
+        running.debugData = { ...(running.debugData || {}), ...partialDebugData };
+        try { window.updateRunningRecord?.(idOrRunId, running.debugData); } catch { /* 忽略 */ }
+        return;
+    }
+    const finished = _findRecordEntry(idOrRunId);
+    if (finished?.record) {
+        finished.record.debugData = { ...(finished.record.debugData || {}), ...partialDebugData };
+        _savePendingToStorage();
+        window.dispatchEvent(new CustomEvent('ccore-pending-cleared', {
+            detail: { generatorName: finished.record.context?.generatorName, mesId: finished.record.context?.mesId },
+        }));
+    }
+}
+
+/**
+ * 结束外部生成记录并归档为已保存或失败（绝不标为 pending，不增加待处理红点）
+ * @param {string} runId
+ * @param {{ status?: 'saved'|'error', debugData?: Object, note?: string }} [result]
+ * @returns {string} recordId
+ */
+export function finishExternalGenerationRecord(runId, { status = 'saved', debugData = {}, note = '' } = {}) {
+    const running = runningTasks.get(runId);
+    const resolvedChatKey = running?.chatKey || '工作台::文生图';
+    const resolvedGenName = running?.generatorName || 'NAI生图';
+    const resolvedMesId = running?.mesId ?? null;
+    const resolvedSwipeId = running?.swipeId ?? null;
+    const resolvedKind = running?.kind || 'image';
+    const resolvedSourceLabel = running?.sourceLabel || '';
+    const baseDebug = running?.debugData && typeof running.debugData === 'object' ? running.debugData : {};
+
+    _untrackRunningTask(runId);
+
+    const safeStatus = status === 'error' ? 'error' : 'saved';
+    const recordId = _nextPendingId();
+    const mesToken = resolvedMesId === null ? '__workbench__' : resolvedMesId;
+    const key = `${resolvedChatKey}::${resolvedGenName}::${mesToken}`;
+    const mergedDebug = { ...baseDebug, ...(debugData && typeof debugData === 'object' ? debugData : {}) };
+    delete mergedDebug.onAbort;
+
+    const context = {
+        mesId: resolvedMesId,
+        swipeId: resolvedSwipeId,
+        generatorName: resolvedGenName,
+        chatKey: resolvedChatKey,
+        kind: resolvedKind,
+        sourceLabel: resolvedSourceLabel,
+        recordId,
+    };
+
+    const records = pendingResults.get(key) || [];
+    records.push({
+        id: recordId,
+        status: safeStatus,
+        createdAt: Date.now(),
+        note: String(note || ''),
+        context,
+        debugData: mergedDebug,
+    });
+    pendingResults.set(key, records);
+    _savePendingToStorage();
+    window.dispatchEvent(new CustomEvent('ccore-pending-cleared', {
+        detail: { generatorName: resolvedGenName, mesId: resolvedMesId },
+    }));
+    try {
+        window.notifyGenerationCompleted?.({
+            recordId,
+            runId,
+            generatorName: resolvedGenName,
+            mesId: resolvedMesId,
+            chatKey: resolvedChatKey,
+            status: safeStatus,
+        });
+        window.closeRunningRecord?.(runId);
+    } catch { /* 忽略 */ }
+
+    return recordId;
+}
+
 function _updateRunningTask(runId, debugData) {
     const entry = runningTasks.get(runId);
     if (entry) entry.debugData = debugData || {};
@@ -582,7 +707,7 @@ export function getAllPendingRecords() {
         const parts = String(key).split('::');
         const chatKey = `${parts[0] || ''}::${parts[1] || ''}`;
         const generatorName = parts[2] || '';
-        const mesId = Number(parts[3]);
+        const mesId = parts[3] === '__workbench__' ? null : Number(parts[3]);
         (records || []).forEach(r => {
             if (r && typeof r === 'object') {
                 out.push({ key, chatKey, generatorName, mesId, ...r, swipeId: r.context?.swipeId });
@@ -597,7 +722,7 @@ export function getAllPendingRecords() {
     for (const [runId, t] of runningTasks) {
         if (!t.chatKey || t.mesId === undefined) continue;
         out.push({
-            key: `running::${t.chatKey}::${t.generatorName}::${t.mesId}`,
+            key: `running::${t.chatKey}::${t.generatorName}::${t.mesId === null ? '__workbench__' : t.mesId}`,
             chatKey: t.chatKey,
             generatorName: t.generatorName,
             mesId: t.mesId,
@@ -607,6 +732,8 @@ export function getAllPendingRecords() {
             createdAt: t.startedAt || Date.now(),
             // 运行中记录也带来源提示词 id + 楼层锚点（生成前已算好），列表卡片无需等生成完才有来源
             context: {
+                ...(t.kind ? { kind: t.kind } : {}),
+                ...(t.sourceLabel ? { sourceLabel: t.sourceLabel } : {}),
                 ...(t.promptIds?.length ? { promptIds: t.promptIds } : {}),
                 ...(t.floorAnchor !== null && t.floorAnchor !== undefined ? { floorAnchor: t.floorAnchor } : {}),
                 ...(typeof t.floorAnchorFloor === 'number' ? { floorAnchorFloor: t.floorAnchorFloor } : {}),

@@ -193,71 +193,41 @@ function renderProfileOptions(selectedId = '') {
 }
 
 function renderPresetOptions(selectedPresetId) {
-    const presetSel = $('np-imgcfg-preset');
     const testPresetSel = $('np-imgcfg-test-preset');
-    const warnEl = $('np-imgcfg-preset-warn');
-    if (!presetSel) return;
+    if (!testPresetSel) return;
 
     const availableList = listAvailablePresets();
-    const targetId = selectedPresetId !== undefined ? selectedPresetId : presetSel.value;
+    const activeDefaultId = selectedPresetId !== undefined
+        ? String(selectedPresetId || '').trim()
+        : String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim();
+    const activeHit = activeDefaultId
+        ? availableList.find(p => p.id === activeDefaultId || p.name === activeDefaultId)
+        : null;
 
-    presetSel.innerHTML = '<option value="">（不使用画风预设）</option>';
+    const prevTestVal = testPresetSel.value || FOLLOW_DEFAULT_PRESET;
+    testPresetSel.innerHTML = '';
+    const followOpt = doc.createElement('option');
+    followOpt.value = FOLLOW_DEFAULT_PRESET;
+    followOpt.textContent = activeHit
+        ? `跟随默认画风预设（当前：${activeHit.name}）`
+        : '跟随默认画风预设（当前未设置）';
+    testPresetSel.appendChild(followOpt);
+
+    const noneOpt = doc.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '不使用画风预设';
+    testPresetSel.appendChild(noneOpt);
+
     for (const item of availableList) {
+        if (!item.available) continue;
         const opt = doc.createElement('option');
         opt.value = item.id;
-        opt.textContent = item.available ? item.name : `${item.name}（外部已缺失）`;
-        presetSel.appendChild(opt);
+        opt.textContent = item.name;
+        testPresetSel.appendChild(opt);
     }
 
-    let missingWarning = '';
-    if (targetId) {
-        const hit = availableList.find(p => p.id === targetId || p.name === targetId);
-        if (hit) {
-            presetSel.value = hit.id;
-            if (!hit.available) {
-                missingWarning = `⚠ 默认画风预设「${hit.name}」在外部数据源（st-chatu8）中已不存在，请重新选择或关联。`;
-            }
-        } else {
-            const ghost = doc.createElement('option');
-            ghost.value = targetId;
-            ghost.textContent = `${targetId}（已失联）`;
-            presetSel.appendChild(ghost);
-            presetSel.value = targetId;
-            missingWarning = `⚠ 默认画风预设（${targetId}）已失联，请重新选择。`;
-        }
-    } else {
-        presetSel.value = '';
-    }
-
-    if (warnEl) {
-        warnEl.textContent = missingWarning;
-        warnEl.style.display = missingWarning ? '' : 'none';
-    }
-
-    if (testPresetSel) {
-        const prevTestVal = testPresetSel.value || FOLLOW_DEFAULT_PRESET;
-        testPresetSel.innerHTML = '';
-        const followOpt = doc.createElement('option');
-        followOpt.value = FOLLOW_DEFAULT_PRESET;
-        followOpt.textContent = '跟随默认画风预设';
-        testPresetSel.appendChild(followOpt);
-
-        const noneOpt = doc.createElement('option');
-        noneOpt.value = '';
-        noneOpt.textContent = '不使用画风预设';
-        testPresetSel.appendChild(noneOpt);
-
-        for (const item of availableList) {
-            if (!item.available) continue;
-            const opt = doc.createElement('option');
-            opt.value = item.id;
-            opt.textContent = item.name;
-            testPresetSel.appendChild(opt);
-        }
-
-        const hasPrev = Array.from(testPresetSel.options).some(o => o.value === prevTestVal);
-        testPresetSel.value = hasPrev ? prevTestVal : FOLLOW_DEFAULT_PRESET;
-    }
+    const hasPrev = Array.from(testPresetSel.options).some(o => o.value === prevTestVal);
+    testPresetSel.value = hasPrev ? prevTestVal : FOLLOW_DEFAULT_PRESET;
 }
 
 function renderPromptGroupPicker(selectedGroupIds) {
@@ -473,7 +443,7 @@ function collectDraftFromForm() {
             scale: Number($('np-imgcfg-scale')?.value),
             sampler: $('np-imgcfg-sampler')?.value || 'k_euler_ancestral',
             noiseSchedule: $('np-imgcfg-noise')?.value || 'karras',
-            defaultPresetId: $('np-imgcfg-preset')?.value || '',
+            defaultPresetId: String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim(),
         },
         prompt: {
             promptGroupIds: [...workingPromptGroupIds],
@@ -836,6 +806,10 @@ async function handleRunTestGenerate() {
                 folder: IMAGE_TEST_FOLDER,
                 imageId: generateImageId('test_img'),
                 signal: controller.signal,
+                recordMeta: {
+                    source: 'test',
+                    sourceLabel: '测试出图',
+                },
             },
         );
 
@@ -957,7 +931,6 @@ function bindChangeTracking() {
         'np-imgcfg-scale',
         'np-imgcfg-sampler',
         'np-imgcfg-noise',
-        'np-imgcfg-preset',
         'np-imgcfg-recent-floors',
         'np-imgcfg-module-filter-mode',
         'np-imgcfg-suppress-module-prompt',
@@ -1032,10 +1005,6 @@ function bindEvents() {
 
     $('np-imgcfg-profile-save')?.addEventListener('click', handleSaveProfile);
     $('np-imgcfg-profile-del')?.addEventListener('click', handleDeleteProfile);
-
-    $('np-imgcfg-preset')?.addEventListener('change', () => {
-        renderPresetOptions($('np-imgcfg-preset')?.value || '');
-    });
 
     $('np-imgcfg-open-promptlib')?.addEventListener('click', () => {
         window.dispatchEvent(new CustomEvent('ccore:open-prompt-library'));
@@ -1130,6 +1099,7 @@ export function initImageGenSettings(iframeDocument) {
                 originalConfigJson = JSON.stringify(originalConfig);
                 fillFormFromConfig(originalConfig);
             } else {
+                renderPresetOptions();
                 renderPromptGroupPicker();
             }
             checkForChanges();
@@ -1140,8 +1110,13 @@ export function initImageGenSettings(iframeDocument) {
         promptLibListenerBound = true;
         window.addEventListener(PROMPT_LIBRARY_EVENT, () => {
             if (!doc) return;
+            renderPresetOptions();
             renderPromptGroupPicker();
             checkForChanges();
+        });
+        window.addEventListener('ccore-image-config-changed', () => {
+            if (!doc) return;
+            refreshImageGenSettings(doc);
         });
     }
 }
@@ -1163,7 +1138,12 @@ export function refreshImageGenSettings(iframeDocument) {
         fillFormFromConfig(originalConfig);
         checkForChanges();
     } else {
-        renderPresetOptions();
+        const liveDefaultId = String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim();
+        if (originalConfig?.nai && originalConfig.nai.defaultPresetId !== liveDefaultId) {
+            originalConfig.nai.defaultPresetId = liveDefaultId;
+            originalConfigJson = JSON.stringify(originalConfig);
+        }
+        renderPresetOptions(liveDefaultId);
         renderPromptGroupPicker();
         renderModulePicker();
     }

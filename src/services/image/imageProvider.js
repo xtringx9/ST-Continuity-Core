@@ -4,6 +4,11 @@
 import configManager from '../../singleton/configManager.js';
 import { uploadImage } from '../../shared/imageBridge.js';
 import { naiProvider } from './naiProvider.js';
+import {
+    beginExternalGenerationRecord,
+    updateExternalGenerationRecord,
+    finishExternalGenerationRecord,
+} from '../moduleAiGenerator.js';
 
 const providers = new Map();
 providers.set('nai', naiProvider);
@@ -34,8 +39,22 @@ export function getImageProvider(id) {
     return provider;
 }
 
+function buildImageSummaryLines(generated) {
+    const presetLabel = generated.presetInfo?.status === 'ok'
+        ? generated.presetInfo.name
+        : (generated.presetInfo?.missing ? `${generated.presetInfo.name}（失联）` : '无');
+    return [
+        `尺寸: ${generated.width}×${generated.height}`,
+        `Seed: ${generated.seed ?? '未知'}`,
+        `模型: ${generated.model || '-'}`,
+        `模式: ${generated.mode || '-'}`,
+        `预设: ${presetLabel}`,
+        `耗时: ${generated.durationMs ?? 0}ms`,
+    ].join('\n');
+}
+
 /**
- * 调用生图后端生成图片（不自动落盘）
+ * 调用生图后端生成图片（不自动落盘；自动向「生成记录」面板上报实际请求体与摘要）
  * @param {Object} request
  * @param {Object} [options]
  * @returns {Promise<Object>}
@@ -43,7 +62,124 @@ export function getImageProvider(id) {
 export async function generateImage(request = {}, options = {}) {
     const providerId = options.provider || request.provider || options.imageConfig?.provider || configManager.getImageConfig()?.provider || 'nai';
     const provider = getImageProvider(providerId);
-    return provider.generate(request, options);
+
+    if (options.skipRecord === true) {
+        return provider.generate(request, options);
+    }
+
+    const startedAt = Date.now();
+    const recordMeta = options.recordMeta && typeof options.recordMeta === 'object' ? options.recordMeta : {};
+    const mergedController = new AbortController();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => mergedController.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            mergedController.abort();
+        } else {
+            externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+    }
+
+    const sourceLabel = String(recordMeta.sourceLabel || '').trim() || '工作台生图';
+    const runId = beginExternalGenerationRecord({
+        generatorName: recordMeta.generatorName || 'NAI生图',
+        mesId: recordMeta.mesId ?? null,
+        swipeId: recordMeta.swipeId ?? null,
+        chatKey: recordMeta.chatKey || '',
+        sourceLabel,
+        kind: 'image',
+        debugData: {
+            onAbort: () => mergedController.abort(),
+            capturedPrompt: '(正在构造 NAI 请求体…)',
+            response: '正在请求生图接口…',
+        },
+    });
+
+    let lastReqInfo = null;
+    const wrappedOnRequestBuilt = (info) => {
+        lastReqInfo = info;
+        if (typeof options.onRequestBuilt === 'function') {
+            try { options.onRequestBuilt(info); } catch { /* 忽略 */ }
+        }
+        updateExternalGenerationRecord(runId, {
+            capturedPrompt: info?.payload ? JSON.stringify(info.payload, null, 2) : '',
+            apiUsed: {
+                custom: info?.mode !== 'st',
+                model: info?.model || '',
+                source: `NAI (${info?.mode || 'direct'})`,
+                apiurl: info?.url || '',
+                size: (info?.width && info?.height) ? `${info.width}x${info.height}` : '',
+                steps: info?.steps,
+                scale: info?.scale,
+                sampler: info?.sampler,
+                noiseSchedule: info?.noiseSchedule,
+                preset: info?.presetInfo?.status === 'ok' ? info.presetInfo.name : '无',
+                seed: info?.seed,
+            },
+        });
+    };
+
+    try {
+        const generated = await provider.generate(request, {
+            ...options,
+            signal: mergedController.signal,
+            onRequestBuilt: wrappedOnRequestBuilt,
+        });
+        const summaryText = buildImageSummaryLines(generated);
+        const capturedPrompt = generated.requestPayload
+            ? JSON.stringify(generated.requestPayload, null, 2)
+            : (lastReqInfo?.payload ? JSON.stringify(lastReqInfo.payload, null, 2) : '');
+        const apiUsed = {
+            custom: generated.mode !== 'st',
+            model: generated.model || '',
+            source: `NAI (${generated.mode || 'direct'})`,
+            apiurl: generated.requestUrl || lastReqInfo?.url || '',
+            size: `${generated.width}×${generated.height}`,
+            steps: lastReqInfo?.steps,
+            scale: lastReqInfo?.scale,
+            sampler: lastReqInfo?.sampler,
+            noiseSchedule: lastReqInfo?.noiseSchedule,
+            preset: generated.presetInfo?.status === 'ok' ? generated.presetInfo.name : '无',
+            seed: generated.seed,
+        };
+        const recordId = finishExternalGenerationRecord(runId, {
+            status: 'saved',
+            debugData: {
+                capturedPrompt,
+                response: summaryText,
+                apiUsed,
+                endInfo: {
+                    status: 'ok',
+                    durationMs: generated.durationMs ?? (Date.now() - startedAt),
+                },
+            },
+        });
+        return {
+            ...generated,
+            _recordId: recordId,
+            _summaryText: summaryText,
+        };
+    } catch (err) {
+        const isAbort = err?.name === 'AbortError';
+        const errMsg = isAbort ? '已中止生图' : (err?.message || String(err || '生图失败'));
+        finishExternalGenerationRecord(runId, {
+            status: 'error',
+            debugData: {
+                capturedPrompt: lastReqInfo?.payload ? JSON.stringify(lastReqInfo.payload, null, 2) : '',
+                response: `错误: ${errMsg}`,
+                error: errMsg,
+                endInfo: {
+                    status: 'error',
+                    durationMs: Date.now() - startedAt,
+                },
+            },
+        });
+        throw err;
+    } finally {
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+    }
 }
 
 /**
@@ -60,6 +196,12 @@ export async function generateAndSaveImage(request = {}, options = {}) {
         imageId: options.imageId,
         folder: options.folder,
     });
+
+    if (generated._recordId && saved?.path) {
+        updateExternalGenerationRecord(generated._recordId, {
+            response: `${generated._summaryText || ''}\n保存路径: ${saved.path}`.trim(),
+        });
+    }
 
     return {
         ...generated,

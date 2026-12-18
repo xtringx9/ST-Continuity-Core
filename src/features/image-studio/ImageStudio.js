@@ -26,6 +26,31 @@ import { initReadMode, refreshReadMode } from './ReadMode.js';
 import { initImageGenSettings, refreshImageGenSettings } from './ImageGenSettings.js';
 import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
+import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
+import { openImagePresetEditDialog } from '../../shared/ImagePresetEditorDialog.js';
+import {
+    ready as promptLibraryReady,
+    PROMPT_LIBRARY_EVENT,
+    getPromptLibrary,
+    getImagePromptGroups,
+    isImagePromptGroup,
+    getImageTagCatalog,
+    findPromptInLibrary,
+    createLibraryPromptId,
+    mutatePromptLibrary,
+    savePromptLibraryNow,
+} from '../../singleton/promptLibraryStore.js';
+import { ensureDefaultImagePresetGroup } from '../../services/promptLibraryService.js';
+import {
+    DEFAULT_IMAGE_PRESET_GROUP_NAME,
+    flattenLibraryImagePresets,
+    normalizeImagePresetPrompt,
+} from '../../services/image/imagePresetCore.js';
+import {
+    uploadPresetPreviewToCcore,
+    resolvePresetPreviewSrc,
+    cleanupOrphanPresetPreviews,
+} from '../../services/image/imagePresetPreview.js';
 
 let doc = null;
 let presets = [];          // 当前预设列表（configManager.getNaiPresets() 的副本）
@@ -54,12 +79,36 @@ let editingId = null;      // 正在编辑的预设 id（null = 新建/按 name 
 let editingName = null;    // 编辑时的预设名（纯智绘姬预设首次建标签时用）
 let editingTags = [];       // 编辑弹层内当前标签（芯片编辑器工作副本）
 
+const PRESET_SOURCE_KEY = 'st_continuity_preset_source';
+function hasChatu8PresetSource() {
+    try {
+        const chatu8 = extension_settings?.[CHATU8_SETTINGS_KEY];
+        const hasYushe = Boolean(chatu8?.yushe && Object.keys(chatu8.yushe).length > 0);
+        return hasYushe || Boolean(configManager.isChatu8LauncherEnabled?.());
+    } catch {
+        return false;
+    }
+}
+function loadPresetSource() {
+    try {
+        const v = localStorage.getItem(PRESET_SOURCE_KEY);
+        if (v === 'chatu8' && hasChatu8PresetSource()) return 'chatu8';
+    } catch { /* 忽略 */ }
+    return 'library';
+}
+let presetSource = 'library';
+let activeGroupId = '';
+let eventsWired = false;
+
 /**
  * 初始化智绘姬NAI预设切换编辑器
  * 由 EntryButton 在 iframe onLoad 回调中调用。
  * @param {Document} iframeDocument Iframe 的文档对象
  */
 export function initImageStudio(iframeDocument) {
+    presetSource = loadPresetSource();
+    wirePresetSourceSyncEvents();
+    promptLibraryReady().then(() => { if (presetSource === 'library') renderAll(); });
     doc = iframeDocument;
     presets = configManager.getNaiPresets().map(p => ({ ...p }));
     tagLib = configManager.getNaiTags().map(t => ({ ...t }));
@@ -105,19 +154,22 @@ export function syncNaiTheme(iframeDocument) {
  * @param {Document} iframeDocument Iframe 的文档对象
  */
 export function syncNaiPresetData(iframeDocument) {
+    presetSource = loadPresetSource();
     if (!iframeDocument) return;
     doc = iframeDocument;
     try {
         presets = configManager.getNaiPresets().map(p => ({ ...p }));
         tagLib = configManager.getNaiTags().map(t => ({ ...t }));
         // 打开时把本地预设 name 与智绘姬 yushe key 对齐（自愈失联：智绘姬侧改名导致本地指向旧名）
-        reconcilePresetNamesWithChatu8();
+        if (hasChatu8PresetSource()) reconcilePresetNamesWithChatu8();
         // 打开时把智绘姬侧存在但本地无记录的预设自动纳入配置（含创建/更新日期）
-        ensureAllChatu8PresetsInConfig();
+        if (hasChatu8PresetSource()) ensureAllChatu8PresetsInConfig();
     } catch (e) {
         errorLog('[智绘姬NAI预设切换] 打开时重读配置失败:', e);
     }
     renderAll();
+    applyNavVisibility();
+    promptLibraryReady().then(() => { if (presetSource === 'library') renderAll(); });
     try { refreshImageGenSettings(doc); } catch (e) { /* 忽略 */ }
     try { refreshImageCharacters(doc); } catch (e) { /* 忽略 */ }
     // 若抽屉上次停在「图片管理」tab（keepAlive 保持激活状态），打开抽屉时也要刷新一次，
@@ -165,6 +217,7 @@ function bindThemeToggle() {
 
 // 根据当前激活的 view-section 显隐顶栏中带 data-nav 的按钮
 function applyNavVisibility() {
+    return applyNavVisibilityWithSource();
     const activeSection = doc.querySelector('.content-area .view-section.active');
     const target = activeSection ? activeSection.id.replace(/^view-/, '') : 'preset';
     doc.querySelectorAll('.app-header [data-nav]').forEach(b => {
@@ -221,6 +274,7 @@ function bindNavTabs() {
 }
 
 function bindStaticControls() {
+    bindPresetSourceControls();
     const search = doc.getElementById('np-search');
     if (search) {
         search.addEventListener('input', () => {
@@ -304,6 +358,7 @@ function bindStaticControls() {
 /* ============ 工具箱 ============ */
 
 function bindToolbox() {
+    bindChatu8PresetImporterButton();
     const importBtn = doc.getElementById('np-import-legacy');
     if (importBtn) importBtn.addEventListener('click', importLegacyPresets);
 
@@ -361,6 +416,7 @@ function onParsed(result) {
 
 // 打开「从解析结果添加预设」弹层，预填解析出的数据
 function openAddFromInspect() {
+    prepareAddFromInspectModal();
     if (!lastParsed) return;
     const mask = doc.getElementById('np-add-mask');
     const nameInput = doc.getElementById('np-add-name');
@@ -444,6 +500,10 @@ function bindAddFromInspect() {
                 return;
             }
             try {
+                if (presetSource === 'library') {
+                    await saveInspectPresetToLibrary(name, positive, negative, mask);
+                    return;
+                }
                 // 1) 在智绘姬 yushe 创建条目
                 const chatu8 = extension_settings[CHATU8_SETTINGS_KEY] || (extension_settings[CHATU8_SETTINGS_KEY] = {});
                 if (!chatu8.yushe) chatu8.yushe = {};
@@ -1078,6 +1138,7 @@ function showToolsResult(el, message, isError) {
 /* ============ 渲染 ============ */
 
 function renderAll() {
+    renderGroupFilter();
     renderTagBar();
     renderList();
 }
@@ -1115,6 +1176,7 @@ function refreshCurrentPresetUi(newName) {
 }
 
 function collectTags() {
+    if (presetSource === 'library') return collectLibraryImageTags();
     // 标签是一等概念（独立 tags 库），直接从标签库取，不依赖预设
     return (tagLib || []).map(t => t.name).sort((a, b) => a.localeCompare(b, 'zh'));
 }
@@ -1198,6 +1260,7 @@ function renderTagBar() {
 }
 
 function filteredPresets() {
+    if (presetSource === 'library') return filteredLibraryPresets();
     const items = mergePresetViews().filter(p => {
         // 收藏筛选（独立开关维度）
         if (favOnly && !p.favorite) return false;
@@ -1247,6 +1310,7 @@ function filteredPresets() {
 }
 
 function renderList() {
+    if (presetSource === 'library') return renderLibraryList();
     const list = doc.getElementById('np-list');
     if (!list) return;
     const items = filteredPresets();
@@ -1902,6 +1966,7 @@ function deleteChatu8Preset(name) {
 /* ============ 标签管理 ============ */
 
 function tagUsageCount(tag) {
+    if (presetSource === 'library') return libraryTagUsageCount(tag);
     return presets.filter(p => (p.tags || []).includes(tag)).length;
 }
 
@@ -1958,6 +2023,7 @@ function renderTagManager() {
 
 // 新建独立标签（无需关联任何预设，直接写入标签库）
 function onTagCreate() {
+    if (presetSource === 'library') return onLibraryTagCreate();
     const input = doc.getElementById('np-tag-new-name');
     if (!input) return;
     const tag = input.value.trim();
@@ -1976,6 +2042,7 @@ function onTagCreate() {
 
 // 改名：同步更新标签库 + 所有预设中的引用（若 new 已存在则合并去重）
 function onTagRename(oldTag) {
+    if (presetSource === 'library') return onLibraryTagRename(oldTag);
     const next = prompt(`将标签「${oldTag}」改名为：`, oldTag);
     if (next === null) return;
     const newTag = next.trim();
@@ -2007,6 +2074,7 @@ function onTagRename(oldTag) {
 
 // 删除：从标签库移除，并从所有预设中移除该引用
 async function onTagDelete(tag) {
+    if (presetSource === 'library') return onLibraryTagDelete(tag);
     const confirmed = await confirmWithDialog(doc, {
         title: '删除标签',
         message: `删除标签「${tag}」？`,
@@ -2028,6 +2096,7 @@ async function onTagDelete(tag) {
 
 // 在当前筛选范围内随机应用一个预设（排除智绘姬侧已失联的卡片）
 function randomApplyInRange() {
+    if (presetSource === 'library') return randomApplyLibraryInRange();
     // 复用当前筛选结果：标签 + 收藏 + 搜索 + 排序后的集合
     const pool = filteredPresets().filter(p => p.inChatu8 !== false && p.name);
     if (pool.length === 0) {
@@ -2186,6 +2255,827 @@ function registerTags(tagNames) {
         }
     }
     if (changed) persistTags();
+}
+
+/* ============ 提示词库模式（type: 'image'）与双数据源切换 ============ */
+
+function wirePresetSourceSyncEvents() {
+    if (eventsWired) return;
+    eventsWired = true;
+    window.addEventListener(PROMPT_LIBRARY_EVENT, () => {
+        if (!doc || !doc.body || presetSource !== 'library') return;
+        renderAll();
+    });
+    window.addEventListener('ccore-image-config-changed', () => {
+        if (!doc || !doc.body || presetSource !== 'library') return;
+        refreshCurrentLibraryPresetUi(getLibraryDefaultPresetId());
+    });
+}
+
+function applyNavVisibilityWithSource() {
+    const activeSection = doc.querySelector('.content-area .view-section.active');
+    const target = activeSection ? activeSection.id.replace(/^view-/, '') : 'preset';
+    const hasChatu8 = hasChatu8PresetSource();
+    if (!hasChatu8 && presetSource === 'chatu8') {
+        presetSource = 'library';
+    }
+    doc.querySelectorAll('.app-header [data-nav]').forEach(b => {
+        const nav = b.getAttribute('data-nav');
+        if (nav !== target) {
+            b.style.display = 'none';
+            return;
+        }
+        if (nav === 'preset') {
+            if (b.id === 'np-preset-source-toggle') {
+                b.style.display = hasChatu8 ? 'inline-block' : 'none';
+                b.textContent = presetSource === 'chatu8' ? '源：智绘姬' : '源：提示词库';
+                b.classList.toggle('btn-primary', presetSource === 'chatu8');
+                b.classList.toggle('btn-secondary', presetSource !== 'chatu8');
+            } else if (b.id === 'np-preset-new') {
+                b.style.display = presetSource === 'library' ? 'inline-block' : 'none';
+            } else if (b.id === 'np-import-tags' || b.id === 'np-export-tags') {
+                b.style.display = presetSource === 'chatu8' ? 'inline-block' : 'none';
+            } else {
+                b.style.display = 'inline-block';
+            }
+        } else {
+            b.style.display = 'inline-block';
+        }
+    });
+    const groupSel = doc.getElementById('np-preset-group-filter');
+    if (groupSel) {
+        groupSel.style.display = presetSource === 'library' ? '' : 'none';
+    }
+}
+
+function bindPresetSourceControls() {
+    const toggleBtn = doc.getElementById('np-preset-source-toggle');
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', () => {
+            if (!hasChatu8PresetSource()) {
+                presetSource = 'library';
+                applyNavVisibilityWithSource();
+                return;
+            }
+            presetSource = presetSource === 'library' ? 'chatu8' : 'library';
+            try { localStorage.setItem(PRESET_SOURCE_KEY, presetSource); } catch { /* 忽略 */ }
+            activeTags = [];
+            favOnly = false;
+            if (presetSource === 'chatu8') {
+                presets = configManager.getNaiPresets().map(p => ({ ...p }));
+                tagLib = configManager.getNaiTags().map(t => ({ ...t }));
+                reconcilePresetNamesWithChatu8();
+                ensureAllChatu8PresetsInConfig();
+            }
+            applyNavVisibilityWithSource();
+            renderAll();
+            showToast(doc, `已切换预设数据源：${presetSource === 'library' ? '提示词库' : '智绘姬'}`, 'info');
+        });
+    }
+
+    const newPresetBtn = doc.getElementById('np-preset-new');
+    if (newPresetBtn) {
+        newPresetBtn.addEventListener('click', () => {
+            openLibraryPresetEditor(null);
+        });
+    }
+
+    const groupFilter = doc.getElementById('np-preset-group-filter');
+    if (groupFilter) {
+        groupFilter.addEventListener('change', () => {
+            activeGroupId = groupFilter.value || '';
+            renderList();
+        });
+    }
+}
+
+function bindChatu8PresetImporterButton() {
+    const importChatu8PresetsBtn = doc.getElementById('np-import-chatu8-presets');
+    if (!importChatu8PresetsBtn) return;
+    importChatu8PresetsBtn.addEventListener('click', () => {
+        openChatu8PresetImporter(doc, {
+            onImported: () => {
+                renderAll();
+            },
+            onSummary: (msg, isErr) => {
+                const resultEl = doc.getElementById('np-tools-result');
+                if (resultEl) showToolsResult(resultEl, msg, isErr);
+            },
+        });
+    });
+}
+
+function prepareAddFromInspectModal() {
+    const row = doc.getElementById('np-add-group-row');
+    const sel = doc.getElementById('np-add-group');
+    const saveBtn = doc.getElementById('np-add-save');
+    if (row) row.style.display = presetSource === 'library' ? '' : 'none';
+    if (saveBtn) saveBtn.textContent = presetSource === 'library' ? '添加到提示词库' : '添加到智绘姬';
+    if (sel && presetSource === 'library') {
+        const groups = getImagePromptGroups();
+        sel.innerHTML = '';
+        if (groups.length === 0) {
+            const opt = doc.createElement('option');
+            opt.value = '__AUTO__';
+            opt.textContent = `自动创建「${DEFAULT_IMAGE_PRESET_GROUP_NAME}」生图预设组`;
+            sel.appendChild(opt);
+        } else {
+            const preferred = activeGroupId
+                || groups.find(g => g.name === DEFAULT_IMAGE_PRESET_GROUP_NAME)?.id
+                || groups[0].id;
+            groups.forEach(g => {
+                const opt = doc.createElement('option');
+                opt.value = g.id;
+                opt.textContent = `${g.name} (${g.prompts?.length || 0} 条)`;
+                if (g.id === preferred) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        }
+    }
+}
+
+async function saveInspectPresetToLibrary(name, positiveEl, negativeEl, mask) {
+    await promptLibraryReady();
+    const sel = doc.getElementById('np-add-group');
+    const chosenGroup = sel?.value || '__AUTO__';
+    let targetGroupId = chosenGroup;
+    if (!targetGroupId || targetGroupId === '__AUTO__') {
+        const defGrp = await ensureDefaultImagePresetGroup();
+        targetGroupId = defGrp?.id || '';
+    }
+    if (!targetGroupId) {
+        throw new Error('未能定位目标生图预设组');
+    }
+
+    let payload = addPendingPayload || null;
+    if (!payload && lastParsed?.thumb && lastParsed.thumb.startsWith('data:')) {
+        const comma = lastParsed.thumb.indexOf(',');
+        const head = lastParsed.thumb.slice(0, comma);
+        const m = head.match(/data:image\/(\w+)/i);
+        payload = {
+            data: lastParsed.thumb.slice(comma + 1),
+            format: m ? m[1].toLowerCase() : 'jpeg',
+        };
+    }
+    let previewImageRef = null;
+    if (payload) {
+        previewImageRef = await uploadPresetPreviewToCcore(payload);
+    }
+
+    const now = Date.now();
+    mutatePromptLibrary((lib) => {
+        const grp = (lib.groups || []).find(g => g.id === targetGroupId && isImagePromptGroup(g));
+        if (!grp) return;
+        if (!Array.isArray(grp.prompts)) grp.prompts = [];
+        grp.prompts.push(normalizeImagePresetPrompt({
+            id: createLibraryPromptId(),
+            label: name,
+            provider: 'nai',
+            content: String(positiveEl?.value || '').trim(),
+            fixedPromptEnd: '',
+            negativePrompt: String(negativeEl?.value || '').trim(),
+            tags: [],
+            previewImageRef,
+            favorite: false,
+            createdAt: now,
+            updatedAt: now,
+            sortOrder: grp.prompts.length,
+        }, { createIdFn: createLibraryPromptId }));
+    });
+    await savePromptLibraryNow();
+
+    addPendingPayload = null;
+    mask.style.display = 'none';
+    renderAll();
+    showToast(doc, '已添加到提示词库：' + name, 'success');
+}
+
+function getLibraryDefaultPresetId() {
+    try {
+        return String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim();
+    } catch {
+        return '';
+    }
+}
+
+function renderGroupFilter() {
+    const sel = doc.getElementById('np-preset-group-filter');
+    if (!sel) return;
+    if (presetSource !== 'library') {
+        sel.style.display = 'none';
+        return;
+    }
+    sel.style.display = '';
+    const groups = getImagePromptGroups();
+    if (activeGroupId && !groups.some(g => g.id === activeGroupId)) {
+        activeGroupId = '';
+    }
+    sel.innerHTML = '';
+    const allOpt = doc.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = '全部预设组';
+    if (!activeGroupId) allOpt.selected = true;
+    sel.appendChild(allOpt);
+    groups.forEach(g => {
+        const opt = doc.createElement('option');
+        opt.value = g.id;
+        opt.textContent = `${g.name} (${g.prompts?.length || 0})`;
+        if (g.id === activeGroupId) opt.selected = true;
+        sel.appendChild(opt);
+    });
+}
+
+function collectLibraryImageTags() {
+    return getImageTagCatalog().sort((a, b) => a.localeCompare(b, 'zh'));
+}
+
+function filteredLibraryPresets() {
+    const items = flattenLibraryImagePresets(getPromptLibrary()).filter(p => {
+        if (activeGroupId && p.groupId !== activeGroupId) return false;
+        if (favOnly && !p.favorite) return false;
+        if (activeTags.length) {
+            const tags = p.tags || [];
+            if (!activeTags.every(t => tags.includes(t))) return false;
+        }
+        if (searchTerm) {
+            const hay = [
+                p.label || '',
+                p.groupName || '',
+                (p.tags || []).join(' '),
+            ].join(' ').toLowerCase();
+            if (!hay.includes(searchTerm)) return false;
+        }
+        return true;
+    });
+
+    const ts = v => {
+        const n = typeof v === 'number' ? v : Date.parse(v || '');
+        return Number.isFinite(n) ? n : 0;
+    };
+    const byName = (a, b) => (a.label || '').localeCompare(b.label || '', 'zh');
+    switch (sortMode) {
+        case 'nameDesc':
+            items.sort((a, b) => byName(b, a));
+            break;
+        case 'createdDesc':
+            items.sort((a, b) => ts(b.createdAt) - ts(a.createdAt) || byName(a, b));
+            break;
+        case 'createdAsc':
+            items.sort((a, b) => ts(a.createdAt) - ts(b.createdAt) || byName(a, b));
+            break;
+        case 'updatedDesc':
+            items.sort((a, b) => ts(b.updatedAt) - ts(a.updatedAt) || byName(a, b));
+            break;
+        case 'updatedAsc':
+            items.sort((a, b) => ts(a.updatedAt) - ts(b.updatedAt) || byName(a, b));
+            break;
+        case 'nameAsc':
+        default:
+            items.sort(byName);
+            break;
+    }
+    return items;
+}
+
+function renderLibraryList() {
+    const list = doc.getElementById('np-list');
+    if (!list) return;
+    const allItems = flattenLibraryImagePresets(getPromptLibrary());
+    const currentId = getLibraryDefaultPresetId();
+    const currentItem = currentId ? allItems.find(p => p.id === currentId) : null;
+    const items = filteredLibraryPresets();
+    const showGroupBadge = getImagePromptGroups().length > 1;
+
+    list.innerHTML = '';
+    if (currentItem) {
+        list.appendChild(buildCurrentLibrarySpecialCard(currentItem, showGroupBadge));
+    }
+
+    if (items.length === 0) {
+        const empty = doc.createElement('div');
+        empty.className = 'np-empty';
+        empty.textContent = allItems.length === 0
+            ? '提示词库暂无画风预设，可点击顶栏「+ 新建预设」或在工具箱导入'
+            : '没有匹配的预设';
+        list.appendChild(empty);
+        return;
+    }
+
+    items.forEach(p => list.appendChild(buildLibraryCard(p, currentId, showGroupBadge)));
+}
+
+function refreshCurrentLibraryPresetUi(newId) {
+    const list = doc.getElementById('np-list');
+    if (!list) return;
+    const showGroupBadge = getImagePromptGroups().length > 1;
+
+    list.querySelectorAll('.np-card[data-id]').forEach(card => {
+        const isNow = card.dataset.id === newId;
+        const applyBtn = card.querySelector('.np-card-actions .btn-primary');
+        if (isNow) {
+            card.classList.add('np-card-active');
+            if (applyBtn) applyBtn.disabled = true;
+        } else if (card.classList.contains('np-card-active')) {
+            card.classList.remove('np-card-active');
+            if (applyBtn) applyBtn.disabled = false;
+        }
+    });
+
+    const oldSpecial = list.querySelector(':scope > .np-card-current-special');
+    const currentItem = newId
+        ? flattenLibraryImagePresets(getPromptLibrary()).find(p => p.id === newId)
+        : null;
+    if (oldSpecial && currentItem) {
+        list.replaceChild(buildCurrentLibrarySpecialCard(currentItem, showGroupBadge), oldSpecial);
+    } else if (oldSpecial && !currentItem) {
+        oldSpecial.remove();
+    } else if (!oldSpecial && currentItem) {
+        list.insertBefore(buildCurrentLibrarySpecialCard(currentItem, showGroupBadge), list.firstChild);
+    }
+}
+
+function appendLibraryCardImage(card, previewImageRef, altText) {
+    const imgWrap = doc.createElement('div');
+    imgWrap.className = 'np-card-image';
+    const src = resolvePresetPreviewSrc(previewImageRef);
+    if (src) {
+        const img = doc.createElement('img');
+        img.className = 'np-card-img';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = altText || '';
+        img.src = src;
+        img.addEventListener('error', () => {
+            img.remove();
+            imgWrap.classList.add('np-card-image-empty');
+        });
+        imgWrap.appendChild(img);
+    } else {
+        imgWrap.classList.add('np-card-image-empty');
+    }
+    card.appendChild(imgWrap);
+}
+
+function buildLibraryCard(p, currentId, showGroupBadge) {
+    const card = doc.createElement('div');
+    card.className = 'np-card';
+    card.dataset.id = p.id;
+    if (p.favorite) card.classList.add('np-card-fav');
+    const isCurrent = Boolean(currentId && p.id === currentId);
+    if (isCurrent) card.classList.add('np-card-active');
+
+    appendLibraryCardImage(card, p.previewImageRef, p.label);
+
+    const name = doc.createElement('div');
+    name.className = 'np-card-name';
+    name.textContent = p.label || '(未命名)';
+    card.appendChild(name);
+
+    if (showGroupBadge && p.groupName) {
+        const grpEl = doc.createElement('div');
+        grpEl.className = 'np-card-group-badge';
+        grpEl.textContent = p.groupName;
+        card.appendChild(grpEl);
+    }
+
+    if (p.tags && p.tags.length) {
+        const tagWrap = doc.createElement('div');
+        tagWrap.className = 'np-card-tags';
+        p.tags.forEach(t => {
+            const tEl = doc.createElement('span');
+            tEl.className = 'np-card-tag';
+            tEl.textContent = t;
+            tagWrap.appendChild(tEl);
+        });
+        card.appendChild(tagWrap);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'np-card-actions';
+
+    const favBtn = doc.createElement('button');
+    favBtn.className = 'np-fav-btn' + (p.favorite ? ' np-fav-on' : '');
+    favBtn.textContent = p.favorite ? '♥' : '♡';
+    favBtn.title = p.favorite ? '取消收藏' : '收藏';
+    favBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleLibraryFavorite(p.id);
+    });
+    actions.appendChild(favBtn);
+
+    const applyBtn = doc.createElement('button');
+    applyBtn.className = 'btn-primary np-card-btn';
+    applyBtn.textContent = '应用';
+    applyBtn.disabled = isCurrent;
+    applyBtn.addEventListener('click', () => applyLibraryPreset(p));
+    actions.appendChild(applyBtn);
+
+    const editBtn = doc.createElement('button');
+    editBtn.className = 'btn-secondary np-card-btn';
+    editBtn.textContent = '编辑';
+    editBtn.addEventListener('click', () => openLibraryPresetEditor(p.id));
+    actions.appendChild(editBtn);
+
+    const delBtn = doc.createElement('button');
+    delBtn.className = 'btn-secondary np-card-btn';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', () => deleteLibraryPreset(p));
+    actions.appendChild(delBtn);
+
+    card.appendChild(actions);
+    return card;
+}
+
+function buildCurrentLibrarySpecialCard(p, showGroupBadge) {
+    const card = doc.createElement('div');
+    card.className = 'np-card np-card-current-special np-card-pinned';
+    if (p.favorite) card.classList.add('np-card-fav');
+
+    appendLibraryCardImage(card, p.previewImageRef, p.label);
+
+    const name = doc.createElement('div');
+    name.className = 'np-card-name';
+    name.textContent = p.label || '(未命名)';
+    card.appendChild(name);
+
+    if (showGroupBadge && p.groupName) {
+        const grpEl = doc.createElement('div');
+        grpEl.className = 'np-card-group-badge';
+        grpEl.textContent = p.groupName;
+        card.appendChild(grpEl);
+    }
+
+    if (p.tags && p.tags.length) {
+        const tagWrap = doc.createElement('div');
+        tagWrap.className = 'np-card-tags';
+        p.tags.forEach(t => {
+            const tEl = doc.createElement('span');
+            tEl.className = 'np-card-tag';
+            tEl.textContent = t;
+            tagWrap.appendChild(tEl);
+        });
+        card.appendChild(tagWrap);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'np-card-actions';
+
+    const favBtn = doc.createElement('button');
+    favBtn.className = 'np-fav-btn' + (p.favorite ? ' np-fav-on' : '');
+    favBtn.textContent = p.favorite ? '♥' : '♡';
+    favBtn.title = p.favorite ? '取消收藏' : '收藏';
+    favBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleLibraryFavorite(p.id);
+    });
+    actions.appendChild(favBtn);
+
+    const disableBtn = doc.createElement('button');
+    disableBtn.className = 'btn-secondary np-card-btn';
+    disableBtn.textContent = '停用';
+    disableBtn.title = '取消默认画风预设（生图时不使用画风预设）';
+    disableBtn.addEventListener('click', clearLibraryDefaultPreset);
+    actions.appendChild(disableBtn);
+
+    const editBtn = doc.createElement('button');
+    editBtn.className = 'btn-secondary np-card-btn';
+    editBtn.textContent = '编辑';
+    editBtn.addEventListener('click', () => openLibraryPresetEditor(p.id));
+    actions.appendChild(editBtn);
+
+    const delBtn = doc.createElement('button');
+    delBtn.className = 'btn-secondary np-card-btn';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', () => deleteLibraryPreset(p));
+    actions.appendChild(delBtn);
+
+    card.appendChild(actions);
+    return card;
+}
+
+function applyLibraryPreset(p) {
+    if (!p || !p.id) return;
+    const currentCfg = configManager.getImageConfig();
+    const ok = configManager.setImageConfig({
+        ...currentCfg,
+        nai: {
+            ...(currentCfg?.nai || {}),
+            defaultPresetId: p.id,
+        },
+    });
+    if (!ok) {
+        showToast(doc, '开发模式下无法保存默认画风预设', 'warning');
+        return;
+    }
+    refreshCurrentLibraryPresetUi(p.id);
+    showToast(doc, `已设为默认画风预设：${p.label}`, 'success');
+}
+
+function clearLibraryDefaultPreset() {
+    const currentCfg = configManager.getImageConfig();
+    const ok = configManager.setImageConfig({
+        ...currentCfg,
+        nai: {
+            ...(currentCfg?.nai || {}),
+            defaultPresetId: '',
+        },
+    });
+    if (!ok) {
+        showToast(doc, '开发模式下无法取消默认画风预设', 'warning');
+        return;
+    }
+    refreshCurrentLibraryPresetUi('');
+    showToast(doc, '已取消默认画风预设', 'info');
+}
+
+async function toggleLibraryFavorite(id) {
+    if (!id) return;
+    await promptLibraryReady();
+    let found = false;
+    mutatePromptLibrary((lib) => {
+        for (const grp of (lib.groups || [])) {
+            if (!isImagePromptGroup(grp)) continue;
+            const target = (grp.prompts || []).find(p => p.id === id);
+            if (target) {
+                target.favorite = !target.favorite;
+                target.updatedAt = Date.now();
+                found = true;
+                break;
+            }
+        }
+    });
+    if (found) {
+        await savePromptLibraryNow();
+        renderList();
+    }
+}
+
+async function openLibraryPresetEditor(promptId = null) {
+    await promptLibraryReady();
+    let groups = getImagePromptGroups();
+    if (groups.length === 0) {
+        await ensureDefaultImagePresetGroup();
+        groups = getImagePromptGroups();
+    }
+    if (groups.length === 0) {
+        showToast(doc, '未能初始化生图预设组', 'error');
+        return;
+    }
+
+    const found = promptId ? findPromptInLibrary(promptId) : null;
+    if (promptId && (!found || !isImagePromptGroup(found.group))) {
+        showToast(doc, '未找到对应的画风预设', 'warning');
+        return;
+    }
+
+    const originGroupId = found?.group?.id
+        || (activeGroupId && groups.some(g => g.id === activeGroupId) ? activeGroupId : '')
+        || groups.find(g => g.name === DEFAULT_IMAGE_PRESET_GROUP_NAME)?.id
+        || groups[0].id;
+
+    const allTags = getImageTagCatalog();
+    await openImagePresetEditDialog(doc, {
+        prompt: found?.prompt || {},
+        groupId: originGroupId,
+        groupOptions: groups.map(g => ({ id: g.id, name: g.name })),
+        allTags,
+        isEdit: Boolean(found),
+        onSave: async ({
+            label,
+            provider,
+            groupId: nextGroupId,
+            content,
+            fixedPromptEnd,
+            negativePrompt,
+            tags,
+            previewImageRef,
+            replacedOldPreviewPath,
+        }) => {
+            const targetGroupId = groups.some(g => g.id === nextGroupId) ? nextGroupId : originGroupId;
+            const now = Date.now();
+            mutatePromptLibrary((lib) => {
+                const targetGrp = (lib.groups || []).find(g => g.id === targetGroupId && isImagePromptGroup(g));
+                if (!targetGrp) return;
+                if (!Array.isArray(targetGrp.prompts)) targetGrp.prompts = [];
+                if (!Array.isArray(targetGrp.tagCatalog)) targetGrp.tagCatalog = [];
+
+                if (found) {
+                    let oldEntry = null;
+                    for (const grp of (lib.groups || [])) {
+                        if (!isImagePromptGroup(grp) || !Array.isArray(grp.prompts)) continue;
+                        const idx = grp.prompts.findIndex(p => p.id === promptId);
+                        if (idx >= 0) {
+                            oldEntry = grp.prompts[idx];
+                            if (grp.id !== targetGroupId) {
+                                grp.prompts.splice(idx, 1);
+                            }
+                            break;
+                        }
+                    }
+                    const nextEntry = normalizeImagePresetPrompt({
+                        ...(oldEntry || found.prompt),
+                        id: promptId,
+                        label,
+                        provider,
+                        content,
+                        fixedPromptEnd,
+                        negativePrompt,
+                        tags,
+                        previewImageRef,
+                        updatedAt: now,
+                    }, { createIdFn: createLibraryPromptId });
+
+                    const idxInTarget = targetGrp.prompts.findIndex(p => p.id === promptId);
+                    if (idxInTarget >= 0) {
+                        targetGrp.prompts[idxInTarget] = nextEntry;
+                    } else {
+                        targetGrp.prompts.push(nextEntry);
+                    }
+                } else {
+                    targetGrp.prompts.push(normalizeImagePresetPrompt({
+                        id: createLibraryPromptId(),
+                        label,
+                        provider,
+                        content,
+                        fixedPromptEnd,
+                        negativePrompt,
+                        tags,
+                        previewImageRef,
+                        favorite: false,
+                        createdAt: now,
+                        updatedAt: now,
+                        sortOrder: targetGrp.prompts.length,
+                    }, { createIdFn: createLibraryPromptId }));
+                }
+
+                const catSet = new Set(targetGrp.tagCatalog);
+                for (const t of (Array.isArray(tags) ? tags : [])) {
+                    if (t) catSet.add(t);
+                }
+                targetGrp.tagCatalog = [...catSet];
+            });
+
+            await savePromptLibraryNow();
+            if (replacedOldPreviewPath) {
+                await cleanupOrphanPresetPreviews([replacedOldPreviewPath], getPromptLibrary()).catch(() => {});
+            }
+            renderAll();
+            showToast(doc, found ? `已更新画风预设：${label}` : `已新建画风预设：${label}`, 'success');
+        },
+        onDelete: found ? async () => {
+            await deleteLibraryPreset({
+                id: promptId,
+                label: found.prompt?.label || '',
+                groupId: originGroupId,
+                previewImageRef: found.prompt?.previewImageRef || null,
+            });
+        } : undefined,
+    });
+}
+
+async function deleteLibraryPreset(p) {
+    if (!p || !p.id) return;
+    const confirmed = await confirmWithDialog(doc, {
+        title: '删除预设',
+        message: `确定删除预设「${p.label || p.id}」？`,
+        hint: '将从提示词库移除，并回收未被其他预设引用的预览图。',
+        confirmText: '删除',
+    });
+    if (!confirmed) return;
+
+    await promptLibraryReady();
+    const oldPreviewPath = p.previewImageRef?.path || '';
+    mutatePromptLibrary((lib) => {
+        for (const grp of (lib.groups || [])) {
+            if (!isImagePromptGroup(grp) || !Array.isArray(grp.prompts)) continue;
+            grp.prompts = grp.prompts.filter(item => item.id !== p.id);
+        }
+    });
+    await savePromptLibraryNow();
+
+    if (getLibraryDefaultPresetId() === p.id) {
+        const cur = configManager.getImageConfig();
+        configManager.setImageConfig({
+            ...cur,
+            nai: { ...(cur?.nai || {}), defaultPresetId: '' },
+        });
+    }
+    if (oldPreviewPath) {
+        await cleanupOrphanPresetPreviews([oldPreviewPath], getPromptLibrary()).catch(() => {});
+    }
+    renderAll();
+    showToast(doc, `已删除预设：${p.label || p.id}`, 'success');
+}
+
+function libraryTagUsageCount(tag) {
+    return flattenLibraryImagePresets(getPromptLibrary()).filter(p => (p.tags || []).includes(tag)).length;
+}
+
+async function onLibraryTagCreate() {
+    const input = doc.getElementById('np-tag-new-name');
+    if (!input) return;
+    const tag = input.value.trim();
+    if (!tag) { input.focus(); return; }
+
+    await promptLibraryReady();
+    if (getImageTagCatalog().includes(tag)) {
+        input.value = '';
+        input.focus();
+        return;
+    }
+
+    let groups = getImagePromptGroups();
+    if (groups.length === 0) {
+        await ensureDefaultImagePresetGroup();
+        groups = getImagePromptGroups();
+    }
+    const targetGrpId = (activeGroupId && groups.some(g => g.id === activeGroupId) ? activeGroupId : '')
+        || groups.find(g => g.name === DEFAULT_IMAGE_PRESET_GROUP_NAME)?.id
+        || groups[0]?.id;
+    if (!targetGrpId) return;
+
+    mutatePromptLibrary((lib) => {
+        const grp = (lib.groups || []).find(g => g.id === targetGrpId && isImagePromptGroup(g));
+        if (!grp) return;
+        const set = new Set(Array.isArray(grp.tagCatalog) ? grp.tagCatalog : []);
+        set.add(tag);
+        grp.tagCatalog = [...set];
+    });
+    await savePromptLibraryNow();
+
+    input.value = '';
+    renderTagManager();
+    renderAll();
+}
+
+async function onLibraryTagRename(oldTag) {
+    const next = prompt(`将标签「${oldTag}」改名为：`, oldTag);
+    if (next === null) return;
+    const newTag = next.trim();
+    if (!newTag || newTag === oldTag) return;
+
+    await promptLibraryReady();
+    mutatePromptLibrary((lib) => {
+        for (const grp of (lib.groups || [])) {
+            if (!isImagePromptGroup(grp)) continue;
+            if (Array.isArray(grp.tagCatalog)) {
+                const nextCat = new Set(grp.tagCatalog.map(t => (t === oldTag ? newTag : t)).filter(Boolean));
+                grp.tagCatalog = [...nextCat];
+            }
+            for (const p of (grp.prompts || [])) {
+                if (Array.isArray(p.tags) && p.tags.includes(oldTag)) {
+                    const nextTags = new Set(p.tags.map(t => (t === oldTag ? newTag : t)).filter(Boolean));
+                    p.tags = [...nextTags];
+                    p.updatedAt = Date.now();
+                }
+            }
+        }
+    });
+    await savePromptLibraryNow();
+
+    activeTags = activeTags.map(t => (t === oldTag ? newTag : t));
+    renderTagManager();
+    renderAll();
+}
+
+async function onLibraryTagDelete(tag) {
+    const confirmed = await confirmWithDialog(doc, {
+        title: '删除标签',
+        message: `删除标签「${tag}」？`,
+        hint: `将从所有 ${libraryTagUsageCount(tag)} 个生图预设与生图标签池中移除。`,
+        confirmText: '删除',
+    });
+    if (!confirmed) return;
+
+    await promptLibraryReady();
+    mutatePromptLibrary((lib) => {
+        for (const grp of (lib.groups || [])) {
+            if (!isImagePromptGroup(grp)) continue;
+            if (Array.isArray(grp.tagCatalog)) {
+                grp.tagCatalog = grp.tagCatalog.filter(t => t !== tag);
+            }
+            for (const p of (grp.prompts || [])) {
+                if (Array.isArray(p.tags)) {
+                    p.tags = p.tags.filter(t => t !== tag);
+                }
+            }
+        }
+    });
+    await savePromptLibraryNow();
+
+    activeTags = activeTags.filter(t => t !== tag);
+    renderTagManager();
+    renderAll();
+}
+
+function randomApplyLibraryInRange() {
+    const pool = filteredLibraryPresets();
+    if (pool.length === 0) {
+        showToast(doc, '当前筛选范围内没有可应用的预设', 'warning');
+        return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    applyLibraryPreset(pick);
 }
 
 function genId() {

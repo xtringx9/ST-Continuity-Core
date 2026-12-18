@@ -11,6 +11,7 @@ import { getBinding, setBinding, applyBindingsToWorldInfo, WB_BIND_MODE } from '
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
 import { eventSource, event_types } from '../../../../../../../script.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 
 // 控件根元素 class（用于幂等判断）
 const CC_WB_BIND_CLASS = 'cc-wb-bind';
@@ -38,17 +39,17 @@ const CC_WB_BIND_STYLES = `
     font-size: 1em;
     line-height: 1;
     /* 继承=默认态：用 ST 次要/变暗色，与 ST 其它未激活图标一致，不抢眼 */
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
     background: transparent;
     border: none;
     cursor: pointer;
     vertical-align: middle;
     transition: color .12s ease;
 }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle:hover { color: var(--SmartThemeQuoteColor, #6cf); }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="on"] { color: var(--SmartThemeSuccessColor, #5c5); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle:hover { color: var(--ccore-host-accent); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="on"] { color: var(--ccore-host-success); }
 .${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="on"]:hover { color: var(--SmartThemeSuccessColor, #5c5); filter: brightness(1.2); }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="off"] { color: var(--SmartThemeDangerColor, #f88); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="off"] { color: var(--ccore-host-danger); }
 .${CC_WB_BIND_CLASS} .cc-wb-bind-toggle[data-mode="off"]:hover { color: var(--SmartThemeDangerColor, #f88); filter: brightness(1.2); }
 /* 展开的下拉菜单：纯图标项，无背景干扰，hover 高亮 */
 .${CC_WB_BIND_CLASS} .cc-wb-bind-menu {
@@ -61,9 +62,9 @@ const CC_WB_BIND_STYLES = `
     gap: 2px;
     padding: 4px;
     margin-top: 2px;
-    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border: 1px solid var(--ccore-host-border);
     border-radius: 6px;
-    background: var(--SmartThemeBlurTintColor, #2a2a2a);
+    background: var(--ccore-host-bg);
     box-shadow: 0 4px 12px rgba(0,0,0,.4);
 }
 .${CC_WB_BIND_CLASS}.open .cc-wb-bind-menu { display: flex; }
@@ -78,16 +79,16 @@ const CC_WB_BIND_STYLES = `
     height: 1.8em;
     font-size: 1em;
     line-height: 1;
-    color: var(--SmartThemeBodyColor, #eee);
+    color: var(--ccore-host-text);
     background: transparent;
     border: none;
     border-radius: 4px;
     cursor: pointer;
     transition: color .12s ease, background .12s ease;
 }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button:hover { background: rgba(255,255,255,.08); color: var(--SmartThemeQuoteColor, #6cf); }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button[data-mode="on"]:hover { color: var(--SmartThemeSuccessColor, #5c5); }
-.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button[data-mode="off"]:hover { color: var(--SmartThemeDangerColor, #f88); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button:hover { background: var(--ccore-host-hover-bg); color: var(--ccore-host-accent); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button[data-mode="on"]:hover { color: var(--ccore-host-success); }
+.${CC_WB_BIND_CLASS} .cc-wb-bind-menu button[data-mode="off"]:hover { color: var(--ccore-host-danger); }
 .${CC_WB_BIND_CLASS} .cc-wb-bind-menu button.cc-wb-active { background: rgba(255,255,255,.12); }
 `;
 
@@ -393,6 +394,7 @@ function cleanupStrayControls() {
  * 启动 UI 注入（心跳 + 窄 observer，不再监听整页 subtree）
  */
 export function initWorldBookBindingUI() {
+    ensureHostUiCss();
     if (initialized) return;
     initialized = true;
 

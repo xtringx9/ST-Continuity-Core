@@ -238,12 +238,11 @@ export async function listImages({ folder = IMAGE_STORAGE_FOLDER, sortField = 'd
 }
 
 /**
- * 从 ST 服务端读取已落盘图片并生成 objectURL（兼容 iframe 相对路径与请求鉴权）
- * 调用方在不再需要时应调用 URL.revokeObjectURL(url)。
+ * 从 ST 服务端读取已落盘图片原始 Blob 与 MIME 信息（兼容请求鉴权）
  * @param {string} rawPath
- * @returns {Promise<{ url: string, size: number, type: string }>}
+ * @returns {Promise<{ blob: Blob, size: number, type: string }>}
  */
-export async function fetchImageBlobUrl(rawPath) {
+export async function fetchImageBlob(rawPath) {
     const urlPath = toFetchUrl(rawPath);
     if (!urlPath) {
         throw new Error(`${LOG_TAG} 读取图片失败：路径为空`);
@@ -260,11 +259,26 @@ export async function fetchImageBlobUrl(rawPath) {
     }
 
     const blob = await response.blob();
+    return {
+        blob,
+        size: blob.size,
+        type: blob.type || 'image/png',
+    };
+}
+
+/**
+ * 从 ST 服务端读取已落盘图片并生成 objectURL（兼容 iframe 相对路径与请求鉴权）
+ * 调用方在不再需要时应调用 URL.revokeObjectURL(url)。
+ * @param {string} rawPath
+ * @returns {Promise<{ url: string, size: number, type: string }>}
+ */
+export async function fetchImageBlobUrl(rawPath) {
+    const { blob, size, type } = await fetchImageBlob(rawPath);
     const objectUrl = URL.createObjectURL(blob);
     return {
         url: objectUrl,
-        size: blob.size,
-        type: blob.type || 'image/png',
+        size,
+        type,
     };
 }
 

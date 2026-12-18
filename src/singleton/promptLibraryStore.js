@@ -6,12 +6,20 @@
 
 import { readRawDocument, writeRawDocument } from '../shared/userFileBridge.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
+import {
+    IMAGE_GROUP_TYPE,
+    normalizeImagePresetPrompt,
+    normalizeImageGroup,
+    flattenLibraryImagePresets,
+    collectTagsByGroupCategory,
+} from '../services/image/imagePresetCore.js';
 
 export const PROMPT_LIBRARY_SCOPE = 'prompt-library';
 export const PROMPT_LIBRARY_EVENT = 'ccore:prompt-library-changed';
 export const PROMPT_LIBRARY_SAVED_EVENT = 'ccore:prompt-library-saved';
 export const PROMPT_LIBRARY_SCHEMA_VERSION = 1;
-/** 文本类组类型（可被生成内容/模块引用）；image 为预留类型 */
+export { IMAGE_GROUP_TYPE };
+/** 文本类组类型（可被生成内容/模块引用） */
 export const TEXT_GROUP_TYPES = ['simple', 'generator'];
 export const PROMPT_ROLES = ['user', 'assistant', 'system'];
 
@@ -42,6 +50,10 @@ export function isTextGroupType(type) {
     return TEXT_GROUP_TYPES.includes(type);
 }
 
+export function isImageGroupType(type) {
+    return type === IMAGE_GROUP_TYPE;
+}
+
 function normalizeRole(role, fallback = 'user') {
     return PROMPT_ROLES.includes(role) ? role : fallback;
 }
@@ -57,6 +69,9 @@ function normalizePrompt(p, groupType) {
             ? [...new Set(src.tags.map(t => String(t ?? '').trim()).filter(Boolean))]
             : [],
     };
+    if (isImageGroupType(groupType)) {
+        return normalizeImagePresetPrompt(src, { createIdFn: createLibraryPromptId });
+    }
     if (!isTextGroupType(groupType)) {
         // 未知类型：只补公共字段，其余原样保留
         return base;
@@ -82,6 +97,12 @@ function normalizePrompt(p, groupType) {
 function normalizeGroup(g) {
     const src = g && typeof g === 'object' ? g : {};
     const type = typeof src.type === 'string' && src.type ? src.type : 'simple';
+    if (isImageGroupType(type)) {
+        return normalizeImageGroup(src, {
+            createGroupIdFn: createPromptGroupId,
+            createPromptIdFn: createLibraryPromptId,
+        });
+    }
     const normalized = {
         ...src,
         id: typeof src.id === 'string' && src.id ? src.id : createPromptGroupId(),
@@ -167,6 +188,22 @@ export function isTextPromptGroup(group) {
 
 export function getTextPromptGroups() {
     return getPromptGroups().filter(isTextPromptGroup);
+}
+
+export function isImagePromptGroup(group) {
+    return !!group && isImageGroupType(group.type);
+}
+
+export function getImagePromptGroups() {
+    return getPromptGroups().filter(isImagePromptGroup);
+}
+
+export function getAllImagePresets() {
+    return flattenLibraryImagePresets(getPromptLibrary());
+}
+
+export function getImageTagCatalog() {
+    return collectTagsByGroupCategory(getPromptGroups(), 'image');
 }
 
 export function getPromptGroupById(id) {
@@ -296,6 +333,11 @@ export default {
     getPromptLibrary,
     getPromptGroups,
     getTextPromptGroups,
+    isImageGroupType,
+    isImagePromptGroup,
+    getImagePromptGroups,
+    getAllImagePresets,
+    getImageTagCatalog,
     getPromptGroupById,
     findPromptInLibrary,
     resolvePromptRole,

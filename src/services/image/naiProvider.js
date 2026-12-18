@@ -103,6 +103,31 @@ async function generate(request = {}, options = {}) {
 
     let base64 = '';
     let format = 'png';
+    let requestPayload = null;
+    let requestUrl = '';
+
+    const emitRequestBuilt = (url, payload) => {
+        requestUrl = url;
+        requestPayload = payload;
+        if (typeof options.onRequestBuilt === 'function') {
+            try {
+                options.onRequestBuilt({
+                    url,
+                    mode,
+                    model,
+                    payload,
+                    presetInfo,
+                    width,
+                    height,
+                    steps,
+                    scale,
+                    sampler,
+                    noiseSchedule,
+                    seed,
+                });
+            } catch { /* 忽略回调错误 */ }
+        }
+    };
 
     if (mode === 'direct' || mode === 'proxy') {
         if (!apiKey) {
@@ -125,6 +150,7 @@ async function generate(request = {}, options = {}) {
         let buffer;
         if (mode === 'direct') {
             const url = buildNaiGenerateUrl(endpoint);
+            emitRequestBuilt(url, payload);
             let response;
             try {
                 response = await fetch(url, {
@@ -149,6 +175,7 @@ async function generate(request = {}, options = {}) {
             buffer = await response.arrayBuffer();
         } else {
             const proxyUrl = buildStCorsProxyUrl(endpoint);
+            emitRequestBuilt(proxyUrl, payload);
             const response = await fetch(proxyUrl, {
                 method: 'POST',
                 headers: {
@@ -188,7 +215,9 @@ async function generate(request = {}, options = {}) {
             seed,
             characters: request.characters,
         });
-        const response = await fetch('/api/novelai/generate-image', {
+        const stUrl = '/api/novelai/generate-image';
+        emitRequestBuilt(stUrl, stPayload);
+        const response = await fetch(stUrl, {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify(stPayload),
@@ -227,6 +256,8 @@ async function generate(request = {}, options = {}) {
         resolvedPrompt,
         resolvedNegative,
         presetInfo,
+        requestPayload,
+        requestUrl,
         durationMs,
     };
 }

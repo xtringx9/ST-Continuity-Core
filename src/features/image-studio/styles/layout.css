@@ -3919,3 +3919,27 @@ dialog.np-charlib-dialog .np-field-dialog-foot .btn-secondary,
     justify-content: center;
     white-space: nowrap;
 }
+
+.np-preset-group-filter {
+    height: 30px;
+    max-width: 170px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    background: var(--bg-input, #fff);
+    color: var(--text-primary, inherit);
+    font-size: 12px;
+}
+
+.np-card-group-badge {
+    font-size: 11px;
+    color: var(--text-muted, #6b7280);
+    padding: 0 10px 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.np-chatu8-preset-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}

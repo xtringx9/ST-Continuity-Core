@@ -21,6 +21,7 @@
 import configManager from "../../singleton/configManager.js";
 import { infoLog, warnLog, debugLog } from "../../utils/logger.js";
 import { showToast } from "../../shared/Toast.js";
+import { ensureHostUiCss } from "../../shared/hostUiStyle.js";
 
 const LOG_TAG = '[Chatu8Launcher]';
 
@@ -180,11 +181,11 @@ function applyLoadingState(btn, loading) {
     if (!icon) return;
     if (loading) {
         icon.className = 'fa-solid fa-spinner fa-spin';
-        btn.style.backgroundColor = 'rgba(128, 128, 128, 0.3)';
+        btn.classList.add('is-loading');
         btn.title = '智绘姬 LLM 请求运行中…';
     } else {
         icon.className = 'fa-solid fa-paintbrush';
-        btn.style.backgroundColor = '';
+        btn.classList.remove('is-loading');
         btn.title = '打开智绘姬文生图工作台';
         // 下降沿（运行 → 空闲）视为一次生成结束，弹自有 toast 通知。
         // 仅依据 isLoading 状态位，成功/失败/中止统一视为"生成结束"（智绘姬无更细信号）。
@@ -211,32 +212,13 @@ function onTick() {
 }
 
 function createButton() {
+    ensureHostUiCss();
     const btn = document.createElement('div');
     btn.id = BUTTON_ID;
-    btn.className = 'mes_text_paste';
+    btn.className = 'mes_text_paste ccore-host-sendbar-btn';
     btn.title = '打开智绘姬文生图工作台';
     btn.innerHTML = '<i class="fa-solid fa-paintbrush" style="flex: 0 0 auto; line-height: 1;"></i>';
-    Object.assign(btn.style, {
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: '13px',
-        fontWeight: 'bold',
-        marginLeft: '5px',
-        marginRight: '0',
-        color: 'var(--SmartThemeBodyColor, #ccc)',
-        // 关键：#leftSendForm 是 flex 容器，Cc 按钮设了 order:9999 永远置底。
-        // 本按钮用 order:5000 落在魔棒(order:0) 之后、Cc(order:9999) 之前，
-        // 从而无视 DOM 插入先后，稳定呈现「魔棒 — 本按钮 — Cc」。
-        order: '5000',
-        border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-        borderRadius: '6px',
-        width: '30px',
-        height: '30px',
-        boxSizing: 'border-box',
-        transition: 'background-color 0.2s, border-color 0.2s',
-    });
+    btn.style.order = '5000';
     btn.addEventListener('click', () => {
         openChatu8Panel();
         applyLoadingState(btn, isChatu8Loading());

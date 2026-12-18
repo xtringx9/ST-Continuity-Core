@@ -13,6 +13,7 @@ import { substituteParams } from '../../../../../../../script.js';
 import { Popup, POPUP_TYPE, POPUP_RESULT } from '../../../../../../popup.js';
 import * as store from '../../singleton/promptLibraryStore.js';
 import { errorLog } from '../../utils/logger.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 
 const STYLE_ID = 'ccore-qr-promptlib-styles';
 const GROUP_CLASS = 'ccore-qr-promptlib-group';
@@ -35,6 +36,7 @@ function escapeHtml(text) {
 }
 
 function injectStyles() {
+    ensureHostUiCss();
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
@@ -54,114 +56,146 @@ function injectStyles() {
     padding: 1px 0;
     box-sizing: border-box;
 }
-/* 组按钮弹窗：条目筛选 */
+/* 组按钮弹窗：高密度紧凑条目选择 */
 .ccore-qr-prompt-picker {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     text-align: left;
-    min-width: min(420px, 78vw);
+    width: 100%;
+    min-width: 0;
+}
+.ccore-qr-prompt-picker-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
 }
 .ccore-qr-prompt-picker-title {
-    font-weight: bold;
-    font-size: 1em;
+    font-weight: 700;
+    font-size: 13px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.ccore-qr-prompt-picker-count {
+    font-size: 11px;
+    color: var(--ccore-host-text-dim);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
 .ccore-qr-prompt-picker-filters {
     display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    flex-wrap: nowrap;
 }
 .ccore-qr-prompt-picker-search,
 .ccore-qr-prompt-picker-tag {
-    padding: 5px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5));
-    background: transparent;
+    height: 26px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--ccore-host-border);
+    background: var(--ccore-host-input-bg);
     color: inherit;
     font-family: inherit;
-    font-size: 0.9em;
+    font-size: 12px;
     min-width: 0;
+    box-sizing: border-box;
 }
 .ccore-qr-prompt-picker-search {
-    flex: 1 1 180px;
+    flex: 1 1 auto;
 }
 .ccore-qr-prompt-picker-tag {
     flex: 0 0 auto;
-    max-width: 160px;
+    max-width: 130px;
 }
 .ccore-qr-prompt-picker-tag option {
     color: #111;
 }
 .ccore-qr-prompt-picker-list {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
-    max-height: 52vh;
+    max-height: 48vh;
     overflow-y: auto;
     padding-right: 2px;
+}
+@media (max-width: 440px) {
+    .ccore-qr-prompt-picker-list {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 .ccore-qr-prompt-picker-item {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    justify-content: flex-start;
     gap: 2px;
     width: 100%;
+    min-width: 0;
     box-sizing: border-box;
     text-align: left;
-    padding: 6px 9px;
-    background: transparent;
-    border: 2px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5));
-    border-radius: 6px;
+    padding: 5px 7px;
+    background: var(--ccore-host-surface);
+    border: 1px solid var(--ccore-host-border);
+    border-radius: 5px;
     color: inherit;
     font-family: inherit;
     cursor: pointer;
-    transition: border-color 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .ccore-qr-prompt-picker-item:hover {
-    border-color: var(--SmartThemeQuoteColor, var(--SmartThemeBorderColor, rgba(128,128,128,0.75)));
+    border-color: var(--ccore-host-accent);
+    background: var(--ccore-host-accent-soft);
 }
 .ccore-qr-prompt-picker-label-row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
+    gap: 4px;
+    flex-wrap: nowrap;
     width: 100%;
     min-width: 0;
 }
 .ccore-qr-prompt-picker-label {
-    font-weight: bold;
-    font-size: 0.95em;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 .ccore-qr-prompt-picker-tags {
     display: inline-flex;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 3px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    flex: 0 1 auto;
+    max-width: 48%;
 }
 .ccore-qr-prompt-picker-tag-chip {
-    font-size: 0.72em;
-    opacity: 0.72;
-    padding: 0 5px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.5));
-    border-radius: 4px;
-    line-height: 1.5;
+    font-size: 10px;
+    opacity: 0.78;
+    padding: 0 4px;
+    border: 1px solid var(--ccore-host-border);
+    border-radius: 3px;
+    line-height: 1.35;
+    white-space: nowrap;
 }
 .ccore-qr-prompt-picker-snippet {
-    font-size: 0.8em;
+    font-size: 11px;
+    line-height: 1.25;
     opacity: 0.65;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
+    width: 100%;
 }
 .ccore-qr-prompt-picker-empty {
-    font-size: 0.85em;
+    grid-column: 1 / -1;
+    font-size: 12px;
     opacity: 0.7;
     padding: 10px;
     text-align: center;
@@ -204,7 +238,10 @@ function openPromptPicker(groupId) {
     const wrap = document.createElement('div');
     wrap.className = 'ccore-qr-prompt-picker';
     wrap.innerHTML = `
-        <div class="ccore-qr-prompt-picker-title" title="${escapeHtml(group.name || '未命名提示词组')}">${escapeHtml(group.name || '未命名提示词组')}</div>
+        <div class="ccore-qr-prompt-picker-head">
+            <div class="ccore-qr-prompt-picker-title" title="${escapeHtml(group.name || '未命名提示词组')}">${escapeHtml(group.name || '未命名提示词组')}</div>
+            <span class="ccore-qr-prompt-picker-count">${prompts.length} 条</span>
+        </div>
         <div class="ccore-qr-prompt-picker-filters">
             <input type="text" class="ccore-qr-prompt-picker-search" placeholder="搜索提示词..." autocomplete="off">
             ${allTags.length ? `<select class="ccore-qr-prompt-picker-tag"><option value="">全部标签</option>${allTags.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>` : ''}
@@ -214,6 +251,7 @@ function openPromptPicker(groupId) {
 
     const searchEl = wrap.querySelector('.ccore-qr-prompt-picker-search');
     const tagEl = wrap.querySelector('.ccore-qr-prompt-picker-tag');
+    const countEl = wrap.querySelector('.ccore-qr-prompt-picker-count');
     const listEl = wrap.querySelector('.ccore-qr-prompt-picker-list');
     let popup = null;
 
@@ -230,6 +268,12 @@ function openPromptPicker(groupId) {
                 return haystack.includes(kw);
             });
 
+        if (countEl) {
+            countEl.textContent = filtered.length === prompts.length
+                ? `${prompts.length} 条`
+                : `${filtered.length} / ${prompts.length} 条`;
+        }
+
         if (filtered.length === 0) {
             listEl.innerHTML = `<div class="ccore-qr-prompt-picker-empty">没有匹配的提示词</div>`;
             return;
@@ -241,14 +285,17 @@ function openPromptPicker(groupId) {
             btn.type = 'button';
             btn.className = 'ccore-qr-prompt-picker-item';
             const label = prompt.label || `#${index + 1}`;
-            const tags = (Array.isArray(prompt.tags) ? prompt.tags : [])
+            const rawTags = Array.isArray(prompt.tags) ? prompt.tags : [];
+            const tags = rawTags
+                .slice(0, 2)
                 .map(t => `<span class="ccore-qr-prompt-picker-tag-chip">${escapeHtml(t)}</span>`)
                 .join('');
             const snippetRaw = String(prompt.content || '').replace(/\s+/g, ' ').trim();
-            const snippet = snippetRaw.length > 90 ? `${snippetRaw.slice(0, 90)}…` : snippetRaw;
+            const snippet = snippetRaw.length > 48 ? `${snippetRaw.slice(0, 48)}…` : snippetRaw;
+            btn.title = `${label}${rawTags.length ? ` [${rawTags.join(' / ')}]` : ''}\n${snippetRaw.slice(0, 240)}`;
             btn.innerHTML = `
                 <div class="ccore-qr-prompt-picker-label-row">
-                    <span class="ccore-qr-prompt-picker-label" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+                    <span class="ccore-qr-prompt-picker-label">${escapeHtml(label)}</span>
                     ${tags ? `<span class="ccore-qr-prompt-picker-tags">${tags}</span>` : ''}
                 </div>
                 ${snippet ? `<div class="ccore-qr-prompt-picker-snippet">${escapeHtml(snippet)}</div>` : ''}
@@ -263,13 +310,21 @@ function openPromptPicker(groupId) {
     };
 
     popup = new Popup(wrap, POPUP_TYPE.TEXT, '', {
-        okButton: '关闭',
+        okButton: false,
         cancelButton: false,
         leftAlign: true,
-        wider: true,
         onOpen: () => {
             setTimeout(() => searchEl?.focus(), 0);
         },
+    });
+    popup.dlg?.classList.add('ccore-st-popup', 'ccore-qr-picker-popup');
+    popup.dlg?.addEventListener('click', (e) => {
+        if (e.target !== popup.dlg) return;
+        const r = popup.dlg.getBoundingClientRect();
+        const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        if (outside) {
+            Promise.resolve(popup.complete(POPUP_RESULT.CANCELLED)).catch(() => {});
+        }
     });
     searchEl?.addEventListener('input', renderList);
     tagEl?.addEventListener('change', renderList);

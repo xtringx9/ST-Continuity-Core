@@ -4,6 +4,7 @@
 import configManager from '../singleton/configManager.js';
 import * as store from '../singleton/promptLibraryStore.js';
 import { buildDefaultImagePlanPrompt } from './image/imagePlanPromptCore.js';
+import { IMAGE_GROUP_TYPE, DEFAULT_IMAGE_PRESET_GROUP_NAME } from './image/imagePresetCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
 const MIGRATION_VERSION = 3;
@@ -359,6 +360,47 @@ export async function ensureDefaultImagePromptGroup() {
     }
 }
 
+let seedImagePresetPromise = null;
+
+/**
+ * 获取或自动创建提示词库中的默认图像预设组（type: 'image'）
+ * @returns {Promise<Object|null>}
+ */
+export async function ensureDefaultImagePresetGroup() {
+    if (seedImagePresetPromise) return seedImagePresetPromise;
+    seedImagePresetPromise = (async () => {
+        try {
+            await store.ready();
+            if (store.getPromptLibraryError()) return null;
+            const existing = store.getImagePromptGroups();
+            if (existing.length > 0) return existing[0];
+
+            const groupId = store.createPromptGroupId();
+            store.mutatePromptLibrary((doc) => {
+                doc.groups.push({
+                    id: groupId,
+                    name: DEFAULT_IMAGE_PRESET_GROUP_NAME,
+                    type: IMAGE_GROUP_TYPE,
+                    provider: 'nai',
+                    tagCatalog: [],
+                    prompts: [],
+                });
+            });
+            await store.savePromptLibraryNow();
+            infoLog('[PromptLibrary] 已创建默认图像预设组', { groupId });
+            return store.getPromptGroupById(groupId);
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化默认图像预设组失败:', err);
+            return null;
+        }
+    })();
+    try {
+        return await seedImagePresetPromise;
+    } finally {
+        seedImagePresetPromise = null;
+    }
+}
+
 /**
  * 模块默认提示词候选（启用组顺序中首个有内容组的「组默认提示词」→ 旧 defaultPromptId → 旧 isDefault 组）。
  * 组默认提示词在「提示词库」中配置。
@@ -443,8 +485,11 @@ export function collectPromptReferences({ groupIds = [], promptIds = [] } = {}) 
     const moduleHits = [];
     if ((moduleAsync.promptGroupIds || []).some(id => gidSet.has(id))) moduleHits.push('组');
     if (pidSet.has(moduleAsync.defaultPromptId)) moduleHits.push('默认提示词');
-    const imgPromptGroupIds = configManager.getImageConfig()?.prompt?.promptGroupIds || [];
-    const imageConfigAffected = imgPromptGroupIds.some(id => gidSet.has(id));
+    const imgConfig = configManager.getImageConfig();
+    const imgPromptGroupIds = imgConfig?.prompt?.promptGroupIds || [];
+    const defaultImagePresetId = imgConfig?.nai?.defaultPresetId || '';
+    const imageConfigAffected = imgPromptGroupIds.some(id => gidSet.has(id))
+        || (Boolean(defaultImagePresetId) && pidSet.has(defaultImagePresetId));
     return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, imageConfigAffected, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
 }
 
@@ -498,14 +543,28 @@ export function cleanupPromptReferences({ groupIds = [], promptIds = [] } = {}) 
     }
     const imageConfig = configManager.getImageConfig();
     const imgGroupIds = Array.isArray(imageConfig?.prompt?.promptGroupIds) ? imageConfig.prompt.promptGroupIds : [];
-    if (imgGroupIds.some(id => gidSet.has(id))) {
+    const hasDeletedImgGroup = imgGroupIds.some(id => gidSet.has(id));
+    const defaultPresetId = imageConfig?.nai?.defaultPresetId || '';
+    const hasDeletedImgPreset = Boolean(defaultPresetId) && pidSet.has(defaultPresetId);
+    if (hasDeletedImgGroup || hasDeletedImgPreset) {
         configManager.setImageConfig({
             ...imageConfig,
-            prompt: {
-                ...imageConfig.prompt,
-                promptGroupIds: imgGroupIds.filter(id => !gidSet.has(id)),
-            },
+            ...(hasDeletedImgGroup ? {
+                prompt: {
+                    ...imageConfig.prompt,
+                    promptGroupIds: imgGroupIds.filter(id => !gidSet.has(id)),
+                },
+            } : {}),
+            ...(hasDeletedImgPreset ? {
+                nai: {
+                    ...imageConfig.nai,
+                    defaultPresetId: '',
+                },
+            } : {}),
         });
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-image-config-changed'));
+        } catch { /* 忽略 */ }
     }
 }
 

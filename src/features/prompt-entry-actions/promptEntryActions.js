@@ -14,6 +14,7 @@ import { eventSource, event_types } from '../../../../../../../script.js';
 import { Popup, POPUP_TYPE, POPUP_RESULT } from '../../../../../../popup.js';
 import { debugLog, errorLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
+import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 
 const CC_PM_ACT_CLASS = 'cc-pm-act-btn';
 
@@ -23,7 +24,7 @@ const CC_PM_ACT_STYLES = `
     cursor: pointer;
     font-size: 14px;
     line-height: 1;
-    color: var(--SmartThemeDimColor, #8a8a8a);
+    color: var(--ccore-host-text-dim);
     /* 用 !important 覆盖 ST 的高特异性干扰：
        - ST span span span { margin-left:0.25em }(特异性 2,3,3) 会按主题字号撑大按钮间隙 → 列宽不足时被挤压；
        - ST .prompt_manager_prompt_controls span { width:18px; display:flex } 固定了宽度但 flex-shrink 默认 1 → 也会被压 */
@@ -32,10 +33,10 @@ const CC_PM_ACT_STYLES = `
     width: 18px !important;
     transition: color 0.15s ease;
 }
-.${CC_PM_ACT_CLASS}:hover { color: var(--SmartThemeQuoteColor, #6cf); }
-.${CC_PM_ACT_CLASS}.cc-pm-act-remove { color: var(--SmartThemeDangerColor, #f88); }
+.${CC_PM_ACT_CLASS}:hover { color: var(--ccore-host-accent); }
+.${CC_PM_ACT_CLASS}.cc-pm-act-remove { color: var(--ccore-host-danger); }
 .${CC_PM_ACT_CLASS}.cc-pm-act-remove:hover { color: var(--SmartThemeDangerColor, #f88); filter: brightness(1.2); }
-.${CC_PM_ACT_CLASS}.cc-pm-act-delete { color: var(--SmartThemeDangerColor, #f88); }
+.${CC_PM_ACT_CLASS}.cc-pm-act-delete { color: var(--ccore-host-danger); }
 .${CC_PM_ACT_CLASS}.cc-pm-act-delete:hover { color: var(--SmartThemeDangerColor, #f88); filter: brightness(1.2); }
 
 /* 注入了我们按钮的条目：控件区改为靠右紧凑排列（覆盖 ST 高特异性 space-between），
@@ -60,7 +61,7 @@ const CC_PM_ACT_STYLES = `
 .prompt_manager_prompt_controls.cc-pm-controls-normalized .${CC_PM_ACT_CLASS}.cc-pm-act-collapsible { display: none !important; }
 .prompt_manager_prompt_controls.cc-pm-controls-normalized.cc-pm-act-expanded .${CC_PM_ACT_CLASS}.cc-pm-act-collapsible { display: flex !important; }
 .${CC_PM_ACT_CLASS}.cc-pm-act-toggle { font-weight: bold; margin-left: auto; }
-.prompt_manager_prompt_controls.cc-pm-controls-normalized.cc-pm-act-expanded .${CC_PM_ACT_CLASS}.cc-pm-act-toggle { color: var(--SmartThemeQuoteColor, #6cf); }
+.prompt_manager_prompt_controls.cc-pm-controls-normalized.cc-pm-act-expanded .${CC_PM_ACT_CLASS}.cc-pm-act-toggle { color: var(--ccore-host-accent); }
 `;
 
 // ---- 心跳 + 窄 observer（与世界书/绑定同款，不再监听整页） ----
@@ -349,6 +350,7 @@ function injectAllControls() {
 }
 
 export function initPromptEntryActionsUI() {
+    ensureHostUiCss();
     ensureStyles();
 
     heartbeatTimer = setInterval(onTick, 500);
