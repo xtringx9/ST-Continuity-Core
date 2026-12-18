@@ -1,0 +1,427 @@
+// src/services/image/imagePlanParser.js
+// 正文配图规划协议解析器（零 ST 依赖）：支持 <image>...</image> + [scene|...] + [char|...]
+
+import { parseImageSize } from '../../config/imageConfigTemplate.js';
+import {
+    PRESET_NONE_SENTINEL,
+    normalizeGridPosition,
+    normalizeSlot,
+    CHAR_VIEWS,
+    CHAR_STATES,
+} from './imagePlanModel.js';
+import {
+    splitPlainTextToParagraphs,
+    computeAnchorForQuote,
+    findAllQuoteMatches,
+} from './paragraphAnchor.js';
+
+const SCENE_KNOWN_KEYS = new Set([
+    'pos', 'quote', 'at', 'occ', 'occurrence', 'size', 'preset', 'tags', 'scene', 'prompt', 'neg', 'uc', 'negative', 'nl',
+]);
+const CHAR_KNOWN_KEYS = new Set([
+    'ref', 'char', 'name', 'view', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
+]);
+
+/**
+ * 提取所有顶层方括号标签（做括号深度计数，确保 NAI 的 [weak tag] 降权语法不被提前截断）
+ * @param {string} text
+ * @returns {Array<{ tagName: string, inner: string, raw: string }>}
+ */
+export function extractBalancedBracketTags(text) {
+    if (typeof text !== 'string' || !text) return [];
+    const results = [];
+    let i = 0;
+
+    while (i < text.length) {
+        if (text[i] !== '[') {
+            i += 1;
+            continue;
+        }
+        const start = i;
+        let depth = 1;
+        let j = i + 1;
+        while (j < text.length && depth > 0) {
+            if (text[j] === '[') depth += 1;
+            else if (text[j] === ']') depth -= 1;
+            j += 1;
+        }
+        if (depth !== 0) {
+            // 未闭合的左括号，跳过继续扫描后续内容
+            i += 1;
+            continue;
+        }
+        const inner = text.slice(start + 1, j - 1);
+        const pipeIdx = inner.indexOf('|');
+        if (pipeIdx > 0) {
+            const tagName = inner.slice(0, pipeIdx).trim().toLowerCase();
+            if (/^[a-z0-9_-]+$/.test(tagName)) {
+                results.push({
+                    tagName,
+                    inner,
+                    raw: text.slice(start, j),
+                });
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    return results;
+}
+
+/**
+ * 解析 `[tagName|k1:v1|k2:v2]` 为键值对（只按首个 `:` 拆分，保护 `2::artist::` 等权重语法）
+ * @param {string} innerContent
+ * @param {Set<string>} knownKeys
+ * @returns {Object<string, string>}
+ */
+export function parsePipeKeyValues(innerContent, knownKeys) {
+    if (typeof innerContent !== 'string') return {};
+    const firstPipe = innerContent.indexOf('|');
+    if (firstPipe === -1) return {};
+
+    const body = innerContent.slice(firstPipe + 1);
+    const segments = body.split('|');
+    const out = {};
+    let lastKey = '';
+
+    for (const rawSeg of segments) {
+        const seg = rawSeg.trim();
+        if (!seg) continue;
+
+        const colonIdx = seg.indexOf(':');
+        if (colonIdx > 0) {
+            const candidateKey = seg.slice(0, colonIdx).trim().toLowerCase();
+            if (/^[a-z_][a-z0-9_]*$/.test(candidateKey) && (!knownKeys || knownKeys.has(candidateKey))) {
+                const value = seg.slice(colonIdx + 1).trim();
+                out[candidateKey] = value;
+                lastKey = candidateKey;
+                continue;
+            }
+        }
+
+        // 若段落不含合法 key:，拼回上一字段（兼容引用正文含 '|' 的情况）
+        if (lastKey) {
+            out[lastKey] = out[lastKey] ? `${out[lastKey]}|${seg}` : seg;
+        }
+    }
+
+    return out;
+}
+
+function splitTagTokens(str) {
+    if (typeof str !== 'string') return [];
+    return [...new Set(str.split(',').map(s => s.trim()).filter(Boolean))];
+}
+
+function parseCharEntry(kv, warnings, blockIndex) {
+    const refName = (kv.ref || kv.char || kv.name || '').trim();
+    const tags = (kv.tags || kv.prompt || '').trim();
+    const uc = (kv.uc || kv.neg || kv.negative || '').trim();
+    const rawPos = (kv.at || kv.pos || '').trim();
+    const pos = normalizeGridPosition(rawPos);
+    if (rawPos && !pos) {
+        warnings.push(`第 ${blockIndex} 张图的 [char] 坐标无效（${rawPos}），已忽略坐标`);
+    }
+
+    let ref = null;
+    if (refName) {
+        const viewRaw = (kv.view || 'front').trim().toLowerCase();
+        const upperRaw = (kv.upper || 'sfw').trim().toLowerCase();
+        const lowerRaw = (kv.lower || 'sfw').trim().toLowerCase();
+        ref = {
+            charId: '',
+            name: refName,
+            view: CHAR_VIEWS.includes(viewRaw) ? viewRaw : 'front',
+            upper: CHAR_STATES.includes(upperRaw) ? upperRaw : 'sfw',
+            lower: CHAR_STATES.includes(lowerRaw) ? lowerRaw : 'sfw',
+            add: splitTagTokens(kv.add || ''),
+            drop: splitTagTokens(kv.drop || ''),
+        };
+    }
+
+    if (!ref && !tags && !uc) return null;
+    return { ref, pos, tags, uc };
+}
+
+function resolvePresetField(rawPreset, resolvePresetId, warnings, blockIndex) {
+    const trimmed = String(rawPreset || '').trim();
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase();
+    if (lower === 'none' || trimmed === '无' || trimmed === '不使用') {
+        return PRESET_NONE_SENTINEL;
+    }
+    if (typeof resolvePresetId === 'function') {
+        const resolved = resolvePresetId(trimmed);
+        if (resolved && typeof resolved === 'object') {
+            if (resolved.missing) {
+                warnings.push(`第 ${blockIndex} 张图引用的预设「${trimmed}」未在预设源中找到，已保留原名`);
+            }
+            return resolved.id || trimmed;
+        }
+        if (typeof resolved === 'string' && resolved.trim()) {
+            return resolved.trim();
+        }
+    }
+    return trimmed;
+}
+
+function extractImageBlocks(rawText) {
+    const blocks = [];
+    const tagRegex = /<image(?:\s[^>]*)?>([\s\S]*?)<\/image>/gi;
+    let match;
+    while ((match = tagRegex.exec(rawText)) !== null) {
+        if (match[1] && match[1].trim()) {
+            blocks.push(match[1]);
+        }
+    }
+    if (blocks.length > 0) return blocks;
+
+    // 兜底：无 <image> 包裹时，识别顶层 [image|...] 或按 [scene|...] 分组
+    const tags = extractBalancedBracketTags(rawText);
+    const hasSceneOrImage = tags.some(t => t.tagName === 'scene' || t.tagName === 'image');
+    if (!hasSceneOrImage) return [];
+
+    let currentGroup = [];
+    for (const t of tags) {
+        if (t.tagName === 'image') {
+            if (currentGroup.length > 0) {
+                blocks.push(currentGroup.map(x => x.raw).join('\n'));
+                currentGroup = [];
+            }
+            blocks.push(t.raw);
+        } else if (t.tagName === 'scene') {
+            if (currentGroup.length > 0) {
+                blocks.push(currentGroup.map(x => x.raw).join('\n'));
+            }
+            currentGroup = [t];
+        } else if (t.tagName === 'char' && currentGroup.length > 0) {
+            currentGroup.push(t);
+        }
+    }
+    if (currentGroup.length > 0) {
+        blocks.push(currentGroup.map(x => x.raw).join('\n'));
+    }
+
+    return blocks;
+}
+
+/**
+ * 解析规划 AI 输出文本为结构化 Slot 数组，并计算正文锚点（para / occurrence）
+ * @param {string} rawText
+ * @param {Object} [options]
+ * @param {Array} [options.paragraphs] - 已切好的段落数组（优先）
+ * @param {string} [options.messageText=''] - 无 paragraphs 时用纯文本切段兜底
+ * @param {number} [options.maxSlots=3]
+ * @param {string} [options.defaultSize='832x1216']
+ * @param {(presetNameOrId: string) => (string|{ id?: string, missing?: boolean }|null)} [options.resolvePresetId]
+ * @returns {{ slots: Array, warnings: string[], errors: string[], blockCount: number }}
+ */
+export function parseImagePlanText(rawText, options = {}) {
+    const warnings = [];
+    const errors = [];
+    const text = typeof rawText === 'string' ? rawText.trim() : '';
+    if (!text) {
+        errors.push('规划文本为空');
+        return { slots: [], warnings, errors, blockCount: 0 };
+    }
+
+    const maxSlotsRaw = Number(options.maxSlots);
+    const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw > 0 ? Math.min(10, Math.round(maxSlotsRaw)) : 3;
+    const defaultDims = parseImageSize(options.defaultSize || '832x1216', { width: 832, height: 1216 });
+    const defaultSize = `${defaultDims.width}x${defaultDims.height}`;
+    const paragraphs = Array.isArray(options.paragraphs)
+        ? options.paragraphs
+        : splitPlainTextToParagraphs(options.messageText || '');
+
+    const rawBlocks = extractImageBlocks(text);
+    if (rawBlocks.length === 0) {
+        errors.push('未检测到有效的 <image>...</image> 或 [scene|...] 配图标签');
+        return { slots: [], warnings, errors, blockCount: 0 };
+    }
+
+    const slots = [];
+    const autoQuoteCount = new Map();
+
+    for (let idx = 0; idx < rawBlocks.length; idx++) {
+        const blockNo = idx + 1;
+        if (slots.length >= maxSlots) {
+            warnings.push(`规划输出超过单层最大槽位限制（${maxSlots}），已截断其余 ${rawBlocks.length - idx} 张`);
+            break;
+        }
+
+        const tags = extractBalancedBracketTags(rawBlocks[idx]);
+        const sceneTag = tags.find(t => t.tagName === 'scene') || tags.find(t => t.tagName === 'image');
+        if (!sceneTag) {
+            warnings.push(`第 ${blockNo} 个 <image> 块缺少 [scene|...] 标签，已跳过`);
+            continue;
+        }
+
+        const sceneKv = parsePipeKeyValues(sceneTag.inner, SCENE_KNOWN_KEYS);
+        const charTags = tags.filter(t => t.tagName === 'char');
+        const characters = charTags
+            .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo))
+            .filter(Boolean);
+
+        const sceneTags = (sceneKv.tags || sceneKv.scene || sceneKv.prompt || '').trim();
+        const sceneNeg = (sceneKv.neg || sceneKv.uc || sceneKv.negative || '').trim();
+        const sceneNl = (sceneKv.nl || '').trim();
+
+        if (!sceneTags && characters.length === 0) {
+            warnings.push(`第 ${blockNo} 个 <image> 块未包含有效画面提示词或角色，已跳过`);
+            continue;
+        }
+
+        const quote = (sceneKv.pos || sceneKv.quote || '').trim();
+        const atRaw = (sceneKv.at || 'after').trim().toLowerCase();
+        const at = atRaw === 'before' ? 'before' : 'after';
+
+        let preferredOcc;
+        const rawOcc = sceneKv.occurrence ?? sceneKv.occ;
+        if (rawOcc !== undefined && rawOcc !== '') {
+            const occNum = Number(rawOcc);
+            if (Number.isInteger(occNum) && occNum >= 0) {
+                preferredOcc = occNum;
+            }
+        } else if (quote) {
+            const seenCount = autoQuoteCount.get(quote) || 0;
+            preferredOcc = seenCount;
+            autoQuoteCount.set(quote, seenCount + 1);
+        }
+
+        const anchorCalc = computeAnchorForQuote(paragraphs, quote, at, preferredOcc);
+        if (quote && paragraphs.length > 0 && !anchorCalc.matched) {
+            const hits = findAllQuoteMatches(paragraphs, quote);
+            if (hits.length === 0) {
+                warnings.push(`第 ${blockNo} 张图定位句未在当前正文段落中找到，将回退至末尾（${quote.slice(0, 20)}）`);
+            }
+        }
+
+        const sizeDims = sceneKv.size ? parseImageSize(sceneKv.size, defaultDims) : defaultDims;
+        const presetId = resolvePresetField(sceneKv.preset || '', options.resolvePresetId, warnings, blockNo);
+
+        const slot = normalizeSlot({
+            slotId: `s${slots.length + 1}`,
+            anchor: {
+                quote: anchorCalc.quote,
+                para: anchorCalc.para,
+                occurrence: anchorCalc.occurrence,
+                at: anchorCalc.at,
+            },
+            prompt: {
+                scene: sceneTags,
+                neg: sceneNeg,
+                nl: sceneNl,
+                size: `${sizeDims.width}x${sizeDims.height}`,
+                presetId,
+                characters,
+            },
+            images: [],
+            activeImageId: '',
+        }, { index: slots.length, defaultSize });
+
+        slots.push(slot);
+    }
+
+    if (slots.length === 0 && errors.length === 0) {
+        errors.push('所有配图块均无效，未生成可用槽位');
+    }
+
+    return {
+        slots,
+        warnings,
+        errors,
+        blockCount: rawBlocks.length,
+    };
+}
+
+/**
+ * 格式化配图方案摘要文本（供生成记录面板查看）
+ * @param {Object} plan
+ * @returns {string}
+ */
+export function formatImagePlanSummary(plan) {
+    const slots = Array.isArray(plan?.slots) ? plan.slots : [];
+    if (slots.length === 0) return '（无有效配图槽位）';
+
+    return slots.map((slot, idx) => {
+        const anchor = slot.anchor || {};
+        const prompt = slot.prompt || {};
+        const chars = Array.isArray(prompt.characters) ? prompt.characters : [];
+        const imgCount = Array.isArray(slot.images) ? slot.images.length : 0;
+        const lines = [
+            `[${idx + 1}] ${slot.slotId || `s${idx + 1}`} · 段落 #${(anchor.para ?? 0) + 1} (${anchor.at === 'before' ? '段前' : '段后'}) · ${prompt.size || '832x1216'} · 已出图 ${imgCount} 张`,
+        ];
+        if (anchor.quote) lines.push(`  定位: ${anchor.quote}`);
+        if (prompt.presetId) lines.push(`  预设: ${prompt.presetId}`);
+        if (prompt.scene) lines.push(`  场景: ${prompt.scene}`);
+        if (prompt.neg) lines.push(`  负面: ${prompt.neg}`);
+        chars.forEach((ch, ci) => {
+            const refTag = ch.ref ? ` [ref:${ch.ref.name || ch.ref.charId}]` : '';
+            lines.push(`  角色${ci + 1}${refTag}${ch.pos ? ` (${ch.pos})` : ''}: ${ch.tags || '(空)'}${ch.uc ? ` | uc: ${ch.uc}` : ''}`);
+        });
+        return lines.join('\n');
+    }).join('\n\n');
+}
+
+/**
+ * 将结构化配图方案序列化为 <image>...</image> + [scene|...]/[char|...] 文本（供编辑器展示与往返解析）
+ * @param {Object} plan
+ * @returns {string}
+ */
+export function serializeImagePlanToTags(plan) {
+    const slots = Array.isArray(plan?.slots) ? plan.slots : [];
+    if (slots.length === 0) return '';
+
+    const san = (s) => String(s ?? '').replace(/\r?\n+/g, ' ').trim();
+
+    return slots.map((slot) => {
+        const anchor = slot?.anchor || {};
+        const prompt = slot?.prompt || {};
+        const sceneParts = ['scene'];
+
+        const quote = san(anchor.quote);
+        if (quote) sceneParts.push(`pos:${quote}`);
+        if (anchor.at === 'before') sceneParts.push('at:before');
+        else sceneParts.push('at:after');
+        if (Number.isInteger(anchor.occurrence) && anchor.occurrence > 0) {
+            sceneParts.push(`occ:${anchor.occurrence}`);
+        }
+        const size = san(prompt.size);
+        if (size) sceneParts.push(`size:${size}`);
+        if (prompt.presetId === PRESET_NONE_SENTINEL) {
+            sceneParts.push('preset:none');
+        } else if (san(prompt.presetId)) {
+            sceneParts.push(`preset:${san(prompt.presetId)}`);
+        }
+        if (san(prompt.scene)) sceneParts.push(`tags:${san(prompt.scene)}`);
+        if (san(prompt.neg)) sceneParts.push(`uc:${san(prompt.neg)}`);
+        if (san(prompt.nl)) sceneParts.push(`nl:${san(prompt.nl)}`);
+
+        const lines = ['<image>', `[${sceneParts.join('|')}]`];
+        const chars = Array.isArray(prompt.characters) ? prompt.characters : [];
+        for (const ch of chars) {
+            if (!ch || typeof ch !== 'object') continue;
+            const cParts = ['char'];
+            if (ch.ref && (ch.ref.name || ch.ref.charId)) {
+                cParts.push(`ref:${san(ch.ref.name || ch.ref.charId)}`);
+                if (ch.ref.view && ch.ref.view !== 'front') cParts.push(`view:${ch.ref.view}`);
+                if (ch.ref.upper && ch.ref.upper !== 'sfw') cParts.push(`upper:${ch.ref.upper}`);
+                if (ch.ref.lower && ch.ref.lower !== 'sfw') cParts.push(`lower:${ch.ref.lower}`);
+                if (Array.isArray(ch.ref.add) && ch.ref.add.length > 0) {
+                    cParts.push(`add:${ch.ref.add.map(san).filter(Boolean).join(', ')}`);
+                }
+                if (Array.isArray(ch.ref.drop) && ch.ref.drop.length > 0) {
+                    cParts.push(`drop:${ch.ref.drop.map(san).filter(Boolean).join(', ')}`);
+                }
+            }
+            if (san(ch.pos)) cParts.push(`at:${san(ch.pos)}`);
+            if (san(ch.tags)) cParts.push(`tags:${san(ch.tags)}`);
+            if (san(ch.uc)) cParts.push(`uc:${san(ch.uc)}`);
+            if (cParts.length > 1) lines.push(`[${cParts.join('|')}]`);
+        }
+        lines.push('</image>');
+        return lines.join('\n');
+    }).join('\n\n');
+}

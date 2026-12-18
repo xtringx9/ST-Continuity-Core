@@ -6,6 +6,7 @@ import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import generatedContentCache from "../singleton/generatedContentCache.js";
 import { eventSource, event_types, getCurrentChatDetails, chat } from "../../../../../../script.js";
 import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageContext, isInChatPage, updateUItoMsgBottom } from "./contextBottomUI.js"
+import { renderInlineImagesForAllMessages, scheduleInlineImagesRender } from "./context-ui/inlineImageRenderer.js";
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
@@ -197,6 +198,14 @@ export class EventHandler {
             }, false, "", true);
             // this.registerEvent(event_types.CHAT_COMPLETION_PROMPT_READY, checkRenderCurrentMessageContext);
             this.registerEvent(event_types.MORE_MESSAGES_LOADED, checkRenderCurrentMessageContext, false, "", true);
+
+            // 正文行内图片卡片：随 ST 消息渲染 / 切 swipe / 编辑 / 分页加载自愈
+            this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, (mesid) => scheduleInlineImagesRender(mesid), false, "", true);
+            this.registerEvent(event_types.USER_MESSAGE_RENDERED, (mesid) => scheduleInlineImagesRender(mesid), false, "", true);
+            this.registerEvent(event_types.MESSAGE_SWIPED, (mesid) => scheduleInlineImagesRender(mesid), false, "", true);
+            this.registerEvent(event_types.MESSAGE_UPDATED, (mesid) => scheduleInlineImagesRender(mesid), false, "", true);
+            this.registerEvent(event_types.MORE_MESSAGES_LOADED, () => scheduleInlineImagesRender(null), false, "", true);
+            this.registerEvent(event_types.GENERATION_ENDED, () => scheduleInlineImagesRender(null), false, "", true);
             // 编辑消息正文：正文内从该层到末尾（后缀）渲染，而非只该层/全量。
             // ⚠️ force：后续楼层正文的模块原文已被样式替换，普通路径找不到原文会跳过；
             // 增量模块变化影响后续楼层正文内 → 需 force 重建原文再替换。
@@ -579,7 +588,10 @@ export class EventHandler {
                 },
                 {
                     label: translate('ccore_progress_step_inline'),
-                    run: () => checkRenderCurrentMessageContext(null),
+                    run: () => {
+                        checkRenderCurrentMessageContext(null);
+                        renderInlineImagesForAllMessages();
+                    },
                 },
             ]);
         }, true, "Module Cache", true);

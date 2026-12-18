@@ -1,0 +1,202 @@
+/* ST-Continuity-Core 宿主页低侵入共用样式（小 Cc / 大 Cc 风格一脉相承，零 backdrop-filter） */
+
+/* 共用 Cc 胶囊框与按钮 */
+.ccore-cc-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    border: 2px solid var(--smart-border-color, rgba(128, 128, 128, 0.5));
+    border-radius: 6px;
+    background: var(--SmartThemeBlurTintColor, rgba(24, 24, 30, 0.72));
+    color: var(--smart-body-text-color, inherit);
+    box-sizing: border-box;
+    line-height: 1;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.ccore-cc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 2px solid var(--smart-border-color, rgba(128, 128, 128, 0.5));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--smart-body-text-color, inherit);
+    font-size: 12px;
+    line-height: 1;
+    box-sizing: border-box;
+    opacity: 0.78;
+    transition: opacity 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.ccore-cc-pill:hover {
+    opacity: 1;
+}
+
+.ccore-cc-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 3px 7px;
+    margin: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.8;
+    transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.ccore-cc-btn:hover {
+    opacity: 1;
+    background: rgba(128, 128, 128, 0.22);
+}
+
+.ccore-cc-btn.danger:hover {
+    color: var(--crimson, #e74c3c);
+    background: rgba(231, 76, 60, 0.16);
+}
+
+.ccore-cc-btn.is-active {
+    opacity: 1;
+    color: #ef4444;
+}
+
+/* 消息右下/左下小 Cc 展开菜单：高权重选择器彻底防止 ST / 主题样式导致图标贴底或偏移 */
+#chat .ccore-mes-menu {
+    display: inline-flex !important;
+    gap: 4px;
+    align-items: center !important;
+    vertical-align: middle;
+}
+
+#chat .ccore-mes-menu-box {
+    display: inline-flex !important;
+    gap: 0;
+    align-items: center !important;
+    border: 2px solid var(--smart-border-color, rgba(128, 128, 128, 0.5));
+    border-radius: 6px;
+    padding: 0 !important;
+    height: 22px !important;
+    box-sizing: border-box;
+}
+
+#chat .ccore-mes-menu .ccore-mes-menu-label {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    padding: 0 4px 0 3px;
+    white-space: nowrap;
+    color: var(--smart-body-text-color, inherit);
+    line-height: 1;
+}
+
+#chat .ccore-mes-menu .ccore-mes-menu-label-mobile-only {
+    display: none;
+}
+
+#chat .ccore-mes-menu .ccore-mes-menu-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 18px !important;
+    height: 18px !important;
+    min-width: 18px !important;
+    min-height: 18px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    border-radius: 4px;
+    font-size: 13px;
+    line-height: 1 !important;
+    vertical-align: middle !important;
+    color: var(--smart-body-text-color, inherit);
+    user-select: none;
+    -webkit-user-select: none;
+    flex: 0 0 auto;
+}
+
+#chat .ccore-mes-menu .ccore-mes-menu-btn i {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100%;
+    height: 100%;
+    line-height: 1 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    vertical-align: middle !important;
+}
+
+/* 窄屏 / 手机端：共用按钮同款外框线、去内框分隔、按钮靠右，无 backdrop-filter */
+@media (max-width: 768px) {
+    #chat .ccore-mes-menu {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 6px);
+        z-index: 10000;
+        display: flex !important;
+        flex-direction: column;
+        align-items: stretch !important;
+        gap: 2px;
+        padding: 3px 4px;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        max-height: 60vh;
+        overflow-y: auto;
+        background: var(--SmartThemeBlurTintColor, rgba(24, 24, 30, 0.94));
+        border: 2px solid var(--smart-border-color, rgba(128, 128, 128, 0.5));
+        border-radius: 6px;
+        box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
+        box-sizing: border-box;
+    }
+
+    #chat .ccore-mes-menu-box {
+        display: flex !important;
+        flex-wrap: nowrap;
+        align-items: center !important;
+        gap: 0;
+        width: 100%;
+        max-width: 100%;
+        height: 22px !important;
+        min-height: 22px;
+        padding: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+    }
+
+    #chat .ccore-mes-menu-box + .ccore-mes-menu-box {
+        border-top: 1px solid rgba(128, 128, 128, 0.22) !important;
+        padding-top: 2px !important;
+        height: 24px !important;
+    }
+
+    #chat .ccore-mes-menu .ccore-mes-menu-label {
+        margin-right: auto;
+        padding: 0 8px 0 2px;
+    }
+
+    #chat .ccore-mes-menu .ccore-mes-menu-label-mobile-only {
+        display: inline-flex;
+    }
+
+    #chat .ccore-mes-menu .ccore-mes-menu-btn {
+        width: 19px !important;
+        height: 19px !important;
+        min-width: 19px !important;
+        min-height: 19px !important;
+        font-size: 13px;
+    }
+}

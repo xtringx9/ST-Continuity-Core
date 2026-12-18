@@ -13,8 +13,18 @@ import { isInChatPage, openContextBottomAsModal, scheduleMsgBottom, checkRenderC
 import { renderCurrentMessageContext } from '../core/context-ui/inlineMessageRenderer.js';
 import { showToast } from '../shared/Toast.js';
 import { IframeDialog } from '../shared/IframeDialog.js';
+import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
-import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator } from '../core/floorModuleStore.js';
+import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator, IMAGE_GEN_NAME, getGeneratorVersionIds } from '../core/floorModuleStore.js';
+import { getTextPromptGroups, ready as promptLibraryReady, findPromptInLibrary, resolvePromptRole } from '../singleton/promptLibraryStore.js';
+import { resolveImagePlanningPromptCore } from '../services/image/imagePlanPromptCore.js';
+import { listAvailablePresets, resolvePreset } from '../services/image/presetResolver.js';
+import { normalizeImagePlan } from '../services/image/imagePlanModel.js';
+import { parseImagePlanText, serializeImagePlanToTags } from '../services/image/imagePlanParser.js';
+import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
+import { createEmptyImagePlanVersion, readImagePlanVersion, writeImagePlanVersion, saveImagePlan, deleteImagePlan, addSlotToPlanVersion, getOuterSwipeId } from '../services/image/imagePlanStore.js';
+import { deletePlanDiskImages } from '../services/image/slotImageService.js';
+import { openImageSlotEditor } from './imageSlotEditorModal.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -23,7 +33,7 @@ import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeA
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
 import { resolveAsyncConfig, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
-import { getGeneratorPopupGroups, getModulePopupGroups, resolveDefaultModulePrompt } from '../services/promptLibraryService.js';
+import { getGeneratorPopupGroups, getModulePopupGroups, resolveDefaultModulePrompt, libraryPromptToCandidate } from '../services/promptLibraryService.js';
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
@@ -33,6 +43,15 @@ const LOG_TAG = '[MessageAiButton]';
 const BUTTON_CLASS = 'mes_ai_generate';
 const BUTTON_TITLE = '模块操作';
 const MENU_CLASS = 'ccore-mes-menu';
+const MENU_BOX_CLASS = 'ccore-mes-menu-box';
+const MENU_BTN_CLASS = 'ccore-mes-menu-btn';
+const NARROW_MEDIA_QUERY = '(max-width: 768px)';
+
+function isNarrowViewport() {
+    return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia(NARROW_MEDIA_QUERY).matches;
+}
 
 // 按钮状态
 const STATE = {
@@ -49,6 +68,7 @@ const RESET_DELAY = 2000;
 let currentMenu = null;
 let currentTrigger = null;
 let currentMenuMesId = null;
+let outsideClickHandler = null;
 
 /**
  * 为单条消息添加 Cc 菜单触发器
@@ -150,7 +170,7 @@ export function addAiButtonToMessage(messageId) {
  * @returns {boolean} 是否应显示小 Cc 按钮
  */
 export function isMessageAiButtonVisible() {
-    return isAnyAsyncScopeAvailable();
+    return isAnyAsyncScopeAvailable() || configManager.isImageGenerationEnabled();
 }
 
 /**
@@ -281,7 +301,18 @@ function toggleInlineMenu(triggerButton, mesId) {
         opacity: 1, // 激活时完全可见
     });
 
-    // 注意：不再绑定外部点击关闭（用户要求：再次点击小 Cc 才折叠，方便切版本时不误关菜单）
+    // 窄屏竖排小菜单：点击菜单及触发器外部时自动收起；桌面端保持常驻直到再点小 Cc
+    outsideClickHandler = (e) => {
+        if (!isNarrowViewport() || !currentMenu) return;
+        const target = e.target;
+        if (target instanceof Node) {
+            if (currentMenu[0]?.contains(target) || currentTrigger?.[0]?.contains(target)) {
+                return;
+            }
+        }
+        closeInlineMenu();
+    };
+    document.addEventListener('pointerdown', outsideClickHandler, true);
 }
 
 /**
@@ -292,14 +323,8 @@ function toggleInlineMenu(triggerButton, mesId) {
  * 模块框始终存在；generator 框从 generator_config 读取启用的 generators 动态生成。
  */
 function createInlineMenu(triggerButton, mesId) {
-    const menu = $('<div>')
-        .addClass(MENU_CLASS)
-        .css({
-            display: 'inline-flex',
-            gap: '4px', // 框之间间距
-            verticalAlign: 'middle',
-            alignItems: 'center',
-        });
+    ensureHostUiCss();
+    const menu = $('<div>').addClass(MENU_CLASS);
 
     // 1. 模块框：仅模块异步开启时出现（编辑/继续/转移一起隐藏）
     if (isModuleAsyncEnabled()) {
@@ -325,6 +350,16 @@ function createInlineMenu(triggerButton, mesId) {
         menu.append(createMenuBox(genActions, true, triggerButton, mesId, gen.displayName, gen.name));
     }
 
+    // 2.5 正文配图框（仅 image_config.enabled 开启时显示：生成 / 弹窗生成 / 编辑）
+    if (configManager.isImageGenerationEnabled()) {
+        const imageRegenIcon = hasPendingResult(IMAGE_GEN_NAME, mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
+        const imageActions = [
+            { action: `generate:${IMAGE_GEN_NAME}`, icon: imageRegenIcon, title: 'AI 配图规划', needAsync: false },
+            { action: `edit:${IMAGE_GEN_NAME}`, icon: 'fa-pen-to-square', title: '编辑配图方案', needAsync: false },
+        ];
+        menu.append(createMenuBox(imageActions, true, triggerButton, mesId, '配图', IMAGE_GEN_NAME));
+    }
+
     // 3. 独立节点管理框（菜单末位）：插入一新空白节点 / 删除当前外层节点（均对所有 generator 生效，后续 key 随之后移/前移）
     menu.append(createOuterSwipeManageBox(triggerButton, mesId));
 
@@ -338,32 +373,21 @@ function createInlineMenu(triggerButton, mesId) {
  * @returns {jQuery}
  */
 function createOuterSwipeManageBox(triggerButton, mesId) {
-    const box = $('<div>').css({
-        display: 'inline-flex',
-        alignItems: 'center',
-        border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-        borderRadius: '6px',
-        padding: '0',
-        height: '22px',
-        boxSizing: 'border-box',
-        gap: '0',
-    });
+    const box = $('<div>').addClass(MENU_BOX_CLASS);
+
+    box.append(
+        $('<span>')
+            .addClass('ccore-mes-menu-label ccore-mes-menu-label-mobile-only')
+            .text('Swipe')
+    );
 
     // 新增按钮（插入空白节点到当前外层之前，后续后移）
     const addBtn = $('<div>')
         .attr('title', '插入一个空白Swipe，后面的后移')
         .attr('role', 'button')
         .attr('tabindex', '0')
-        .addClass('mes_button interactable')
+        .addClass(`${MENU_BTN_CLASS} interactable`)
         .css({
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '18px',
-            height: '18px',
-            padding: '0 !important',
-            boxSizing: 'border-box',
-            borderRadius: '4px',
             cursor: 'pointer',
             opacity: 0.7,
             color: 'var(--success-color, #4caf50)',
@@ -384,16 +408,8 @@ function createOuterSwipeManageBox(triggerButton, mesId) {
         .attr('title', '删除当前Swipe，后面的前移')
         .attr('role', 'button')
         .attr('tabindex', '0')
-        .addClass('mes_button interactable')
+        .addClass(`${MENU_BTN_CLASS} interactable`)
         .css({
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '18px',
-            height: '18px',
-            padding: '0 !important',
-            boxSizing: 'border-box',
-            borderRadius: '4px',
             cursor: 'pointer',
             opacity: 0.7,
             color: 'var(--crimson, #e74c3c)',
@@ -503,29 +519,13 @@ async function onDeleteOuterSwipeAll(mesId) {
  * @param {string} [genName] - generator 名（'modules' 或 generator.name），提供则加版本切换控件
  */
 function createMenuBox(actions, asyncEnabled, triggerButton, mesId, label, genName) {
-    const box = $('<div>').css({
-        display: 'inline-flex',
-        gap: '0',
-        alignItems: 'center',
-        border: '2px solid var(--smart-border-color, rgba(128,128,128,0.5))',
-        borderRadius: '6px',
-        padding: '0',
-        height: '22px',
-        boxSizing: 'border-box',
-    });
+    const box = $('<div>').addClass(MENU_BOX_CLASS);
 
-    // 前置 label（非模块框用）
+    // 前置 label（桌面端非模块框显示；模块框仅移动端显示分组名）
     if (label) {
-        const labelEl = $('<span>')
-            .text(label)
-            .css({
-                fontSize: '11px',
-                padding: '0 4px 0 3px',
-                whiteSpace: 'nowrap',
-                color: 'var(--smart-body-text-color, inherit)',
-                lineHeight: '1',
-            });
-        box.append(labelEl);
+        box.append($('<span>').addClass('ccore-mes-menu-label').text(label));
+    } else if (genName === 'modules') {
+        box.append($('<span>').addClass('ccore-mes-menu-label ccore-mes-menu-label-mobile-only').text('模块'));
     }
 
     // 版本切换控件（‹ 当前/总数 ›）：所有 generator 框（含模块）都有
@@ -551,18 +551,10 @@ function createMenuBox(actions, asyncEnabled, triggerButton, mesId, label, genNa
             const promptBtn = $('<div>')
                 .attr('title', '弹窗生成（编辑提示词后生成）')
                 .attr('data-generator', genForPrompt)
-                .addClass('mes_ai_prompt_generate mes_button interactable')
+                .addClass(`mes_ai_prompt_generate ${MENU_BTN_CLASS} interactable`)
                 .attr('tabindex', '0')
                 .attr('role', 'button')
                 .css({
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '18px',
-                    height: '18px',
-                    padding: '0 !important',
-                    boxSizing: 'border-box',
-                    borderRadius: '4px',
                     cursor: disabled ? 'not-allowed' : 'pointer',
                     opacity: disabled ? 0.4 : 0.7,
                 })
@@ -618,6 +610,7 @@ function createVersionSwitcher(mesId, genName) {
     // 只有存在多版本时才显示切换控件（避免单版本也占位）
     if (ids.length > 1) {
         const mkBtn = (dir, label) => $('<span>')
+            .addClass('ccore-ver-arrow')
             .text(label)
             .attr('title', dir > 0 ? '下一个版本' : '上一个版本')
             .css({
@@ -688,6 +681,9 @@ function switchGeneratorVersion(mesId, genName, direction) {
         } else {
             scheduleMsgBottom('single', mesId);
         }
+    } else if (genName === IMAGE_GEN_NAME) {
+        // 正文配图：仅切激活方案指针（不写 generatedContentCache，事件会自动重渲行内卡片）
+        setActiveGeneratorSwipe(mesId, genName, outerSwipeId, nextId);
     } else {
         // 非模块：仅切指针（不渲染 UI，只影响注入提示词），并同步内存缓存
         setActiveGeneratorSwipe(mesId, genName, outerSwipeId, nextId);
@@ -719,7 +715,7 @@ function createMenuButton(action, icon, title, disabled, triggerButton, mesId) {
     const btn = $('<div>')
         .attr('title', disabled ? `${title}（需开启异步模块存储）` : title)
         .attr('data-i18n', `[title]${title}`)
-        .addClass('mes_button interactable')
+        .addClass(`${MENU_BTN_CLASS} interactable`)
         .attr('tabindex', '0')
         .attr('role', 'button');
 
@@ -728,14 +724,6 @@ function createMenuButton(action, icon, title, disabled, triggerButton, mesId) {
     }
 
     btn.css({
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '18px',
-            height: '18px',
-            padding: '0 !important', // 覆盖 ST .mes_button 的 padding:1px 3px
-            boxSizing: 'border-box', // height 含 padding/border，保证盒内居中
-            borderRadius: '4px',
             cursor: disabled ? 'not-allowed' : 'pointer',
             opacity: disabled ? 0.4 : 0.7,
         })
@@ -784,6 +772,10 @@ function createMenuButton(action, icon, title, disabled, triggerButton, mesId) {
  * 关闭菜单
  */
 function closeInlineMenu() {
+    if (outsideClickHandler) {
+        document.removeEventListener('pointerdown', outsideClickHandler, true);
+        outsideClickHandler = null;
+    }
     if (currentMenu) {
         currentMenu.remove();
         currentMenu = null;
@@ -2316,7 +2308,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     }
 
     // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器覆写）
-    const asyncConfig = resolveAsyncConfig(generatorName);
+    const isImage = generatorName === IMAGE_GEN_NAME;
+    const asyncConfig = resolveAsyncConfig(isImage ? 'global' : generatorName);
     const isModule = generatorName === 'modules';
     const useIndependentApi = asyncConfig.useIndependentApi || false;
     let customApi = null;
@@ -2340,7 +2333,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         options.sourceInnerSwipeId = opts.sourceInnerSwipeId;
     }
 
-    // 模块才需要传提示词配置(其他生成内容从 generator_config 读)
+    // 模块 / 正文配图才需要预先解析默认提示词（其他生成内容从 generator_config 读）
     let moduleDefaultPromptId = '';
     if (isModule) {
         options.rawSystemPrompt = asyncConfig.rawSystemPrompt || '';
@@ -2349,6 +2342,27 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         const defaultCand = resolveDefaultModulePrompt();
         moduleDefaultPromptId = defaultCand?.promptId || '';
         options.pipelineModifier = defaultCand?.content || defaultCand?.prompt || '';
+    } else if (isImage) {
+        await promptLibraryReady();
+        const imgCfg = configManager.getImageConfig();
+        const promptCfg = imgCfg?.prompt || {};
+        const entryId = String(promptCfg.promptEntryId || '').trim();
+        const foundEntry = entryId ? findPromptInLibrary(entryId) : null;
+        const entryContent = foundEntry?.prompt?.content || '';
+        const entryRole = foundEntry ? resolvePromptRole(foundEntry.prompt, foundEntry.group) : '';
+        const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
+        const resolved = resolveImagePlanningPromptCore({
+            entryContent,
+            entryRole,
+            systemPrompt: promptCfg.systemPrompt || '',
+            maxSlots: promptCfg.maxSlots || 3,
+            defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
+            presetNames,
+        });
+        moduleDefaultPromptId = foundEntry?.prompt?.id || '';
+        options.pipelineModifier = resolved.prompt;
+        options.rawSystemPrompt = resolved.prompt;
+        options.fallbackPromptRole = resolved.role || 'user';
     }
 
     // 生成前询问/强制弹窗（模块与 generator 均适用；raw 模式用自定义提示词，无弹窗概念）
@@ -2359,21 +2373,35 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     // 「正在生成」toast 里带上本次选中的提示词标题（提示词组没有稳定 id，留空）
     let pickedPromptLabel = '';
     if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
-        const generator = isModule ? null : configManager.getGeneratorByName(generatorName);
+        const generator = (isModule || isImage) ? null : configManager.getGeneratorByName(generatorName);
         // 两级按组选：候选组来自提示词库引用（旧数据回退 promptGroups / generator.prompts）
-        const promptGroups = isModule ? getModulePopupGroups() : getGeneratorPopupGroups(generatorName);
+        let promptGroups;
+        if (isModule) {
+            promptGroups = getModulePopupGroups();
+        } else if (isImage) {
+            await promptLibraryReady();
+            promptGroups = getTextPromptGroups().map(g => ({
+                id: g.id,
+                name: g.name,
+                role: g.role || 'user',
+                type: g.type,
+                prompts: (g.prompts || []).map(p => libraryPromptToCandidate(p, g)),
+            }));
+        } else {
+            promptGroups = getGeneratorPopupGroups(generatorName);
+        }
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
             promptGroups,
             !isModule,
-            isModule ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
+            (isModule || isImage) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             {
                 mesId,
-                title: isModule ? '模块' : (generator?.displayName || generatorName),
+                title: isModule ? '模块' : (isImage ? '正文配图规划' : (generator?.displayName || generatorName)),
                 genName: generatorName,
                 defaultPromptId: moduleDefaultPromptId,
             },
-            // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容：默认「当前」
+            // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容/配图：默认「当前」
             isModule ? 'prev' : 'current',
             // iframe 宿主（番外等）传自己的 document：弹窗改用 IframeDialog 渲染
             opts.hostDoc || null,
@@ -2382,9 +2410,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
             return;
         }
-        // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块留空则保留默认组，避免生成指令丢失）
+        // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块/配图留空则保留默认，避免生成指令丢失）
         if (edited.prompt) options.pipelineModifier = edited.prompt;
-        else if (!isModule) options.pipelineModifier = '';
+        else if (!isModule && !isImage) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用」时为 []：显式表示"本版无来源"，不再回退到模式默认值
@@ -2644,6 +2672,374 @@ function scrollEditAreaToBottom(editAreaEl) {
     editAreaEl.scrollIntoView({ behavior: 'smooth', block: 'end' });
 }
 
+function getParagraphsForFloor(mesId) {
+    if (typeof document !== 'undefined') {
+        const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mesId))}"] .mes_text`);
+        if (mesTextEl) {
+            const domParas = extractDomParagraphs(mesTextEl);
+            if (domParas.length > 0) return domParas;
+        }
+    }
+    const rawText = chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '';
+    return splitPlainTextToParagraphs(rawText);
+}
+
+/**
+ * 正文配图专用内联编辑器（与其它 generator 保持一致的 inline 版本切换 / 新建 / 删除 / 保存体验）
+ */
+function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe }) {
+    let ids = getGeneratorVersionIds(mesId, IMAGE_GEN_NAME, outerSwipeId);
+    let currentIndex = ids.indexOf(getActiveGeneratorSwipe(mesId, IMAGE_GEN_NAME, outerSwipeId));
+    if (currentIndex === -1) currentIndex = ids.length > 0 ? ids.length - 1 : -1;
+
+    const refreshIds = () => {
+        ids = getGeneratorVersionIds(mesId, IMAGE_GEN_NAME, outerSwipeId);
+        if (ids.length === 0) {
+            currentIndex = -1;
+        } else if (currentIndex < 0 || currentIndex >= ids.length) {
+            currentIndex = ids.length - 1;
+        }
+    };
+
+    const $editArea = $(`
+        <div class="ccore-edit-area" data-ccore-gen="${IMAGE_GEN_NAME}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--smart-border-color,rgba(128,128,128,0.5));border-radius:5px;">
+            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--smart-body-text-color,inherit);min-height:24px;">
+                <span class="ccore-edit-ver-outer" style="opacity:0.6;margin-right:auto;">#${mesId} · ${outerSwipeDisplay} · 配图</span>
+                <span class="ccore-edit-ver-prev" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="上一个版本">‹</span>
+                <span class="ccore-edit-ver-label" data-ccore-ver-label style="padding:0 2px;min-width:20px;text-align:center;">0\u200b/\u200b0</span>
+                <span class="ccore-edit-ver-next" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="下一个版本">›</span>
+                <span class="ccore-edit-ver-add menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;" title="新建配图方案版本" tabindex="0" role="button"><i class="fa-solid fa-plus"></i></span>
+                <span class="ccore-edit-ver-del menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;" title="删除当前配图方案版本" tabindex="0" role="button"><i class="fa-solid fa-trash-can"></i></span>
+                <div class="ccore-edit-actions" style="display:flex;gap:2px;margin-left:8px;">
+                    <span class="ccore-edit-save menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;background-color:var(--okGreen70a);" title="确认保存" tabindex="0" role="button"><i class="fa-solid fa-check"></i></span>
+                    <span class="ccore-edit-cancel menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;background-color:var(--crimson70a);" title="取消" tabindex="0" role="button"><i class="fa-solid fa-xmark"></i></span>
+                </div>
+            </div>
+            <div class="ccore-img-edit-toolbar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:11px;">
+                <div class="ccore-img-edit-slots" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-right:auto;"></div>
+                <button type="button" class="ccore-img-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;" title="在当前方案下新增一个图形化配图槽位">+ 新增槽位</button>
+                <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;" title="按当前正文段落填入 <image> 示例标签">填入示例</button>
+            </div>
+            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <image>...</image> 与 [scene|...]/[char|...] 标签；或点击上方「+ 新增槽位」图形化添加" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
+            <div class="ccore-img-edit-status" style="margin-top:4px;font-size:11px;opacity:0.78;line-height:1.35;"></div>
+        </div>
+    `);
+
+    const $textarea = $editArea.find('.ccore-edit-textarea');
+    const $verLabel = $editArea.find('.ccore-edit-ver-label');
+    const $slotsBar = $editArea.find('.ccore-img-edit-slots');
+    const $statusLine = $editArea.find('.ccore-img-edit-status');
+
+    const getParseParams = () => {
+        const imgCfg = configManager.getImageConfig();
+        return {
+            paragraphs: getParagraphsForFloor(mesId),
+            maxSlots: imgCfg?.prompt?.maxSlots || 3,
+            defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
+        };
+    };
+
+    const refreshLiveParseStatus = () => {
+        const rawText = String($textarea.val() || '');
+        if (!rawText.trim()) {
+            $statusLine.text('当前文本为空（可贴入 <image> 标签、点击「填入示例」或「+ 新增槽位」）').css('color', '');
+            return { rawText, parsed: { slots: [], warnings: [], errors: [] } };
+        }
+        const { paragraphs, maxSlots, defaultSize } = getParseParams();
+        const parsed = parseImagePlanText(rawText, {
+            paragraphs,
+            maxSlots,
+            defaultSize,
+            resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+        });
+        const notes = [...(parsed.warnings || []), ...(parsed.errors || [])];
+        if (parsed.slots.length > 0) {
+            const warnText = notes.length > 0 ? ` · ⚠ ${notes.join('；')}` : '';
+            $statusLine.text(`解析预览：${parsed.slots.length} 个槽位${warnText}`).css('color', notes.length > 0 ? '#f59e0b' : '');
+        } else {
+            $statusLine.text(`⚠ ${parsed.errors[0] || '未解析到有效配图标签'}`).css('color', 'var(--crimson, #ef4444)');
+        }
+        return { rawText, parsed };
+    };
+
+    const renderSlotChips = (plan, planSwipeId) => {
+        $slotsBar.empty();
+        const slots = Array.isArray(plan?.slots) ? plan.slots : [];
+        if (slots.length === 0) {
+            $slotsBar.append($('<span>').css({ opacity: 0.6 }).text('暂无槽位'));
+            return;
+        }
+        for (const slot of slots) {
+            const imgCount = Array.isArray(slot.images) ? slot.images.length : 0;
+            const $chip = $('<button type="button">')
+                .addClass('menu_button interactable')
+                .css({ cursor: 'pointer', fontSize: '11px', padding: '2px 6px', lineHeight: '1.2', margin: 0 })
+                .attr('title', `点击编辑槽位 ${slot.slotId}（${imgCount} 张图）`)
+                .text(`${slot.slotId} · ${imgCount}图`);
+            $chip.on('click', (e) => {
+                e.stopPropagation();
+                if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) {
+                    showToast('文本框有未保存改动，请先点右上角 ✓ 保存或 ✕ 取消', 'warning');
+                    return;
+                }
+                openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId: slot.slotId });
+            });
+            $slotsBar.append($chip);
+        }
+    };
+
+    const loadVersion = (idx) => {
+        if (ids.length === 0) {
+            currentIndex = -1;
+            $textarea.val('');
+            $textarea.data('saved-value', '');
+            $verLabel.text(`0\u200b/\u200b0`);
+            $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', 'hidden');
+            renderSlotChips(null, -1);
+            refreshLiveParseStatus();
+            scrollTextareaToBottom($textarea);
+            return;
+        }
+        if (idx < 0) idx = 0;
+        if (idx >= ids.length) idx = ids.length - 1;
+        currentIndex = idx;
+        const planSwipeId = ids[idx];
+        const plan = readImagePlanVersion(mesId, outerSwipeId, planSwipeId);
+        const text = plan?.text || serializeImagePlanToTags(plan);
+        $textarea.val(text);
+        $textarea.data('saved-value', text);
+        $verLabel.text(`${idx + 1}\u200b/\u200b${ids.length}`);
+        $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', ids.length > 1 ? 'visible' : 'hidden');
+        renderSlotChips(plan, planSwipeId);
+        refreshLiveParseStatus();
+        scrollTextareaToBottom($textarea);
+    };
+
+    const onStoreUpdated = (e) => {
+        if (e?.detail?.mesId !== mesId) return;
+        const kind = e?.detail?.kind;
+        if (kind && kind !== 'images') return;
+        if (!document.body.contains($editArea[0])) return;
+        if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) return;
+        refreshIds();
+        loadVersion(currentIndex);
+    };
+    window.addEventListener(FLOOR_MODULES_UPDATED_EVENT, onStoreUpdated);
+
+    const cleanup = () => {
+        window.removeEventListener(FLOOR_MODULES_UPDATED_EVENT, onStoreUpdated);
+    };
+    $editArea.data('ccore-cleanup', cleanup);
+
+    const closeEditor = () => {
+        cleanup();
+        $editArea.remove();
+        $iframe.show();
+    };
+
+    $textarea.on('input', refreshLiveParseStatus);
+
+    $editArea.find('.ccore-edit-ver-prev').on('click', (e) => {
+        e.stopPropagation();
+        if (ids.length <= 1) return;
+        loadVersion((currentIndex - 1 + ids.length) % ids.length);
+    });
+    $editArea.find('.ccore-edit-ver-next').on('click', (e) => {
+        e.stopPropagation();
+        if (ids.length <= 1) return;
+        loadVersion((currentIndex + 1) % ids.length);
+    });
+
+    $editArea.find('.ccore-edit-ver-add').on('click', (e) => {
+        e.stopPropagation();
+        const newId = createEmptyImagePlanVersion(mesId, outerSwipeId);
+        if (newId < 0) {
+            showToast.error('新建配图方案版本失败');
+            return;
+        }
+        refreshIds();
+        const newIdx = ids.indexOf(newId);
+        loadVersion(newIdx >= 0 ? newIdx : ids.length - 1);
+    });
+
+    $editArea.find('.ccore-edit-ver-del').on('click', async (e) => {
+        e.stopPropagation();
+        if (ids.length === 0) return;
+        const delIdx = currentIndex >= 0 ? currentIndex : ids.length - 1;
+        const delSwipe = ids[delIdx];
+        const delPlan = readImagePlanVersion(mesId, outerSwipeId, delSwipe);
+        const imageCount = (delPlan?.slots || []).reduce((acc, s) => acc + (s?.images?.length || 0), 0);
+
+        const $body = $('<div>').append(
+            $('<p>').text(`确定删除配图方案版本 ${delIdx + 1}（共 ${ids.length} 个）吗？此操作不可恢复。`),
+        );
+        let $diskCb = null;
+        if (imageCount > 0) {
+            $diskCb = $('<input type="checkbox">');
+            $body.append(
+                $('<label>')
+                    .css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', marginTop: '8px', cursor: 'pointer' })
+                    .append($diskCb, document.createTextNode(`同时删除磁盘上关联的 ${imageCount} 张图片文件`)),
+            );
+        }
+        const result = await new Popup($body, POPUP_TYPE.CONFIRM, '', {
+            okButton: '删除',
+            cancelButton: '取消',
+        }).show();
+        if (result !== POPUP_RESULT.AFFIRMATIVE) return;
+
+        if ($diskCb?.prop('checked') && delPlan) {
+            await deletePlanDiskImages(delPlan);
+        }
+        const remainingAfter = ids.length - 1;
+        deleteImagePlan(mesId, outerSwipeId, delSwipe);
+        if (remainingAfter === 0) {
+            closeEditor();
+        } else {
+            refreshIds();
+            loadVersion(Math.min(delIdx, ids.length - 1));
+        }
+    });
+
+    $editArea.find('.ccore-img-edit-add-slot').on('click', (e) => {
+        e.stopPropagation();
+        if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) {
+            showToast('文本框有未保存改动，请先点右上角 ✓ 保存或 ✕ 取消', 'warning');
+            return;
+        }
+        let targetPlanId = (ids.length > 0 && currentIndex >= 0) ? ids[currentIndex] : -1;
+        if (targetPlanId < 0) {
+            targetPlanId = createEmptyImagePlanVersion(mesId, outerSwipeId);
+            if (targetPlanId < 0) {
+                showToast.error('新建配图方案失败');
+                return;
+            }
+            refreshIds();
+            currentIndex = Math.max(0, ids.indexOf(targetPlanId));
+        }
+        const created = addSlotToPlanVersion(mesId, outerSwipeId, targetPlanId, {});
+        if (!created) {
+            showToast.error(`#${mesId} 新增配图槽位失败`);
+            return;
+        }
+        refreshIds();
+        loadVersion(currentIndex);
+        openImageSlotEditor({
+            mesId,
+            outerSwipeId,
+            planSwipeId: created.planSwipeId,
+            slotId: created.slot.slotId,
+        });
+    });
+
+    $editArea.find('.ccore-img-edit-sample').on('click', (e) => {
+        e.stopPropagation();
+        const { paragraphs, defaultSize } = getParseParams();
+        const q1 = (paragraphs[0]?.text || '第一段').replace(/\|/g, ' ').slice(0, 20);
+        const q2 = (paragraphs[1]?.text || q1).replace(/\|/g, ' ').slice(0, 20);
+        const sample = [
+            '<image>',
+            `[scene|pos:${q1}|at:after|size:${defaultSize}|tags:1girl, solo, upper body, sunlight, soft lighting, detailed background]`,
+            '[char|at:C3|tags:1girl, silver hair, blue eyes, gentle smile|uc:extra fingers]',
+            '</image>',
+            '',
+            '<image>',
+            `[scene|pos:${q2}|at:after|size:1216x832|preset:none|tags:no humans, scenery, sunset sky, warm light, wide shot]`,
+            '</image>',
+        ].join('\n');
+        $textarea.val(sample);
+        refreshLiveParseStatus();
+    });
+
+    const saveCurrentPlan = async (closeAfter = true) => {
+        const { defaultSize } = getParseParams();
+        const { rawText, parsed } = refreshLiveParseStatus();
+
+        if (!rawText.trim()) {
+            if (ids.length === 0 || currentIndex < 0) {
+                if (closeAfter) closeEditor();
+                return true;
+            }
+            const targetId = ids[currentIndex];
+            const prevPlan = readImagePlanVersion(mesId, outerSwipeId, targetId);
+            const cleared = normalizeImagePlan({
+                ...(prevPlan || {}),
+                text: '',
+                source: 'manual',
+                slots: [],
+            }, { defaultSize });
+            writeImagePlanVersion(mesId, outerSwipeId, targetId, cleared);
+            $textarea.data('saved-value', '');
+            if (closeAfter) closeEditor();
+            return true;
+        }
+
+        if (parsed.slots.length === 0) {
+            showToast(parsed.errors?.[0] || '未检测到有效的 <image> 配图标签，保存已取消', 'error');
+            return false;
+        }
+
+        const hasExistingVersion = ids.length > 0 && currentIndex >= 0;
+        const targetId = hasExistingVersion ? ids[currentIndex] : null;
+        const prevPlan = targetId !== null ? readImagePlanVersion(mesId, outerSwipeId, targetId) : null;
+        const prevSlots = Array.isArray(prevPlan?.slots) ? prevPlan.slots : [];
+
+        // 按 slotId / 顺序尽量保留已生成的图片指针，避免微调文本丢失已出图
+        const mergedSlots = parsed.slots.map((slot, idx) => {
+            const matchedPrev = prevSlots.find(s => s && s.slotId === slot.slotId) || prevSlots[idx];
+            if (!matchedPrev) return slot;
+            return {
+                ...slot,
+                images: Array.isArray(matchedPrev.images) ? matchedPrev.images : [],
+                activeImageId: matchedPrev.activeImageId || '',
+            };
+        });
+
+        const nextPlan = normalizeImagePlan({
+            text: rawText,
+            source: 'manual',
+            createdAt: prevPlan?.createdAt || Date.now(),
+            slots: mergedSlots,
+        }, { defaultSize });
+
+        if (hasExistingVersion) {
+            const ok = writeImagePlanVersion(mesId, outerSwipeId, targetId, nextPlan);
+            if (!ok) {
+                showToast.error('保存配图方案失败');
+                return false;
+            }
+        } else {
+            const newId = saveImagePlan(mesId, outerSwipeId, nextPlan, { mode: 'append' });
+            if (newId < 0) {
+                showToast.error('新建配图方案失败');
+                return false;
+            }
+        }
+        $textarea.data('saved-value', rawText);
+        showToast(`已保存 ${mergedSlots.length} 个配图槽位`, 'success');
+        if (closeAfter) closeEditor();
+        return true;
+    };
+
+    $editArea.data('ccore-custom-save', saveCurrentPlan);
+
+    $editArea.find('.ccore-edit-save').on('click', async (e) => {
+        const $btn = $(e.currentTarget);
+        if ($btn.hasClass('disabled')) return;
+        $btn.addClass('disabled').css('opacity', 0.5);
+        const ok = await saveCurrentPlan(true);
+        if (!ok) {
+            $btn.removeClass('disabled').css('opacity', '');
+        }
+    });
+
+    $editArea.find('.ccore-edit-cancel').on('click', closeEditor);
+
+    loadVersion(currentIndex);
+    $container.append($editArea);
+    scrollEditAreaToBottom($editArea[0]);
+}
+
 /**
  * 编辑生成内容（小剧场、角色心理等）/ 模块数据（genName='modules'）
  * 支持多版本（innerSwipe）：编辑区顶部显示版本切换（‹ 当前/总数 ›），
@@ -2702,6 +3098,8 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
                 return;
             }
         }
+        const prevCleanup = $existing.data('ccore-cleanup');
+        if (typeof prevCleanup === 'function') prevCleanup();
         $existing.remove();
         $iframe.hide();
     } else {
@@ -2710,6 +3108,16 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
     }
 
     const outerSwipeId = chat[mesId]?.swipe_id ?? 0;
+
+    // 楼层/swipe 显示：仿 ST 聊天右下角 swipe 样式「#楼层 · 当前/总数」（formatSwipeCounter 的 x\u200b/y 格式）
+    const totalSwipes = chat[mesId]?.swipes?.length ?? 1;
+    const outerSwipeDisplay = `${Number(outerSwipeId) + 1}\u200b/\u200b${totalSwipes}`;
+
+    // 正文配图专用内联编辑器：版本切换 / 新建 / 删除 / + 新增槽位 / 填入示例 / <image> 标签编辑与实时解析预览
+    if (generatorName === IMAGE_GEN_NAME) {
+        renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe });
+        return;
+    }
 
     // 版本列表状态（含空版本，编辑区需看到手动新建的空版本）
     let versions = readAllGeneratorContents(mesId, generatorName, outerSwipeId, { includeEmpty: true });
@@ -2728,10 +3136,6 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
             currentIndex = ids.length - 1;
         }
     };
-
-    // 楼层/swipe 显示：仿 ST 聊天右下角 swipe 样式「#楼层 · 当前/总数」（formatSwipeCounter 的 x\u200b/y 格式）
-    const totalSwipes = chat[mesId]?.swipes?.length ?? 1;
-    const outerSwipeDisplay = `${Number(outerSwipeId) + 1}\u200b/\u200b${totalSwipes}`;
 
     // 构建编辑区（顶部栏：左=#楼层·swipe 计数，右=版本切换 + 新建/删除 + 确定/取消）
     // 按钮用 ST 原生 menu_button 样式 + FontAwesome 图标，但不用 mes_edit_* / mes_edit_buttons 类
@@ -2989,6 +3393,7 @@ function onSummaryPanel() {
  * 事件注册由 eventHandler.initializeMessageAiButton 统一管理。
  */
 export function initMessageAiButton() {
+    ensureHostUiCss();
     // MutationObserver：监听 #chat 子元素变化，.mes 被重建时自动重新添加按钮
     // ST 在 swipe 切换/生成/编辑等场景会重建 .mes 元素，append 到 .mes 内的浮动按钮被清除。
     // 事件监听（MESSAGE_SWIPED/GENERATION_ENDED）无法覆盖所有场景，Observer 作为兜底。
@@ -3033,6 +3438,12 @@ export function initMessageAiButton() {
         confirmAndCloseOpenEditorsOnSwipe();
     });
 
+    // 文生图开关切换 → 刷新小 Cc 按钮显隐与菜单内容
+    window.addEventListener('ccore-image-config-changed', () => {
+        if (currentMenu) closeInlineMenu();
+        addAiButtonsToAllMessages();
+    });
+
     // 为当前已加载的消息添加按钮
     addAiButtonsToAllMessages();
 
@@ -3062,6 +3473,8 @@ function confirmAndCloseOpenEditorsOnSwipe() {
         const savedVal = String($ta.data('saved-value') ?? '');
         const hasDirty = curVal !== savedVal;
         const close = () => {
+            const cleanup = $($el).data('ccore-cleanup');
+            if (typeof cleanup === 'function') cleanup();
             const container = $el.closest('.mes');
             if (container) {
                 const iframe = container.querySelector('iframe');
@@ -3101,6 +3514,8 @@ function confirmAndCloseOpenEditorsOnSwipe() {
 async function saveEditorContentSafe(el, mesId, generatorName, closeAfter) {
     const isModule = generatorName === 'modules';
     const close = () => {
+        const cleanup = $(el).data('ccore-cleanup');
+        if (typeof cleanup === 'function') cleanup();
         if (!closeAfter) return;
         const container = el.closest('.mes');
         if (container) {
@@ -3110,6 +3525,11 @@ async function saveEditorContentSafe(el, mesId, generatorName, closeAfter) {
         el.remove();
     };
     try {
+        const customSave = $(el).data('ccore-custom-save');
+        if (typeof customSave === 'function') {
+            await customSave(closeAfter);
+            return;
+        }
         const $ta = $(el).find('.ccore-edit-textarea');
         const text = String($ta.val() || '');
         // ⚠️ 用编辑框记录的原外层（data-ccore-old-outer），而非 chat 当前 swipe ——

@@ -157,14 +157,15 @@ export function buildNaiDirectPayload({
                 prompt: charCaption,
                 uc: charUc,
                 center,
-                enabled: true,
             });
         }
 
+        const basePrompt = String(prompt || '').trim()
+            || (charList.length > 0 ? dedupeTokens(joinPromptParts(charList.map(c => c.prompt ?? c.tags ?? ''))) : '');
         const useCoords = charList.length > 0 && hasExplicitCoords;
         return {
             action: 'generate',
-            input: String(prompt || ''),
+            input: basePrompt,
             model,
             parameters: {
                 params_version: 3,
@@ -196,7 +197,7 @@ export function buildNaiDirectPayload({
                 reference_strength_multiple: [],
                 v4_prompt: {
                     caption: {
-                        base_caption: String(prompt || ''),
+                        base_caption: basePrompt,
                         char_captions: posCharCaptions,
                     },
                     use_coords: useCoords,
@@ -266,11 +267,21 @@ export function buildStNaiPayload({
     sampler = 'k_euler_ancestral',
     noiseSchedule = 'karras',
     seed,
+    characters = [],
 } = {}) {
     const resolvedSeed = Number.isInteger(seed) && seed >= 0 ? seed : generateRandomSeed();
+    const charList = Array.isArray(characters)
+        ? characters.filter(c => c && (String(c.prompt || c.tags || '').trim() || String(c.uc || '').trim()))
+        : [];
+    const mergedPrompt = charList.length > 0
+        ? dedupeTokens(joinPromptParts([prompt, ...charList.map(c => c.prompt ?? c.tags ?? '')]))
+        : String(prompt || '');
+    const mergedNeg = charList.length > 0
+        ? dedupeTokens(joinPromptParts([negative, ...charList.map(c => c.uc ?? '')]))
+        : String(negative || '');
     return {
-        prompt: String(prompt || ''),
-        negative_prompt: String(negative || ''),
+        prompt: mergedPrompt,
+        negative_prompt: mergedNeg,
         model,
         width,
         height,

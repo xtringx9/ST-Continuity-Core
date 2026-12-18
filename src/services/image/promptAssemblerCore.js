@@ -1,0 +1,108 @@
+// src/services/image/promptAssemblerCore.js
+// 单槽生图请求与提示词预览组装器（零 ST 依赖，预留 M3 characterResolverFn 挂载口）。
+
+import { parseImageSize } from '../../config/imageConfigTemplate.js';
+import { PRESET_NONE_SENTINEL } from './imagePlanModel.js';
+import { applyPresetToPrompts, joinPromptParts } from './presetResolverCore.js';
+
+/**
+ * 组装单个 Slot 的生图请求与人类可读预览
+ * @param {Object} slot
+ * @param {Object} [options]
+ * @param {Object} [options.imageConfig]
+ * @param {(presetRef: string|null|undefined) => Object} [options.resolvePresetFn]
+ * @param {(charEntry: Object, slot: Object) => { prompt?: string, uc?: string, pos?: string, missing?: boolean }} [options.characterResolverFn]
+ * @returns {{ request: Object, presetInfo: Object, preview: Object }}
+ */
+export function assembleSlotPromptCore(slot, options = {}) {
+    const cfg = options.imageConfig || {};
+    const naiCfg = cfg.nai || {};
+    const promptCfg = slot?.prompt && typeof slot.prompt === 'object' ? slot.prompt : {};
+
+    const defaultDims = parseImageSize(naiCfg.defaultSize || '832x1216', { width: 832, height: 1216 });
+    const sizeDims = promptCfg.size ? parseImageSize(promptCfg.size, defaultDims) : defaultDims;
+    const sizeStr = `${sizeDims.width}x${sizeDims.height}`;
+
+    // 预设三态：PRESET_NONE_SENTINEL => 明确不用预设(null)；'' => 跟随默认(undefined)；其余 => 指定预设
+    let requestPresetId;
+    if (promptCfg.presetId === PRESET_NONE_SENTINEL) {
+        requestPresetId = null;
+    } else if (!promptCfg.presetId) {
+        requestPresetId = undefined;
+    } else {
+        requestPresetId = promptCfg.presetId;
+    }
+
+    const presetInfo = typeof options.resolvePresetFn === 'function'
+        ? options.resolvePresetFn(requestPresetId)
+        : { status: 'none', id: '', name: '', prefix: '', suffix: '', negative: '', missing: false, reason: '' };
+
+    const rawChars = Array.isArray(promptCfg.characters) ? promptCfg.characters : [];
+    const characters = [];
+    for (const ch of rawChars) {
+        if (!ch || typeof ch !== 'object') continue;
+        if (typeof options.characterResolverFn === 'function') {
+            const resolvedChar = options.characterResolverFn(ch, slot) || {};
+            const charPrompt = String(resolvedChar.prompt ?? ch.tags ?? '').trim();
+            const charUc = String(resolvedChar.uc ?? ch.uc ?? '').trim();
+            const charPos = String(resolvedChar.pos ?? ch.pos ?? '').trim();
+            if (charPrompt || charUc) {
+                characters.push({
+                    pos: charPos,
+                    prompt: charPrompt,
+                    uc: charUc,
+                    ref: ch.ref || null,
+                });
+            }
+        } else {
+            const charPrompt = String(ch.tags || '').trim();
+            const charUc = String(ch.uc || '').trim();
+            if (charPrompt || charUc) {
+                characters.push({
+                    pos: String(ch.pos || '').trim(),
+                    prompt: charPrompt,
+                    uc: charUc,
+                    ref: ch.ref || null,
+                });
+            }
+        }
+    }
+
+    const scenePrompt = String(promptCfg.scene || '').trim();
+    const sceneNeg = String(promptCfg.neg || '').trim();
+    const { positive: resolvedPositive, negative: resolvedNegative } = applyPresetToPrompts({
+        prompt: scenePrompt,
+        negative: sceneNeg,
+        preset: presetInfo,
+    });
+
+    const request = {
+        prompt: scenePrompt,
+        negative: sceneNeg,
+        size: sizeStr,
+        presetId: requestPresetId,
+        characters,
+    };
+
+    const preview = {
+        size: sizeStr,
+        presetName: presetInfo?.status === 'ok'
+            ? presetInfo.name
+            : (requestPresetId === null ? '不使用画风预设' : (presetInfo?.missing ? `${presetInfo.name}（已缺失）` : '无')),
+        presetWarning: presetInfo?.missing ? (presetInfo.reason || `画风预设不可用: ${presetInfo.name}`) : '',
+        positive: resolvedPositive || joinPromptParts([scenePrompt]),
+        negative: resolvedNegative || joinPromptParts([sceneNeg]),
+        characters: characters.map(c => ({
+            pos: c.pos || '自动',
+            prompt: c.prompt,
+            uc: c.uc,
+            refName: c.ref?.name || c.ref?.charId || '',
+        })),
+    };
+
+    return {
+        request,
+        presetInfo,
+        preview,
+    };
+}

@@ -1,0 +1,391 @@
+/* 正文行内图片轻量展示、悬停/点按角标操作、原生 dialog Lightbox 与槽位编辑弹窗内容样式 */
+
+/* 无图 / 缺失状态的低侵入 Cc 风格胶囊 */
+.ccore-inline-image-pill {
+    display: flex;
+    width: fit-content;
+    max-width: min(100%, var(--ccore-img-max-width, 420px));
+    margin: 6px 0;
+    padding: 2px 4px;
+    gap: 2px;
+    flex-wrap: wrap;
+}
+
+/* 有图状态：无外框/无标题栏，直接展示图片 */
+.ccore-inline-image-wrap {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: min(100%, var(--ccore-img-max-width, 420px));
+    margin: 6px 0;
+    line-height: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.ccore-inline-image-img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    max-height: 70vh;
+    object-fit: contain;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+/* 底部透明悬浮操作栏（默认隐藏；桌面 hover 显示，手机/触屏点图切换 .is-controls-open 显示） */
+.ccore-img-bar-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    background: transparent;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+    line-height: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .ccore-inline-image-wrap:hover .ccore-img-bar-bottom,
+    .ccore-inline-image-wrap:focus-within .ccore-img-bar-bottom {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.ccore-inline-image-wrap.is-controls-open .ccore-img-bar-bottom {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.ccore-img-bar-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: transparent;
+    border: none;
+}
+
+.ccore-img-bar-bottom .ccore-cc-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65);
+    padding: 3px 4px;
+    font-size: 13px;
+    opacity: 0.82;
+}
+
+.ccore-img-bar-bottom .ccore-cc-btn:hover {
+    opacity: 1;
+    background: transparent !important;
+}
+
+.ccore-img-bar-bottom .ccore-cc-btn.is-active {
+    color: #ef4444;
+    opacity: 1;
+}
+
+.ccore-img-bar-bottom .ccore-cc-btn.danger:hover {
+    color: #f87171;
+    background: transparent !important;
+}
+
+.ccore-img-counter {
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65);
+    font-size: 11px;
+    padding: 0 3px;
+    opacity: 0.92;
+    white-space: nowrap;
+}
+
+/* 生成中 / 报错状态标（常驻左上角，透明无底框，避免遮挡底部操作栏） */
+.ccore-img-status-tl {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: transparent;
+    border: none;
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65);
+    font-size: 11px;
+    line-height: 1;
+    padding: 0;
+}
+
+.ccore-img-status-tl .ccore-cc-btn {
+    background: transparent !important;
+    border: none !important;
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65);
+    padding: 2px 4px;
+    font-size: 12px;
+}
+
+.ccore-img-status-tl .ccore-cc-btn:hover {
+    background: transparent !important;
+}
+
+/* 原生 <dialog> 大图预览 Lightbox（全端正中，无 backdrop-filter） */
+dialog.ccore-img-lightbox {
+    margin: auto;
+    padding: 12px;
+    max-width: 96vw;
+    max-height: 94vh;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.45));
+    border-radius: 10px;
+    background: var(--SmartThemeBlurTintColor, rgba(16, 18, 24, 0.96));
+    color: var(--SmartThemeBodyColor, #f4f4f5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    box-sizing: border-box;
+    outline: none;
+}
+
+dialog.ccore-img-lightbox::backdrop {
+    background: rgba(0, 0, 0, 0.82);
+}
+
+.ccore-img-lightbox-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 92vw;
+    max-height: 82vh;
+}
+
+.ccore-img-lightbox-img {
+    display: block;
+    max-width: 92vw;
+    max-height: 82vh;
+    object-fit: contain;
+    border-radius: 6px;
+}
+
+.ccore-img-lightbox-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 1.2;
+}
+
+/* 图形化槽位编辑弹窗（宿主为 ST 原生 Popup <dialog>，零 backdrop-filter） */
+.ccore-slot-popup-root {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: left;
+    font-size: 13px;
+    color: inherit;
+    box-sizing: border-box;
+}
+
+.ccore-slot-popup-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+}
+
+.ccore-slot-popup-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.ccore-slot-popup-quick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ccore-slot-btn-danger {
+    color: var(--crimson, #f87171) !important;
+    border-color: rgba(239, 68, 68, 0.45) !important;
+}
+
+.ccore-slot-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.28));
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.ccore-slot-section-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.92;
+}
+
+.ccore-slot-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+@media (max-width: 600px) {
+    .ccore-slot-grid-2 {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.ccore-slot-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ccore-slot-field.full {
+    grid-column: 1 / -1;
+}
+
+.ccore-slot-field label {
+    font-size: 11px;
+    opacity: 0.8;
+}
+
+.ccore-slot-field input,
+.ccore-slot-field select,
+.ccore-slot-field textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.38));
+    background: rgba(0, 0, 0, 0.22);
+    color: inherit;
+    font-size: 12px;
+    font-family: inherit;
+}
+
+.ccore-slot-field textarea {
+    font-family: monospace;
+    resize: vertical;
+}
+
+.ccore-slot-warn {
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+    font-size: 11px;
+}
+
+.ccore-slot-char-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.28));
+    background: rgba(0, 0, 0, 0.14);
+}
+
+.ccore-slot-char-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ccore-slot-ref-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: rgba(59, 130, 246, 0.16);
+    border: 1px solid rgba(59, 130, 246, 0.45);
+}
+
+.ccore-slot-char-layout {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+
+.ccore-pos-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.ccore-pos-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 22px);
+    gap: 2px;
+}
+
+.ccore-pos-cell {
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    background: rgba(255, 255, 255, 0.05);
+    color: inherit;
+    font-size: 10px;
+    cursor: pointer;
+}
+
+.ccore-pos-cell.active {
+    background: rgba(59, 130, 246, 0.45);
+    border-color: #60a5fa;
+    font-weight: 700;
+}
+
+.ccore-slot-char-fields {
+    flex: 1 1 240px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ccore-slot-preview pre {
+    margin: 6px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.3);
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 180px;
+    overflow-y: auto;
+}

@@ -93,6 +93,12 @@ async function generate(request = {}, options = {}) {
         preset: presetInfo,
     });
 
+    const hasAnyCharPrompt = Array.isArray(request.characters)
+        && request.characters.some(c => c && String(c.prompt ?? c.tags ?? '').trim());
+    if (!String(resolvedPrompt || '').trim() && !hasAnyCharPrompt) {
+        throw new Error('提示词为空：请先填写场景正向词或角色正向词');
+    }
+
     debugLog(LOG_TAG, '开始生图', { mode, model, width, height, steps, scale, sampler, seed, preset: presetInfo.name || '(无)' });
 
     let base64 = '';
@@ -138,7 +144,7 @@ async function generate(request = {}, options = {}) {
 
             if (!response.ok) {
                 const msg = await parseErrorMessage(response);
-                throw new Error(`NAI 直连请求失败 (${response.status}): ${msg}`);
+                throw new Error(`NAI 直连请求失败 (${response.status}, mode=direct): ${msg}`);
             }
             buffer = await response.arrayBuffer();
         } else {
@@ -160,7 +166,7 @@ async function generate(request = {}, options = {}) {
             }
             if (!response.ok) {
                 const msg = await parseErrorMessage(response);
-                throw new Error(`NAI 酒馆代理请求失败 (${response.status}): ${msg}`);
+                throw new Error(`NAI 酒馆代理请求失败 (${response.status}, mode=proxy): ${msg}`);
             }
             buffer = await response.arrayBuffer();
         }
@@ -180,6 +186,7 @@ async function generate(request = {}, options = {}) {
             sampler,
             noiseSchedule,
             seed,
+            characters: request.characters,
         });
         const response = await fetch('/api/novelai/generate-image', {
             method: 'POST',
@@ -188,12 +195,12 @@ async function generate(request = {}, options = {}) {
             signal: options.signal,
         });
 
-        if (response.status === 400) {
-            throw new Error('SillyTavern 内置 NAI 接口返回 400：请先在酒馆 API 设置的 NovelAI 栏配置 Access Token');
-        }
         if (!response.ok) {
             const msg = await parseErrorMessage(response);
-            throw new Error(`ST 内置 NAI 请求失败 (${response.status}): ${msg}`);
+            const hint = response.status === 400
+                ? '（酒馆内置接口要求在酒馆 API 设置的 NovelAI 栏填写 Access Token，且部分新模型/参数可能不被酒馆内置接口支持，可改用 direct/proxy 模式）'
+                : '';
+            throw new Error(`ST 内置 NAI 请求失败 (${response.status}, mode=st): ${msg}${hint}`);
         }
         const text = (await response.text()).trim();
         if (!text) {

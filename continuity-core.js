@@ -22,6 +22,7 @@ import { initTabGroup } from "./src/core/context-ui/tabGroup.js";
 
 // 导入消息 AI 生成按钮
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
+import { initInlineImageRenderer } from "./src/core/context-ui/inlineImageRenderer.js";
 
 // 供 iframe 内的配置页在开关变化后请求主窗口刷新小 Cc 显隐
 window.ccoreRefreshAiButtons = addAiButtonsToAllMessages;
@@ -187,6 +188,9 @@ jQuery(async function () {
 
     // 初始化消息 AI 生成按钮
     initMessageAiButton();
+
+    // 初始化正文行内配图卡片渲染器
+    initInlineImageRenderer();
 
     // C 变量绑定：把角色级/聊天级配置的 ST 原生变量写入当前聊天（核心功能，随扩展启用）
     initVariableBinding();

@@ -2,7 +2,7 @@ import { IframeModal } from '../../shared/IframeModal.js';
 import configManager from '../../singleton/configManager.js';
 import { initModuleEditor, syncModuleTheme } from '../module-editor/ModuleEditor.js';
 import { refreshCharacterBinding } from '../module-editor/CharacterBinding.js';
-import { initNaiPresetSwitcher, syncNaiTheme, syncNaiPresetData } from '../nai-preset-switcher/NaiPresetSwitcher.js';
+import { initImageStudio, syncNaiTheme, syncNaiPresetData } from '../image-studio/ImageStudio.js';
 import { initChatReader, syncChatReaderTheme } from '../chat-reader/ChatReader.js';
 import { warnLog, infoLog } from '../../utils/logger.js';
 import { openContextBottomAsModal, isInChatPage } from '../../core/contextBottomUI.js';
@@ -323,8 +323,8 @@ export class EntryButton {
      */
     _openNaiPresetDrawer() {
         this._ensureOnlyOneModal('nai-preset');
-        const pageUrl = `${this.extensionPath}/src/features/nai-preset-switcher/index.html`;
-        this.naiPresetModal.open(pageUrl, '智绘姬NAI预设切换', {
+        const pageUrl = `${this.extensionPath}/src/features/image-studio/index.html`;
+        this.naiPresetModal.open(pageUrl, '文生图工作台', {
             variant: 'drawer-left',
             keepAlive: true,
             onLoad: (iframe) => {
@@ -335,7 +335,7 @@ export class EntryButton {
                     if (closeBtn) {
                         closeBtn.addEventListener('click', () => this.naiPresetModal.close());
                     }
-                    initNaiPresetSwitcher(doc);
+                    initImageStudio(doc);
                 }
             }
         });
@@ -350,7 +350,7 @@ export class EntryButton {
      * 显示在 Cc 原嵌入式位置（#leftSendForm），点击直接打开抽屉，不带 Cc 菜单。
      */
     _createStandaloneNaiPresetButton() {
-        this._createStandaloneButton('continuity-nai-preset-standalone', 'fa-palette', '智绘姬NAI预设切换', () => this._openNaiPresetDrawer());
+        this._createStandaloneButton('continuity-nai-preset-standalone', 'fa-palette', '文生图工作台', () => this._openNaiPresetDrawer());
     }
 
     /**
@@ -558,7 +558,7 @@ export class EntryButton {
             { action: 'summary', icon: 'fa-table-list', title: '模块汇总' },
             { action: 'mobile', icon: 'fa-mobile-screen', title: '手机模式' },
             { action: 'history', icon: 'fa-clock-rotate-left', title: '生成记录' },
-            { action: 'nai-preset', icon: 'fa-palette', title: '智绘姬NAI预设切换' },
+            { action: 'nai-preset', icon: 'fa-palette', title: '文生图工作台' },
         ];
 
         items.forEach(item => {

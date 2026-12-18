@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>智绘姬NAI预设切换</title>
+    <title>文生图工作台</title>
     <link rel="stylesheet" href="../../shared/styles/themes.css">
     <link rel="stylesheet" href="../../shared/styles/editor-shell.css">
     <link rel="stylesheet" href="styles/layout.css">
@@ -13,7 +13,7 @@
 
 <body>
     <header class="app-header">
-        <div class="header-title" data-i18n="ccore_nai_preset_title">智绘姬NAI预设切换</div>
+        <div class="header-title" data-i18n="ccore_nai_preset_title">文生图工作台</div>
         <div class="header-actions">
             <!-- 顶栏按钮按当前 tab 切换显隐：data-nav 标记所属页面 -->
             <button id="np-import-tags" class="btn-secondary" data-nav="preset">导入标签</button>
@@ -294,8 +294,11 @@
                                     </select>
                                 </div>
                                 <div class="form-group form-stacked form-full-width">
-                                    <label for="np-imgcfg-system-prompt">自定义规划系统提示词</label>
-                                    <textarea id="np-imgcfg-system-prompt" rows="3" placeholder="留空则使用默认规划指令（后续 M2 接入正文配图规划）"></textarea>
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                        <label for="np-imgcfg-system-prompt">自定义规划系统提示词</label>
+                                        <button type="button" id="np-imgcfg-fill-default-prompt" class="btn-secondary" style="padding:3px 8px;font-size:11px;">填入默认模板</button>
+                                    </div>
+                                    <textarea id="np-imgcfg-system-prompt" rows="4" placeholder="留空则使用内置默认正文配图规划指令"></textarea>
                                 </div>
                                 <div class="form-group">
                                     <label for="np-imgcfg-max-slots">单层最大槽位</label>

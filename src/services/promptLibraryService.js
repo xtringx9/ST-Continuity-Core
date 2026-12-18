@@ -332,7 +332,9 @@ export function collectPromptReferences({ groupIds = [], promptIds = [] } = {}) 
     const moduleHits = [];
     if ((moduleAsync.promptGroupIds || []).some(id => gidSet.has(id))) moduleHits.push('组');
     if (pidSet.has(moduleAsync.defaultPromptId)) moduleHits.push('默认提示词');
-    return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
+    const imageEntryId = configManager.getImageConfig()?.prompt?.promptEntryId || '';
+    const imageConfigAffected = !!imageEntryId && pidSet.has(imageEntryId);
+    return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, imageConfigAffected, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
 }
 
 /** 清理生成内容与模块上指向已删除组/提示词的引用 */
@@ -382,6 +384,16 @@ export function cleanupPromptReferences({ groupIds = [], promptIds = [] } = {}) 
     if (changedModule) {
         configManager.setModuleAsyncConfig(moduleAsync);
         configManager.saveModuleConfigNow();
+    }
+    const imageConfig = configManager.getImageConfig();
+    if (imageConfig?.prompt?.promptEntryId && pidSet.has(imageConfig.prompt.promptEntryId)) {
+        configManager.setImageConfig({
+            ...imageConfig,
+            prompt: {
+                ...imageConfig.prompt,
+                promptEntryId: '',
+            },
+        });
     }
 }
 

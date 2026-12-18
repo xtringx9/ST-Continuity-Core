@@ -8,6 +8,7 @@ import { setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/
 import { setTabGroupEnabled } from "../core/context-ui/tabGroup.js";
 import { applyMacroInjectConfig } from "../core/promptInjector.js";
 import { addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
+import { renderInlineImagesForAllMessages, removeAllInlineImageCards } from "../core/context-ui/inlineImageRenderer.js";
 import {
     addWorldBookToGlobalSettings,
     removeWorldBookFromGlobalSettings,
@@ -667,6 +668,7 @@ function enableContinuityCore() {
         registerContinuityRegexPattern();
         // 显式添加 Cc 按钮（不依赖事件/Observer 兜底，与 contextBottomUI 行为一致）
         addAiButtonsToAllMessages();
+        renderInlineImagesForAllMessages();
         infoLog("♥️ Continuity Core has been enabled.");
     } catch (error) {
         errorLog("Failed to enable Continuity Core:", error);
@@ -679,6 +681,7 @@ function disableContinuityCore() {
         new EntryButton(extensionFolderPath).remove();
         removeUIfromContextBottom();
         removeAllAiButtons();
+        removeAllInlineImageCards();
         removeWorldBookFromGlobalSettings(WORLD_BOOK_CONSTANTS.worldBookName, true);
         registerContinuityRegexPattern();
         // 插件关闭后：若各「界面增强/独立功能」独立开启，仍显示其独立按钮（不受总开关管控）

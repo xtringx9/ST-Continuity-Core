@@ -7,6 +7,8 @@ import { buildNestedAnchorIndex, replaceNestedAnchorInDom } from './nestedModule
 import { chat, messageFormatting } from '../../../../../../../script.js';
 import { stripAndPoolStyles } from './stylePool.js';
 import { markFoldableDetails } from './smartFold.js';
+import { IMAGE_CARD_ATTR } from '../../services/image/paragraphAnchor.js';
+import { scheduleInlineImagesRender } from './inlineImageRenderer.js';
 
 /**
  * 渲染消息正文内的模块样式。
@@ -91,6 +93,7 @@ export function renderCurrentMessageContext(mesIds = null, force = false) {
                                 text, m.name, !!m.is_system, !!m.is_user, idx, {}, false,
                             ));
                             message.removeAttr('renderSwipe');
+                            scheduleInlineImagesRender(idx);
                         } catch (err) {
                             errorLog(`[RENDER] force 重建楼层 ${messageIndex} 失败:`, err);
                         }
@@ -129,6 +132,9 @@ function collectTextSegments(root) {
     const segments = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL, {
         acceptNode(node) {
+            if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(IMAGE_CARD_ATTR)) {
+                return NodeFilter.FILTER_REJECT;
+            }
             if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
             if (node.nodeName === 'BR') return NodeFilter.FILTER_ACCEPT;
             return NodeFilter.FILTER_SKIP;

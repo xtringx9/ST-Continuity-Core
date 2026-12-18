@@ -125,6 +125,11 @@ function countGroupReferences(groupId) {
     let n = configManager.getGenerators(true).filter(g => (g.promptGroupIds || []).includes(groupId)).length;
     const moduleAsync = configManager.getModuleAsyncConfig?.() || {};
     if ((moduleAsync.promptGroupIds || []).includes(groupId)) n++;
+    const imageEntryId = configManager.getImageConfig?.()?.prompt?.promptEntryId || '';
+    if (imageEntryId) {
+        const g = store.getPromptGroupById(groupId);
+        if ((g?.prompts || []).some(p => p.id === imageEntryId)) n++;
+    }
     return n;
 }
 
@@ -999,6 +1004,7 @@ function describeAffected(refs) {
         lines.push(`- 生成内容「${escapeHtml(g.displayName || g.name)}」：${escapeHtml(g.hits.join('、'))}`);
     }
     if (refs.moduleAffected) lines.push(`- 模块异步：${escapeHtml(refs.moduleHits.join('、'))}`);
+    if (refs.imageConfigAffected) lines.push('- 文生图设置：规划提示词库条目');
     return lines.join('\n');
 }
 

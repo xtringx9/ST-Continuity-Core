@@ -1,4 +1,4 @@
-// src/features/nai-preset-switcher/ImageGenSettings.js
+// src/features/image-studio/ImageGenSettings.js
 // 文生图设置页与测试出图闭环逻辑：
 //   表单草稿 ↔ ChangesSummary 确认弹窗 & 保存反馈 ↔ 调 NAI 生图 → imageBridge 落盘 → 回读显示 & 一键清空测试图。
 
@@ -16,6 +16,7 @@ import {
 import { listAvailablePresets } from '../../services/image/presetResolver.js';
 import { generateAndSaveImage } from '../../services/image/imageProvider.js';
 import { generateImageConfigChangesSummary } from '../../services/image/imageConfigDiff.js';
+import { buildDefaultImagePlanPrompt } from '../../services/image/imagePlanPromptCore.js';
 import {
     IMAGE_TEST_FOLDER,
     generateImageId,
@@ -776,14 +777,21 @@ async function handleRunTestGenerate() {
         const missingNotice = result.presetInfo?.missing
             ? `（注意：${result.presetInfo.reason}）`
             : '';
-        setTestStatus(`3/3 闭环成功：已生成并落盘回显${missingNotice}`, result.presetInfo?.missing ? 'warning' : 'success');
+        const unsavedNotice = hasUnsavedChanges()
+            ? '（提示：当前测试使用的是未保存草稿，请点击右上角「保存」后正文配图才会生效）'
+            : '';
+        setTestStatus(
+            `3/3 闭环成功：已生成并落盘回显${missingNotice}${unsavedNotice}`,
+            (result.presetInfo?.missing || unsavedNotice) ? 'warning' : 'success',
+        );
         debugLog('[ImageGenSettings] 测试出图闭环完成', { imageId: result.imageId, path: result.path, seed: result.seed });
     } catch (err) {
         if (err?.name === 'AbortError') {
             setTestStatus('已中止本次测试出图', 'info');
         } else {
             errorLog('[ImageGenSettings] 测试出图失败:', err);
-            setTestStatus(`测试出图失败：${err?.message || err}`, 'error');
+            const unsavedNotice = hasUnsavedChanges() ? '（提示：当前有未保存改动）' : '';
+            setTestStatus(`测试出图失败：${err?.message || err}${unsavedNotice}`, 'error');
         }
     } finally {
         if (activeTestController === controller) {
@@ -903,6 +911,20 @@ function bindEvents() {
 
     $('np-imgcfg-preset')?.addEventListener('change', () => {
         renderPresetOptions($('np-imgcfg-preset')?.value || '');
+    });
+
+    $('np-imgcfg-fill-default-prompt')?.addEventListener('click', () => {
+        const ta = $('np-imgcfg-system-prompt');
+        if (!ta) return;
+        const maxSlots = Number($('np-imgcfg-max-slots')?.value) || 3;
+        const sizeSelVal = $('np-imgcfg-size')?.value || '832x1216';
+        const defaultSize = sizeSelVal === CUSTOM_VALUE
+            ? (($('np-imgcfg-size-custom')?.value || '').trim() || '832x1216')
+            : sizeSelVal;
+        const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
+        ta.value = buildDefaultImagePlanPrompt({ maxSlots, defaultSize, presetNames });
+        checkForChanges();
+        showToast(doc, '已填入默认规划提示词模板，可按需修改后点击「保存」', 'info');
     });
 
     $('np-imgcfg-test-run')?.addEventListener('click', handleRunTestGenerate);

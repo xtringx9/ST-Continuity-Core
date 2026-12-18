@@ -14,7 +14,13 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
+import promptLibraryStore from '../singleton/promptLibraryStore.js';
+import { listAvailablePresets, resolvePreset } from './image/presetResolver.js';
+import { extractDomParagraphs, splitPlainTextToParagraphs } from './image/paragraphAnchor.js';
+import { parseImagePlanText, formatImagePlanSummary } from './image/imagePlanParser.js';
+import { resolveImagePlanningPromptCore, expandImagePlanPlaceholders } from './image/imagePlanPromptCore.js';
+import { normalizeImagePlan } from './image/imagePlanModel.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -344,6 +350,49 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
 }
 
 /**
+ * 将 AI 返回的配图规划文本解析为结构化 ImagePlan 并计算当前楼层段落锚点
+ */
+function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
+    const imgCfg = configManager.getImageConfig();
+    const maxSlots = imgCfg?.prompt?.maxSlots || 3;
+    const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
+
+    let paragraphs = null;
+    if (typeof document !== 'undefined') {
+        const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mesId))}"] .mes_text`);
+        if (mesTextEl) {
+            paragraphs = extractDomParagraphs(mesTextEl);
+        }
+    }
+    if (!paragraphs || paragraphs.length === 0) {
+        const msgText = chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '';
+        paragraphs = splitPlainTextToParagraphs(msgText);
+    }
+
+    const parsed = parseImagePlanText(rawText, {
+        paragraphs,
+        maxSlots,
+        defaultSize,
+        resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+    });
+
+    const plan = normalizeImagePlan({
+        text: rawText,
+        source: 'ai',
+        createdAt: Date.now(),
+        ...(Array.isArray(promptIds) && promptIds.length > 0 ? { promptIds } : {}),
+        slots: parsed.slots,
+    }, { defaultSize });
+
+    return {
+        plan,
+        warnings: parsed.warnings,
+        errors: parsed.errors,
+        summary: formatImagePlanSummary(plan),
+    };
+}
+
+/**
  * 创建保存回调（供调试面板"保存"按钮调用）
  * @param {Object} ctx 生成上下文
  * @param {Object} [ctx] 扩展字段
@@ -351,6 +400,7 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
         const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs } = ctx;
+        const isImage = generatorName === IMAGE_GEN_NAME;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -366,31 +416,59 @@ function _createSaveCallback(ctx) {
 
         try {
             let targetInnerSwipe;
-            // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
-            const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
-            const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
-            if (mode === 'overwrite') {
-                targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
-                overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
-                // 覆盖写入不改 meta → 手动指定来源（这次生成用的是另一条提示词）
-                // 显式空数组（弹窗选「不使用提示词组」/提示词组）也要写入，清掉旧版本的来源，避免残留
-                if (metaForOverwrite) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, metaForOverwrite);
-            } else {
-                targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText, meta);
+            if (isImage) {
+                const built = _parseAndBuildImagePlan(rawText, mesId, promptIds?.length ? promptIds : null);
+                if (built.plan.slots.length === 0) {
+                    const msg = `保存失败：未解析到有效配图槽位（${built.errors[0] || '请检查 <image> 与 [scene] 标签'}）`;
+                    showToast(msg, 'error');
+                    return;
+                }
+                if (mode === 'overwrite') {
+                    targetInnerSwipe = getActiveGeneratorSwipe(mesId, IMAGE_GEN_NAME, oSwipe);
+                    const ok = writeGeneratorVersion(mesId, IMAGE_GEN_NAME, oSwipe, targetInnerSwipe, built.plan);
+                    if (!ok) {
+                        targetInnerSwipe = appendGeneratorVersion(mesId, IMAGE_GEN_NAME, oSwipe, built.plan);
+                    }
+                } else {
+                    targetInnerSwipe = appendGeneratorVersion(mesId, IMAGE_GEN_NAME, oSwipe, built.plan);
+                }
                 if (targetInnerSwipe < 0) {
-                    const msg = `保存失败：楼层 ${mesId} ${generatorName} 无法追加新版本（楼层可能已不存在）`;
+                    const msg = `保存失败：楼层 ${mesId} images 无法写入版本（楼层可能已不存在）`;
                     errorLog(LOG_TAG, msg);
                     showToast(msg, 'error');
                     return;
                 }
+                if (built.warnings.length > 0) {
+                    showToast(`已保存 ${built.plan.slots.length} 个槽位（${built.warnings[0]}）`, 'warning');
+                }
+                infoLog(LOG_TAG, `保存配图方案到 floor：mesId=${mesId}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}`);
+            } else {
+                // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
+                const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
+                const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
+                if (mode === 'overwrite') {
+                    targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
+                    overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
+                    // 覆盖写入不改 meta → 手动指定来源（这次生成用的是另一条提示词）
+                    // 显式空数组（弹窗选「不使用提示词组」/提示词组）也要写入，清掉旧版本的来源，避免残留
+                    if (metaForOverwrite) writeGeneratorMeta(mesId, generatorName, oSwipe, targetInnerSwipe, metaForOverwrite);
+                } else {
+                    targetInnerSwipe = appendGeneratorContent(mesId, generatorName, oSwipe, rawText, meta);
+                    if (targetInnerSwipe < 0) {
+                        const msg = `保存失败：楼层 ${mesId} ${generatorName} 无法追加新版本（楼层可能已不存在）`;
+                        errorLog(LOG_TAG, msg);
+                        showToast(msg, 'error');
+                        return;
+                    }
+                }
+                // 非模块生成内容同步内存缓存（注入提示词用）
+                if (!isModule) {
+                    generatedContentCache.set(mesId, generatorName, rawText);
+                }
+                // 立即读回验证
+                const back = readGeneratorContent(mesId, generatorName, oSwipe, targetInnerSwipe);
+                infoLog(LOG_TAG, `保存到 floor：mesId=${mesId}, gen=${generatorName}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, mode=${mode}, 长度=${back.length}`);
             }
-            // 非模块生成内容同步内存缓存（注入提示词用）
-            if (!isModule) {
-                generatedContentCache.set(mesId, generatorName, rawText);
-            }
-            // 立即读回验证
-            const back = readGeneratorContent(mesId, generatorName, oSwipe, targetInnerSwipe);
-            infoLog(LOG_TAG, `保存到 floor：mesId=${mesId}, gen=${generatorName}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, mode=${mode}, 长度=${back.length}`);
         } catch (err) {
             const msg = `保存失败：楼层 ${mesId} ${generatorName} 写入存储异常`;
             errorLog(LOG_TAG, msg, err);
@@ -448,6 +526,12 @@ function _createLoadCurrentCallback(ctx) {
         if (isModule) {
             // 模块数据在 floor，读当前激活版本
             return readFloorModules(mesId, swipeId) || '';
+        }
+        if (generatorName === IMAGE_GEN_NAME) {
+            const active = getActiveGeneratorSwipe(mesId, IMAGE_GEN_NAME, swipeId);
+            const plan = readGeneratorVersion(mesId, IMAGE_GEN_NAME, swipeId, active);
+            if (!plan) return '';
+            return plan.text || formatImagePlanSummary(plan);
         }
         // 非模块生成内容也在 floor，读当前激活版本
         const active = getActiveGeneratorSwipe(mesId, generatorName, swipeId);
@@ -740,6 +824,7 @@ export const moduleAiGenerator = {
         } = options;
 
         const isModule = generatorName === 'modules';
+        const isImage = generatorName === IMAGE_GEN_NAME;
         // 本次生成引用的番外坐标收集器：开始前清空（宏展开发生在 _beginGenContext 之前，不能在那里清）
         resetGenerationContextExtraRefs();
         resetGenerationContextExternalRefs();
@@ -810,7 +895,7 @@ export const moduleAiGenerator = {
         /** 本次生效的提示词消息角色（弹窗显式选择 > 提示词条目/组 role > user） */
         let effectivePromptRole = fallbackPromptRole || '';
 
-        if (!isModule) {
+        if (!isModule && !isImage) {
             // 其他生成内容：从 generator_config 查找提示词
             generator = configManager.getGeneratorByName(generatorName);
             if (!generator) {
@@ -918,6 +1003,54 @@ export const moduleAiGenerator = {
             }
 
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
+        } else if (isImage) {
+            // 正文配图规划：结合 promptLibraryStore 与 image_config.prompt，默认关注当前楼层
+            await promptLibraryStore.ready();
+            const imgCfg = configManager.getImageConfig();
+            const promptCfg = imgCfg?.prompt || {};
+            const maxSlots = promptCfg.maxSlots || 3;
+            const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
+            const presetNames = listAvailablePresets().filter(p => p.available).map(p => p.name);
+
+            const entryId = String(promptCfg.promptEntryId || '').trim();
+            const foundEntry = entryId ? promptLibraryStore.findPromptInLibrary(entryId) : null;
+            const entryContent = foundEntry?.prompt?.content || '';
+            const entryRole = foundEntry ? promptLibraryStore.resolvePromptRole(foundEntry.prompt, foundEntry.group) : '';
+
+            const resolvedPlanPrompt = resolveImagePlanningPromptCore({
+                entryContent,
+                entryRole,
+                systemPrompt: promptCfg.systemPrompt || '',
+                maxSlots,
+                defaultSize,
+                presetNames,
+            });
+
+            if (Array.isArray(selectedPromptIds)) {
+                promptIds = selectedPromptIds.filter(Boolean);
+            } else if (foundEntry?.prompt?.id) {
+                promptIds = [foundEntry.prompt.id];
+            }
+
+            if (!hasExplicitModuleDataAnchor) {
+                effectiveModuleDataAnchor = 'current';
+            }
+
+            if (mode === 'raw') {
+                const rawSrc = effectiveRawSystemPrompt || resolvedPlanPrompt.prompt;
+                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { maxSlots, defaultSize, presetNames });
+            } else {
+                const pipeSrc = effectivePipelineModifier || resolvedPlanPrompt.prompt;
+                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { maxSlots, defaultSize, presetNames });
+            }
+            if (!fallbackPromptRole) {
+                effectivePromptRole = resolvedPlanPrompt.role || 'user';
+            }
+            debugLog(LOG_TAG, '正文配图规划提示词已解析', {
+                entryId: entryId || '(无)',
+                usedDefault: resolvedPlanPrompt.usedDefault,
+                role: effectivePromptRole,
+            });
         } else {
             // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
             effectivePresetName = effectivePresetName || null;
@@ -1130,63 +1263,97 @@ export const moduleAiGenerator = {
             let storedCount = 0;
             let hasModules = false;
 
+            let parsedImageResult = null;
+            if (isImage && result.text) {
+                const firstMesId = messages[0]?.mesId;
+                parsedImageResult = _parseAndBuildImagePlan(result.text, firstMesId, promptIds?.length ? promptIds : null);
+                extracted = {
+                    summary: parsedImageResult.summary,
+                    slotsCount: parsedImageResult.plan.slots.length,
+                    warnings: parsedImageResult.warnings,
+                    errors: parsedImageResult.errors,
+                };
+            }
+
             // ⚠️ 2026-08-18 统一路径：是否自动落盘只由「生成完成弹出面板手动确认」（showDebug）决定：
             //   - 勾选（shouldShowDebug=true）→ 不落盘，创建 pending，弹面板等手动保存/抛弃
             //   - 不勾选（shouldShowDebug=false）→ 自动落盘，创建 pending 并自动标记 saved，不弹窗
             //   （无论手动/自动生成，行为一致；skipStorage 为历史参数，不再参与判定）
             const autoSave = !shouldShowDebug;
             if (autoSave) {
-                // ⚠️ 2026-08-18：模块提取已注释（_extractTopLevelModules），当前直接存 AI 回复原文；
-                //   不再区分 isModule 的提取步骤（曾导致自动落盘失败但误标 saved）
-                hasModules = result.text.length > 0;
-                // 存储到每条消息（统一 floor：模块 + 非模块都走 appendGeneratorContent，新版本自动激活）
-                if (hasModules) {
-                    // 续写模式：prefix + 续写 → 覆盖指定版本（照搬 ST continue 的「原文+新增」拼接）
-                    // ⚠️ 仅 pipeline 模式生效：续写种子由 aiCaller 在 pipeline 注入，raw 模式不续写、结果不能用 prefix 拼接。
-                    const isContinueOverwrite = isContinueMode;
-                    const storeText = isContinueOverwrite ? continuePrefix + result.text : result.text;
-                    if (isSingle) {
-                        const msg = messages[0];
-                        if (isContinueOverwrite) {
-                            const ok = writeGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, continueOverwriteSwipe, storeText);
-                            if (ok) {
-                                storedCount = 1;
-                                if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
-                                debugLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 续写覆盖版本 ${continueOverwriteSwipe}（len=${storeText.length}）`);
-                            } else {
-                                errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败（楼层可能已不存在）`);
-                                showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
+                if (isImage) {
+                    const msg = messages[0];
+                    if (msg && parsedImageResult && parsedImageResult.plan.slots.length > 0) {
+                        const newId = appendGeneratorVersion(msg.mesId, IMAGE_GEN_NAME, msg.activeSwipeId, parsedImageResult.plan);
+                        if (newId >= 0) {
+                            storedCount = 1;
+                            hasModules = true;
+                            debugLog(LOG_TAG, `楼层 ${msg.mesId} 配图方案已存储（innerSwipe=${newId}, slots=${parsedImageResult.plan.slots.length}）`);
+                            if (parsedImageResult.warnings.length > 0) {
+                                showToast(`已生成 ${parsedImageResult.plan.slots.length} 个配图槽位（${parsedImageResult.warnings[0]}）`, 'warning');
                             }
                         } else {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
-                            if (newId >= 0) {
-                                storedCount = 1;
-                                if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
-                                debugLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据已存储（floor，innerSwipe=${newId}）`);
-                            } else {
-                                errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据写入失败（楼层可能已不存在）`);
-                                showToast(`楼层 ${msg.mesId} ${generatorName} 数据写入失败`, 'error');
-                            }
+                            errorLog(LOG_TAG, `楼层 ${msg.mesId} 配图方案写入失败`);
+                            showToast(`楼层 ${msg.mesId} 配图方案写入失败`, 'error');
                         }
-                    } else {
-                        let savedCount = 0;
-                        for (const msg of messages) {
-                            const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
-                            if (newId >= 0) {
-                                if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
-                                savedCount++;
-                            } else {
-                                errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据写入失败（楼层可能已不存在）`);
-                            }
-                        }
-                        storedCount = savedCount;
-                        if (savedCount < messages.length) {
-                            showToast(`部分楼层 ${generatorName} 数据写入失败（成功 ${savedCount}/${messages.length}）`, 'error');
-                        }
-                        debugLog(LOG_TAG, `${savedCount}/${messages.length} 条消息 ${generatorName} 数据已存储（floor）`);
+                    } else if (result.text) {
+                        hasModules = false;
+                        storedCount = 0;
+                        showToast(`#${msg?.mesId} 未解析到有效配图槽位，未保存（请在生成记录中查看原文）`, 'warning');
                     }
                 } else {
-                    debugLog(LOG_TAG, `AI 回复中未提取到 ${generatorName} 数据`);
+                    // ⚠️ 2026-08-18：模块提取已注释（_extractTopLevelModules），当前直接存 AI 回复原文；
+                    //   不再区分 isModule 的提取步骤（曾导致自动落盘失败但误标 saved）
+                    hasModules = result.text.length > 0;
+                    // 存储到每条消息（统一 floor：模块 + 非模块都走 appendGeneratorContent，新版本自动激活）
+                    if (hasModules) {
+                        // 续写模式：prefix + 续写 → 覆盖指定版本（照搬 ST continue 的「原文+新增」拼接）
+                        // ⚠️ 仅 pipeline 模式生效：续写种子由 aiCaller 在 pipeline 注入，raw 模式不续写、结果不能用 prefix 拼接。
+                        const isContinueOverwrite = isContinueMode;
+                        const storeText = isContinueOverwrite ? continuePrefix + result.text : result.text;
+                        if (isSingle) {
+                            const msg = messages[0];
+                            if (isContinueOverwrite) {
+                                const ok = writeGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, continueOverwriteSwipe, storeText);
+                                if (ok) {
+                                    storedCount = 1;
+                                    if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
+                                    debugLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 续写覆盖版本 ${continueOverwriteSwipe}（len=${storeText.length}）`);
+                                } else {
+                                    errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败（楼层可能已不存在）`);
+                                    showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
+                                }
+                            } else {
+                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
+                                if (newId >= 0) {
+                                    storedCount = 1;
+                                    if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
+                                    debugLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据已存储（floor，innerSwipe=${newId}）`);
+                                } else {
+                                    errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据写入失败（楼层可能已不存在）`);
+                                    showToast(`楼层 ${msg.mesId} ${generatorName} 数据写入失败`, 'error');
+                                }
+                            }
+                        } else {
+                            let savedCount = 0;
+                            for (const msg of messages) {
+                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
+                                if (newId >= 0) {
+                                    if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
+                                    savedCount++;
+                                } else {
+                                    errorLog(LOG_TAG, `楼层 ${msg.mesId} ${generatorName} 数据写入失败（楼层可能已不存在）`);
+                                }
+                            }
+                            storedCount = savedCount;
+                            if (savedCount < messages.length) {
+                                showToast(`部分楼层 ${generatorName} 数据写入失败（成功 ${savedCount}/${messages.length}）`, 'error');
+                            }
+                            debugLog(LOG_TAG, `${savedCount}/${messages.length} 条消息 ${generatorName} 数据已存储（floor）`);
+                        }
+                    } else {
+                        debugLog(LOG_TAG, `AI 回复中未提取到 ${generatorName} 数据`);
+                    }
                 }
             }
 

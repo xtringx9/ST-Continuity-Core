@@ -1,5 +1,5 @@
-// src/features/nai-preset-switcher/NaiPresetSwitcher.js
-// 智绘姬NAI预设切换 · 编辑器
+// src/features/image-studio/ImageStudio.js
+// 文生图工作台 · 编辑器（画风预设切换 · 图片管理 · 生图设置）
 // 运行在父窗口上下文，操作 iframe 的 document（与 module-editor / generator-editor 一致）。
 // 预设本质 = 智绘姬 yushe 关联锚点（name）+ 自建标签；
 // 提示词与预览图不在此存储，实时读智绘姬（yushe[name] / previewImageId）。
@@ -57,7 +57,7 @@ let editingTags = [];       // 编辑弹层内当前标签（芯片编辑器工�
  * 由 EntryButton 在 iframe onLoad 回调中调用。
  * @param {Document} iframeDocument Iframe 的文档对象
  */
-export function initNaiPresetSwitcher(iframeDocument) {
+export function initImageStudio(iframeDocument) {
     doc = iframeDocument;
     presets = configManager.getNaiPresets().map(p => ({ ...p }));
     tagLib = configManager.getNaiTags().map(t => ({ ...t }));

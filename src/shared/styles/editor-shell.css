@@ -696,6 +696,12 @@ button:disabled,
     word-break: break-word;
 }
 
+.form-group label.toggle-switch {
+    width: 32px;
+    height: 18px;
+    margin-right: 0;
+}
+
 .form-group:has(textarea) {
     align-items: flex-start;
 }
