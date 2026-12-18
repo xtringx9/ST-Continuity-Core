@@ -7,6 +7,7 @@ import {
     normalizeGridPosition,
     normalizeSlot,
     CHAR_VIEWS,
+    CHAR_HEAD_STATES,
     CHAR_STATES,
 } from './imagePlanModel.js';
 import {
@@ -19,7 +20,7 @@ const SCENE_KNOWN_KEYS = new Set([
     'pos', 'quote', 'at', 'occ', 'occurrence', 'size', 'preset', 'tags', 'scene', 'prompt', 'neg', 'uc', 'negative', 'nl',
 ]);
 const CHAR_KNOWN_KEYS = new Set([
-    'ref', 'char', 'name', 'view', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
+    'ref', 'char', 'name', 'view', 'head', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
 ]);
 
 /**
@@ -128,6 +129,10 @@ function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef) {
     let ref = null;
     if (refName) {
         const viewRaw = (kv.view || 'front').trim().toLowerCase();
+        const headRaw = (kv.head || 'on').trim().toLowerCase();
+        const headVal = (headRaw === 'off' || headRaw === 'none' || headRaw === 'false' || headRaw === '0')
+            ? 'off'
+            : (CHAR_HEAD_STATES.includes(headRaw) ? headRaw : 'on');
         const upperRaw = (kv.upper || 'sfw').trim().toLowerCase();
         const lowerRaw = (kv.lower || 'sfw').trim().toLowerCase();
         let resolvedCharId = '';
@@ -151,6 +156,7 @@ function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef) {
             charId: resolvedCharId,
             name: resolvedName,
             view: CHAR_VIEWS.includes(viewRaw) ? viewRaw : 'front',
+            head: headVal,
             upper: CHAR_STATES.includes(upperRaw) ? upperRaw : 'sfw',
             lower: CHAR_STATES.includes(lowerRaw) ? lowerRaw : 'sfw',
             add: splitTagTokens(kv.add || ''),
@@ -418,6 +424,7 @@ export function serializeImagePlanToTags(plan) {
             if (ch.ref && (ch.ref.name || ch.ref.charId)) {
                 cParts.push(`ref:${san(ch.ref.name || ch.ref.charId)}`);
                 if (ch.ref.view && ch.ref.view !== 'front') cParts.push(`view:${ch.ref.view}`);
+                if (ch.ref.head && ch.ref.head !== 'on') cParts.push(`head:${ch.ref.head}`);
                 if (ch.ref.upper && ch.ref.upper !== 'sfw') cParts.push(`upper:${ch.ref.upper}`);
                 if (ch.ref.lower && ch.ref.lower !== 'sfw') cParts.push(`lower:${ch.ref.lower}`);
                 if (Array.isArray(ch.ref.add) && ch.ref.add.length > 0) {

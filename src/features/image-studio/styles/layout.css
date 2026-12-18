@@ -2685,6 +2685,11 @@
     padding: 8px 10px;
 }
 
+#view-characters .md-sub-aside {
+    flex: 0 0 190px;
+    width: 190px;
+}
+
 .np-char-list-panel {
     min-width: 0;
     height: 100%;
@@ -2879,6 +2884,7 @@
 
 .np-char-avatar-box {
     flex: 0 0 auto;
+    width: 148px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2916,6 +2922,61 @@
 .np-char-avatar-actions {
     display: flex;
     gap: 4px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.np-char-avatar-actions button {
+    padding: 2px 7px;
+    font-size: 11px;
+}
+
+.np-char-avatar-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-char-avatar-nav button {
+    padding: 0 6px;
+    height: 20px;
+    line-height: 1;
+    font-size: 12px;
+}
+
+.np-char-avatar-thumbs {
+    display: flex;
+    gap: 4px;
+    max-width: 148px;
+    overflow-x: auto;
+    padding: 2px;
+}
+
+.np-char-avatar-thumb {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1.5px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, #fff);
+    overflow: hidden;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.np-char-avatar-thumb.active {
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 2px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+.np-char-avatar-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }
 
 .np-char-base-inputs {
@@ -3460,4 +3521,401 @@ dialog.np-bind-dialog {
     background: var(--bg-input, #fff);
     color: var(--text-input, #111827);
     font-size: 12px;
+}
+
+/* 角色继承徽标、头像提示与躯干组内隐私折叠子块 */
+.np-char-avatar-hint {
+    font-size: 10.5px;
+    color: var(--accent-color, #2563eb);
+    text-align: center;
+}
+
+.np-char-inherit-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+
+.np-char-inherit-badge.is-inherited {
+    background: rgba(59, 130, 246, 0.12);
+    border-color: rgba(59, 130, 246, 0.3);
+    color: var(--accent-color, #2563eb);
+}
+
+.np-char-inherit-badge.is-override {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.32);
+    color: #059669;
+}
+
+[data-theme="dark"] .np-char-inherit-badge.is-override {
+    color: #34d399;
+}
+
+.np-char-field-row.is-inherited {
+    border-style: dashed;
+}
+
+.np-char-torso-nsfw {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px dashed var(--border-color, rgba(128, 128, 128, 0.3));
+    background: rgba(128, 128, 128, 0.03);
+}
+
+.np-char-torso-nsfw-summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #4b5563);
+    user-select: none;
+}
+
+/* 智绘姬角色导入弹窗（复用 .np-field-dialog 壳层，零 backdrop-filter） */
+dialog.np-chatu8-import-dialog {
+    width: min(94vw, 860px);
+}
+
+.np-chatu8-import-controls {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
+    background: var(--bg-panel, #f9fafb);
+}
+
+@media (max-width: 680px) {
+    .np-chatu8-import-controls {
+        grid-template-columns: 1fr;
+    }
+}
+
+.np-chatu8-import-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.np-chatu8-import-toolbar input[type="search"] {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+.np-chatu8-import-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.np-chatu8-import-item {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
+    background: var(--bg-panel, #f9fafb);
+}
+
+.np-chatu8-import-thumb {
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+    object-fit: cover;
+    flex: 0 0 auto;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-input, #fff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    color: var(--text-muted, #6b7280);
+}
+
+.np-chatu8-import-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.np-chatu8-import-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.np-chatu8-import-tags {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    color: var(--text-secondary, #4b5563);
+    word-break: break-word;
+    line-height: 1.4;
+}
+
+.np-chatu8-import-raw {
+    margin: 4px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.22));
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+/* 智绘姬映射字段预览标签 */
+.np-chatu8-import-mapped {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.np-chatu8-mapped-pill {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    color: var(--text-secondary, #4b5563);
+    font-family: var(--font-mono, monospace);
+    max-width: 100%;
+    word-break: break-word;
+}
+
+/* 角色头像生成弹窗与大图预览弹窗（原生 <dialog>，零 backdrop-filter） */
+dialog.np-avatar-gen-dialog {
+    width: min(94vw, 900px);
+}
+
+.np-avatar-gen-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
+    gap: 14px;
+}
+
+@media (max-width: 760px) {
+    .np-avatar-gen-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.np-avatar-gen-left,
+.np-avatar-gen-right {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.np-avatar-gen-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
+    background: var(--bg-panel, #f9fafb);
+}
+
+.np-avatar-gen-dims {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.np-avatar-gen-dim {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-avatar-gen-opts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+@media (max-width: 600px) {
+    .np-avatar-gen-opts {
+        grid-template-columns: 1fr;
+    }
+}
+
+.np-avatar-gen-run-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.np-avatar-gen-status {
+    font-size: 12px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-avatar-gen-status.is-error {
+    color: var(--danger-color, #dc2626);
+}
+
+.np-avatar-gen-status.is-ok {
+    color: #059669;
+}
+
+[data-theme="dark"] .np-avatar-gen-status.is-ok {
+    color: #34d399;
+}
+
+.np-avatar-gen-preview {
+    flex: 1 1 auto;
+    min-height: 240px;
+    border-radius: 8px;
+    border: 1px dashed var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, #fff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    padding: 6px;
+}
+
+.np-avatar-gen-preview img {
+    max-width: 100%;
+    max-height: 440px;
+    object-fit: contain;
+    border-radius: 6px;
+}
+
+.np-avatar-gen-placeholder {
+    font-size: 12px;
+    color: var(--text-muted, #6b7280);
+    text-align: center;
+    padding: 16px;
+}
+
+.np-avatar-gen-cands {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px;
+}
+
+.np-avatar-gen-cand {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1.5px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, #fff);
+    overflow: hidden;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.np-avatar-gen-cand.active {
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 2px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+.np-avatar-gen-cand img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.np-avatar-gen-cand-badge {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: #059669;
+    color: #fff;
+    font-size: 9px;
+    line-height: 14px;
+    text-align: center;
+}
+
+.np-avatar-gen-meta {
+    font-size: 11.5px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-avatar-gen-debug summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-secondary, #4b5563);
+}
+
+.np-avatar-gen-debug pre {
+    margin: 6px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+dialog.np-avatar-lightbox {
+    width: min(92vw, 680px);
+}
+
+.np-avatar-lightbox-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 260px;
+}
+
+.np-avatar-lightbox-body img {
+    max-width: 100%;
+    max-height: 70vh;
+    object-fit: contain;
+    border-radius: 8px;
+}
+
+/* 统一紧凑主操作按钮尺寸，避免弹窗内“确定 / 生成 / 保存”按钮过大与次要按钮高度失衡 */
+dialog.np-field-dialog .np-field-dialog-foot .btn-primary,
+dialog.np-field-dialog .np-field-dialog-foot .btn-secondary,
+dialog.np-field-dialog .np-field-dialog-foot .btn-danger,
+dialog.np-charlib-dialog .np-field-dialog-foot .btn-primary,
+dialog.np-charlib-dialog .np-field-dialog-foot .btn-secondary,
+.np-avatar-gen-run-bar .btn-primary,
+.np-avatar-gen-run-bar .btn-secondary,
+.iframe-dialog-footer .btn-primary,
+.iframe-dialog-footer .btn-secondary,
+.iframe-dialog-footer .btn-danger,
+.np-imgcfg-test-actions .btn-primary,
+.np-imgcfg-test-actions .btn-secondary {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
 }

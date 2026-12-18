@@ -40,7 +40,7 @@ export function buildDefaultImagePlanPrompt({
         '- 景别与视角：face close-up / portrait / upper body / cowboy shot / full body / wide shot / from above / from below / from behind / over-the-shoulder shot / pov。',
         '- 光影与氛围：cinematic lighting / rim lighting / dramatic shadows / warm sunlight / dappled sunlight / moonlight / depth of field / bokeh。',
         '- 多人互动：在各自 char 内用 source#动作（施动者）、target#动作（受动者）、mutual#互动（双方共同，如 mutual#holding hands / mutual#kissing）防串位。',
-        '- 构图一致性：背影写 view:back；特写不入镜下身写 lower:none；闭眼/侧脸遮眼写 drop:eyes。',
+        '- 构图一致性：背影写 view:back；特写不入镜下身写 lower:none；闭眼/侧脸遮眼写 drop:eyes；无头局部特写（只拍下身/躯干无头）写 head:off。',
     ];
 
     const hasCharLib = Boolean(String(charLibText || '').trim()) || includeCharLibGuide === true;
@@ -48,8 +48,8 @@ export function buildDefaultImagePlanPrompt({
         lines.push(
             '',
             '角色库引用规则（已入库角色切勿在 tags 重复外貌）：',
-            '- 若角色在下表「可用角色库目录」中，使用 `[char|ref:角色名|view:front/side/back|upper:sfw/nsfw/none|lower:sfw/nsfw/none|add:代号|drop:代号|at:C3|tags:本幕衣着、动作、表情与交互|uc:...]`。',
-            '- view/upper/lower 省略默认为 front/sfw/sfw；`on:` 字段在条件命中时自动展开（闭眼或遮挡等可写 `drop:` 排除），`off:` 字段需显式 `add:` 才启用；未入库角色仍直接写完整外貌 + 动作 tags。',
+            '- 若角色在下表「可用角色库目录」中，使用 `[char|ref:角色名|view:front/side/back|head:on/off|upper:sfw/nsfw/none|lower:sfw/nsfw/none|add:代号|drop:代号|at:C3|tags:本幕衣着、动作、表情与交互|uc:...]`。',
+            '- view/head/upper/lower 省略默认为 front/on/sfw/sfw（日常有头镜头无需写 head）；`on:` 字段在条件命中时自动展开（闭眼或遮挡等可写 `drop:` 排除），`off:` 字段需显式 `add:` 才启用；未入库角色仍直接写完整外貌 + 动作 tags。',
             '',
             '可用角色库目录：',
             '{{ccore_image_charlib}}',

@@ -31,7 +31,7 @@ export function resolveSlotCharacter(charEntry) {
 export function buildActiveCharLibText(contextOverride = null) {
     const store = getImageCharacterStore();
     const { characters } = getActiveCharacters(contextOverride);
-    return buildCharLibDirectory(characters, store.fields);
+    return buildCharLibDirectory(characters, store.fields, store.characters);
 }
 
 /**

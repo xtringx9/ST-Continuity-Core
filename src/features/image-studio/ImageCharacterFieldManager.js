@@ -1,6 +1,6 @@
 // src/features/image-studio/ImageCharacterFieldManager.js
 // 「字段管理」弹窗（基于原生 <dialog>.showModal()，零 backdrop-filter / 零自写 fixed 遮罩）
-// 支持：自定义字段增删改排、when 三维度多选、key 合法性与唯一性校验、恢复默认 16 项。
+// 支持：自定义字段增删改排、when 三维度多选、key 合法性与唯一性校验、恢复默认 22 项。
 
 import {
     FIELD_GROUPS,
@@ -16,6 +16,7 @@ import { showToast } from '../../shared/Toast.js';
 
 const DIM_LABELS = {
     view: { title: '视角', options: { front: '正面', side: '侧面', back: '背面' } },
+    head: { title: '头部', options: { on: '入镜', off: '未入镜' } },
     upper: { title: '上身', options: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
     lower: { title: '下身', options: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
 };
@@ -34,11 +35,12 @@ function cloneFields(fields) {
         id: String(f.id || ''),
         key: String(f.key || ''),
         label: String(f.label || ''),
-        group: FIELD_GROUPS.includes(f.group) ? f.group : 'base',
+        group: FIELD_GROUPS.includes(f.group) ? f.group : (f.group === 'detail' ? 'torso' : 'base'),
         role: f.role === 'negative' ? 'negative' : 'positive',
         default: f.default === 'off' ? 'off' : 'on',
         when: {
             view: Array.isArray(f.when?.view) ? [...f.when.view] : [],
+            head: Array.isArray(f.when?.head) ? [...f.when.head] : [],
             upper: Array.isArray(f.when?.upper) ? [...f.when.upper] : [],
             lower: Array.isArray(f.when?.lower) ? [...f.when.lower] : [],
         },
@@ -77,7 +79,7 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
         <div class="np-field-dialog-foot">
             <div class="np-field-dialog-foot-left">
                 <button type="button" class="btn-secondary" data-act="add">+ 新增字段</button>
-                <button type="button" class="btn-secondary" data-act="reset-defaults" title="恢复或补回 17 个默认字段定义，并保留你的自定义字段">恢复默认17项</button>
+                <button type="button" class="btn-secondary" data-act="reset-defaults" title="恢复或补回 22 个默认字段定义，并保留你的自定义字段">恢复默认22项</button>
             </div>
             <div class="np-field-dialog-foot-right">
                 <button type="button" class="btn-secondary" data-act="cancel">取消</button>
@@ -102,7 +104,7 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
         if (draftFields.length === 0) {
             const empty = doc.createElement('div');
             empty.className = 'np-field-empty';
-            empty.textContent = '暂无字段，请点击左下角「+ 新增字段」或「恢复默认16项」。';
+            empty.textContent = '暂无字段，请点击左下角「+ 新增字段」或「恢复默认22项」。';
             listEl.appendChild(empty);
             return;
         }
@@ -116,7 +118,7 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
                 `<option value="${g}"${f.group === g ? ' selected' : ''}>${escapeHtml(FIELD_GROUP_LABELS[g] || g)}</option>`
             )).join('');
 
-            const whenHtml = ['view', 'upper', 'lower'].map((dim) => {
+            const whenHtml = ['view', 'head', 'upper', 'lower'].map((dim) => {
                 const cfg = DIM_LABELS[dim];
                 const selected = Array.isArray(f.when?.[dim]) ? f.when[dim] : [];
                 const chips = DIM_OPTIONS[dim].map((val) => {
@@ -203,7 +205,7 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
                 chip.addEventListener('click', () => {
                     const dim = chip.getAttribute('data-dim');
                     const val = chip.getAttribute('data-val');
-                    f.when ||= { view: [], upper: [], lower: [] };
+                    f.when ||= { view: [], head: [], upper: [], lower: [] };
                     const arr = Array.isArray(f.when[dim]) ? f.when[dim] : [];
                     const pos = arr.indexOf(val);
                     if (pos >= 0) arr.splice(pos, 1);
@@ -280,7 +282,7 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
             group: 'accessory',
             role: 'positive',
             default: 'on',
-            when: { view: [], upper: [], lower: [] },
+            when: { view: [], head: [], upper: [], lower: [] },
             order: draftFields.length + 1,
             llmHint: '',
         });
@@ -290,15 +292,15 @@ export function openFieldManagerDialog(doc, { fields = [], characters = [], onSa
 
     dialog.querySelector('[data-act="reset-defaults"]').addEventListener('click', async () => {
         const ok = await confirmWithDialog(doc, {
-            title: '恢复默认 17 项字段',
-            message: '确定将 17 个内置字段恢复为默认配置与排序吗？',
+            title: '恢复默认 22 项字段',
+            message: '确定将 22 个内置字段恢复为默认配置与排序吗？',
             hint: '你额外新增的自定义字段以及角色已填的字段值都会保留。',
             confirmText: '恢复默认',
         });
         if (!ok) return;
         draftFields = cloneFields(mergeDefaultFieldsInto(draftFields));
         renderList();
-        showToast(doc, '已恢复默认 17 项字段草稿，点击「保存字段定义」生效', 'info');
+        showToast(doc, '已恢复默认 22 项字段草稿，点击「保存字段定义」生效', 'info');
     });
 
     dialog.querySelector('[data-act="save"]').addEventListener('click', async () => {

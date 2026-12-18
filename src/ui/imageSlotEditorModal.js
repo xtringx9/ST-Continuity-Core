@@ -313,7 +313,8 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 const pill = document.createElement('span');
                 pill.className = 'ccore-slot-ref-pill';
                 pill.setAttribute('data-el', 'ref-pill');
-                pill.innerHTML = `🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button>`;
+                const headSuffix = ch.ref.head === 'off' ? '/无头' : '';
+                pill.innerHTML = `🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)}${headSuffix} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button>`;
                 pill.querySelector('[data-char-act="unlink-ref"]')?.addEventListener('click', () => {
                     ch.ref = null;
                     renderCharList();
@@ -414,12 +415,14 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 const target = allChars.find(c => c.id === val);
                 if (target) {
                     const prevView = ch.ref?.view || 'front';
+                    const prevHead = ch.ref?.head || 'on';
                     const prevUpper = ch.ref?.upper || 'sfw';
                     const prevLower = ch.ref?.lower || 'sfw';
                     ch.ref = {
                         charId: target.id,
                         name: target.name,
                         view: DIM_OPTIONS.view.includes(prevView) ? prevView : 'front',
+                        head: DIM_OPTIONS.head.includes(prevHead) ? prevHead : 'on',
                         upper: DIM_OPTIONS.upper.includes(prevUpper) ? prevUpper : 'sfw',
                         lower: DIM_OPTIONS.lower.includes(prevLower) ? prevLower : 'sfw',
                         add: [],
@@ -448,6 +451,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             dimsRow.className = 'ccore-m3-dims';
             const dimMeta = [
                 { key: 'view', label: '视角', map: { front: '正面', side: '侧面', back: '背面' } },
+                { key: 'head', label: '头部', map: { on: '入镜', off: '未入镜' } },
                 { key: 'upper', label: '上身', map: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
                 { key: 'lower', label: '下身', map: { sfw: '日常', nsfw: '隐私', none: '未入镜' } },
             ];
@@ -483,7 +487,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
 
         // 3. 非空字段勾选芯片（实时联动 add/drop）
         if (ch.ref && matchedChar) {
-            const states = computeCharacterFieldStates(matchedChar, store.fields, ch.ref);
+            const states = computeCharacterFieldStates(matchedChar, store.fields, ch.ref, store.characters);
             const chipsHead = document.createElement('div');
             chipsHead.className = 'ccore-m3-chips-head';
             const headSpan = document.createElement('span');
@@ -527,10 +531,13 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                     const reasonLabel = st.reason === 'added'
                         ? '已显式追加 (add)'
                         : (st.reason === 'dropped' ? '已显式排除 (drop)' : (st.active ? '条件基线启用' : '默认/条件未启用'));
-                    chip.title = `[${st.field.key}] ${reasonLabel}\n${st.value}`;
+                    const sourceHint = st.fieldSource === 'inherited'
+                        ? '（继承自基底）'
+                        : (st.fieldSource === 'override' ? '（已覆盖基底）' : '');
+                    chip.title = `[${st.field.key}] ${reasonLabel}${sourceHint}\n${st.value}`;
 
                     chip.addEventListener('click', () => {
-                        ch.ref = toggleFieldInCharRef(ch.ref, st.field, matchedChar, store.fields, !st.active);
+                        ch.ref = toggleFieldInCharRef(ch.ref, st.field, matchedChar, store.fields, !st.active, store.characters);
                         renderCharM3Controls(mountEl, ch, card);
                         refreshPreview();
                     });
@@ -569,7 +576,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             card.className = 'ccore-slot-char-card';
 
             const refInfo = ch.ref
-                ? `<span class="ccore-slot-ref-pill" data-el="ref-pill">🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button></span>`
+                ? `<span class="ccore-slot-ref-pill" data-el="ref-pill">🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)}${ch.ref.head === 'off' ? '/无头' : ''} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button></span>`
                 : '';
 
             let gridHtml = '';
@@ -724,6 +731,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                         charId: String(c.ref.charId || ''),
                         name: String(c.ref.name || ''),
                         view: c.ref.view || 'front',
+                        head: c.ref.head || 'on',
                         upper: c.ref.upper || 'sfw',
                         lower: c.ref.lower || 'sfw',
                         add: Array.isArray(c.ref.add) ? [...c.ref.add] : [],

@@ -201,11 +201,12 @@ assertDeepEqual(parsedMulti.slots[0].prompt.characters[1].ref, {
     charId: '',
     name: '角色A',
     view: 'side',
+    head: 'on',
     upper: 'nsfw',
     lower: 'none',
     add: ['eyewear', 'hat'],
     drop: ['eyes'],
-}, 'parseImagePlanText 完整保留 M3 ref 三维度与 add/drop');
+}, 'parseImagePlanText 完整保留 M3 ref 四维度与 add/drop');
 assert(parsedMulti.slots[1].prompt.presetId === PRESET_NONE_SENTINEL && parsedMulti.slots[1].anchor.para === 2 && parsedMulti.slots[1].anchor.occurrence === 0, 'parseImagePlanText preset:none 映射为显式不用预设');
 assert(parsedMulti.slots[2].anchor.para === 3 && parsedMulti.slots[2].anchor.occurrence === 1, 'parseImagePlanText 同 quote 自动按出现顺位递增分配第 2 次出现');
 

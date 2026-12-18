@@ -2,30 +2,32 @@
 // M3 角色库三维度匹配、字段芯片联动、[charlib|...] 目录生成与词条展开（零 ST 依赖）。
 
 import { joinPromptParts } from './presetResolverCore.js';
-import { DIM_OPTIONS } from './imageCharacterModel.js';
+import { DIM_OPTIONS, resolveEffectiveCharacter } from './imageCharacterModel.js';
 
 function normalizeDims(rawRef) {
     const viewRaw = String(rawRef?.view || 'front').trim().toLowerCase();
+    const headRaw = String(rawRef?.head || 'on').trim().toLowerCase();
     const upperRaw = String(rawRef?.upper || 'sfw').trim().toLowerCase();
     const lowerRaw = String(rawRef?.lower || 'sfw').trim().toLowerCase();
     return {
         view: DIM_OPTIONS.view.includes(viewRaw) ? viewRaw : 'front',
+        head: DIM_OPTIONS.head.includes(headRaw) ? headRaw : 'on',
         upper: DIM_OPTIONS.upper.includes(upperRaw) ? upperRaw : 'sfw',
         lower: DIM_OPTIONS.lower.includes(lowerRaw) ? lowerRaw : 'sfw',
     };
 }
 
 /**
- * 判定字段的 when 条件是否命中指定三维度
+ * 判定字段的 when 条件是否命中指定四维度
  * （某维度数组为空 = 任意值皆匹配）
  * @param {Object} when
- * @param {{ view?: string, upper?: string, lower?: string }} dims
+ * @param {{ view?: string, head?: string, upper?: string, lower?: string }} dims
  * @returns {boolean}
  */
 export function matchFieldWhen(when, dims = {}) {
     const w = when && typeof when === 'object' ? when : {};
     const d = normalizeDims(dims);
-    for (const dim of ['view', 'upper', 'lower']) {
+    for (const dim of ['view', 'head', 'upper', 'lower']) {
         const allowed = Array.isArray(w[dim]) ? w[dim] : [];
         if (allowed.length > 0 && !allowed.includes(d[dim])) {
             return false;
@@ -116,18 +118,26 @@ function buildFieldIdSet(tokens, fields) {
  * @param {Object} character
  * @param {Array<Object>} fields
  * @param {Object} [ref]
- * @returns {Array<{ field: Object, value: string, whenMatched: boolean, effectiveDefault: 'on'|'off', baselineOn: boolean, inAdd: boolean, inDrop: boolean, active: boolean, reason: 'baseline'|'added'|'dropped'|'off' }>}
+ * @param {Array<Object>|null} [allCharacters=null] 若传入角色池且角色存在 extendsCharId，会自动合并基底字段与开关覆写
+ * @returns {Array<{ field: Object, value: string, whenMatched: boolean, effectiveDefault: 'on'|'off', baselineOn: boolean, inAdd: boolean, inDrop: boolean, active: boolean, reason: 'baseline'|'added'|'dropped'|'off', fieldSource: 'own'|'inherited'|'override' }>}
  */
-export function computeCharacterFieldStates(character, fields = [], ref = {}) {
+export function computeCharacterFieldStates(character, fields = [], ref = {}, allCharacters = null) {
     if (!character || typeof character !== 'object') return [];
     const sortedFields = [...(Array.isArray(fields) ? fields : [])]
         .filter(Boolean)
         .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
 
+    const resolvedEff = Array.isArray(allCharacters)
+        ? resolveEffectiveCharacter(character, allCharacters)
+        : null;
+    const effectiveChar = resolvedEff?.character || character;
+    const inheritedIds = resolvedEff?.inheritedFieldIds || new Set();
+    const overriddenIds = resolvedEff?.overriddenFieldIds || new Set();
+
     const dims = normalizeDims(ref);
     const addIds = buildFieldIdSet(ref?.add, sortedFields);
     const dropIds = buildFieldIdSet(ref?.drop, sortedFields);
-    const charFields = character.fields && typeof character.fields === 'object' ? character.fields : {};
+    const charFields = effectiveChar.fields && typeof effectiveChar.fields === 'object' ? effectiveChar.fields : {};
 
     const states = [];
     for (const field of sortedFields) {
@@ -135,7 +145,7 @@ export function computeCharacterFieldStates(character, fields = [], ref = {}) {
         if (!value) continue;
 
         const whenMatched = matchFieldWhen(field.when, dims);
-        const effectiveDefault = getEffectiveFieldDefault(field, character);
+        const effectiveDefault = getEffectiveFieldDefault(field, effectiveChar);
         const baselineOn = whenMatched && effectiveDefault === 'on';
         const inAdd = addIds.has(field.id);
         const inDrop = dropIds.has(field.id);
@@ -147,6 +157,10 @@ export function computeCharacterFieldStates(character, fields = [], ref = {}) {
         else if (inAdd && !baselineOn) reason = 'added';
         else if (baselineOn) reason = 'baseline';
 
+        let fieldSource = 'own';
+        if (inheritedIds.has(field.id)) fieldSource = 'inherited';
+        else if (overriddenIds.has(field.id)) fieldSource = 'override';
+
         states.push({
             field,
             value,
@@ -157,6 +171,7 @@ export function computeCharacterFieldStates(character, fields = [], ref = {}) {
             inDrop,
             active,
             reason,
+            fieldSource,
         });
     }
     return states;
@@ -169,13 +184,17 @@ export function computeCharacterFieldStates(character, fields = [], ref = {}) {
  * @param {Object} character
  * @param {Array<Object>} fields
  * @param {boolean} nextActive
+ * @param {Array<Object>|null} [allCharacters=null]
  * @returns {Object}
  */
-export function toggleFieldInCharRef(ref, field, character, fields, nextActive) {
+export function toggleFieldInCharRef(ref, field, character, fields, nextActive, allCharacters = null) {
     if (!ref || !field) return ref;
+    const effectiveChar = Array.isArray(allCharacters)
+        ? (resolveEffectiveCharacter(character, allCharacters).character || character)
+        : character;
     const dims = normalizeDims(ref);
     const whenMatched = matchFieldWhen(field.when, dims);
-    const effectiveDefault = getEffectiveFieldDefault(field, character);
+    const effectiveDefault = getEffectiveFieldDefault(field, effectiveChar);
     const baselineOn = whenMatched && effectiveDefault === 'on';
 
     const matchesTarget = (tok) => {
@@ -198,6 +217,7 @@ export function toggleFieldInCharRef(ref, field, character, fields, nextActive) 
     return {
         ...ref,
         view: dims.view,
+        head: dims.head,
         upper: dims.upper,
         lower: dims.lower,
         add: [...new Set(nextAdd)],
@@ -217,20 +237,22 @@ function sanitizePipeValue(text) {
  * 仅列非空字段 key，按默认维度 front/sfw/sfw 与单角色 defaultOverrides 区分 on 与 off。
  * @param {Object} character
  * @param {Array<Object>} fields
+ * @param {Array<Object>|null} [allCharacters=null]
  * @returns {string}
  */
-export function buildCharLibEntry(character, fields = []) {
+export function buildCharLibEntry(character, fields = [], allCharacters = null) {
     if (!character || typeof character !== 'object') return '';
     const safeName = sanitizePipeValue(character.name || '');
     if (!safeName) return '';
 
     const states = computeCharacterFieldStates(character, fields, {
         view: 'front',
+        head: 'on',
         upper: 'sfw',
         lower: 'sfw',
         add: [],
         drop: [],
-    });
+    }, allCharacters);
 
     const onKeys = [];
     const offKeys = [];
@@ -262,12 +284,14 @@ export function buildCharLibEntry(character, fields = []) {
  * 生成激活角色的极简 [charlib|...] 目录（无激活角色返回 ''）
  * @param {Array<Object>} characters
  * @param {Array<Object>} fields
+ * @param {Array<Object>|null} [allCharacters=null] 完整角色库（用于解析跨激活范围的基底继承）
  * @returns {string}
  */
-export function buildCharLibDirectory(characters = [], fields = []) {
+export function buildCharLibDirectory(characters = [], fields = [], allCharacters = null) {
     if (!Array.isArray(characters) || characters.length === 0) return '';
+    const pool = Array.isArray(allCharacters) ? allCharacters : characters;
     return characters
-        .map(ch => buildCharLibEntry(ch, fields))
+        .map(ch => buildCharLibEntry(ch, fields, pool))
         .filter(Boolean)
         .join('\n');
 }
@@ -312,7 +336,9 @@ export function resolveCharacterEntryCore(charEntry, store) {
     }
 
     const fields = Array.isArray(store?.fields) ? store.fields : [];
-    const fieldStates = computeCharacterFieldStates(character, fields, charEntry.ref);
+    const allCharacters = Array.isArray(store?.characters) ? store.characters : [];
+    const eff = resolveEffectiveCharacter(character, allCharacters);
+    const fieldStates = computeCharacterFieldStates(character, fields, charEntry.ref, allCharacters);
 
     const posParts = [];
     const negParts = [];
@@ -324,13 +350,16 @@ export function resolveCharacterEntryCore(charEntry, store) {
 
     const prompt = joinPromptParts([...posParts, sceneTags]);
     const uc = joinPromptParts([...negParts, sceneUc]);
+    const warning = eff.missingBase
+        ? `角色「${character.name}」继承的基底角色已缺失，当前仅展开本角色自有词条`
+        : '';
 
     return {
         prompt,
         uc,
         pos,
         missing: false,
-        warning: '',
+        warning,
         matchedCharId: character.id,
         matchedCharName: character.name,
         fieldStates,

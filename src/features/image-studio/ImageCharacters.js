@@ -29,6 +29,9 @@ import {
     resolveActiveCharacterIds,
     listCharacterGroups,
     inspectBindingsAgainstCards,
+    wouldCreateInheritanceCycle,
+    resolveEffectiveCharacter,
+    findOrphanAvatarPaths,
 } from '../../services/image/imageCharacterModel.js';
 import {
     buildCharLibDirectory,
@@ -39,9 +42,11 @@ import {
     IMAGE_FOLDERS,
     generateImageId,
     uploadImage,
+    deleteImage,
     toFetchUrl,
 } from '../../shared/imageBridge.js';
 import { openFieldManagerDialog } from './ImageCharacterFieldManager.js';
+import { openCharacterAvatarGenerator } from './CharacterAvatarGenerator.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
@@ -88,8 +93,27 @@ const chatListLoading = new Set();
 
 let draftChar = null;
 let originalDraftJson = '';
-let previewDims = { view: 'front', upper: 'sfw', lower: 'sfw' };
+let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
 let listenersBound = false;
+const draftUploadedAvatarPaths = new Set();
+
+function collectCharacterAvatarPaths(ch) {
+    if (!ch || typeof ch !== 'object') return [];
+    const out = [];
+    if (ch.avatarPath) out.push(ch.avatarPath);
+    if (Array.isArray(ch.avatarPaths)) out.push(...ch.avatarPaths);
+    return out;
+}
+
+async function cleanupOrphanAvatars(candidatePaths) {
+    const store = getImageCharacterStore();
+    const orphans = findOrphanAvatarPaths(candidatePaths, store.characters);
+    for (const orphanPath of orphans) {
+        await deleteImage(orphanPath).catch((err) => {
+            errorLog('[ImageCharacters] 清理孤立头像失败:', orphanPath, err);
+        });
+    }
+}
 
 function $(id) {
     return doc ? doc.getElementById(id) : null;
@@ -107,9 +131,13 @@ function escapeHtml(text) {
 function formatWhenBadge(when) {
     const parts = [];
     const viewMap = { front: '正', side: '侧', back: '背' };
+    const headMap = { on: '入镜', off: '未入镜' };
     const stateMap = { sfw: '日常', nsfw: '隐私', none: '无' };
     if (Array.isArray(when?.view) && when.view.length > 0) {
         parts.push(`视角:${when.view.map(v => viewMap[v] || v).join('/')}`);
+    }
+    if (Array.isArray(when?.head) && when.head.length > 0) {
+        parts.push(`头:${when.head.map(v => headMap[v] || v).join('/')}`);
     }
     if (Array.isArray(when?.upper) && when.upper.length > 0) {
         parts.push(`上:${when.upper.map(v => stateMap[v] || v).join('/')}`);
@@ -725,6 +753,8 @@ function renderCharacterList() {
         return a.localeCompare(b, 'zh-CN');
     });
 
+    const charNameById = new Map(chars.map(c => [c.id, c.name]));
+
     for (const gKey of sortedGroupKeys) {
         const groupChars = groupMap.get(gKey);
         const groupLabel = gKey === UNGROUPED_KEY ? '未分组' : gKey;
@@ -786,11 +816,16 @@ function renderCharacterList() {
         for (const ch of groupChars) {
             const item = doc.createElement('div');
             item.className = `module-list-item np-char-list-item${ch.id === selectedCharId ? ' active' : ''}`;
+            const effChar = resolveEffectiveCharacter(ch, chars);
             const filledCount = Object.values(ch.fields || {}).filter(v => String(v || '').trim()).length;
-            const avatarUrl = ch.avatarPath ? toFetchUrl(ch.avatarPath) : '';
+            const effectiveAvatarPath = ch.avatarPath || effChar.character?.avatarPath || '';
+            const avatarUrl = effectiveAvatarPath ? toFetchUrl(effectiveAvatarPath) : '';
             const avatarHtml = avatarUrl
                 ? `<img class="np-char-mini-avatar" src="${escapeHtml(avatarUrl)}" alt="" />`
                 : `<span class="np-char-mini-avatar np-char-mini-placeholder">${escapeHtml((ch.name || '?').slice(0, 1))}</span>`;
+            const baseTagText = ch.extendsCharId
+                ? (charNameById.has(ch.extendsCharId) ? `↳ ${charNameById.get(ch.extendsCharId)}` : '↳ 基底缺失')
+                : '';
 
             const isChecked = checkedSet.has(ch.id);
             item.innerHTML = `
@@ -804,6 +839,8 @@ function renderCharacterList() {
                     <div class="module-item-header">
                         <span class="module-item-name">${escapeHtml(ch.name)}</span>
                         <small class="np-char-item-sub">${
+                            baseTagText ? `${escapeHtml(baseTagText)} · ` : ''
+                        }${
                             ch.aliases?.length ? `${escapeHtml(ch.aliases.slice(0, 2).join(', '))} · ` : ''
                         }${filledCount} 字段</small>
                     </div>
@@ -842,6 +879,9 @@ function renderCharacterList() {
                         cancelText: '留在本页',
                     });
                     if (!ok) return;
+                    const discardedUploads = [...draftUploadedAvatarPaths];
+                    draftUploadedAvatarPaths.clear();
+                    await cleanupOrphanAvatars(discardedUploads);
                 }
                 selectCharacter(ch.id);
                 if (doc.body && window.matchMedia?.('(max-width: 768px)')?.matches && subAsideOpen) {
@@ -866,12 +906,16 @@ function renderCharacterDetailPreview(container) {
 
     const store = getImageCharacterStore();
     const normChar = normalizeCharacterEntry(draftChar);
+    const allCharsWithDraft = store.characters.some(c => c && c.id === normChar.id)
+        ? store.characters.map(c => (c && c.id === normChar.id ? normChar : c))
+        : [...store.characters, normChar];
     const resolved = resolveCharacterEntryCore(
         {
             ref: {
                 charId: normChar.id,
                 name: normChar.name,
                 view: previewDims.view,
+                head: previewDims.head,
                 upper: previewDims.upper,
                 lower: previewDims.lower,
                 add: [],
@@ -881,19 +925,79 @@ function renderCharacterDetailPreview(container) {
             tags: '',
             uc: '',
         },
-        { fields: store.fields, characters: [normChar] },
+        { fields: store.fields, characters: allCharsWithDraft },
     );
 
     const activeCount = (resolved.fieldStates || []).filter(s => s.active).length;
     previewPre.textContent = [
         `命中字段: ${activeCount} / ${(resolved.fieldStates || []).length} 个非空字段`,
+        ...(resolved.warning ? [`提示: ${resolved.warning}`] : []),
         `正向词 (Character Prompt): ${resolved.prompt || '(空)'}`,
         `角色负面 (Character UC): ${resolved.uc || '(空)'}`,
     ].join('\n');
 
     if (libPre) {
-        libPre.textContent = buildCharLibEntry(normChar, store.fields) || '(空)';
+        libPre.textContent = buildCharLibEntry(normChar, store.fields, allCharsWithDraft) || '(空)';
     }
+}
+
+function openAvatarGalleryLightbox(paths, startIndex, titleName) {
+    if (!doc || !doc.body || !Array.isArray(paths) || paths.length === 0) return;
+    doc.querySelector('dialog.np-avatar-lightbox')?.remove();
+
+    let curIdx = Math.max(0, Math.min(startIndex || 0, paths.length - 1));
+    const dialog = doc.createElement('dialog');
+    dialog.className = 'np-field-dialog np-avatar-lightbox';
+
+    const render = () => {
+        const curPath = paths[curIdx] || paths[0];
+        const url = toFetchUrl(curPath);
+        dialog.innerHTML = `
+            <div class="np-field-dialog-head">
+                <div>
+                    <h3>${escapeHtml(titleName || '角色头像预览')}</h3>
+                    <div class="np-field-dialog-sub">第 ${curIdx + 1} / ${paths.length} 张</div>
+                </div>
+                <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
+            </div>
+            <div class="np-field-dialog-body np-avatar-lightbox-body">
+                <img src="${escapeHtml(url)}" alt="头像大图" />
+            </div>
+            <div class="np-field-dialog-foot">
+                <div class="np-field-dialog-foot-left">
+                    ${paths.length > 1 ? `
+                        <button type="button" class="btn-secondary" data-act="prev">‹ 上一张</button>
+                        <button type="button" class="btn-secondary" data-act="next">下一张 ›</button>
+                    ` : ''}
+                </div>
+                <div class="np-field-dialog-foot-right">
+                    <button type="button" class="btn-primary" data-act="close">关闭</button>
+                </div>
+            </div>
+        `;
+        dialog.querySelectorAll('[data-act="close"]').forEach(b => b.addEventListener('click', close));
+        dialog.querySelector('[data-act="prev"]')?.addEventListener('click', () => {
+            curIdx = (curIdx - 1 + paths.length) % paths.length;
+            render();
+        });
+        dialog.querySelector('[data-act="next"]')?.addEventListener('click', () => {
+            curIdx = (curIdx + 1) % paths.length;
+            render();
+        });
+    };
+
+    const close = () => {
+        try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
+        dialog.remove();
+    };
+
+    dialog.addEventListener('click', (e) => {
+        if (e.target === dialog) close();
+    });
+
+    render();
+    doc.body.appendChild(dialog);
+    dialog.showModal();
 }
 
 function renderCharacterDetail() {
@@ -913,46 +1017,87 @@ function renderCharacterDetail() {
 
     const store = getImageCharacterStore();
     const fields = Array.isArray(store.fields) ? store.fields : [];
-    const existingGroups = listCharacterGroups(store.characters);
-    const avatarUrl = draftChar.avatarPath ? toFetchUrl(draftChar.avatarPath) : '';
+    const allChars = Array.isArray(store.characters) ? store.characters : [];
+    const existingGroups = listCharacterGroups(allChars);
+    const normDraftForEff = normalizeCharacterEntry(draftChar);
+    const effInfo = resolveEffectiveCharacter(normDraftForEff, allChars);
+    const ownPaths = Array.isArray(normDraftForEff.avatarPaths) ? normDraftForEff.avatarPaths : [];
+    const effPaths = Array.isArray(effInfo.character?.avatarPaths) ? effInfo.character.avatarPaths : ownPaths;
+    const effectiveAvatarPath = normDraftForEff.avatarPath || effInfo.character?.avatarPath || effPaths[0] || '';
+    const avatarUrl = effectiveAvatarPath ? toFetchUrl(effectiveAvatarPath) : '';
+    const ownAvatarPresent = ownPaths.length > 0;
+    const activeOwnIdx = Math.max(0, ownPaths.indexOf(normDraftForEff.avatarPath));
+
+    const renderFieldRow = (f) => {
+        const val = String(draftChar.fields?.[f.id] ?? '');
+        const effVal = String(effInfo.character?.fields?.[f.id] ?? '');
+        const isInherited = effInfo.inheritedFieldIds.has(f.id);
+        const isOverridden = effInfo.overriddenFieldIds.has(f.id);
+        const ov = draftChar.defaultOverrides?.[f.id] || '';
+        const baseOv = effInfo.baseChain.reduce((acc, anc) => (
+            anc?.defaultOverrides?.[f.id] === 'on' || anc?.defaultOverrides?.[f.id] === 'off'
+                ? anc.defaultOverrides[f.id]
+                : acc
+        ), null);
+        const effectiveBaseDefault = baseOv || (f.default === 'off' ? 'off' : 'on');
+        const followLabel = baseOv
+            ? `跟随基底 (默认${effectiveBaseDefault === 'off' ? '关' : '开'})`
+            : `跟随全局 (默认${effectiveBaseDefault === 'off' ? '关' : '开'})`;
+        const sourceBadge = isInherited && effInfo.directBase
+            ? `<span class="np-char-inherit-badge is-inherited" title="当前留空，自动继承自基底角色">继承自「${escapeHtml(effInfo.directBase.name)}」</span>`
+            : (isOverridden && effInfo.directBase
+                ? `<span class="np-char-inherit-badge is-override" title="已填写，覆盖基底「${escapeHtml(effInfo.directBase.name)}」的原值">已覆盖</span>`
+                : '');
+        const placeholderText = isInherited && effVal
+            ? `继承自基底：${effVal}`
+            : (f.llmHint || `填写 ${f.key} 英文 tag（留空则不占目录）`);
+
+        return `
+            <div class="np-char-field-row${isInherited ? ' is-inherited' : ''}" data-field-id="${escapeHtml(f.id)}">
+                <div class="np-char-field-head">
+                    <div class="np-char-field-meta">
+                        <span class="np-char-field-label">${escapeHtml(f.label)}</span>
+                        <code class="np-char-field-key">${escapeHtml(f.key)}</code>
+                        <span class="np-char-field-when" title="${escapeHtml(f.llmHint || '')}">${escapeHtml(formatWhenBadge(f.when))}</span>
+                        ${sourceBadge}
+                    </div>
+                    <select class="np-char-override-sel" data-override-for="${escapeHtml(f.id)}" title="单角色覆写默认开关（屏蔽基底字段时可设默认关）">
+                        <option value=""${ov === '' ? ' selected' : ''}>${followLabel}</option>
+                        <option value="on"${ov === 'on' ? ' selected' : ''}>本角色默认开 (on)</option>
+                        <option value="off"${ov === 'off' ? ' selected' : ''}>本角色默认关 (off)</option>
+                    </select>
+                </div>
+                <textarea rows="2" class="np-char-field-input" data-val-for="${escapeHtml(f.id)}" placeholder="${escapeHtml(placeholderText)}">${escapeHtml(val)}</textarea>
+            </div>
+        `;
+    };
 
     const renderGroupSection = (groupKey) => {
         const groupFields = fields.filter(f => f.group === groupKey);
         if (groupFields.length === 0) return '';
         const groupTitle = FIELD_GROUP_LABELS[groupKey] || groupKey;
-        const rowsHtml = groupFields.map((f) => {
-            const val = String(draftChar.fields?.[f.id] ?? '');
-            const ov = draftChar.defaultOverrides?.[f.id] || '';
-            const globalLabel = f.default === 'off' ? '关' : '开';
-            return `
-                <div class="np-char-field-row" data-field-id="${escapeHtml(f.id)}">
-                    <div class="np-char-field-head">
-                        <div class="np-char-field-meta">
-                            <span class="np-char-field-label">${escapeHtml(f.label)}</span>
-                            <code class="np-char-field-key">${escapeHtml(f.key)}</code>
-                            <span class="np-char-field-when" title="${escapeHtml(f.llmHint || '')}">${escapeHtml(formatWhenBadge(f.when))}</span>
-                        </div>
-                        <select class="np-char-override-sel" data-override-for="${escapeHtml(f.id)}" title="单角色覆写全局默认开关（如常戴眼镜角色可将眼镜覆写为默认开）">
-                            <option value=""${ov === '' ? ' selected' : ''}>跟随全局 (默认${globalLabel})</option>
-                            <option value="on"${ov === 'on' ? ' selected' : ''}>本角色默认开 (on)</option>
-                            <option value="off"${ov === 'off' ? ' selected' : ''}>本角色默认关 (off)</option>
-                        </select>
-                    </div>
-                    <textarea rows="2" class="np-char-field-input" data-val-for="${escapeHtml(f.id)}" placeholder="${escapeHtml(f.llmHint || `填写 ${f.key} 英文 tag（留空则不占目录）`)}">${escapeHtml(val)}</textarea>
-                </div>
-            `;
-        }).join('');
 
-        if (groupKey === 'detail') {
-            const hasFilled = groupFields.some(f => String(draftChar.fields?.[f.id] ?? '').trim());
+        if (groupKey === 'torso') {
+            const sfwFields = groupFields.filter(f => !String(f.id || '').startsWith('nsfw_') && !String(f.key || '').startsWith('nsfw_'));
+            const nsfwFields = groupFields.filter(f => String(f.id || '').startsWith('nsfw_') || String(f.key || '').startsWith('nsfw_'));
+            const sfwHtml = sfwFields.map(renderFieldRow).join('');
+            const nsfwHtml = nsfwFields.map(renderFieldRow).join('');
+            const hasNsfwFilled = nsfwFields.some(f => String(effInfo.character?.fields?.[f.id] ?? '').trim());
             return `
-                <details class="cc-form-section np-char-detail-group"${hasFilled ? ' open' : ''}>
-                    <summary class="form-section-title" style="cursor:pointer;">${escapeHtml(groupTitle)} (${groupFields.length})</summary>
-                    <div class="np-char-field-list">${rowsHtml}</div>
-                </details>
+                <div class="cc-form-section">
+                    <div class="form-section-title">${escapeHtml(groupTitle)}</div>
+                    ${sfwHtml ? `<div class="np-char-field-list">${sfwHtml}</div>` : ''}
+                    ${nsfwHtml ? `
+                        <details class="np-char-torso-nsfw"${hasNsfwFilled ? ' open' : ''} style="margin-top:${sfwHtml ? '10px' : '0'};">
+                            <summary class="np-char-torso-nsfw-summary">隐私细节 (${nsfwFields.length})</summary>
+                            <div class="np-char-field-list" style="margin-top:8px;">${nsfwHtml}</div>
+                        </details>
+                    ` : ''}
+                </div>
             `;
         }
 
+        const rowsHtml = groupFields.map(renderFieldRow).join('');
         return `
             <div class="cc-form-section">
                 <div class="form-section-title">${escapeHtml(groupTitle)}</div>
@@ -961,10 +1106,11 @@ function renderCharacterDetail() {
         `;
     };
 
-    const dimControlsHtml = ['view', 'upper', 'lower'].map((dim) => {
-        const titles = { view: '视角', upper: '上身', lower: '下身' };
+    const dimControlsHtml = ['view', 'head', 'upper', 'lower'].map((dim) => {
+        const titles = { view: '视角', head: '头部', upper: '上身', lower: '下身' };
         const labels = {
             front: '正面', side: '侧面', back: '背面',
+            on: '入镜', off: '未入镜',
             sfw: '日常', nsfw: '隐私', none: '未入镜',
         };
         const btns = DIM_OPTIONS[dim].map(val => (
@@ -978,7 +1124,28 @@ function renderCharacterDetail() {
         `;
     }).join('');
 
-    const datalistHtml = existingGroups.map(g => `<option value="${escapeHtml(g)}"></option>`).join('');
+    const curGroup = String(draftChar.group || '').trim();
+    const groupSelectOptions = [
+        `<option value=""${curGroup === '' ? ' selected' : ''}>未分组</option>`,
+        ...existingGroups.map(g => `<option value="${escapeHtml(g)}"${curGroup === g ? ' selected' : ''}>${escapeHtml(g)}</option>`),
+        ...(curGroup && !existingGroups.includes(curGroup)
+            ? [`<option value="${escapeHtml(curGroup)}" selected>${escapeHtml(curGroup)}（新分组）</option>`]
+            : []),
+        '<option value="__NEW__">+ 新建分组…</option>',
+    ].join('');
+
+    const curExtends = String(draftChar.extendsCharId || '').trim();
+    const baseCandidates = allChars.filter(c => c && c.id !== draftChar.id && !wouldCreateInheritanceCycle(draftChar.id, c.id, allChars));
+    const extendsOptions = [
+        `<option value=""${curExtends === '' ? ' selected' : ''}>独立角色（不继承基底）</option>`,
+        ...(curExtends && effInfo.missingBase
+            ? [`<option value="${escapeHtml(curExtends)}" selected>${escapeHtml(curExtends)}（基底已删除，请重选或清除）</option>`]
+            : []),
+        ...baseCandidates.map(c => {
+            const gPrefix = c.group ? `[${c.group}] ` : '';
+            return `<option value="${escapeHtml(c.id)}"${curExtends === c.id ? ' selected' : ''}>${escapeHtml(gPrefix + c.name)}</option>`;
+        }),
+    ].join('');
 
     detailEl.innerHTML = `
         <div class="np-char-detail-inner">
@@ -987,21 +1154,38 @@ function renderCharacterDetail() {
                     <span>基础信息</span>
                     <div class="cc-section-head-actions">
                         <span class="np-char-id-pill">ID: ${escapeHtml(draftChar.id)}</span>
+                        <button type="button" class="btn-secondary" data-act="create-variant" title="以当前角色为基底创建变体（仅填需要覆盖的字段）">创建变体</button>
                         <button type="button" class="btn-secondary" data-act="duplicate-char">复制角色</button>
                         <button type="button" class="btn-danger" data-act="delete-char" style="padding:2px 8px;font-size:12px;">删除角色</button>
                     </div>
                 </div>
                 <div class="np-char-base-grid">
                     <div class="np-char-avatar-box">
-                        <div class="np-char-avatar-drop" data-act="avatar-drop" title="点击或拖拽上传角色参考头像">
+                        <div class="np-char-avatar-drop" data-act="avatar-drop" title="${avatarUrl ? '点击查看大图 / 拖拽图片追加到头像库' : '点击或拖拽上传角色头像'}">
                             ${avatarUrl
                                 ? `<img src="${escapeHtml(avatarUrl)}" alt="头像" />`
                                 : `<span>点击/拖图<br/>上传头像</span>`}
                         </div>
+                        ${ownPaths.length >= 2 ? `
+                            <div class="np-char-avatar-nav">
+                                <button type="button" class="btn-secondary" data-act="avatar-prev" title="上一张">‹</button>
+                                <span>${activeOwnIdx + 1} / ${ownPaths.length}</span>
+                                <button type="button" class="btn-secondary" data-act="avatar-next" title="下一张">›</button>
+                            </div>
+                        ` : ''}
+                        ${ownPaths.length >= 2 ? `
+                            <div class="np-char-avatar-thumbs">
+                                ${ownPaths.map((p, idx) => (
+                                    `<button type="button" class="np-char-avatar-thumb${p === normDraftForEff.avatarPath ? ' active' : ''}" data-avatar-idx="${idx}" title="切换为第 ${idx + 1} 张头像"><img src="${escapeHtml(toFetchUrl(p))}" alt="" /></button>`
+                                )).join('')}
+                            </div>
+                        ` : ''}
+                        ${effInfo.inheritedAvatar ? `<span class="np-char-avatar-hint">继承基底头像${effPaths.length > 1 ? ` (${effPaths.length}张)` : ''}</span>` : ''}
                         <input type="file" accept="image/*" data-el="avatar-file" style="display:none;" />
                         <div class="np-char-avatar-actions">
-                            <button type="button" class="btn-secondary" data-act="avatar-pick">上传头像</button>
-                            ${avatarUrl ? '<button type="button" class="btn-secondary" data-act="avatar-clear">清除</button>' : ''}
+                            <button type="button" class="btn-secondary" data-act="avatar-generate" title="用该角色词生成头像并加入头像库">🎨 生成</button>
+                            <button type="button" class="btn-secondary" data-act="avatar-pick">上传</button>
+                            ${ownAvatarPresent ? '<button type="button" class="btn-secondary" data-act="avatar-remove-current" title="从头像库移除当前选中的头像">移除</button>' : ''}
                         </div>
                     </div>
                     <div class="np-char-base-inputs">
@@ -1012,13 +1196,19 @@ function renderCharacterDetail() {
                             </div>
                             <div class="form-group form-stacked">
                                 <label>分组 / 世界观（可选，用于左侧折叠归类）</label>
-                                <input type="text" data-base="group" list="np-char-group-datalist" value="${escapeHtml(draftChar.group || '')}" placeholder="如：现代都市 / 奇幻冒险（留空=未分组）" />
-                                <datalist id="np-char-group-datalist">${datalistHtml}</datalist>
+                                <select data-base="group-select">${groupSelectOptions}</select>
+                                <input type="text" data-base="group-custom" value="" placeholder="输入新分组/世界观名称…" style="display:none;margin-top:4px;" />
                             </div>
                         </div>
-                        <div class="form-group form-stacked">
-                            <label>别称 / 别名（英文逗号分隔，如 别称1, 别称2）</label>
-                            <input type="text" data-base="aliases" value="${escapeHtml((draftChar.aliases || []).join(', '))}" placeholder="可选：别名1, 别名2" />
+                        <div class="np-char-base-row-2">
+                            <div class="form-group form-stacked">
+                                <label>别称 / 别名（英文逗号分隔，如 别称1, 别称2）</label>
+                                <input type="text" data-base="aliases" value="${escapeHtml((draftChar.aliases || []).join(', '))}" placeholder="可选：别名1, 别名2" />
+                            </div>
+                            <div class="form-group form-stacked">
+                                <label>继承基底角色（留空字段自动继承，可单设开关屏蔽）</label>
+                                <select data-base="extends">${extendsOptions}</select>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1027,7 +1217,7 @@ function renderCharacterDetail() {
             ${FIELD_GROUPS.map(renderGroupSection).join('')}
 
             <details class="cc-form-section np-char-preview-card" open>
-                <summary class="form-section-title" style="cursor:pointer;">三维度展开 & 目录预览</summary>
+                <summary class="form-section-title" style="cursor:pointer;">四维度展开 & 目录预览</summary>
                 <div class="np-char-preview-dims">${dimControlsHtml}</div>
                 <pre class="np-char-preview-pre" data-el="char-preview-pre"></pre>
                 <div class="np-char-lib-row">
@@ -1044,8 +1234,26 @@ function renderCharacterDetail() {
         updateSaveButtonState();
         renderCharacterDetailPreview(detailEl);
     });
-    detailEl.querySelector('[data-base="group"]')?.addEventListener('input', (e) => {
-        draftChar.group = e.target.value;
+    const groupSel = detailEl.querySelector('[data-base="group-select"]');
+    const groupCustomInput = detailEl.querySelector('[data-base="group-custom"]');
+    groupSel?.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (val === '__NEW__') {
+            if (groupCustomInput) {
+                groupCustomInput.style.display = '';
+                groupCustomInput.value = '';
+                groupCustomInput.focus();
+            }
+            draftChar.group = '';
+            updateSaveButtonState();
+        } else {
+            if (groupCustomInput) groupCustomInput.style.display = 'none';
+            draftChar.group = val;
+            updateSaveButtonState();
+        }
+    });
+    groupCustomInput?.addEventListener('input', (e) => {
+        draftChar.group = e.target.value.trim();
         updateSaveButtonState();
     });
     detailEl.querySelector('[data-base="aliases"]')?.addEventListener('input', (e) => {
@@ -1053,10 +1261,54 @@ function renderCharacterDetail() {
         updateSaveButtonState();
         renderCharacterDetailPreview(detailEl);
     });
+    detailEl.querySelector('[data-base="extends"]')?.addEventListener('change', (e) => {
+        draftChar.extendsCharId = e.target.value || '';
+        renderCharacterDetail();
+    });
 
-    // 头像上传/拖拽/清除
+    // 头像库上传 / 拖拽 / 切换 / 生成 / 移除
     const fileInput = detailEl.querySelector('[data-el="avatar-file"]');
     const dropBox = detailEl.querySelector('[data-act="avatar-drop"]');
+
+    const addAvatarToDraft = async (newPath, setAsActive = true) => {
+        if (!newPath || !draftChar) return;
+        const wasDirty = isDraftDirty();
+        const curStore = getImageCharacterStore();
+        const existsInStore = curStore.characters.some(c => c && c.id === draftChar.id);
+
+        const nextPaths = Array.isArray(draftChar.avatarPaths) ? [...draftChar.avatarPaths] : [];
+        if (draftChar.avatarPath && !nextPaths.includes(draftChar.avatarPath)) {
+            nextPaths.unshift(draftChar.avatarPath);
+        }
+        if (!nextPaths.includes(newPath)) {
+            nextPaths.push(newPath);
+        }
+        draftChar.avatarPaths = nextPaths;
+        if (setAsActive || !draftChar.avatarPath) {
+            draftChar.avatarPath = newPath;
+        }
+
+        if (!wasDirty && existsInStore && !getImageCharacterStoreError()) {
+            try {
+                const saved = upsertCharacter(normalizeCharacterEntry(draftChar));
+                await saveImageCharacterStoreNow();
+                draftChar = cloneCharDraft(saved);
+                originalDraftJson = JSON.stringify(draftChar);
+                renderCharacterList();
+                renderCharacterDetail();
+                showToast(doc, `已存入角色头像库（共 ${saved.avatarPaths.length} 张）`, 'success');
+                return;
+            } catch (err) {
+                errorLog('[ImageCharacters] 自动保存头像失败:', err);
+            }
+        }
+
+        draftUploadedAvatarPaths.add(newPath);
+        renderCharacterDetail();
+        updateSaveButtonState();
+        showToast(doc, '已加入角色头像库，请点击顶栏「保存」生效', 'info');
+    };
+
     const handleAvatarFile = async (file) => {
         if (!file || !file.type?.startsWith('image/')) {
             showToast(doc, '请选择有效的图片文件', 'warning');
@@ -1078,17 +1330,21 @@ function renderCharacterDetail() {
                 imageId: generateImageId('char_avatar'),
                 folder: IMAGE_FOLDERS.images,
             });
-            draftChar.avatarPath = uploaded.path;
-            renderCharacterDetail();
-            updateSaveButtonState();
-            showToast(doc, '头像已上传，请点击顶栏「保存」生效', 'info');
+            await addAvatarToDraft(uploaded.path, true);
         } catch (err) {
             showToast(doc, `上传头像失败：${err?.message || err}`, 'error');
         }
     };
 
     detailEl.querySelector('[data-act="avatar-pick"]')?.addEventListener('click', () => fileInput?.click());
-    dropBox?.addEventListener('click', () => fileInput?.click());
+    dropBox?.addEventListener('click', () => {
+        if (effPaths.length > 0 && avatarUrl) {
+            const startIdx = Math.max(0, effPaths.indexOf(effectiveAvatarPath));
+            openAvatarGalleryLightbox(effPaths, startIdx, draftChar.name);
+        } else {
+            fileInput?.click();
+        }
+    });
     dropBox?.addEventListener('dragover', (e) => {
         e.preventDefault();
         dropBox.classList.add('dragover');
@@ -1105,13 +1361,98 @@ function renderCharacterDetail() {
         if (file) handleAvatarFile(file);
         fileInput.value = '';
     });
-    detailEl.querySelector('[data-act="avatar-clear"]')?.addEventListener('click', () => {
-        draftChar.avatarPath = '';
+
+    detailEl.querySelector('[data-act="avatar-prev"]')?.addEventListener('click', () => {
+        if (ownPaths.length < 2) return;
+        const nextIdx = (activeOwnIdx - 1 + ownPaths.length) % ownPaths.length;
+        draftChar.avatarPath = ownPaths[nextIdx];
+        draftChar.avatarPaths = [...ownPaths];
+        renderCharacterDetail();
+        updateSaveButtonState();
+    });
+    detailEl.querySelector('[data-act="avatar-next"]')?.addEventListener('click', () => {
+        if (ownPaths.length < 2) return;
+        const nextIdx = (activeOwnIdx + 1) % ownPaths.length;
+        draftChar.avatarPath = ownPaths[nextIdx];
+        draftChar.avatarPaths = [...ownPaths];
+        renderCharacterDetail();
+        updateSaveButtonState();
+    });
+    detailEl.querySelectorAll('[data-avatar-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.getAttribute('data-avatar-idx'));
+            if (!Number.isInteger(idx) || idx < 0 || idx >= ownPaths.length) return;
+            draftChar.avatarPath = ownPaths[idx];
+            draftChar.avatarPaths = [...ownPaths];
+            renderCharacterDetail();
+            updateSaveButtonState();
+        });
+    });
+
+    detailEl.querySelector('[data-act="avatar-generate"]')?.addEventListener('click', () => {
+        const curStore = getImageCharacterStore();
+        const normDraft = normalizeCharacterEntry(draftChar);
+        const allWithDraft = curStore.characters.some(c => c && c.id === normDraft.id)
+            ? curStore.characters.map(c => (c && c.id === normDraft.id ? normDraft : c))
+            : [...curStore.characters, normDraft];
+        openCharacterAvatarGenerator(doc, {
+            character: normDraft,
+            fields: curStore.fields,
+            allCharacters: allWithDraft,
+            onSaveAvatar: async ({ path, setAsActive }) => {
+                await addAvatarToDraft(path, setAsActive);
+            },
+        });
+    });
+
+    detailEl.querySelector('[data-act="avatar-remove-current"]')?.addEventListener('click', () => {
+        if (ownPaths.length === 0) return;
+        const removeIdx = Math.max(0, ownPaths.indexOf(normDraftForEff.avatarPath));
+        const nextPaths = ownPaths.filter((_, i) => i !== removeIdx);
+        draftChar.avatarPaths = nextPaths;
+        draftChar.avatarPath = nextPaths[Math.min(removeIdx, Math.max(0, nextPaths.length - 1))] || '';
         renderCharacterDetail();
         updateSaveButtonState();
     });
 
-    // 复制 / 删除角色
+    // 创建变体 / 复制 / 删除角色
+    detailEl.querySelector('[data-act="create-variant"]')?.addEventListener('click', async () => {
+        if (getImageCharacterStoreError()) return;
+        if (isDraftDirty()) {
+            const ok = await confirmWithDialog(doc, {
+                title: '当前角色有未保存修改',
+                message: `「${draftChar?.name || ''}」有未保存改动，是否先保存后再创建变体？`,
+                confirmText: '保存并创建变体',
+                cancelText: '取消',
+            });
+            if (!ok) return;
+            await handleSaveCharacter();
+        }
+        const existingNames = new Set(getImageCharacterStore().characters.map(c => c.name));
+        const baseName = String(draftChar?.name || '角色').trim() || '角色';
+        let variantName = `${baseName}（变体）`;
+        let suffix = 2;
+        while (existingNames.has(variantName)) {
+            variantName = `${baseName}（变体 ${suffix++}）`;
+        }
+        const variant = upsertCharacter({
+            id: createCharacterId(),
+            name: variantName,
+            group: '',
+            extendsCharId: draftChar.id,
+            aliases: [],
+            avatarPath: '',
+            avatarPaths: [],
+            fields: {},
+            defaultOverrides: {},
+        });
+        await saveImageCharacterStoreNow().catch(() => {});
+        selectCharacter(variant.id);
+        renderHostCardTree();
+        renderBindingBar();
+        showToast(doc, `已基于「${baseName}」创建变体，可按需覆盖字段并选择分组`, 'success');
+    });
+
     detailEl.querySelector('[data-act="duplicate-char"]')?.addEventListener('click', async () => {
         if (getImageCharacterStoreError()) return;
         const copy = cloneCharDraft({
@@ -1131,16 +1472,29 @@ function renderCharacterDetail() {
 
     detailEl.querySelector('[data-act="delete-char"]')?.addEventListener('click', async () => {
         if (getImageCharacterStoreError()) return;
+        const dependents = getImageCharacterStore().characters.filter(c => c && c.extendsCharId === draftChar.id);
+        const baseHint = '将同时移除该角色在角色卡默认与聊天覆盖中的激活绑定。';
+        const depHint = dependents.length > 0
+            ? `\n注意：有 ${dependents.length} 个变体角色（${dependents.slice(0, 3).map(v => v.name).join('、')}${dependents.length > 3 ? '…' : ''}）正继承此角色，删除后这些变体将提示“基底缺失”。`
+            : '';
         const ok = await confirmWithDialog(doc, {
             title: '删除角色',
             message: `确定永久删除角色「${draftChar.name}」吗？`,
-            hint: '将同时移除该角色在角色卡默认与聊天覆盖中的激活绑定。',
+            hint: baseHint + depHint,
             confirmText: '删除角色',
         });
         if (!ok) return;
         const targetId = draftChar.id;
+        const prevSaved = getImageCharacterStore().characters.find(c => c && c.id === targetId);
+        const cleanupCandidates = [
+            ...collectCharacterAvatarPaths(prevSaved),
+            ...collectCharacterAvatarPaths(draftChar),
+            ...draftUploadedAvatarPaths,
+        ];
         deleteCharacter(targetId);
         await saveImageCharacterStoreNow().catch(() => {});
+        draftUploadedAvatarPaths.clear();
+        await cleanupOrphanAvatars(cleanupCandidates);
         selectedCharId = '';
         draftChar = null;
         originalDraftJson = '';
@@ -1203,6 +1557,7 @@ function renderCharacterDetail() {
 }
 
 function selectCharacter(charId) {
+    draftUploadedAvatarPaths.clear();
     const chars = getImageCharacterStore().characters;
     const hit = chars.find(c => c && c.id === charId) || null;
     if (!hit) {
@@ -1228,8 +1583,15 @@ async function handleSaveCharacter() {
     }
 
     try {
+        const prevSaved = getImageCharacterStore().characters.find(c => c && c.id === normalized.id);
+        const cleanupCandidates = [
+            ...collectCharacterAvatarPaths(prevSaved),
+            ...draftUploadedAvatarPaths,
+        ];
         const saved = upsertCharacter(normalized);
         await saveImageCharacterStoreNow();
+        draftUploadedAvatarPaths.clear();
+        await cleanupOrphanAvatars(cleanupCandidates);
         selectedCharId = saved.id;
         draftChar = cloneCharDraft(saved);
         originalDraftJson = JSON.stringify(draftChar);
@@ -1254,6 +1616,9 @@ async function handleCreateCharacter() {
             cancelText: '留在本页',
         });
         if (!ok) return;
+        const discardedUploads = [...draftUploadedAvatarPaths];
+        draftUploadedAvatarPaths.clear();
+        await cleanupOrphanAvatars(discardedUploads);
     }
 
     const existingNames = new Set(getImageCharacterStore().characters.map(c => c.name));
@@ -1271,6 +1636,7 @@ async function handleCreateCharacter() {
         group: initialGroup,
         aliases: [],
         avatarPath: '',
+        avatarPaths: [],
         fields: {},
         defaultOverrides: {},
     });
@@ -1312,7 +1678,7 @@ function openCharLibPreviewDialog() {
             ? `聊天独立覆盖 (${scopeCtx.cardLabel} · ${scopeCtx.chatFile})`
             : (scopeActive.source === 'card' ? `角色卡默认 (${scopeCtx.cardLabel})` : `${scopeCtx.cardLabel} 未激活任何角色`);
     }
-    const dirText = buildCharLibDirectory(characters, store.fields);
+    const dirText = buildCharLibDirectory(characters, store.fields, store.characters);
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-charlib-dialog';

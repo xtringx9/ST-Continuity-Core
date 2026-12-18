@@ -1,13 +1,13 @@
 // src/services/image/imageCharacterModel.js
 // M3 角色库、自定义字段与角色卡/聊天激活绑定数据模型与归一化（零 ST 依赖）。
 
-export const IMAGE_CHARACTER_SCHEMA_VERSION = 2;
+export const IMAGE_CHARACTER_SCHEMA_VERSION = 5;
 
-export const FIELD_GROUPS = Object.freeze(['base', 'accessory', 'detail', 'negative']);
+export const FIELD_GROUPS = Object.freeze(['base', 'accessory', 'torso', 'negative']);
 export const FIELD_GROUP_LABELS = Object.freeze({
     base: '基础外貌',
     accessory: '服饰与配饰',
-    detail: '隐私/特殊细节',
+    torso: '躯干 / 上下身',
     negative: '角色负面',
 });
 export const FIELD_ROLES = Object.freeze(['positive', 'negative']);
@@ -15,6 +15,7 @@ export const FIELD_DEFAULTS = Object.freeze(['on', 'off']);
 export const OVERRIDE_VALUES = Object.freeze(['on', 'off']);
 export const DIM_OPTIONS = Object.freeze({
     view: ['front', 'side', 'back'],
+    head: ['on', 'off'],
     upper: ['sfw', 'nsfw', 'none'],
     lower: ['sfw', 'nsfw', 'none'],
 });
@@ -27,7 +28,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
+        when: { view: [], head: [], upper: [], lower: [] },
         order: 1,
         llmHint: '原作角色名与作品出处 tag，OC 留空不占目录',
     },
@@ -38,7 +39,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
+        when: { view: [], head: [], upper: [], lower: [] },
         order: 2,
         llmHint: '1girl / 1boy 等',
     },
@@ -49,9 +50,9 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
+        when: { view: [], head: ['on'], upper: [], lower: [] },
         order: 3,
-        llmHint: '主发色与基础发型',
+        llmHint: '主发色与基础发型；无头局部特写 (head:off) 自动跳过',
     },
     {
         id: 'body',
@@ -60,7 +61,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
+        when: { view: [], head: [], upper: [], lower: [] },
         order: 4,
         llmHint: '肤色、身高、身材',
     },
@@ -71,9 +72,9 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: ['front', 'side'], upper: [], lower: [] },
+        when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
         order: 5,
-        llmHint: '背面自动跳过；闭眼/纯侧挡眼可 drop:eyes',
+        llmHint: '背面或无头特写自动跳过；闭眼/纯侧挡眼可 drop:eyes',
     },
     {
         id: 'face_marks',
@@ -82,9 +83,20 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: ['front', 'side'], upper: [], lower: [] },
+        when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
         order: 6,
         llmHint: '泪痣/脸疤；单侧特征在纯侧面时可 drop',
+    },
+    {
+        id: 'head_back',
+        key: 'head_back',
+        label: '头部背面',
+        group: 'base',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['back'], head: ['on'], upper: [], lower: [] },
+        order: 7,
+        llmHint: '后脑勺、后发形态、后颈、背面发饰等；背面有头时自动命中',
     },
     {
         id: 'body_marks',
@@ -93,8 +105,8 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
-        order: 7,
+        when: { view: [], head: [], upper: [], lower: [] },
+        order: 8,
         llmHint: '兽耳、义肢、四肢纹身等',
     },
     {
@@ -104,9 +116,9 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'base',
         role: 'positive',
         default: 'on',
-        when: { view: ['back'], upper: [], lower: [] },
-        order: 8,
-        llmHint: '后发形态、背纹、翅膀等；若需侧面也带可在设置多选 side',
+        when: { view: ['back'], head: [], upper: [], lower: [] },
+        order: 9,
+        llmHint: '背纹、翅膀、尾巴等背面特征；若需侧面也带可在设置多选 side',
     },
     {
         id: 'eyewear',
@@ -115,8 +127,8 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'accessory',
         role: 'positive',
         default: 'off',
-        when: { view: ['front', 'side'], upper: [], lower: [] },
-        order: 9,
+        when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
+        order: 10,
         llmHint: '会摘戴的眼镜/眼罩；常戴角色可在角色卡设默认覆写 on',
     },
     {
@@ -126,8 +138,8 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'accessory',
         role: 'positive',
         default: 'off',
-        when: { view: [], upper: [], lower: [] },
-        order: 10,
+        when: { view: [], head: [], upper: [], lower: [] },
+        order: 11,
         llmHint: '耳环、项链、帽子、发饰等',
     },
     {
@@ -137,8 +149,8 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'accessory',
         role: 'positive',
         default: 'off',
-        when: { view: [], upper: ['sfw'], lower: [] },
-        order: 11,
+        when: { view: [], head: [], upper: ['sfw'], lower: [] },
+        order: 12,
         llmHint: '正文未另写服装时按需 add',
     },
     {
@@ -148,52 +160,96 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'accessory',
         role: 'positive',
         default: 'off',
-        when: { view: [], upper: [], lower: ['sfw'] },
-        order: 12,
+        when: { view: [], head: [], upper: [], lower: ['sfw'] },
+        order: 13,
         llmHint: '正文未另写服装时按需 add',
+    },
+    {
+        id: 'sfw_upper',
+        key: 'sfw_upper',
+        label: '上身日常（正）',
+        group: 'torso',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['front', 'side'], head: [], upper: ['sfw'], lower: [] },
+        order: 14,
+        llmHint: '穿衣/日常态正面与侧面上身身形控制（如 small breasts, narrow shoulders）',
+    },
+    {
+        id: 'sfw_back_upper',
+        key: 'sfw_back_upper',
+        label: '上身日常（背）',
+        group: 'torso',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['back'], head: [], upper: ['sfw'], lower: [] },
+        order: 15,
+        llmHint: '穿衣/日常态背面上身身形与肩背线条',
+    },
+    {
+        id: 'sfw_lower',
+        key: 'sfw_lower',
+        label: '下身日常（正）',
+        group: 'torso',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['front', 'side'], head: [], upper: [], lower: ['sfw'] },
+        order: 16,
+        llmHint: '穿衣/日常态正面与侧面下身身形（如 slender legs, narrow hips）',
+    },
+    {
+        id: 'sfw_back_lower',
+        key: 'sfw_back_lower',
+        label: '下身日常（背）',
+        group: 'torso',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['back'], head: [], upper: [], lower: ['sfw'] },
+        order: 17,
+        llmHint: '穿衣/日常态背面臀腿身形线条',
     },
     {
         id: 'nsfw_upper',
         key: 'nsfw_upper',
-        label: '上身细节（正）',
-        group: 'detail',
+        label: '上身隐私（正）',
+        group: 'torso',
         role: 'positive',
         default: 'on',
-        when: { view: ['front', 'side'], upper: ['nsfw'], lower: [] },
-        order: 13,
+        when: { view: ['front', 'side'], head: [], upper: ['nsfw'], lower: [] },
+        order: 18,
         llmHint: '正面/侧面上身隐私场景自动命中',
     },
     {
         id: 'nsfw_back_upper',
         key: 'nsfw_back_upper',
-        label: '上身细节（背）',
-        group: 'detail',
+        label: '上身隐私（背）',
+        group: 'torso',
         role: 'positive',
         default: 'on',
-        when: { view: ['back'], upper: ['nsfw'], lower: [] },
-        order: 14,
+        when: { view: ['back'], head: [], upper: ['nsfw'], lower: [] },
+        order: 19,
         llmHint: '背面上身隐私场景自动命中（如裸背、肩胛骨、背脊等）',
     },
     {
         id: 'nsfw_lower',
         key: 'nsfw_lower',
-        label: '下身细节（正）',
-        group: 'detail',
+        label: '下身隐私（正）',
+        group: 'torso',
         role: 'positive',
         default: 'on',
-        when: { view: ['front'], upper: [], lower: ['nsfw'] },
-        order: 15,
+        when: { view: ['front'], head: [], upper: [], lower: ['nsfw'] },
+        order: 20,
         llmHint: '仅正面：避免在侧面图强带正面下身词导致腰胯拧正',
     },
     {
         id: 'nsfw_back_lower',
         key: 'nsfw_back_lower',
-        label: '下身细节（背）',
-        group: 'detail',
+        label: '下身隐私（背）',
+        group: 'torso',
         role: 'positive',
         default: 'on',
-        when: { view: ['back'], upper: [], lower: ['nsfw'] },
-        order: 16,
+        when: { view: ['back'], head: [], upper: [], lower: ['nsfw'] },
+        order: 21,
         llmHint: '背面下身隐私场景自动命中',
     },
     {
@@ -203,8 +259,8 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         group: 'negative',
         role: 'negative',
         default: 'on',
-        when: { view: [], upper: [], lower: [] },
-        order: 17,
+        when: { view: [], head: [], upper: [], lower: [] },
+        order: 22,
         llmHint: '自动并入 Character UC（如短发角色填 long hair）',
     },
 ]);
@@ -250,7 +306,7 @@ export function createFieldId(preferredKey = '') {
 }
 
 /**
- * 返回 16 个默认字段的深拷贝
+ * 返回 22 个默认字段的深拷贝
  * @returns {Array<Object>}
  */
 export function createDefaultFields() {
@@ -258,6 +314,7 @@ export function createDefaultFields() {
         ...f,
         when: {
             view: [...f.when.view],
+            head: [...(f.when.head || [])],
             upper: [...f.when.upper],
             lower: [...f.when.lower],
         },
@@ -265,7 +322,7 @@ export function createDefaultFields() {
 }
 
 /**
- * 创建空白角色库存储文档（含默认 16 个字段）
+ * 创建空白角色库存储文档（含默认 22 个字段）
  * @returns {Object}
  */
 export function createEmptyImageCharacterStore() {
@@ -282,9 +339,9 @@ export function createEmptyImageCharacterStore() {
 }
 
 /**
- * 规范化字段的 when 三维度匹配条件
+ * 规范化字段的 when 四维度匹配条件
  * @param {*} rawWhen
- * @returns {{ view: string[], upper: string[], lower: string[] }}
+ * @returns {{ view: string[], head: string[], upper: string[], lower: string[] }}
  */
 export function normalizeFieldWhen(rawWhen) {
     const src = rawWhen && typeof rawWhen === 'object' ? rawWhen : {};
@@ -302,6 +359,7 @@ export function normalizeFieldWhen(rawWhen) {
     };
     return {
         view: normDim('view'),
+        head: normDim('head'),
         upper: normDim('upper'),
         lower: normDim('lower'),
     };
@@ -320,7 +378,9 @@ export function normalizeFieldDef(rawField, index = 0) {
     const key = sanitizeFieldKey(src.key || rawId || fallbackKey, fallbackKey);
     const id = rawId || createFieldId(key);
     const label = String(src.label ?? '').trim() || key;
-    const group = FIELD_GROUPS.includes(src.group) ? src.group : 'base';
+    const rawGroup = String(src.group ?? '').trim();
+    const mappedGroup = rawGroup === 'detail' ? 'torso' : rawGroup;
+    const group = FIELD_GROUPS.includes(mappedGroup) ? mappedGroup : 'base';
     const role = FIELD_ROLES.includes(src.role) ? src.role : (group === 'negative' ? 'negative' : 'positive');
     const defVal = FIELD_DEFAULTS.includes(src.default) ? src.default : 'on';
     const orderNum = Number(src.order);
@@ -394,6 +454,29 @@ function normalizeAvatarPath(rawPath) {
     return rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+function normalizeAvatarPathsList(rawPaths, activePath = '') {
+    const out = [];
+    const seen = new Set();
+    const pushPath = (p) => {
+        const clean = normalizeAvatarPath(p);
+        if (!clean || seen.has(clean)) return;
+        seen.add(clean);
+        out.push(clean);
+    };
+    const cleanActive = normalizeAvatarPath(activePath);
+    if (Array.isArray(rawPaths)) {
+        for (const p of rawPaths) pushPath(p);
+    }
+    if (cleanActive && !seen.has(cleanActive)) {
+        out.unshift(cleanActive);
+        seen.add(cleanActive);
+    }
+    return {
+        avatarPath: cleanActive || out[0] || '',
+        avatarPaths: out,
+    };
+}
+
 /**
  * 规范化单个角色条目
  * @param {*} rawChar
@@ -418,8 +501,10 @@ export function normalizeCharacterEntry(rawChar) {
         aliases.push(a);
     }
 
-    const avatarPath = normalizeAvatarPath(src.avatarPath || '');
+    const { avatarPath, avatarPaths } = normalizeAvatarPathsList(src.avatarPaths, src.avatarPath || '');
     const group = String(src.group ?? '').trim();
+    const rawExtends = typeof src.extendsCharId === 'string' ? src.extendsCharId.trim() : '';
+    const extendsCharId = (rawExtends && rawExtends !== id) ? rawExtends : '';
 
     const fields = {};
     if (src.fields && typeof src.fields === 'object' && !Array.isArray(src.fields)) {
@@ -446,10 +531,174 @@ export function normalizeCharacterEntry(rawChar) {
         id,
         name,
         group,
+        extendsCharId,
         aliases,
         avatarPath,
+        avatarPaths,
         fields,
         defaultOverrides,
+    };
+}
+
+/**
+ * 检测将 charId 的 extendsCharId 设为 targetBaseId 是否会造成自引用或循环继承
+ * @param {string} charId
+ * @param {string} targetBaseId
+ * @param {Array<Object>} [characters=[]]
+ * @returns {boolean}
+ */
+export function wouldCreateInheritanceCycle(charId, targetBaseId, characters = []) {
+    const selfId = String(charId || '').trim();
+    const baseId = String(targetBaseId || '').trim();
+    if (!selfId || !baseId) return false;
+    if (selfId === baseId) return true;
+
+    const byId = new Map();
+    for (const ch of (Array.isArray(characters) ? characters : [])) {
+        if (ch?.id) byId.set(ch.id, ch);
+    }
+
+    const visited = new Set([selfId]);
+    let curId = baseId;
+    while (curId) {
+        if (visited.has(curId)) return true;
+        visited.add(curId);
+        const node = byId.get(curId);
+        curId = node && typeof node.extendsCharId === 'string' ? node.extendsCharId.trim() : '';
+    }
+    return false;
+}
+
+/**
+ * 解析角色的基底继承链路并返回合并后的有效角色视图（子字段覆盖、留空继承；支持 defaultOverrides 屏蔽/开启与头像继承）
+ * @param {Object} character
+ * @param {Array<Object>} [characters=[]]
+ * @param {{ maxDepth?: number }} [options]
+ * @returns {{ character: Object|null, baseChain: Array<Object>, directBase: Object|null, missingBase: boolean, inheritedFieldIds: Set<string>, overriddenFieldIds: Set<string>, inheritedAvatar: boolean }}
+ */
+export function resolveEffectiveCharacter(character, characters = [], { maxDepth = 5 } = {}) {
+    if (!character || typeof character !== 'object') {
+        return {
+            character: null,
+            baseChain: [],
+            directBase: null,
+            missingBase: false,
+            inheritedFieldIds: new Set(),
+            overriddenFieldIds: new Set(),
+            inheritedAvatar: false,
+        };
+    }
+
+    const byId = new Map();
+    for (const ch of (Array.isArray(characters) ? characters : [])) {
+        if (ch?.id) byId.set(ch.id, ch);
+    }
+
+    const chain = []; // closest parent -> furthest root
+    const visited = new Set(character.id ? [character.id] : []);
+    let curId = typeof character.extendsCharId === 'string' ? character.extendsCharId.trim() : '';
+    let missingBase = false;
+    let depth = 0;
+
+    while (curId && depth < maxDepth) {
+        if (visited.has(curId)) break;
+        visited.add(curId);
+        const parent = byId.get(curId);
+        if (!parent) {
+            missingBase = true;
+            break;
+        }
+        chain.push(parent);
+        curId = typeof parent.extendsCharId === 'string' ? parent.extendsCharId.trim() : '';
+        depth += 1;
+    }
+
+    const directBase = chain[0] || null;
+    const baseChain = [...chain].reverse(); // furthest root -> directBase
+
+    const mergedFields = {};
+    const baseFieldIds = new Set();
+    const mergedOverrides = {};
+
+    for (const ancestor of baseChain) {
+        if (ancestor.fields && typeof ancestor.fields === 'object') {
+            for (const [k, v] of Object.entries(ancestor.fields)) {
+                const fid = String(k || '').trim();
+                const val = String(v ?? '').trim();
+                if (fid && val) {
+                    mergedFields[fid] = val;
+                    baseFieldIds.add(fid);
+                }
+            }
+        }
+        if (ancestor.defaultOverrides && typeof ancestor.defaultOverrides === 'object') {
+            for (const [k, v] of Object.entries(ancestor.defaultOverrides)) {
+                const fid = String(k || '').trim();
+                if (fid && OVERRIDE_VALUES.includes(v)) {
+                    mergedOverrides[fid] = v;
+                }
+            }
+        }
+    }
+
+    const inheritedFieldIds = new Set();
+    const overriddenFieldIds = new Set();
+    const childFields = character.fields && typeof character.fields === 'object' ? character.fields : {};
+    for (const [k, v] of Object.entries(childFields)) {
+        const fid = String(k || '').trim();
+        const val = String(v ?? '').trim();
+        if (!fid || !val) continue;
+        mergedFields[fid] = val;
+        if (baseFieldIds.has(fid)) {
+            overriddenFieldIds.add(fid);
+        }
+    }
+    for (const fid of baseFieldIds) {
+        if (!String(childFields[fid] ?? '').trim() && String(mergedFields[fid] ?? '').trim()) {
+            inheritedFieldIds.add(fid);
+        }
+    }
+
+    if (character.defaultOverrides && typeof character.defaultOverrides === 'object') {
+        for (const [k, v] of Object.entries(character.defaultOverrides)) {
+            const fid = String(k || '').trim();
+            if (fid && OVERRIDE_VALUES.includes(v)) {
+                mergedOverrides[fid] = v;
+            }
+        }
+    }
+
+    const ownAvatarInfo = normalizeAvatarPathsList(character.avatarPaths, character.avatarPath || '');
+    let mergedAvatar = ownAvatarInfo.avatarPath;
+    let mergedAvatarPaths = ownAvatarInfo.avatarPaths;
+    let inheritedAvatar = false;
+
+    if (mergedAvatarPaths.length === 0) {
+        for (const ancestor of chain) {
+            const ancInfo = normalizeAvatarPathsList(ancestor?.avatarPaths, ancestor?.avatarPath || '');
+            if (ancInfo.avatarPaths.length > 0) {
+                mergedAvatar = ancInfo.avatarPath;
+                mergedAvatarPaths = ancInfo.avatarPaths;
+                inheritedAvatar = true;
+                break;
+            }
+        }
+    }
+
+    return {
+        character: {
+            ...character,
+            avatarPath: mergedAvatar,
+            avatarPaths: mergedAvatarPaths,
+            fields: mergedFields,
+            defaultOverrides: mergedOverrides,
+        },
+        baseChain,
+        directBase,
+        missingBase,
+        inheritedFieldIds,
+        overriddenFieldIds,
+        inheritedAvatar,
     };
 }
 
@@ -538,6 +787,7 @@ export function normalizeImageCharacterStore(raw) {
                     ...backUpperDef,
                     when: {
                         view: [...backUpperDef.when.view],
+                        head: [...(backUpperDef.when.head || [])],
                         upper: [...backUpperDef.when.upper],
                         lower: [...backUpperDef.when.lower],
                     },
@@ -556,6 +806,104 @@ export function normalizeImageCharacterStore(raw) {
                 rawFields = nextRawFields.map((f, idx) => (f && typeof f === 'object' ? { ...f, order: idx + 1 } : f));
             }
         }
+    }
+
+    if (rawVersion < 3 && Array.isArray(rawFields)) {
+        const sfwIds = ['sfw_upper', 'sfw_back_upper', 'sfw_lower', 'sfw_back_lower'];
+        const hasField = (fid) => rawFields.some(f => (
+            f && (f.id === fid || String(f.key || '').trim().toLowerCase() === fid)
+        ));
+        const missingSfwDefs = sfwIds
+            .filter(fid => !hasField(fid))
+            .map(fid => DEFAULT_CHARACTER_FIELDS.find(f => f.id === fid))
+            .filter(Boolean)
+            .map(f => ({
+                ...f,
+                when: {
+                    view: [...f.when.view],
+                    head: [...(f.when.head || [])],
+                    upper: [...f.when.upper],
+                    lower: [...f.when.lower],
+                },
+            }));
+
+        if (missingSfwDefs.length > 0) {
+            const nextRawFields = [...rawFields];
+            const firstNsfwIdx = nextRawFields.findIndex(f => (
+                f && ['nsfw_upper', 'nsfw_back_upper', 'nsfw_lower', 'nsfw_back_lower']
+                    .includes(f.id || String(f.key || '').trim().toLowerCase())
+            ));
+            const outfitLowerIdx = nextRawFields.findIndex(f => (
+                f && (f.id === 'outfit_lower' || String(f.key || '').trim().toLowerCase() === 'outfit_lower')
+            ));
+            if (firstNsfwIdx >= 0) {
+                nextRawFields.splice(firstNsfwIdx, 0, ...missingSfwDefs);
+            } else if (outfitLowerIdx >= 0) {
+                nextRawFields.splice(outfitLowerIdx + 1, 0, ...missingSfwDefs);
+            } else {
+                nextRawFields.push(...missingSfwDefs);
+            }
+            rawFields = nextRawFields.map((f, idx) => (f && typeof f === 'object' ? { ...f, order: idx + 1 } : f));
+        }
+    }
+
+    if (rawVersion < 4 && Array.isArray(rawFields)) {
+        const hasHeadBack = rawFields.some(f => (
+            f && (f.id === 'head_back' || String(f.key || '').trim().toLowerCase() === 'head_back')
+        ));
+        if (!hasHeadBack) {
+            const headBackDef = DEFAULT_CHARACTER_FIELDS.find(f => f.id === 'head_back');
+            if (headBackDef) {
+                const cloned = {
+                    ...headBackDef,
+                    when: {
+                        view: [...headBackDef.when.view],
+                        head: [...(headBackDef.when.head || [])],
+                        upper: [...headBackDef.when.upper],
+                        lower: [...headBackDef.when.lower],
+                    },
+                };
+                const nextRawFields = [...rawFields];
+                const faceMarksIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'face_marks' || String(f.key || '').trim().toLowerCase() === 'face_marks')
+                ));
+                const bodyMarksIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'body_marks' || String(f.key || '').trim().toLowerCase() === 'body_marks')
+                ));
+                const backDetailIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'back_detail' || String(f.key || '').trim().toLowerCase() === 'back_detail')
+                ));
+                if (faceMarksIdx >= 0) {
+                    nextRawFields.splice(faceMarksIdx + 1, 0, cloned);
+                } else if (bodyMarksIdx >= 0) {
+                    nextRawFields.splice(bodyMarksIdx, 0, cloned);
+                } else if (backDetailIdx >= 0) {
+                    nextRawFields.splice(backDetailIdx, 0, cloned);
+                } else {
+                    nextRawFields.push(cloned);
+                }
+                rawFields = nextRawFields.map((f, idx) => (f && typeof f === 'object' ? { ...f, order: idx + 1 } : f));
+            }
+        }
+    }
+
+    if (rawVersion < 5 && Array.isArray(rawFields)) {
+        const headFieldIds = new Set(['hair', 'eyes', 'face_marks', 'head_back', 'eyewear']);
+        rawFields = rawFields.map((f) => {
+            if (!f || typeof f !== 'object') return f;
+            const fid = String(f.id || '').trim();
+            const fkey = String(f.key || '').trim().toLowerCase();
+            if (!headFieldIds.has(fid) && !headFieldIds.has(fkey)) return f;
+            const existingHead = Array.isArray(f.when?.head) ? f.when.head : [];
+            if (existingHead.length > 0) return f;
+            return {
+                ...f,
+                when: {
+                    ...(f.when && typeof f.when === 'object' ? f.when : {}),
+                    head: ['on'],
+                },
+            };
+        });
     }
 
     const fields = normalizeFieldsList(rawFields);
@@ -586,7 +934,7 @@ export function normalizeImageCharacterStore(raw) {
 }
 
 /**
- * 恢复默认 17 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
+ * 恢复默认 22 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
  * @param {Array<Object>} existingFields
  * @returns {Array<Object>}
  */
@@ -816,4 +1164,38 @@ export function inspectBindingsAgainstCards(bindings, knownCards = []) {
         if (a.exists !== b.exists) return a.exists ? 1 : -1;
         return a.label.localeCompare(b.label, 'zh-CN');
     });
+}
+
+/**
+ * 筛选出不再被角色库中任何角色引用的独立头像路径（仅限 ccore_images/char_avatar_*，避免误删正文配图或外部资源）
+ * @param {string[]} candidatePaths
+ * @param {Array<Object>} remainingCharacters
+ * @returns {string[]}
+ */
+export function findOrphanAvatarPaths(candidatePaths = [], remainingCharacters = []) {
+    const referenced = new Set();
+    for (const ch of (Array.isArray(remainingCharacters) ? remainingCharacters : [])) {
+        if (!ch || typeof ch !== 'object') continue;
+        const mainPath = normalizeAvatarPath(ch.avatarPath || '');
+        if (mainPath) referenced.add(mainPath);
+        if (Array.isArray(ch.avatarPaths)) {
+            for (const p of ch.avatarPaths) {
+                const norm = normalizeAvatarPath(p);
+                if (norm) referenced.add(norm);
+            }
+        }
+    }
+
+    const orphans = [];
+    const seen = new Set();
+    for (const raw of (Array.isArray(candidatePaths) ? candidatePaths : [])) {
+        const norm = normalizeAvatarPath(raw);
+        if (!norm || seen.has(norm)) continue;
+        seen.add(norm);
+        if (!/(^|\/)ccore_images\/char_avatar_/i.test(norm)) continue;
+        if (!referenced.has(norm)) {
+            orphans.push(norm);
+        }
+    }
+    return orphans;
 }

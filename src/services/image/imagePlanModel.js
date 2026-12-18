@@ -5,6 +5,7 @@ import { parseImageSize } from '../../config/imageConfigTemplate.js';
 
 export const PRESET_NONE_SENTINEL = '__none__';
 export const CHAR_VIEWS = Object.freeze(['front', 'side', 'back']);
+export const CHAR_HEAD_STATES = Object.freeze(['on', 'off']);
 export const CHAR_STATES = Object.freeze(['sfw', 'nsfw', 'none']);
 
 function normalizeTagArray(raw) {
@@ -70,6 +71,7 @@ export function normalizeCharRef(rawRef) {
             charId: '',
             name,
             view: 'front',
+            head: 'on',
             upper: 'sfw',
             lower: 'sfw',
             add: [],
@@ -86,6 +88,7 @@ export function normalizeCharRef(rawRef) {
         charId,
         name,
         view: CHAR_VIEWS.includes(rawRef.view) ? rawRef.view : 'front',
+        head: CHAR_HEAD_STATES.includes(rawRef.head) ? rawRef.head : 'on',
         upper: CHAR_STATES.includes(rawRef.upper) ? rawRef.upper : 'sfw',
         lower: CHAR_STATES.includes(rawRef.lower) ? rawRef.lower : 'sfw',
         add: normalizeTagArray(rawRef.add),

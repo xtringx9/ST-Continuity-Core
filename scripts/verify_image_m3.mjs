@@ -16,7 +16,14 @@ import {
     remapCardBindingInBindings,
     deleteCardBindingInBindings,
     inspectBindingsAgainstCards,
+    wouldCreateInheritanceCycle,
+    resolveEffectiveCharacter,
+    findOrphanAvatarPaths,
 } from '../src/services/image/imageCharacterModel.js';
+import {
+    extractChatu8Characters,
+    planChatu8CharacterImport,
+} from '../src/services/image/chatu8CharacterImporterCore.js';
 import {
     matchFieldWhen,
     getEffectiveFieldDefault,
@@ -63,22 +70,41 @@ function assertDeepEqual(actual, expected, msg) {
 }
 
 // ============================================================
-// 1. 17 个默认字段与数据模型归一化（含 nsfw_back_upper、分组、v1→v2 迁移）
+// 1. 22 个默认字段与数据模型归一化（含 head_back、torso 组日常/隐私正背 8 项、v1/v2/v3→v4 迁移）
 // ============================================================
 const defaultFields = createDefaultFields();
-assert(defaultFields.length === 17, 'DEFAULT_CHARACTER_FIELDS 包含全部 17 个默认字段');
+assert(defaultFields.length === 22, 'DEFAULT_CHARACTER_FIELDS 包含全部 22 个默认字段');
 assert(
-    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,body,eyes,face_marks,body_marks,back_detail,eyewear,accessories,outfit_upper,outfit_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
-    '17 个默认字段 key 与顺序已使用 canon 且包含 nsfw_back_upper（上身细节·背）',
+    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,body,eyes,face_marks,head_back,body_marks,back_detail,eyewear,accessories,outfit_upper,outfit_lower,sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
+    '22 个默认字段 key 与顺序已包含 canon、head_back、sfw_* 与 nsfw_*',
 );
 assert(
     defaultFields.find(f => f.id === 'uc')?.role === 'negative'
+    && defaultFields.find(f => f.id === 'head_back')?.group === 'base'
+    && defaultFields.find(f => f.id === 'head_back')?.default === 'on'
+    && defaultFields.find(f => f.id === 'hair')?.when?.head?.join(',') === 'on'
+    && defaultFields.find(f => f.id === 'eyes')?.when?.head?.join(',') === 'on'
+    && defaultFields.find(f => f.id === 'face_marks')?.when?.head?.join(',') === 'on'
+    && defaultFields.find(f => f.id === 'head_back')?.when?.view?.join(',') === 'back'
+    && defaultFields.find(f => f.id === 'head_back')?.when?.head?.join(',') === 'on'
+    && defaultFields.find(f => f.id === 'eyewear')?.when?.head?.join(',') === 'on'
+    && (defaultFields.find(f => f.id === 'sfw_upper')?.when?.head?.length ?? -1) === 0
+    && defaultFields.filter(f => f.group === 'torso').length === 8
+    && defaultFields.filter(f => f.group === 'torso').every(f => f.default === 'on')
+    && defaultFields.find(f => f.id === 'sfw_upper')?.when?.view?.join(',') === 'front,side'
+    && defaultFields.find(f => f.id === 'sfw_upper')?.when?.upper?.join(',') === 'sfw'
+    && defaultFields.find(f => f.id === 'sfw_back_upper')?.when?.view?.join(',') === 'back'
+    && defaultFields.find(f => f.id === 'sfw_back_upper')?.when?.upper?.join(',') === 'sfw'
+    && defaultFields.find(f => f.id === 'sfw_lower')?.when?.view?.join(',') === 'front,side'
+    && defaultFields.find(f => f.id === 'sfw_lower')?.when?.lower?.join(',') === 'sfw'
+    && defaultFields.find(f => f.id === 'sfw_back_lower')?.when?.view?.join(',') === 'back'
+    && defaultFields.find(f => f.id === 'sfw_back_lower')?.when?.lower?.join(',') === 'sfw'
     && defaultFields.find(f => f.id === 'nsfw_back_upper')?.when?.view?.join(',') === 'back'
     && defaultFields.find(f => f.id === 'nsfw_back_upper')?.when?.upper?.join(',') === 'nsfw'
     && defaultFields.find(f => f.id === 'nsfw_lower')?.when?.view?.join(',') === 'front'
     && defaultFields.find(f => f.id === 'nsfw_back_lower')?.when?.view?.join(',') === 'back'
     && defaultFields.find(f => f.id === 'eyewear')?.default === 'off',
-    '默认字段 role / when / default 配置准确',
+    '默认字段 role / head_back / torso 分组(8项默认on) / when / default 配置准确',
 );
 
 const normFields = normalizeFieldsList([
@@ -95,13 +121,13 @@ const customPreserved = mergeDefaultFieldsInto([
     { id: 'wing_style', key: 'wings', label: '翅膀', group: 'detail', role: 'positive', default: 'on', when: { view: ['back'] } },
 ]);
 assert(
-    customPreserved.length === 18
+    customPreserved.length === 23
     && customPreserved.find(f => f.id === 'eyewear')?.default === 'off'
-    && customPreserved.some(f => f.id === 'wing_style' && f.key === 'wings'),
-    'mergeDefaultFieldsInto 恢复默认 17 项同时保留新增自定义字段',
+    && customPreserved.some(f => f.id === 'wing_style' && f.key === 'wings' && f.group === 'torso'),
+    'mergeDefaultFieldsInto 恢复默认 22 项同时将旧 detail 字段无损归入 torso',
 );
 
-// 旧 schemaVersion=1 自动补齐 nsfw_back_upper（保留自定义字段）
+// 旧 schemaVersion=1 / schemaVersion=3 自动补齐 head_back、nsfw_back_upper 与 4 个日常 sfw_* 字段（保留自定义字段）
 const legacyV1Upgraded = normalizeImageCharacterStore({
     schemaVersion: 1,
     fields: [
@@ -112,13 +138,64 @@ const legacyV1Upgraded = normalizeImageCharacterStore({
     characters: [{ id: 'c1', name: '测试角色', group: '  现代组  ', fields: { custom_wing: 'white wings' } }],
 });
 assert(
-    legacyV1Upgraded.schemaVersion === 2
-    && legacyV1Upgraded.fields.length === 4
-    && legacyV1Upgraded.fields[1].id === 'nsfw_back_upper'
-    && legacyV1Upgraded.fields[3].id === 'custom_wing'
+    legacyV1Upgraded.schemaVersion === 5
+    && legacyV1Upgraded.fields.length === 9
+    && legacyV1Upgraded.fields.slice(0, 4).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
+    && legacyV1Upgraded.fields[5].id === 'nsfw_back_upper'
+    && legacyV1Upgraded.fields[7].id === 'custom_wing'
+    && legacyV1Upgraded.fields[8].id === 'head_back'
+    && legacyV1Upgraded.fields[8].when.head.join(',') === 'on'
     && legacyV1Upgraded.characters[0].group === '现代组'
     && legacyV1Upgraded.characters[0].fields.custom_wing === 'white wings',
-    '旧 schemaVersion=1 文档自动无损插入 nsfw_back_upper 并保留自定义字段与分组',
+    '旧 schemaVersion=1 文档自动无损升级至 v5（补齐 nsfw_back_upper、4 项日常身形、head_back 与 head 维度并保留自定义字段）',
+);
+
+const legacyV3Upgraded = normalizeImageCharacterStore({
+    schemaVersion: 3,
+    fields: [
+        { id: 'face_marks', key: 'face_marks', label: '面部特征', group: 'base', role: 'positive', default: 'on', when: { view: ['front', 'side'], upper: [], lower: [] }, order: 1 },
+        { id: 'body_marks', key: 'body_marks', label: '身体固定特征', group: 'base', role: 'positive', default: 'on', when: { view: [], upper: [], lower: [] }, order: 2 },
+        { id: 'custom_aura', key: 'aura', label: '光环', group: 'base', role: 'positive', default: 'on', when: { view: [] }, order: 3 },
+    ],
+    characters: [],
+});
+assert(
+    legacyV3Upgraded.schemaVersion === 5
+    && legacyV3Upgraded.fields.map(f => f.id).join(',') === 'face_marks,head_back,body_marks,custom_aura'
+    && legacyV3Upgraded.fields[0].when.head.join(',') === 'on'
+    && legacyV3Upgraded.fields[1].when.head.join(',') === 'on',
+    'schemaVersion=3 无损升级至 v5：插入 head_back 并自动为头部字段补齐 head:[on]',
+);
+
+const legacyV4Upgraded = normalizeImageCharacterStore({
+    schemaVersion: 4,
+    fields: [
+        { id: 'hair', key: 'hair', label: '发型', group: 'base', role: 'positive', default: 'on', when: { view: [], upper: [], lower: [] }, order: 1 },
+        { id: 'sfw_upper', key: 'sfw_upper', label: '上身日常（正）', group: 'torso', role: 'positive', default: 'on', when: { view: ['front', 'side'], upper: ['sfw'], lower: [] }, order: 2 },
+    ],
+    characters: [],
+});
+assert(
+    legacyV4Upgraded.schemaVersion === 5
+    && legacyV4Upgraded.fields[0].when.head.join(',') === 'on'
+    && legacyV4Upgraded.fields[1].when.head.length === 0,
+    'schemaVersion=4 无损升级至 v5：仅头部相关字段自动写入 head:[on]，躯干字段保持不限',
+);
+
+const legacyV2Upgraded = normalizeImageCharacterStore({
+    schemaVersion: 2,
+    fields: [
+        { id: 'outfit_lower', key: 'outfit_lower', label: '默认下装', group: 'accessory', role: 'positive', default: 'off', when: { view: [], upper: [], lower: ['sfw'] }, order: 1 },
+        { id: 'nsfw_upper', key: 'nsfw_upper', label: '上身隐私（正）', group: 'detail', role: 'positive', default: 'on', when: { view: ['front', 'side'], upper: ['nsfw'], lower: [] }, order: 2 },
+    ],
+});
+assert(
+    legacyV2Upgraded.schemaVersion === 5
+    && legacyV2Upgraded.fields.length === 7
+    && legacyV2Upgraded.fields.slice(1, 5).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
+    && legacyV2Upgraded.fields[5].group === 'torso'
+    && legacyV2Upgraded.fields[6].id === 'head_back',
+    '旧 schemaVersion=2 文档自动无损升级至 v5（detail→torso，补齐日常 4 字段与 head_back）',
 );
 
 // 保留 chatOverrides 的显式空数组 []，清理悬挂 charId
@@ -503,6 +580,456 @@ assert(
     && normOptCfg.async.customApi.source === 'claude'
     && normOptCfg.async.customApi.temperature === 2,
     'normalizeImageConfig 正确归一化提示词组、楼层窗口、模块过滤与独立异步配置',
+);
+
+// ============================================================
+// 6. 躯干组日常/隐私互斥命中、基底继承覆盖与智绘姬角色导入
+// ============================================================
+const torsoChar = {
+    id: 'char_torso',
+    name: '身形角色',
+    group: '都市日常',
+    avatarPath: 'user/images/ccore_images/torso_base.jpg',
+    fields: {
+        gender: '1girl',
+        hair: 'long black hair',
+        eyewear: 'round glasses',
+        sfw_upper: 'small breasts, narrow shoulders',
+        sfw_back_upper: 'slender back, narrow shoulders',
+        sfw_lower: 'slender legs',
+        sfw_back_lower: 'slim thighs from behind',
+        nsfw_upper: 'small breasts, pink nipples',
+        nsfw_back_upper: 'bare back, mole on shoulder',
+        nsfw_lower: 'smooth pelvis',
+        nsfw_back_lower: 'small butt',
+        uc: 'large breasts',
+    },
+    defaultOverrides: {
+        eyewear: 'on',
+    },
+};
+
+const variantChar = {
+    id: 'char_variant',
+    name: '身形角色（奇幻）',
+    group: '奇幻冒险',
+    extendsCharId: 'char_torso',
+    aliases: ['角色奇幻版'],
+    fields: {
+        hair: 'long silver hair',
+        body_marks: 'pointed ears',
+        outfit_upper: 'mage robe',
+    },
+    defaultOverrides: {
+        eyewear: 'off',
+        outfit_upper: 'on',
+    },
+};
+
+const missingBaseVariant = {
+    id: 'char_orphan',
+    name: '失联基底变体',
+    extendsCharId: 'char_deleted_base',
+    fields: {
+        gender: '1boy',
+    },
+};
+
+const extStore = normalizeImageCharacterStore({
+    fields: DEFAULT_CHARACTER_FIELDS,
+    characters: [torsoChar, variantChar, missingBaseVariant],
+});
+
+// 6.1 躯干组日常 vs 隐私正/背互斥
+const torsoFrontSfw = resolveCharacterEntryCore({
+    ref: { charId: 'char_torso', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'walking',
+}, extStore);
+assert(
+    torsoFrontSfw.prompt.includes('small breasts, narrow shoulders')
+    && torsoFrontSfw.prompt.includes('slender legs')
+    && !torsoFrontSfw.prompt.includes('pink nipples')
+    && !torsoFrontSfw.prompt.includes('slender back'),
+    '躯干日常正面：命中 sfw_upper + sfw_lower，跳过隐私与背面词条',
+);
+
+const torsoBackMix = resolveCharacterEntryCore({
+    ref: { charId: 'char_torso', view: 'back', upper: 'nsfw', lower: 'none', add: [], drop: [] },
+    tags: 'looking back',
+}, extStore);
+assert(
+    torsoBackMix.prompt.includes('bare back, mole on shoulder')
+    && !torsoBackMix.prompt.includes('slender back')
+    && !torsoBackMix.prompt.includes('small butt')
+    && !torsoBackMix.prompt.includes('slim thighs from behind'),
+    '躯干背面混搭（上隐私/下未入镜）：命中 nsfw_back_upper 且跳过日常与下身全部词条',
+);
+
+// 6.2 基底继承：字段覆盖、留空继承、defaultOverrides='off' 屏蔽、头像继承、防环检测
+assert(
+    wouldCreateInheritanceCycle('char_torso', 'char_torso', extStore.characters) === true
+    && wouldCreateInheritanceCycle('char_torso', 'char_variant', extStore.characters) === true
+    && wouldCreateInheritanceCycle('char_variant', 'char_torso', extStore.characters) === false,
+    'wouldCreateInheritanceCycle 精确拦截自引用与反向环形继承',
+);
+
+const effVariant = resolveEffectiveCharacter(extStore.characters[1], extStore.characters);
+assert(
+    effVariant.directBase?.id === 'char_torso'
+    && effVariant.inheritedAvatar === true
+    && effVariant.character.avatarPath === 'user/images/ccore_images/torso_base.jpg'
+    && effVariant.inheritedFieldIds.has('gender')
+    && effVariant.inheritedFieldIds.has('sfw_upper')
+    && effVariant.overriddenFieldIds.has('hair')
+    && effVariant.character.fields.hair === 'long silver hair'
+    && effVariant.character.defaultOverrides.eyewear === 'off',
+    'resolveEffectiveCharacter 正确合并字段继承、子覆盖、开关屏蔽与基底头像',
+);
+
+const resVariantFront = resolveCharacterEntryCore({
+    ref: { charId: 'char_variant', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'casting spell',
+}, extStore);
+assert(
+    resVariantFront.prompt.includes('1girl')
+    && resVariantFront.prompt.includes('long silver hair')
+    && !resVariantFront.prompt.includes('long black hair')
+    && !resVariantFront.prompt.includes('round glasses')
+    && resVariantFront.prompt.includes('pointed ears')
+    && resVariantFront.prompt.includes('mage robe')
+    && resVariantFront.prompt.includes('small breasts, narrow shoulders')
+    && resVariantFront.uc === 'large breasts',
+    'resolveCharacterEntryCore 变体端到端装配：继承 gender/sfw_upper/uc、覆盖 hair、屏蔽 eyewear 并启用 outfit_upper',
+);
+
+// 基底未在当前聊天激活时，激活变体仍能在 [charlib|...] 中输出完整继承字段
+const activeVariantDir = buildCharLibDirectory([extStore.characters[1]], extStore.fields, extStore.characters);
+assert(
+    activeVariantDir.includes('[charlib|name:身形角色（奇幻）|alias:角色奇幻版|on:')
+    && activeVariantDir.includes('gender')
+    && activeVariantDir.includes('outfit_upper')
+    && activeVariantDir.includes('sfw_upper')
+    && activeVariantDir.includes('off:eyewear'),
+    'buildCharLibDirectory 传入完整角色池后，未激活基底时变体仍输出继承后的 on/off 目录',
+);
+
+const resOrphan = resolveCharacterEntryCore({
+    ref: { charId: 'char_orphan', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'standing',
+}, extStore);
+assert(
+    resOrphan.missing === false
+    && resOrphan.warning.includes('基底')
+    && resOrphan.prompt === '1boy, standing',
+    '继承基底被删时优雅附带 warning 并保留自有字段正常出图',
+);
+
+// 6.3 头像库多图归一化 / 继承 & head_back 视角装配
+const multiAvatarChar = normalizeCharacterEntry({
+    id: 'c_multi',
+    name: '多头像角色',
+    avatarPath: 'user/images/ccore_images/a2.jpg',
+    avatarPaths: ['user/images/ccore_images/a1.jpg', 'user/images/ccore_images/a2.jpg', 'user/images/ccore_images/a1.jpg'],
+    fields: {
+        gender: '1girl',
+        face_marks: 'beauty mark under eye',
+        head_back: 'low bun, hairpin at back',
+    },
+});
+assert(
+    multiAvatarChar.avatarPaths.length === 2
+    && multiAvatarChar.avatarPath === 'user/images/ccore_images/a2.jpg',
+    'normalizeCharacterEntry 去重保留 avatarPaths 并保持当前选中 avatarPath 同步',
+);
+
+const autoSyncedAvatarChar = normalizeCharacterEntry({
+    id: 'c_sync',
+    name: '单头向后兼容角色',
+    avatarPath: 'user/images/ccore_images/only.jpg',
+});
+assert(
+    autoSyncedAvatarChar.avatarPaths.length === 1
+    && autoSyncedAvatarChar.avatarPaths[0] === 'user/images/ccore_images/only.jpg',
+    '旧单图 avatarPath 自动同步进 avatarPaths[0]',
+);
+
+const multiAvatarVariant = normalizeCharacterEntry({
+    id: 'c_multi_var',
+    name: '多头像变体',
+    extendsCharId: 'c_multi',
+});
+const effMultiVar = resolveEffectiveCharacter(multiAvatarVariant, [multiAvatarChar, multiAvatarVariant]);
+assert(
+    effMultiVar.inheritedAvatar === true
+    && effMultiVar.character.avatarPath === 'user/images/ccore_images/a2.jpg'
+    && effMultiVar.character.avatarPaths.length === 2,
+    'resolveEffectiveCharacter 完整继承基底的 avatarPaths 与当前 avatarPath',
+);
+
+const headBackStore = normalizeImageCharacterStore({
+    fields: DEFAULT_CHARACTER_FIELDS,
+    characters: [multiAvatarChar],
+});
+const headFrontRes = resolveCharacterEntryCore({
+    ref: { charId: 'c_multi', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'smiling',
+}, headBackStore);
+const headBackRes = resolveCharacterEntryCore({
+    ref: { charId: 'c_multi', view: 'back', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'looking away',
+}, headBackStore);
+assert(
+    headFrontRes.prompt.includes('beauty mark under eye')
+    && !headFrontRes.prompt.includes('low bun, hairpin at back')
+    && headBackRes.prompt.includes('low bun, hairpin at back')
+    && !headBackRes.prompt.includes('beauty mark under eye'),
+    'head_back 仅在 view:back 命中而 face_marks 仅在正面/侧面命中',
+);
+
+// 6.4 智绘姬（st-chatu8）角色字段精确映射、多头像提取与冲突导入规划
+const mockChatu8Source = {
+    characterPresets: {
+        '卡A-爱丽丝': {
+            chineseName: '身形角色',
+            englishName: 'Alice|Alicia',
+            triggers: '小爱, 爱丽丝',
+            characterTraits: '1girl, blonde hair, blue dress',
+            facialFeatures: 'mole under left eye',
+            facialFeaturesBack: 'braided hair back, black ribbon',
+            upperBodySFW: 'small breasts, narrow shoulders',
+            upperBodySFWBack: 'slender back, bare nape',
+            fullBodySFW: 'long legs, slim legs',
+            fullBodySFWBack: 'slim legs from behind, small butt',
+            upperBodyNSFW: 'pink nipples, perky breasts',
+            upperBodyNSFWBack: 'bare back, dimples of Venus',
+            fullBodyNSFW: 'smooth pelvis',
+            fullBodyNSFWBack: 'toned butt',
+            negativePrompt: 'lowres, bad hands',
+            outfit: 'school uniform',
+            photoImageIds: ['img_1', 'img_2'],
+            currentPhotoIndex: 1,
+            details: {
+                eyes: 'emerald eyes',
+            },
+        },
+        BobPreset: {
+            name: '鲍勃',
+            triggers: 'Bobby',
+            appearance: '1boy, brown hair, jacket',
+            fullBodySFW: 'long legs, muscular calves',
+            negativeTraits: '3d, realistic',
+            photoImageIds: ['bob_1'],
+        },
+    },
+    configImageStorage: {
+        img_1: { path: 'user/images/chatu8/alice_1.png' },
+        img_2: { path: 'user/images/chatu8/alice_2.png' },
+        bob_1: { path: 'user/images/chatu8/bob_1.png' },
+    },
+};
+
+const extractedChatu8 = extractChatu8Characters(mockChatu8Source);
+assert(
+    extractedChatu8.items.length === 2
+    && extractedChatu8.items[0].name === '身形角色'
+    && extractedChatu8.items[0].aliases.join(',') === 'Alice,Alicia,小爱,爱丽丝'
+    && extractedChatu8.items[0].positiveTags === '1girl, blonde hair, blue dress'
+    && extractedChatu8.items[0].structuredFields.eyes === 'emerald eyes'
+    && extractedChatu8.items[0].structuredFields.face_marks === 'mole under left eye'
+    && extractedChatu8.items[0].structuredFields.head_back === 'braided hair back, black ribbon'
+    && extractedChatu8.items[0].structuredFields.sfw_upper === 'small breasts, narrow shoulders'
+    && extractedChatu8.items[0].structuredFields.sfw_back_upper === 'slender back, bare nape'
+    && extractedChatu8.items[0].structuredFields.sfw_lower === 'long legs, slim legs'
+    && extractedChatu8.items[0].structuredFields.sfw_back_lower === 'slim legs from behind, small butt'
+    && extractedChatu8.items[0].structuredFields.nsfw_upper === 'pink nipples, perky breasts'
+    && extractedChatu8.items[0].structuredFields.nsfw_back_upper === 'bare back, dimples of Venus'
+    && extractedChatu8.items[0].structuredFields.nsfw_lower === 'smooth pelvis'
+    && extractedChatu8.items[0].structuredFields.nsfw_back_lower === 'toned butt'
+    && extractedChatu8.items[0].outfitTags === 'school uniform'
+    && extractedChatu8.items[0].negativeTags === 'lowres, bad hands'
+    && extractedChatu8.items[0].avatarRefs.length === 2
+    && extractedChatu8.items[0].activeAvatarIndex === 1
+    && extractedChatu8.items[0].avatarRef?.imageId === 'img_2'
+    && extractedChatu8.items[0].avatarRef?.serverPath === 'user/images/chatu8/alice_2.png'
+    && extractedChatu8.items[1].structuredFields.sfw_lower === 'long legs, muscular calves'
+    && extractedChatu8.items[1].negativeTags === '3d, realistic',
+    'extractChatu8Characters 精确映射 characterTraits/facialFeatures/facialFeaturesBack/SFW与NSFW正背8字段/negativePrompt 及多头像清单',
+);
+
+const planSkip = planChatu8CharacterImport(extractedChatu8.items, extStore.characters, {
+    conflictMode: 'skip',
+    targetFieldId: 'body',
+    group: '智绘姬导入',
+    avatarGalleryBySourceKey: {
+        BobPreset: {
+            paths: ['user/images/ccore_images/bob_1.png', 'user/images/ccore_images/bob_2.png'],
+            activePath: 'user/images/ccore_images/bob_2.png',
+        },
+    },
+});
+assert(
+    planSkip.skippedCount === 1
+    && planSkip.createdCount === 1
+    && planSkip.toUpsert.length === 1
+    && planSkip.toUpsert[0].name === '鲍勃'
+    && planSkip.toUpsert[0].group === '智绘姬导入'
+    && planSkip.toUpsert[0].fields.body === '1boy, brown hair, jacket'
+    && planSkip.toUpsert[0].fields.sfw_lower === 'long legs, muscular calves'
+    && planSkip.toUpsert[0].fields.uc === '3d, realistic'
+    && planSkip.toUpsert[0].avatarPath === 'user/images/ccore_images/bob_2.png'
+    && planSkip.toUpsert[0].avatarPaths.length === 2,
+    'planChatu8CharacterImport skip 模式写入全部导入头像到 avatarPaths 并激活当前头像',
+);
+
+const planOverwrite = planChatu8CharacterImport(extractedChatu8.items, extStore.characters, {
+    conflictMode: 'overwrite',
+    targetFieldId: 'body',
+    group: '覆盖组',
+    avatarGalleryBySourceKey: {
+        '卡A-爱丽丝': {
+            paths: ['user/images/ccore_images/alice_new_1.png', 'user/images/ccore_images/alice_new_2.png'],
+            activePath: 'user/images/ccore_images/alice_new_2.png',
+        },
+    },
+});
+const overwrittenAlice = planOverwrite.toUpsert.find(c => c.id === 'char_torso');
+assert(
+    planOverwrite.updatedCount === 1
+    && planOverwrite.createdCount === 1
+    && overwrittenAlice
+    && overwrittenAlice.fields.gender === '1girl'
+    && overwrittenAlice.fields.sfw_upper === 'small breasts, narrow shoulders'
+    && overwrittenAlice.fields.body === '1girl, blonde hair, blue dress'
+    && overwrittenAlice.fields.face_marks === 'mole under left eye'
+    && overwrittenAlice.fields.head_back === 'braided hair back, black ribbon'
+    && overwrittenAlice.fields.eyes === 'emerald eyes'
+    && overwrittenAlice.fields.outfit_upper === 'school uniform'
+    && overwrittenAlice.fields.uc === 'lowres, bad hands'
+    && overwrittenAlice.avatarPath === 'user/images/ccore_images/alice_new_2.png'
+    && overwrittenAlice.avatarPaths.includes('user/images/ccore_images/torso_base.jpg')
+    && overwrittenAlice.avatarPaths.length === 3,
+    'planChatu8CharacterImport overwrite 模式保留原 id/未覆盖字段、合并头像库并写入新增分字段',
+);
+
+const planDuplicate = planChatu8CharacterImport(extractedChatu8.items, extStore.characters, {
+    conflictMode: 'duplicate',
+    targetFieldId: 'body',
+    group: '副本组',
+});
+assert(
+    planDuplicate.createdCount === 2
+    && planDuplicate.toUpsert.some(c => c.name === '身形角色 (2)' && c.id !== 'char_torso'),
+    'planChatu8CharacterImport duplicate 模式自动重命名为 (2) 新建副本',
+);
+
+// 6.5 头部正交维度 head: on / off（无头局部特写 vs 大头特写）与解析往返
+const headDimChar = normalizeCharacterEntry({
+    id: 'c_head_dim',
+    name: '头维角色',
+    fields: {
+        gender: '1girl',
+        hair: 'silver hair',
+        eyes: 'blue eyes',
+        face_marks: 'tear mole',
+        head_back: 'low twin tails',
+        back_detail: 'black angel wings',
+        eyewear: 'round glasses',
+        sfw_upper: 'small breasts',
+        sfw_lower: 'slender legs',
+        nsfw_back_upper: 'bare back',
+        uc: 'long hair',
+    },
+    defaultOverrides: { eyewear: 'on' },
+});
+const headDimStore = normalizeImageCharacterStore({
+    fields: DEFAULT_CHARACTER_FIELDS,
+    characters: [headDimChar],
+});
+
+// 无头下身特写：head:off + upper:none + lower:sfw
+const headlessLower = resolveCharacterEntryCore({
+    ref: { charId: 'c_head_dim', view: 'front', head: 'off', upper: 'none', lower: 'sfw', add: [], drop: [] },
+    tags: 'thighhighs, standing',
+}, headDimStore);
+assert(
+    headlessLower.prompt.includes('1girl')
+    && headlessLower.prompt.includes('slender legs')
+    && !headlessLower.prompt.includes('silver hair')
+    && !headlessLower.prompt.includes('blue eyes')
+    && !headlessLower.prompt.includes('tear mole')
+    && !headlessLower.prompt.includes('round glasses')
+    && !headlessLower.prompt.includes('small breasts')
+    && headlessLower.uc === 'long hair',
+    'head:off 无头下身特写：精确跳过全部头部字段与上身字段，仅保留 gender 与 sfw_lower',
+);
+
+// 无头裸背特写：view:back + head:off + upper:nsfw + lower:none
+const headlessBack = resolveCharacterEntryCore({
+    ref: { charId: 'c_head_dim', view: 'back', head: 'off', upper: 'nsfw', lower: 'none', add: [], drop: [] },
+    tags: 'from behind',
+}, headDimStore);
+assert(
+    headlessBack.prompt.includes('black angel wings')
+    && headlessBack.prompt.includes('bare back')
+    && !headlessBack.prompt.includes('silver hair')
+    && !headlessBack.prompt.includes('low twin tails'),
+    'head:off 无头裸背特写：保留背面躯干与背翼，自动屏蔽后脑勺/头发',
+);
+
+// 大头特写：view:front + head:on + upper:none + lower:none
+const portraitHeadOnly = resolveCharacterEntryCore({
+    ref: { charId: 'c_head_dim', view: 'front', head: 'on', upper: 'none', lower: 'none', add: [], drop: [] },
+    tags: 'portrait, close-up',
+}, headDimStore);
+assert(
+    portraitHeadOnly.prompt.includes('silver hair')
+    && portraitHeadOnly.prompt.includes('blue eyes')
+    && portraitHeadOnly.prompt.includes('tear mole')
+    && !portraitHeadOnly.prompt.includes('small breasts')
+    && !portraitHeadOnly.prompt.includes('slender legs'),
+    'head:on + upper/lower:none 大头特写：完整保留头部特征，屏蔽躯干上下身',
+);
+
+// 规划协议解析与反向序列化：head:off 保留，head:on 默认省略
+const headParseOff = parseImagePlanText(
+    '<image>\n[scene|pos:腿部特写。|tags:1girl, close-up, legs]\n[char|ref:头维角色|view:front|head:off|upper:none|lower:sfw|tags:white socks]\n</image>',
+    { messageText: '腿部特写。', resolveCharacterRef: (n) => ({ charId: 'c_head_dim', name: n }) },
+);
+const headSerializedOff = serializeImagePlanToTags({ slots: headParseOff.slots });
+const headParseOn = parseImagePlanText(
+    '<image>\n[scene|pos:日常镜头。|tags:1girl]\n[char|ref:头维角色|tags:smiling]\n</image>',
+    { messageText: '日常镜头。', resolveCharacterRef: (n) => ({ charId: 'c_head_dim', name: n }) },
+);
+const headSerializedOn = serializeImagePlanToTags({ slots: headParseOn.slots });
+assert(
+    headParseOff.slots[0]?.prompt?.characters[0]?.ref?.head === 'off'
+    && headSerializedOff.includes('head:off')
+    && headParseOn.slots[0]?.prompt?.characters[0]?.ref?.head === 'on'
+    && !headSerializedOn.includes('head:'),
+    'parseImagePlanText 与 serializeImagePlanToTags 精确解析保留 head:off 并在默认 head:on 时零冗余省略',
+);
+
+// 6.6 孤立头像识别与安全垃圾回收（仅清理 ccore_images/char_avatar_* 且未被其他角色引用的文件）
+const orphanCheck = findOrphanAvatarPaths(
+    [
+        'user/images/ccore_images/char_avatar_unused.jpg',
+        '/user/images/ccore_images/char_avatar_shared.png',
+        'user/images/ccore_images/slot_scene_1.png',
+        'user/images/other_dir/char_avatar_external.png',
+    ],
+    [
+        {
+            id: 'c_keep',
+            name: '保留角色',
+            avatarPath: 'user/images/ccore_images/char_avatar_shared.png',
+            avatarPaths: ['user/images/ccore_images/char_avatar_shared.png'],
+        },
+    ],
+);
+assert(
+    orphanCheck.length === 1
+    && orphanCheck[0] === 'user/images/ccore_images/char_avatar_unused.jpg',
+    'findOrphanAvatarPaths 仅回收无引用 char_avatar_* 文件，保护共享头像、正文配图与外部路径',
 );
 
 if (failures > 0) {

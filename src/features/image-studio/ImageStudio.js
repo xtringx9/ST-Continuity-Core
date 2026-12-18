@@ -25,6 +25,7 @@ import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
 import { initImageGenSettings, refreshImageGenSettings } from './ImageGenSettings.js';
 import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
+import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 
 let doc = null;
 let presets = [];          // 当前预设列表（configManager.getNaiPresets() 的副本）
@@ -314,6 +315,21 @@ function bindToolbox() {
 
     const printChatu8Btn = doc.getElementById('np-print-chatu8');
     if (printChatu8Btn) printChatu8Btn.addEventListener('click', printChatu8Presets);
+
+    const importChatu8CharsBtn = doc.getElementById('np-import-chatu8-chars');
+    if (importChatu8CharsBtn) {
+        importChatu8CharsBtn.addEventListener('click', () => {
+            openChatu8CharacterImporter(doc, {
+                onImported: () => {
+                    try { refreshImageCharacters(doc); } catch { /* 忽略 */ }
+                },
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
 
     const backdateBtn = doc.getElementById('np-backdate-defaults');
     if (backdateBtn) backdateBtn.addEventListener('click', backdateDefaultPresets);
