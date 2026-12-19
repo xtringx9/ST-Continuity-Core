@@ -225,10 +225,10 @@ dialog.ccore-img-lightbox {
     padding: 12px;
     max-width: 96vw;
     max-height: 94vh;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.45));
+    border: 1px solid var(--SmartThemeBorderColor, var(--border-color, rgba(128, 128, 128, 0.45)));
     border-radius: 10px;
-    background: var(--SmartThemeBlurTintColor, rgba(16, 18, 24, 0.96));
-    color: var(--SmartThemeBodyColor, #f4f4f5);
+    background: var(--SmartThemeBlurTintColor, var(--bg-card, rgba(16, 18, 24, 0.96)));
+    color: var(--SmartThemeBodyColor, var(--text-primary, #f4f4f5));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -685,19 +685,23 @@ dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-body {
 }
 
 .ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-head {
-    justify-content: flex-end;
-    border-bottom-color: var(--border-color, rgba(128, 128, 128, 0.25));
-    padding-bottom: 6px;
-}
-
-.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-head h3 {
     display: none;
 }
 
+.ccore-slot-iframe-dlg .iframe-dialog-header .ccore-slot-popup-quick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+}
+
+.ccore-slot-iframe-dlg .iframe-dialog-header .ccore-slot-popup-quick button,
 .ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-quick button {
-    padding: 4px 10px;
+    padding: 3px 9px;
     font-size: 12px;
     white-space: nowrap;
+    line-height: 1.25;
 }
 
 .ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-section {
@@ -824,15 +828,34 @@ dialog.iframe-dialog-native.ccore-extra-plan-dlg .iframe-dialog-content {
 .ccore-extra-plan-chip {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    padding: 3px 9px;
+    height: 26px;
+    padding: 0 9px;
+    margin: 0;
     border-radius: 999px;
     font-size: 12px;
+    line-height: 1;
+    box-sizing: border-box;
+    vertical-align: middle;
     cursor: pointer;
     border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
     background: var(--bg-card, transparent);
     color: var(--text-primary, inherit);
     white-space: nowrap;
+}
+
+.ccore-extra-plan-slots > .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    padding: 0 9px !important;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1;
+    box-sizing: border-box;
+    vertical-align: middle;
 }
 
 .ccore-extra-plan-chip:hover {

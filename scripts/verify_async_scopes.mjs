@@ -124,6 +124,24 @@ test('model override works independently from api channel override', () => {
     });
     const imgResAfter = resolveScopeAsyncConfigCore(globalAfter, 'images');
     assert.equal(imgResAfter.customApi.model, 'model-from-api-ov');
+
+    // api override with empty customApi.model falls back to global model
+    const fallbackCfg = normalizeAsyncConfig({
+        useIndependentApi: true,
+        customApi: { apiurl: 'https://global/v1', key: 'sk-g', model: 'global-fallback-model', source: 'openai' },
+        scopes: {
+            diary: {
+                overrides: {
+                    useIndependentApi: true,
+                    customApi: { apiurl: 'https://diary/v1', key: 'sk-d', model: '', source: 'openai' },
+                },
+            },
+        },
+        scopesMigrated: true,
+    });
+    const diaryRes = resolveScopeAsyncConfigCore(fallbackCfg, 'diary');
+    assert.equal(diaryRes.customApi.apiurl, 'https://diary/v1');
+    assert.equal(diaryRes.customApi.model, 'global-fallback-model');
 });
 
 test('resolveScopeAsyncConfigCore merges only overridden groups and keeps un-overridden fields synced with global', () => {

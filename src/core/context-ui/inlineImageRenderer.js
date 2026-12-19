@@ -254,7 +254,7 @@ function showMissingImagePill(wrap) {
     missingPill.appendChild(hint);
 
     missingPill.appendChild(buildCcPillButton({
-        iconClass: 'fa-solid fa-arrows-rotate',
+        iconClass: 'fa-solid fa-play',
         label: '重生',
         title: '重新生成图片',
         onClick: () => generateSlotImage(mesId, outerSwipeId, planSwipeId, slot.slotId),
@@ -377,7 +377,7 @@ function patchSlotImageWrap(wrap, ctx) {
         } else {
             regenBtn.dataset.state = 'idle';
             regenBtn.classList.remove('danger');
-            regenBtn.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i>';
+            regenBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
             regenBtn.title = '再生成 1 张追加到此槽位';
         }
     }
@@ -485,7 +485,7 @@ function buildSlotImageWrap(ctx) {
     const rightGroup = document.createElement('div');
     rightGroup.className = 'ccore-img-bar-group';
     const regenBtn = buildCcPillButton({
-        iconClass: 'fa-solid fa-arrows-rotate',
+        iconClass: 'fa-solid fa-play',
         title: '再生成 1 张追加到此槽位',
         onClick: () => {
             const cur = wrap._ccoreCtx;

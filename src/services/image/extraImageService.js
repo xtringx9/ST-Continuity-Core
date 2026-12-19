@@ -37,6 +37,7 @@ import {
     appendImageToExtraSlot,
     removeImageFromExtraSlot,
 } from './extraImageStore.js';
+import { recordIndexedImage, removeIndexedImages } from '../../singleton/imageIndexStore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -164,6 +165,30 @@ export async function generateExtraSlotImage(mesId, genName, outerSwipeId, extra
         if (!written) {
             throw new Error('写回番外配图方案失败（可能已被删除）');
         }
+        try {
+            const details = getCurrentChatDetails();
+            const latestPlanAfter = readExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+            const slotIdx = Math.max(0, (latestPlanAfter?.slots || []).findIndex(s => s && s.slotId === slotId));
+            recordIndexedImage({
+                path: imageRecord.path,
+                charName: details?.characterName || '',
+                chatName: details?.sessionName || '',
+                mesId,
+                outerSwipeId,
+                planSwipeId,
+                slotId,
+                slotIndex: slotIdx,
+                imageId: imageRecord.imageId,
+                extraGenName: genName,
+                extraVersionId,
+                promptSummary: String(latestSlot?.prompt?.scene || latestSlot?.prompt?.nl || slotId).trim(),
+                presetId: latestSlot?.prompt?.presetId || '',
+                seed: imageRecord.seed,
+                createdAt: imageRecord.createdAt,
+                isActive: true,
+                speaker: `${details?.characterName || ''} · 番外:${genName}`,
+            });
+        } catch { /* 索引写入异常不影响主流程 */ }
 
         extraRuntimeStates.delete(key);
         emitExtraSlotStateChanged({ mesId, outerSwipeId, planSwipeId, slotId, extraTarget, status: 'idle' });
@@ -203,6 +228,9 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
     }
 
     const { updated } = removeImageFromExtraSlot(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, imageId);
+    if (targetImg?.path) {
+        try { removeIndexedImages([targetImg.path]); } catch { /* 忽略 */ }
+    }
     return updated;
 }
 

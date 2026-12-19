@@ -202,13 +202,25 @@ export function normalizeSlot(rawSlot, { index = 0, defaultSize = '832x1216' } =
         activeImageId = images[images.length - 1].imageId;
     }
 
-    return {
+    const rawMig = src.migratedFrom && typeof src.migratedFrom === 'object' ? src.migratedFrom : null;
+    const migratedFrom = rawMig && rawMig.source
+        ? {
+            source: String(rawMig.source).trim(),
+            md5: String(rawMig.md5 || '').trim(),
+            rawPrompt: String(rawMig.rawPrompt || '').trim(),
+            originalTag: String(rawMig.originalTag || '').trim(),
+        }
+        : null;
+
+    const slotObj = {
         slotId,
         anchor,
         prompt,
         images,
         activeImageId,
     };
+    if (migratedFrom) slotObj.migratedFrom = migratedFrom;
+    return slotObj;
 }
 
 /**

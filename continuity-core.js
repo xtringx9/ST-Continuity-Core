@@ -25,6 +25,7 @@ import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/message
 import { initInlineImageRenderer } from "./src/core/context-ui/inlineImageRenderer.js";
 import { initImageFavoriteBridge } from "./src/services/image/imageFavoriteBridge.js";
 import { initImageCharacterResolver } from "./src/services/image/characterResolver.js";
+import { ready as imageIndexStoreReady } from "./src/singleton/imageIndexStore.js";
 
 // 供 iframe 内的配置页在开关变化后请求主窗口刷新小 Cc 显隐
 window.ccoreRefreshAiButtons = addAiButtonsToAllMessages;
@@ -101,6 +102,9 @@ jQuery(async function () {
 
     // 初始化 M3 文生图角色库解析钩子与资产预热（工作台与正文配图共用）
     initImageCharacterResolver();
+
+    // 预热持久化媒体索引（供图片管理 / 阅读 / 孤立图片秒开与离线浏览）
+    imageIndexStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
 
     // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
     runLegacyPromptLibraryMigration().then(() => ensureDefaultImagePromptGroup()).then(() => ensureDefaultCharacterAiPromptInImageGroup()).catch(() => { /* 失败保留旧数据回退 */ });

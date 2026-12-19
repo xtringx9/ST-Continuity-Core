@@ -6,6 +6,7 @@ import {
     PRESET_NONE_SENTINEL,
     normalizeGridPosition,
     normalizeSlot,
+    normalizeImagePlan,
     CHAR_VIEWS,
     CHAR_HEAD_STATES,
     CHAR_STATES,
@@ -17,7 +18,7 @@ import {
 } from './paragraphAnchor.js';
 
 const SCENE_KNOWN_KEYS = new Set([
-    'pos', 'quote', 'at', 'occ', 'occurrence', 'size', 'preset', 'tags', 'scene', 'prompt', 'neg', 'uc', 'negative', 'nl',
+    'id', 'slot', 'slotid', 'pos', 'quote', 'at', 'occ', 'occurrence', 'size', 'preset', 'tags', 'scene', 'prompt', 'neg', 'uc', 'negative', 'nl',
 ]);
 const CHAR_KNOWN_KEYS = new Set([
     'ref', 'char', 'name', 'view', 'head', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
@@ -264,18 +265,44 @@ export function parseImagePlanText(rawText, options = {}) {
 
     const slots = [];
     const autoQuoteCount = new Map();
+    const usedSlotIds = new Set();
+    const explicitSlotIds = [];
+    const explicitIdRe = /^[a-zA-Z0-9_-]{1,32}$/;
 
+    // 预解析各块标签，第一遍先预留所有显式声明的 id，防止靠前的无 id 新块抢占靠后旧块的 slotId
+    const parsedBlocks = [];
     for (let idx = 0; idx < rawBlocks.length; idx++) {
         const blockNo = idx + 1;
-
         const tags = extractBalancedBracketTags(rawBlocks[idx]);
         const sceneTag = tags.find(t => t.tagName === 'scene') || tags.find(t => t.tagName === 'image');
         if (!sceneTag) {
             warnings.push(`第 ${blockNo} 个 <image> 块缺少 [scene|...] 标签，已跳过`);
             continue;
         }
-
         const sceneKv = parsePipeKeyValues(sceneTag.inner, SCENE_KNOWN_KEYS);
+        const rawExplicitId = String(sceneKv.id || sceneKv.slot || sceneKv.slotid || '').trim();
+        let reservedId = '';
+        if (rawExplicitId && explicitIdRe.test(rawExplicitId) && !usedSlotIds.has(rawExplicitId)) {
+            reservedId = rawExplicitId;
+            usedSlotIds.add(rawExplicitId);
+        }
+        parsedBlocks.push({ blockNo, tags, sceneKv, reservedId });
+    }
+
+    const allocateSlotId = (reservedId) => {
+        if (reservedId) {
+            explicitSlotIds.push(reservedId);
+            return reservedId;
+        }
+        let n = 1;
+        while (usedSlotIds.has(`s${n}`)) n += 1;
+        const generated = `s${n}`;
+        usedSlotIds.add(generated);
+        return generated;
+    };
+
+    for (const block of parsedBlocks) {
+        const { blockNo, tags, sceneKv, reservedId } = block;
         const charTags = tags.filter(t => t.tagName === 'char');
         const characters = charTags
             .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo, options.resolveCharacterRef))
@@ -317,9 +344,10 @@ export function parseImagePlanText(rawText, options = {}) {
 
         const sizeDims = sceneKv.size ? parseImageSize(sceneKv.size, defaultDims) : defaultDims;
         const presetId = resolvePresetField(sceneKv.preset || '', options.resolvePresetId, warnings, blockNo);
+        const slotId = allocateSlotId(reservedId);
 
         const slot = normalizeSlot({
-            slotId: `s${slots.length + 1}`,
+            slotId,
             anchor: {
                 quote: anchorCalc.quote,
                 para: anchorCalc.para,
@@ -350,6 +378,7 @@ export function parseImagePlanText(rawText, options = {}) {
         warnings,
         errors,
         blockCount: rawBlocks.length,
+        explicitSlotIds,
     };
 }
 
@@ -397,6 +426,8 @@ export function serializeImagePlanToTags(plan) {
         const anchor = slot?.anchor || {};
         const prompt = slot?.prompt || {};
         const sceneParts = ['scene'];
+        const slotId = san(slot?.slotId);
+        if (slotId) sceneParts.push(`id:${slotId}`);
 
         const quote = san(anchor.quote);
         if (quote) sceneParts.push(`pos:${quote}`);
@@ -442,4 +473,118 @@ export function serializeImagePlanToTags(plan) {
         lines.push('</image>');
         return lines.join('\n');
     }).join('\n\n');
+}
+
+/**
+ * 纯函数：编辑配图文本重新解析后，将旧槽位中的已生成图片指针与 migratedFrom 元数据精准迁回新槽位。
+ * 优先级：1) 显式 slotId 精确匹配 → 2) 非空 anchor.quote 匹配 → 3) 无显式 id 且数量一致时同位置索引兜底。
+ * @param {Array<Object>} parsedSlots
+ * @param {Array<Object>} prevSlots
+ * @param {{ explicitSlotIds?: string[]|Set<string> }} [options]
+ * @returns {Array<Object>}
+ */
+export function preserveImagesOnEditedSlots(parsedSlots = [], prevSlots = [], { explicitSlotIds = null } = {}) {
+    const nextList = Array.isArray(parsedSlots) ? parsedSlots : [];
+    const oldList = Array.isArray(prevSlots) ? prevSlots : [];
+    if (oldList.length === 0) return nextList;
+
+    const hasExplicitMeta = Array.isArray(explicitSlotIds) || explicitSlotIds instanceof Set;
+    const explicitSet = hasExplicitMeta ? new Set(explicitSlotIds) : null;
+
+    const matchedPrevIdx = new Array(nextList.length).fill(-1);
+    const consumedPrev = new Set();
+
+    // 1. 精确 slotId 匹配（若提供了 explicitSlotIds，仅对文本中显式声明过 id 的槽位做 ID 绑定，防止新插入无 id 槽位误吞旧图）
+    for (let i = 0; i < nextList.length; i++) {
+        const sid = String(nextList[i]?.slotId || '').trim();
+        if (!sid) continue;
+        if (explicitSet && !explicitSet.has(sid)) continue;
+        const pIdx = oldList.findIndex((p, j) => !consumedPrev.has(j) && p && String(p.slotId || '').trim() === sid);
+        if (pIdx >= 0) {
+            matchedPrevIdx[i] = pIdx;
+            consumedPrev.add(pIdx);
+        }
+    }
+
+    // 2. 非空 anchor.quote 匹配
+    for (let i = 0; i < nextList.length; i++) {
+        if (matchedPrevIdx[i] >= 0) continue;
+        const quote = String(nextList[i]?.anchor?.quote || '').trim();
+        if (!quote) continue;
+        const pIdx = oldList.findIndex((p, j) => !consumedPrev.has(j) && p && String(p.anchor?.quote || '').trim() === quote);
+        if (pIdx >= 0) {
+            matchedPrevIdx[i] = pIdx;
+            consumedPrev.add(pIdx);
+        }
+    }
+
+    // 3. 兼容无显式 id 的旧文本：仅当文本未声明任何显式 id 且槽位数量不变时按索引兜底
+    if ((!explicitSet || explicitSet.size === 0) && nextList.length === oldList.length) {
+        for (let i = 0; i < nextList.length; i++) {
+            if (matchedPrevIdx[i] >= 0) continue;
+            if (!consumedPrev.has(i) && oldList[i]) {
+                matchedPrevIdx[i] = i;
+                consumedPrev.add(i);
+            }
+        }
+    }
+
+    return nextList.map((slot, i) => {
+        const pIdx = matchedPrevIdx[i];
+        if (pIdx < 0) return slot;
+        const prev = oldList[pIdx];
+        const merged = {
+            ...slot,
+            images: Array.isArray(prev.images) ? prev.images : [],
+            activeImageId: prev.activeImageId || '',
+        };
+        if (prev.migratedFrom && !merged.migratedFrom) {
+            merged.migratedFrom = { ...prev.migratedFrom };
+        }
+        return merged;
+    });
+}
+
+/**
+ * 纯函数：将 sourcePlan 的全部槽位追加合并进 targetPlan（自动重编不冲突 slotId，保留全部既有图片）
+ * @param {Object} targetPlan
+ * @param {Object} sourcePlan
+ * @param {{ defaultSize?: string }} [options]
+ * @returns {{ plan: Object, addedCount: number }}
+ */
+export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832x1216' } = {}) {
+    const normTarget = normalizeImagePlan(targetPlan || {}, { defaultSize });
+    const normSource = normalizeImagePlan(sourcePlan || {}, { defaultSize });
+
+    let maxNum = 0;
+    const usedIds = new Set();
+    for (const s of normTarget.slots) {
+        if (s?.slotId) usedIds.add(s.slotId);
+        const m = /^s(\d+)$/i.exec(String(s?.slotId || ''));
+        if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    }
+
+    const clonedAdded = normSource.slots.map((s) => {
+        const copy = JSON.parse(JSON.stringify(s));
+        let nextId;
+        do {
+            maxNum += 1;
+            nextId = `s${maxNum}`;
+        } while (usedIds.has(nextId));
+        usedIds.add(nextId);
+        copy.slotId = nextId;
+        return copy;
+    });
+
+    const mergedSlots = [...normTarget.slots.map(s => JSON.parse(JSON.stringify(s))), ...clonedAdded];
+    const mergedPlan = normalizeImagePlan({
+        ...normTarget,
+        slots: mergedSlots,
+    }, { defaultSize });
+    mergedPlan.text = serializeImagePlanToTags(mergedPlan);
+
+    return {
+        plan: mergedPlan,
+        addedCount: clonedAdded.length,
+    };
 }

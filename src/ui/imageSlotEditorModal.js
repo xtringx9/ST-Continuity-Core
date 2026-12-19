@@ -47,7 +47,8 @@ export function ensureInlineImageCss(targetDoc = null) {
     const link = d.createElement('link');
     link.id = INLINE_IMAGE_CSS_ID;
     link.rel = 'stylesheet';
-    link.href = `${extensionFolderPath}/assets/css/inline-image-cards.css`;
+    const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css`, baseHref).href;
     d.head.appendChild(link);
 }
 
@@ -873,6 +874,15 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             ],
         });
         iframeDlg.dialogElement?.classList.add('ccore-slot-iframe-dlg');
+        const dlgHeader = iframeDlg.dialogElement?.querySelector('.iframe-dialog-header');
+        const quickActions = root.querySelector('.ccore-slot-popup-quick');
+        const headWrap = root.querySelector('.ccore-slot-popup-head');
+        if (dlgHeader && quickActions) {
+            const closeBtn = dlgHeader.querySelector('.iframe-dialog-close');
+            if (closeBtn) closeBtn.replaceWith(quickActions);
+            else dlgHeader.appendChild(quickActions);
+        }
+        headWrap?.remove();
         const mountPoint = iframeDlg.dialogElement?.querySelector('[data-ccore-slot-mount="1"]');
         if (mountPoint) mountPoint.appendChild(root);
     } else {
@@ -883,7 +893,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
     }
 
-    $q('[data-act="save-generate"]').addEventListener('click', () => {
+    const actionScope = isIframeMode ? (iframeDlg?.dialogElement || root) : root;
+
+    actionScope.querySelector('[data-act="save-generate"]')?.addEventListener('click', () => {
         if (!persistDraft()) return;
         handledExternally = true;
         closeModal();
@@ -894,7 +906,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         }
     });
 
-    $q('[data-act="delete-slot"]').addEventListener('click', async () => {
+    actionScope.querySelector('[data-act="delete-slot"]')?.addEventListener('click', async () => {
         const latestPlan = readTargetPlan();
         const latestSlot = latestPlan?.slots?.find(s => s && s.slotId === slotId);
         const imgCount = latestSlot?.images?.length || 0;

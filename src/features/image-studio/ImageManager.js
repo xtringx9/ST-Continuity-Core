@@ -29,7 +29,9 @@ import {
     isCcoreImageFavorited,
     toggleCcoreImageFavorite,
 } from '../../services/image/imageFavoriteBridge.js';
-import { toFetchUrl } from '../../shared/imageBridge.js';
+import { toFetchUrl, IMAGE_FOLDERS, listImages, deleteImage } from '../../shared/imageBridge.js';
+import { computeOrphanDiskImages } from '../../services/image/imageIndexCore.js';
+import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, syncCurrentOpenChatToImageIndex, scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
 import { switchSlotActiveImage } from '../../services/image/imagePlanStore.js';
 import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
 import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
@@ -37,6 +39,8 @@ import { deleteExtraSlotSingleImage } from '../../services/image/extraImageServi
 import { ready as charStoreReady, getImageCharacterStore } from '../../singleton/imageCharacterStore.js';
 import { ready as promptLibReady, getPromptLibrary } from '../../singleton/promptLibraryStore.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
+import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
+import { listRealCharacters } from '../../core/foreignChatData.js';
 import { saveChatConditional } from '../../../../../../../script.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
 
@@ -1851,6 +1855,7 @@ function bindControls() {
         { cat: 'chat', label: '文生图' },
         { cat: 'character', label: '角色图' },
         { cat: 'outfit', label: '服装图' },
+        { cat: 'orphan', label: '孤立图片', ccoreOnly: true },
     ];
     const catBtn = doc.getElementById('np-img-cat-btn');
     const catLabel = doc.getElementById('np-img-cat-label');
@@ -1904,7 +1909,7 @@ function bindControls() {
             catMenu.style.padding = '4px';
             catMenu.style.top = `${rect.bottom + 4}px`;
             catMenu.style.left = `${rect.left}px`;
-            CATS.forEach(c => {
+            CATS.filter(c => !c.ccoreOnly || getMediaSource() === 'ccore').forEach(c => {
                 const item = doc.createElement('div');
                 item.className = 'np-img-cat-menu-item' + (c.cat === currentCat ? ' active' : '');
                 item.textContent = getMediaSource() === 'ccore' ? getCcoreCatLabel(c.cat) : c.label;
@@ -2100,9 +2105,19 @@ function bindControls() {
             try {
                 scanBtn.disabled = true;
                 scanBtn.textContent = '扫描中…';
-                await scanCurrentChat();
-                // 扫描完成：render 内会 reloadChatScan 重新加载扫描结果并重渲分组
-                render();
+                if (getMediaSource() === 'ccore') {
+                    const res = await scanAllChatsToImageIndex({
+                        onProgress: ({ doneChats, totalChats }) => { scanBtn.textContent = `扫描 ${doneChats}/${totalChats}…`; },
+                    });
+                    showToast(doc, `已扫描 ${res.chats} 个聊天，索引 ${res.images} 张图片`, res.failedChats > 0 ? 'warning' : 'success');
+                    _orphanScanCache = null;
+                    render();
+                    try { window.__refreshReadMode?.(); } catch { /* 忽略 */ }
+                } else {
+                    await scanCurrentChat();
+                    // 扫描完成：render 内会 reloadChatScan 重新加载扫描结果并重渲分组
+                    render();
+                }
             } catch (e) {
                 errorLog('[聊天扫描] 失败:', e);
                 showToast(doc, '扫描失败：' + (e?.message || e), 'error');
@@ -2127,6 +2142,35 @@ function bindControls() {
 
     // 初始同步一次批量栏状态
     updateBatchBar();
+
+    // 本插件左侧角色栏与聊天/视图切换控件
+    doc.getElementById('np-img-aside-toggle')?.addEventListener('click', () => {
+        imgAsideCollapsed = !imgAsideCollapsed;
+        try { localStorage.setItem(IMG_ASIDE_COLLAPSED_KEY, imgAsideCollapsed ? '1' : '0'); } catch { /* 忽略 */ }
+        syncImgAsideLayout();
+    });
+    doc.getElementById('np-img-mobile-back')?.addEventListener('click', () => {
+        doc.getElementById('np-img-split')?.classList.add('mobile-show-list');
+    });
+    doc.getElementById('np-img-aside-search')?.addEventListener('input', (e) => {
+        ccoreAsideSearch = String(e.target?.value || '');
+        if (getMediaSource() !== 'ccore') return;
+        if (currentCat === 'chat') renderCcoreChatAsideAndSelect(collectMergedCcoreChatImages());
+        else if (currentCat === 'character') renderCcoreCharLibAside(collectCharacterAvatarAssets(getImageCharacterStore()));
+    });
+    doc.getElementById('np-img-chat-select')?.addEventListener('change', (e) => {
+        ccoreSelectedChatName = String(e.target?.value || '');
+        reloadFirstPage();
+    });
+    doc.querySelectorAll('#np-img-view-modes .np-read-mode').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const v = btn.getAttribute('data-view');
+            ccoreChatViewMode = v === 'stream' ? 'stream' : 'floor';
+            try { localStorage.setItem(IMG_VIEW_MODE_KEY, ccoreChatViewMode); } catch { /* 忽略 */ }
+            reloadFirstPage();
+        });
+    });
+    syncImgAsideLayout();
 }
 
 /* ============ 初始化 ============ */
@@ -2138,10 +2182,332 @@ function bindControls() {
 
 let ccoreManagerEventsBound = false;
 
+let _orphanScanCache = null;
+let _orphanScanLoading = false;
+let _ccoreRendering = false;
+
+const IMG_ASIDE_COLLAPSED_KEY = 'ccore_img_mgr_aside_collapsed';
+const IMG_VIEW_MODE_KEY = 'ccore_img_mgr_view_mode';
+
+let imgAsideCollapsed = (() => {
+    try { return localStorage.getItem(IMG_ASIDE_COLLAPSED_KEY) === '1'; } catch { return false; }
+})();
+let ccoreChatViewMode = (() => {
+    try {
+        const v = localStorage.getItem(IMG_VIEW_MODE_KEY);
+        return v === 'stream' ? 'stream' : 'floor';
+    } catch {
+        return 'floor';
+    }
+})();
+let ccoreSelectedCharName = '';   // '' = 全部角色（文内插图）
+let ccoreSelectedChatName = '';   // '' = 全部聊天（文内插图）
+let ccoreSelectedLibCharId = '';  // '' = 全部角色库角色（角色头像）
+let ccoreAsideSearch = '';
+
 function getCcoreCatLabel(cat) {
     if (cat === 'character') return '角色头像';
     if (cat === 'outfit') return '画风预览';
+    if (cat === 'orphan') return '孤立图片';
     return '文内插图';
+}
+
+function shouldShowCcoreAside() {
+    return getMediaSource() === 'ccore' && (currentCat === 'chat' || currentCat === 'character');
+}
+
+function syncImgAsideLayout() {
+    if (!doc) return;
+    const splitEl = doc.getElementById('np-img-split');
+    const toggleBtn = doc.getElementById('np-img-aside-toggle');
+    const hasAside = shouldShowCcoreAside();
+    if (splitEl) {
+        splitEl.classList.toggle('np-img-aside-disabled', !hasAside);
+        splitEl.classList.toggle('aside-collapsed', hasAside && imgAsideCollapsed);
+        if (!hasAside) splitEl.classList.remove('mobile-show-list');
+    }
+    if (toggleBtn) {
+        toggleBtn.textContent = imgAsideCollapsed ? '❯' : '❮';
+        toggleBtn.title = imgAsideCollapsed ? '展开角色栏' : '收起角色栏';
+    }
+}
+
+function collectMergedCcoreChatImages() {
+    const ctx = getStContextForManager();
+    const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
+    const curChat = String(ctx?.chatId || '').trim();
+    const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    if (curChar && curChat && chatArr.length > 0) {
+        try { syncCurrentOpenChatToImageIndex({ silent: true }); } catch { /* 忽略 */ }
+    }
+    const liveList = (curChar && curChat && chatArr.length > 0)
+        ? collectChatCcoreImages(chatArr, { chatId: curChat, chatName: curChat, characterName: curChar })
+        : [];
+    const mergedMap = new Map();
+    for (const a of liveList) {
+        mergedMap.set(a.path, { ...a, charName: curChar, chatName: curChat, isLive: true });
+    }
+    const idxItems = getImageIndex()?.items || {};
+    for (const rec of Object.values(idxItems)) {
+        if (!rec?.path || mergedMap.has(rec.path)) continue;
+        if (curChar && curChat && rec.charName === curChar && rec.chatName === curChat) continue;
+        mergedMap.set(rec.path, { ...rec, key: `ccore:${rec.path}`, cat: 'ccore_chat', isLive: false });
+    }
+    return [...mergedMap.values()];
+}
+
+function renderAsideItemRow({ active, isEmpty, hasMedia, avatarUrl, fallbackChar, title, subText, count }) {
+    const wrap = doc.createElement('div');
+    wrap.className = 'binding-tree-char';
+    const row = doc.createElement('div');
+    row.className = `binding-tree-row${active ? ' active' : ''}${isEmpty ? ' is-empty-char' : ''}`;
+    row.title = title;
+
+    if (avatarUrl) {
+        const img = doc.createElement('img');
+        img.className = 'binding-tree-avatar';
+        img.src = avatarUrl;
+        img.alt = '';
+        img.addEventListener('error', () => {
+            const ph = doc.createElement('span');
+            ph.className = 'binding-tree-avatar';
+            ph.textContent = fallbackChar || '?';
+            img.replaceWith(ph);
+        });
+        row.appendChild(img);
+    } else {
+        const ph = doc.createElement('span');
+        ph.className = 'binding-tree-avatar';
+        ph.textContent = fallbackChar || '?';
+        row.appendChild(ph);
+    }
+
+    if (hasMedia) {
+        const dot = doc.createElement('span');
+        dot.className = 'np-img-has-media-dot';
+        dot.title = `有 ${count} 张图片`;
+        row.appendChild(dot);
+    }
+
+    const nameEl = doc.createElement('span');
+    nameEl.className = 'binding-tree-name';
+    nameEl.textContent = title;
+    if (subText) nameEl.title = `${title} · ${subText}`;
+    row.appendChild(nameEl);
+
+    const badge = doc.createElement('span');
+    badge.className = `np-img-aside-badge${hasMedia ? ' has-media' : ''}`;
+    badge.textContent = String(count);
+    row.appendChild(badge);
+
+    wrap.appendChild(row);
+    return { wrap, row };
+}
+
+function renderCcoreChatAsideAndSelect(allChatImages) {
+    const listEl = doc.getElementById('np-img-aside-list');
+    const chatSel = doc.getElementById('np-img-chat-select');
+    if (!listEl) return;
+
+    const countsByChar = new Map();
+    const chatsByChar = new Map();
+    for (const im of allChatImages) {
+        if (chatOnlyCurrent && !im.isActive) continue;
+        const cName = String(im.charName || '').trim() || '未关联角色';
+        const sName = String(im.chatName || '').trim() || '未关联聊天';
+        countsByChar.set(cName, (countsByChar.get(cName) || 0) + 1);
+        if (!chatsByChar.has(cName)) chatsByChar.set(cName, new Map());
+        const cm = chatsByChar.get(cName);
+        cm.set(sName, (cm.get(sName) || 0) + 1);
+    }
+
+    const realChars = listRealCharacters();
+    const mergedChars = new Map();
+    for (const rc of realChars) {
+        if (!rc?.name) continue;
+        mergedChars.set(rc.name, {
+            name: rc.name,
+            avatarUrl: rc.avatar ? getAvatarThumbUrl(rc.avatar) : '',
+            count: countsByChar.get(rc.name) || 0,
+        });
+    }
+    for (const [cName, cnt] of countsByChar.entries()) {
+        if (!mergedChars.has(cName)) {
+            mergedChars.set(cName, { name: cName, avatarUrl: '', count: cnt });
+        }
+    }
+
+    // 选中角色已不存在时回退「全部角色」
+    if (ccoreSelectedCharName && !mergedChars.has(ccoreSelectedCharName)) {
+        ccoreSelectedCharName = '';
+        ccoreSelectedChatName = '';
+    }
+
+    const totalCount = [...countsByChar.values()].reduce((s, n) => s + n, 0);
+    const kw = ccoreAsideSearch.trim().toLowerCase();
+
+    listEl.innerHTML = '';
+    const allItem = renderAsideItemRow({
+        active: !ccoreSelectedCharName,
+        isEmpty: false,
+        hasMedia: totalCount > 0,
+        avatarUrl: '',
+        fallbackChar: '全',
+        title: '全部角色',
+        count: totalCount,
+    });
+    allItem.row.addEventListener('click', () => {
+        ccoreSelectedCharName = '';
+        ccoreSelectedChatName = '';
+        doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+        reloadFirstPage();
+    });
+    listEl.appendChild(allItem.wrap);
+
+    const sortedChars = [...mergedChars.values()]
+        .filter(c => !kw || c.name.toLowerCase().includes(kw))
+        .sort((a, b) => {
+            if ((a.count > 0) !== (b.count > 0)) return a.count > 0 ? -1 : 1;
+            if (b.count !== a.count) return b.count - a.count;
+            return a.name.localeCompare(b.name, 'zh-CN');
+        });
+
+    for (const c of sortedChars) {
+        const item = renderAsideItemRow({
+            active: ccoreSelectedCharName === c.name,
+            isEmpty: c.count === 0,
+            hasMedia: c.count > 0,
+            avatarUrl: c.avatarUrl,
+            fallbackChar: c.name.slice(0, 1) || '?',
+            title: c.name,
+            count: c.count,
+        });
+        item.row.addEventListener('click', () => {
+            ccoreSelectedCharName = c.name;
+            ccoreSelectedChatName = '';
+            doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+            reloadFirstPage();
+        });
+        listEl.appendChild(item.wrap);
+    }
+
+    // 同步顶栏聊天下拉（仅在选定单角色时显示）
+    if (chatSel) {
+        if (!ccoreSelectedCharName) {
+            chatSel.style.display = 'none';
+            chatSel.innerHTML = '<option value="">全部聊天</option>';
+        } else {
+            const cm = chatsByChar.get(ccoreSelectedCharName) || new Map();
+            const entries = [...cm.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+            if (ccoreSelectedChatName && !cm.has(ccoreSelectedChatName)) {
+                ccoreSelectedChatName = '';
+            }
+            const charTotal = entries.reduce((s, [, n]) => s + n, 0);
+            chatSel.innerHTML = `<option value="">全部聊天 (${charTotal})</option>`
+                + entries.map(([chatName, cnt]) => `<option value="${escapeHtmlAttr(chatName)}"${chatName === ccoreSelectedChatName ? ' selected' : ''}>${escapeHtmlAttr(chatName)} (${cnt})</option>`).join('');
+            chatSel.style.display = entries.length > 0 ? '' : 'none';
+        }
+    }
+}
+
+function escapeHtmlAttr(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderCcoreCharLibAside(avatarAssets) {
+    const listEl = doc.getElementById('np-img-aside-list');
+    const chatSel = doc.getElementById('np-img-chat-select');
+    if (chatSel) chatSel.style.display = 'none';
+    if (!listEl) return;
+
+    const store = getImageCharacterStore();
+    const chars = Array.isArray(store?.characters) ? store.characters : [];
+    const countsById = new Map();
+    const thumbById = new Map();
+    for (const a of avatarAssets) {
+        const id = a.charId || a.charName;
+        countsById.set(id, (countsById.get(id) || 0) + 1);
+        if (!thumbById.has(id) || a.isCurrentAvatar) {
+            thumbById.set(id, a.path ? toFetchUrl(a.path) : '');
+        }
+    }
+
+    if (ccoreSelectedLibCharId && !chars.some(c => c.id === ccoreSelectedLibCharId)) {
+        ccoreSelectedLibCharId = '';
+    }
+
+    const totalCount = avatarAssets.length;
+    const kw = ccoreAsideSearch.trim().toLowerCase();
+
+    listEl.innerHTML = '';
+    const allItem = renderAsideItemRow({
+        active: !ccoreSelectedLibCharId,
+        isEmpty: false,
+        hasMedia: totalCount > 0,
+        avatarUrl: '',
+        fallbackChar: '全',
+        title: '全部角色',
+        count: totalCount,
+    });
+    allItem.row.addEventListener('click', () => {
+        ccoreSelectedLibCharId = '';
+        doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+        reloadFirstPage();
+    });
+    listEl.appendChild(allItem.wrap);
+
+    const sortedChars = chars
+        .filter(c => !kw || String(c.name || '').toLowerCase().includes(kw) || String(c.group || '').toLowerCase().includes(kw))
+        .map(c => ({ c, count: countsById.get(c.id) || 0, thumb: thumbById.get(c.id) || '' }))
+        .sort((a, b) => {
+            if ((a.count > 0) !== (b.count > 0)) return a.count > 0 ? -1 : 1;
+            if (b.count !== a.count) return b.count - a.count;
+            return String(a.c.name || '').localeCompare(String(b.c.name || ''), 'zh-CN');
+        });
+
+    for (const { c, count, thumb } of sortedChars) {
+        const item = renderAsideItemRow({
+            active: ccoreSelectedLibCharId === c.id,
+            isEmpty: count === 0,
+            hasMedia: count > 0,
+            avatarUrl: thumb,
+            fallbackChar: String(c.name || '?').slice(0, 1),
+            title: c.name || c.id,
+            subText: c.group || '',
+            count,
+        });
+        item.row.addEventListener('click', () => {
+            ccoreSelectedLibCharId = c.id;
+            doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+            reloadFirstPage();
+        });
+        listEl.appendChild(item.wrap);
+    }
+}
+
+function ensureOrphanScanLoaded() {
+    if (_orphanScanCache !== null || _orphanScanLoading) return;
+    _orphanScanLoading = true;
+    Promise.all([imageIndexReady().catch(() => {}), charStoreReady().catch(() => {}), promptLibReady().catch(() => {}), listImages({ folder: IMAGE_FOLDERS.images })])
+        .then(([, , , diskItems]) => {
+            const diskPaths = (Array.isArray(diskItems) ? diskItems : []).map(it => typeof it === 'string' ? it : (it?.path || '')).filter(Boolean);
+            _orphanScanCache = computeOrphanDiskImages(diskPaths, {
+                index: getImageIndex(),
+                characterStore: getImageCharacterStore(),
+                promptLibrary: getPromptLibrary(),
+            });
+        })
+        .catch((err) => {
+            errorLog('[ImageManager] 扫描孤立图片失败:', err);
+            _orphanScanCache = [];
+        })
+        .finally(() => {
+            _orphanScanLoading = false;
+            if (doc && getMediaSource() === 'ccore' && currentCat === 'orphan') {
+                const active = doc.querySelector('.content-area .view-section.active');
+                if (active?.id === 'view-vibe') render();
+            }
+        });
 }
 
 function getStContextForManager() {
@@ -2164,6 +2530,21 @@ function syncCcoreManagerToolbarUi() {
             catLabel.textContent = labels[currentCat] || '文生图';
         }
     }
+
+    syncImgAsideLayout();
+
+    const ccoreControls = doc.getElementById('np-img-ccore-chat-controls');
+    if (ccoreControls) {
+        ccoreControls.style.display = (isCcore && currentCat === 'chat') ? 'inline-flex' : 'none';
+    }
+    const modeBtns = doc.querySelectorAll('#np-img-view-modes .np-read-mode');
+    modeBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-view') === ccoreChatViewMode));
+
+    const collapseBtn = doc.getElementById('np-img-all-collapse');
+    const expandBtn = doc.getElementById('np-img-all-expand');
+    const hideCollapse = isCcore && currentCat === 'chat' && ccoreChatViewMode === 'stream';
+    if (collapseBtn) collapseBtn.style.display = hideCollapse ? 'none' : '';
+    if (expandBtn) expandBtn.style.display = hideCollapse ? 'none' : '';
 
     const sub = doc.getElementById('np-img-sub');
     if (sub) {
@@ -2207,8 +2588,12 @@ function buildCcoreGroups() {
     if (currentCat === 'character') {
         const charStore = getImageCharacterStore();
         const assets = collectCharacterAvatarAssets(charStore);
+        renderCcoreCharLibAside(assets);
+        const filteredAssets = ccoreSelectedLibCharId
+            ? assets.filter(a => a.charId === ccoreSelectedLibCharId)
+            : assets;
         const byChar = new Map();
-        for (const a of assets) {
+        for (const a of filteredAssets) {
             const gKey = a.charId || a.charName;
             if (!byChar.has(gKey)) {
                 byChar.set(gKey, {
@@ -2266,89 +2651,150 @@ function buildCcoreGroups() {
         return [...byGroup.values()];
     }
 
-    // chat -> 当前聊天本插件正文插图
-    const ctx = getStContextForManager();
-    const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : [];
-    const list = collectChatCcoreImages(chatArr, {
-        chatId: ctx?.chatId || '',
-        chatName: ctx?.chatId || '',
-        characterName: ctx?.name2 || '',
+    if (currentCat === 'orphan') {
+        ensureOrphanScanLoaded();
+        if (!Array.isArray(_orphanScanCache) || _orphanScanCache.length === 0) return [];
+        return [{
+            key: 'orphan_disk',
+            label: `未归属 / 孤立图片 (${_orphanScanCache.length}张)`,
+            date: Date.now(),
+            images: _orphanScanCache.map((p) => ({
+                source: 'ccore',
+                ccoreCat: 'ccore_orphan',
+                ccoreItem: { cat: 'ccore_orphan', path: p, key: `ccore:${p}` },
+                key: `ccore:${p}`,
+                title: p.split('/').pop() || p,
+                path: p,
+                date: 0,
+                isCurrent: false,
+                meta: null,
+            })),
+        }];
+    }
+
+    // chat -> 合并当前打开聊天实时数据 + 持久化索引，并渲染左侧角色栏与聊天下拉
+    const allChatImages = collectMergedCcoreChatImages();
+    renderCcoreChatAsideAndSelect(allChatImages);
+
+    const filtered = allChatImages.filter((a) => {
+        if (chatOnlyCurrent && !a.isActive) return false;
+        const cName = String(a.charName || '').trim() || '未关联角色';
+        const sName = String(a.chatName || '').trim() || '未关联聊天';
+        if (ccoreSelectedCharName && cName !== ccoreSelectedCharName) return false;
+        if (ccoreSelectedChatName && sName !== ccoreSelectedChatName) return false;
+        return true;
     });
-    const byFloor = new Map();
-    for (const a of list) {
-        if (chatOnlyCurrent && !a.isActive) continue;
-        const gKey = `floor_${a.mesId}`;
-        if (!byFloor.has(gKey)) {
-            byFloor.set(gKey, {
+
+    const toDisplayImg = (a) => ({
+        source: 'ccore',
+        ccoreCat: 'ccore_chat',
+        ccoreItem: a,
+        key: a.key,
+        title: `${a.extraGenName ? `番外:${a.extraGenName} · ` : ''}${a.slotId} · ${a.promptSummary}`,
+        path: a.path,
+        date: a.createdAt || 0,
+        isCurrent: a.isActive,
+        meta: {
+            resolvedPrompt: a.promptSummary,
+            yushe: a.presetId,
+            seed: a.seed ?? '',
+        },
+    });
+
+    if (ccoreChatViewMode === 'stream') {
+        if (filtered.length === 0) return [];
+        const sorted = [...filtered].sort((a, b) => (
+            (Number(a.mesId) - Number(b.mesId))
+            || (Number(a.slotIndex || 0) - Number(b.slotIndex || 0))
+            || (Number(a.createdAt || 0) - Number(b.createdAt || 0))
+        ));
+        const streamLabel = ccoreSelectedCharName
+            ? (ccoreSelectedChatName ? `${ccoreSelectedChatName}（连续流 · ${sorted.length}张）` : `${ccoreSelectedCharName}（连续流 · ${sorted.length}张）`)
+            : `全部文内插图（连续流 · ${sorted.length}张）`;
+        return [{
+            key: `stream::${ccoreSelectedCharName}::${ccoreSelectedChatName}`,
+            label: streamLabel,
+            date: Math.max(...sorted.map(x => Number(x.createdAt) || 0), 0),
+            images: sorted.map(toDisplayImg),
+        }];
+    }
+
+    const byGroup = new Map();
+    for (const a of filtered) {
+        const gKey = `${a.charName}::${a.chatName}::${a.mesId}`;
+        if (!byGroup.has(gKey)) {
+            let label;
+            if (ccoreSelectedCharName && ccoreSelectedChatName) {
+                label = `楼层 ${a.mesId}${a.speaker ? ` · ${a.speaker}` : ''}`;
+            } else if (ccoreSelectedCharName) {
+                label = `${a.chatName || '聊天'} · 楼层 ${a.mesId}`;
+            } else {
+                const srcPrefix = [a.charName, a.chatName].filter(Boolean).join(' / ');
+                label = srcPrefix ? `${srcPrefix} · 楼层 ${a.mesId}` : `楼层 ${a.mesId} · ${a.speaker || ''}`;
+            }
+            byGroup.set(gKey, {
                 key: gKey,
-                label: `楼层 ${a.mesId} · ${a.speaker}`,
+                label,
                 date: a.createdAt || 0,
                 images: [],
             });
         }
-        const grp = byFloor.get(gKey);
+        const grp = byGroup.get(gKey);
         grp.date = Math.max(grp.date, a.createdAt || 0);
-        grp.images.push({
-            source: 'ccore',
-            ccoreCat: 'ccore_chat',
-            ccoreItem: a,
-            key: a.key,
-            title: `${a.slotId} · ${a.promptSummary}`,
-            path: a.path,
-            date: a.createdAt || 0,
-            isCurrent: a.isActive,
-            meta: {
-                resolvedPrompt: a.promptSummary,
-                yushe: a.presetId,
-                seed: a.seed ?? '',
-            },
-        });
+        grp.images.push(toDisplayImg(a));
     }
-    return [...byFloor.values()];
+    return [...byGroup.values()];
 }
 
 function renderCcoreManager() {
-    if (!doc) return;
+    if (!doc || _ccoreRendering) return;
     const list = doc.getElementById('np-img-list');
     const empty = doc.getElementById('np-img-empty');
     if (!list) return;
-    list.innerHTML = '';
-    removePager();
 
-    _allGroups = buildCcoreGroups();
-    if (searchTerm) {
-        _allGroups = _allGroups.filter(g => (
-            g.label.toLowerCase().includes(searchTerm)
-            || g.images.some(im => (im.title || '').toLowerCase().includes(searchTerm))
-        ));
-    }
-    sortGroupNodes(_allGroups);
+    _ccoreRendering = true;
+    try {
+        list.innerHTML = '';
+        removePager();
 
-    let totalLeaf = 0;
-    _allGroups.forEach(g => { totalLeaf += countLeafGroups(g); });
-    _defaultCollapseLeaf = totalLeaf >= LEAF_COLLAPSE_THRESHOLD;
-
-    if (_allGroups.length === 0) {
-        if (empty) {
-            empty.textContent = currentCat === 'chat'
-                ? '当前聊天暂无本插件生成的正文插图'
-                : (currentCat === 'character' ? '角色库暂无头像图片' : '提示词库画风预设暂无预览图');
-            empty.style.display = 'block';
+        _allGroups = buildCcoreGroups();
+        if (searchTerm) {
+            _allGroups = _allGroups.filter(g => (
+                g.label.toLowerCase().includes(searchTerm)
+                || g.images.some(im => (im.title || '').toLowerCase().includes(searchTerm))
+            ));
         }
+        sortGroupNodes(_allGroups);
+
+        let totalLeaf = 0;
+        _allGroups.forEach(g => { totalLeaf += countLeafGroups(g); });
+        _defaultCollapseLeaf = totalLeaf >= LEAF_COLLAPSE_THRESHOLD;
+
+        if (_allGroups.length === 0) {
+            if (empty) {
+                empty.textContent = currentCat === 'chat'
+                    ? '当前聊天暂无本插件生成的正文插图'
+                    : (currentCat === 'character' ? '角色库暂无头像图片' : (currentCat === 'orphan' ? (_orphanScanLoading ? '正在扫描磁盘孤立图片…' : '未发现孤立图片（磁盘图片均已关联）') : '提示词库画风预设暂无预览图'));
+                empty.style.display = 'block';
+            }
+            updateCcoreBatchBar();
+            return;
+        }
+        if (empty) empty.style.display = 'none';
+
+        _pages = computePages();
+        _totalPages = Math.max(1, _pages.length);
+        if (_currentPage > _totalPages) _currentPage = _totalPages;
+        if (_currentPage < 1) _currentPage = 1;
+
+        const page = _pages[_currentPage - 1] || { start: 0, end: _allGroups.length };
+        list.innerHTML = '';
+        appendGroups(page.start, page.end);
+        renderPager();
         updateCcoreBatchBar();
-        return;
+    } finally {
+        _ccoreRendering = false;
     }
-    if (empty) empty.style.display = 'none';
-
-    _pages = computePages();
-    _totalPages = Math.max(1, _pages.length);
-    if (_currentPage > _totalPages) _currentPage = _totalPages;
-    if (_currentPage < 1) _currentPage = 1;
-
-    const page = _pages[_currentPage - 1] || { start: 0, end: _allGroups.length };
-    appendGroups(page.start, page.end);
-    renderPager();
-    updateCcoreBatchBar();
 }
 
 function toggleCcoreFavoriteForManager(img) {
@@ -2437,9 +2883,30 @@ function setCcoreCurrentImage(img) {
 }
 
 async function deleteCcoreImagesList(items) {
+    const orphanItems = items.filter(im => im?.ccoreItem?.cat === 'ccore_orphan');
+    if (orphanItems.length > 0 && orphanItems.length === items.length) {
+        const okOrph = await confirmWithDialog(doc, {
+            title: '清理孤立图片',
+            message: orphanItems.length === 1
+                ? '确定永久删除这张未归属的磁盘图片？'
+                : `确定批量永久删除选中的 ${orphanItems.length} 张孤立图片？`,
+            confirmText: '确认删除',
+        });
+        if (!okOrph) return false;
+        let delN = 0;
+        for (const im of orphanItems) {
+            try {
+                await deleteImage(im.path);
+                delN += 1;
+                if (_orphanScanCache) _orphanScanCache = _orphanScanCache.filter(p => p !== im.path);
+            } catch (err) { errorLog('[ImageManager] 删除孤立图片失败:', err); }
+        }
+        if (delN > 0) showToast(doc, `已删除 ${delN} 张孤立图片`, 'success');
+        return delN > 0;
+    }
     const chatItems = items.filter(im => im?.ccoreItem?.cat === 'ccore_chat');
     if (chatItems.length === 0) {
-        showToast(doc, '仅支持在此删除正文插图，头像或画风图请至对应管理页移除', 'warning');
+        showToast(doc, '仅支持在此删除正文插图或孤立图片，头像或画风图请至对应管理页移除', 'warning');
         return false;
     }
     const ok = await confirmWithDialog(doc, {
@@ -2453,7 +2920,12 @@ async function deleteCcoreImagesList(items) {
 
     const affectedMes = new Set();
     let deleted = 0;
-    for (const im of chatItems) {
+    const liveChatItems = chatItems.filter(im => im.ccoreItem?.isLive !== false);
+    if (liveChatItems.length === 0) {
+        showToast(doc, '非当前打开聊天的图片请切换到对应聊天后删除（避免写错聊天）', 'warning');
+        return false;
+    }
+    for (const im of liveChatItems) {
         const c = im.ccoreItem;
         const done = c.extraGenName
             ? await deleteExtraSlotSingleImage(c.mesId, c.extraGenName, c.outerSwipeId, c.extraVersionId, c.planSwipeId, c.slotId, c.imageId)
@@ -2508,9 +2980,16 @@ function bindMediaSourceManagerEvents() {
         selectedSet.clear();
         setManageMode(false);
         _currentPage = 1;
+        if (getMediaSource() !== 'ccore' && currentCat === 'orphan') currentCat = 'chat';
         syncCcoreManagerToolbarUi();
         const active = doc.querySelector('.content-area .view-section.active');
         if (active?.id === 'view-vibe') render();
+    });
+    window.addEventListener(IMAGE_INDEX_UPDATED_EVENT, () => {
+        _orphanScanCache = null;
+        if (_ccoreRendering || !doc || getMediaSource() !== 'ccore') return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-vibe' && (currentCat === 'chat' || currentCat === 'orphan')) render();
     });
     window.addEventListener(IMAGE_FAVORITES_CHANGED_EVENT, () => {
         if (!doc || getMediaSource() !== 'ccore') return;

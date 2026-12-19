@@ -15,6 +15,8 @@ import { getAllChatScans } from './ChatScan.js';
 import { openSharedLightbox } from './ImageManager.js';
 import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
 import { collectChatCcoreImages, buildCcoreReadFloors } from '../../services/image/ccoreMediaCore.js';
+import { listIndexedCharactersAndChats, getIndexedImagesForChat } from '../../services/image/imageIndexCore.js';
+import { getImageIndex, IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, syncCurrentOpenChatToImageIndex } from '../../singleton/imageIndexStore.js';
 import { toFetchUrl } from '../../shared/imageBridge.js';
 import { showToast } from '../../shared/Toast.js';
 
@@ -532,13 +534,10 @@ export function initReadMode(iframeDocument) {
     const charBtn = doc.getElementById('np-read-char');
     if (charBtn) {
         charBtn.addEventListener('click', (e) => {
-            if (getMediaSource() === 'ccore') {
-                showToast(doc, '本插件模式直接阅读当前打开的聊天', 'info');
-                return;
-            }
             e.stopPropagation();
             closeMenus();
-            renderCharDropdown();
+            if (getMediaSource() === 'ccore') renderCcoreCharDropdown();
+            else renderCharDropdown();
             currentMenu = doc.querySelector('.np-read-menu');
             setTimeout(() => doc.addEventListener('click', onDocClick, true), 0);
         });
@@ -546,13 +545,10 @@ export function initReadMode(iframeDocument) {
     const chatBtn = doc.getElementById('np-read-chat');
     if (chatBtn) {
         chatBtn.addEventListener('click', (e) => {
-            if (getMediaSource() === 'ccore') {
-                showToast(doc, '本插件模式直接阅读当前打开的聊天', 'info');
-                return;
-            }
             e.stopPropagation();
             closeMenus();
-            renderChatDropdown();
+            if (getMediaSource() === 'ccore') renderCcoreChatDropdown();
+            else renderChatDropdown();
             currentMenu = doc.querySelector('.np-read-menu');
             setTimeout(() => doc.addEventListener('click', onDocClick, true), 0);
         });
@@ -625,27 +621,128 @@ function getCurrentStContextForRead() {
     }
 }
 
+let _ccoreReadChar = '';
+let _ccoreReadChat = '';
+let _ccoreReadEvtBound = false;
+
+function getCcoreReadCatalog() {
+    const ctx = getCurrentStContextForRead();
+    const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
+    const curChat = String(ctx?.chatId || '').trim();
+    if (curChar && curChat && Array.isArray(ctx?.chat) && ctx.chat.length > 0) {
+        try { syncCurrentOpenChatToImageIndex({ silent: true }); } catch { /* 忽略 */ }
+    }
+    const catalog = listIndexedCharactersAndChats(getImageIndex());
+    if (curChar && curChat) {
+        let cEntry = catalog.find(x => x.charName === curChar);
+        if (!cEntry) {
+            cEntry = { charName: curChar, chats: [] };
+            catalog.unshift(cEntry);
+        }
+        if (!cEntry.chats.some(x => x.chatName === curChat)) {
+            cEntry.chats.unshift({ chatName: curChat, count: 0, latestAt: Date.now() });
+        }
+    }
+    return { catalog, curChar, curChat, ctx };
+}
+
+function openSimpleMenuForBtn(btn, items, currentVal, onPick) {
+    if (!btn || !doc) return;
+    const rect = btn.getBoundingClientRect();
+    const menu = doc.createElement('div');
+    menu.className = 'np-read-menu';
+    menu.style.cssText = `position:fixed;z-index:80;top:${rect.bottom + 4}px;left:${rect.left}px;min-width:${Math.max(140, rect.width)}px;max-height:50vh;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border-color,rgba(128,128,128,0.25));border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:4px;`;
+    if (items.length === 0) {
+        const empty = doc.createElement('div');
+        empty.style.cssText = 'padding:8px 12px;font-size:12px;opacity:0.65;';
+        empty.textContent = '暂无已索引数据（请先在工具箱重建索引）';
+        menu.appendChild(empty);
+    } else {
+        items.forEach(it => {
+            const row = doc.createElement('div');
+            row.className = 'np-read-menu-item' + (it.value === currentVal ? ' active' : '');
+            row.textContent = it.label;
+            row.style.cssText = 'padding:6px 10px;cursor:pointer;border-radius:4px;font-size:12px;white-space:nowrap;' + (it.value === currentVal ? 'background:var(--accent-color,#2563eb);color:#fff;' : '');
+            row.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                closeMenus();
+                onPick(it.value);
+            });
+            menu.appendChild(row);
+        });
+    }
+    doc.body.appendChild(menu);
+    currentMenu = menu;
+    setTimeout(() => doc.addEventListener('click', onDocClick, true), 0);
+}
+
+function renderCcoreCharDropdown() {
+    const { catalog } = getCcoreReadCatalog();
+    openSimpleMenuForBtn(
+        doc.getElementById('np-read-char'),
+        catalog.map(c => ({ value: c.charName, label: `${c.charName} (${c.chats.reduce((n, x) => n + x.count, 0)}图)` })),
+        _ccoreReadChar,
+        (charName) => {
+            _ccoreReadChar = charName;
+            const hit = catalog.find(c => c.charName === charName);
+            _ccoreReadChat = hit?.chats?.[0]?.chatName || '';
+            readState.page = 1;
+            renderCcoreRead();
+        },
+    );
+}
+
+function renderCcoreChatDropdown() {
+    const { catalog } = getCcoreReadCatalog();
+    const cEntry = catalog.find(c => c.charName === _ccoreReadChar) || catalog[0] || null;
+    openSimpleMenuForBtn(
+        doc.getElementById('np-read-chat'),
+        (cEntry?.chats || []).map(ch => ({ value: ch.chatName, label: `${ch.chatName}${ch.count ? ` (${ch.count}图)` : ''}` })),
+        _ccoreReadChat,
+        (chatName) => {
+            _ccoreReadChat = chatName;
+            readState.page = 1;
+            renderCcoreRead();
+        },
+    );
+}
+
 function renderCcoreRead() {
     if (!doc) return;
+    if (!_ccoreReadEvtBound) {
+        _ccoreReadEvtBound = true;
+        window.addEventListener(IMAGE_INDEX_UPDATED_EVENT, () => {
+            if (doc && getMediaSource() === 'ccore') {
+                const active = doc.querySelector('.content-area .view-section.active');
+                if (active?.id === 'view-read') renderCcoreRead();
+            }
+        });
+        imageIndexReady().catch(() => {});
+    }
     const body = doc.getElementById('np-read-body');
     const emptyTip = doc.getElementById('np-read-empty-tip');
     if (!body) return;
 
-    const ctx = getCurrentStContextForRead();
-    const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : [];
-    const charName = ctx?.name2 || '当前角色';
-    const chatName = ctx?.chatId || '当前聊天';
+    const { catalog, curChar, curChat, ctx } = getCcoreReadCatalog();
+    if (!_ccoreReadChar || !catalog.some(c => c.charName === _ccoreReadChar)) {
+        _ccoreReadChar = (curChar && catalog.some(c => c.charName === curChar)) ? curChar : (catalog[0]?.charName || '');
+    }
+    const activeCharEntry = catalog.find(c => c.charName === _ccoreReadChar) || null;
+    if (!_ccoreReadChat || !activeCharEntry?.chats?.some(ch => ch.chatName === _ccoreReadChat)) {
+        _ccoreReadChat = (curChat && activeCharEntry?.chats?.some(ch => ch.chatName === curChat)) ? curChat : (activeCharEntry?.chats?.[0]?.chatName || '');
+    }
 
+    const charName = _ccoreReadChar || '选择角色';
+    const chatName = _ccoreReadChat || '选择聊天';
     const charLabel = doc.getElementById('np-read-char-label');
     const chatLabel = doc.getElementById('np-read-chat-label');
     if (charLabel) charLabel.textContent = charName;
     if (chatLabel) chatLabel.textContent = chatName;
 
-    const chatImgs = collectChatCcoreImages(chatArr, {
-        chatId: ctx?.chatId || '',
-        chatName,
-        characterName: charName,
-    });
+    const isLiveTarget = Boolean(curChar && curChat && _ccoreReadChar === curChar && _ccoreReadChat === curChat && Array.isArray(ctx?.chat));
+    const chatImgs = isLiveTarget
+        ? collectChatCcoreImages(ctx.chat, { chatId: curChat, chatName: curChat, characterName: curChar })
+        : getIndexedImagesForChat(getImageIndex(), _ccoreReadChar, _ccoreReadChat);
     const floors = buildCcoreReadFloors(chatImgs, {
         onlyCurrent: readState.onlyCurrent,
         floorOrder: readState.floorOrder,

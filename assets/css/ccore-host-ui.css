@@ -466,3 +466,54 @@ dialog.popup.ccore-st-popup textarea:focus {
         font-size: 13px;
     }
 }
+
+/* 桌面端小 Cc 单行溢出「⋯」向上展开菜单（零 backdrop-filter） */
+#chat .ccore-mes-menu-more-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+}
+
+#chat .ccore-mes-menu-more-popover {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    z-index: 10001;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    padding: 4px;
+    width: max-content;
+    max-width: min(90vw, 320px);
+    background: var(--ccore-host-bg);
+    border: 1px solid var(--ccore-host-border);
+    border-radius: var(--ccore-host-radius);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+#chat .ccore-mes-menu-more-wrap.is-open .ccore-mes-menu-more-popover {
+    display: flex;
+}
+
+#chat .ccore-mes-menu-more-popover .ccore-mes-menu-box {
+    display: flex !important;
+    width: 100%;
+    height: 24px !important;
+    padding: 0 2px !important;
+    border: none !important;
+    border-radius: var(--ccore-host-radius-sm);
+    justify-content: flex-end;
+}
+
+#chat .ccore-mes-menu-more-popover .ccore-mes-menu-box + .ccore-mes-menu-box {
+    border-top: 1px solid var(--ccore-host-border-subtle) !important;
+    padding-top: 3px !important;
+    height: 27px !important;
+}
+
+#chat .ccore-mes-menu-more-popover .ccore-mes-menu-label {
+    margin-right: auto;
+    padding: 0 8px 0 2px;
+}

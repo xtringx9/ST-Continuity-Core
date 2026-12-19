@@ -466,7 +466,7 @@ function _resolveAnchorFloor(anchor, truncateToMesId) {
  * @param {Array<{generatorName:string, mesId:number, versionId:number|string}>|null} [refs]
  * @returns {Object|null}
  */
-function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null, externalRefs = null) {
+function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null, externalRefs = null, model = '') {
     const meta = {};
     if (Array.isArray(promptIds)) meta.promptIds = promptIds;
     if (floorAnchor !== null && floorAnchor !== undefined) meta.floorAnchor = floorAnchor;
@@ -476,6 +476,8 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
     if (Array.isArray(refs) && refs.length > 0) meta.refs = refs;
     // 外部引用（跨聊天 module_data / 角色资料）：续写/重放时按它恢复引用
     if (Array.isArray(externalRefs) && externalRefs.length > 0) meta.externalRefs = externalRefs;
+    const cleanModel = typeof model === 'string' ? model.trim() : '';
+    if (cleanModel) meta.model = cleanModel;
     return Object.keys(meta).length ? meta : null;
 }
 
@@ -532,7 +534,7 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null, extraImageTar
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs, extraImageTarget } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs, model, extraImageTarget } = ctx;
         const isImage = generatorName === IMAGE_GEN_NAME;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
@@ -587,8 +589,8 @@ function _createSaveCallback(ctx) {
                 infoLog(LOG_TAG, `保存配图方案到 floor：mesId=${mesId}, target=${extraImageTarget?.genName || IMAGE_GEN_NAME}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}`);
             } else {
                 // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
-                const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
-                const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
+                const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs, model);
+                const metaForOverwrite = _buildVersionMeta(Array.isArray(promptIds) ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs, model);
                 if (mode === 'overwrite') {
                     targetInnerSwipe = getActiveGeneratorSwipe(mesId, generatorName, oSwipe);
                     overwriteGeneratorContent(mesId, generatorName, oSwipe, rawText);
@@ -1502,7 +1504,8 @@ export const moduleAiGenerator = {
                                     showToast(`楼层 ${msg.mesId} ${generatorName} 续写覆盖版本失败`, 'error');
                                 }
                             } else {
-                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
+                                const usedModel = String(result?.debug?.apiUsed?.model || runningDebugData?.apiUsed?.model || '').trim();
+                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs, usedModel));
                                 if (newId >= 0) {
                                     storedCount = 1;
                                     if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
@@ -1514,8 +1517,9 @@ export const moduleAiGenerator = {
                             }
                         } else {
                             let savedCount = 0;
+                            const usedModel = String(result?.debug?.apiUsed?.model || runningDebugData?.apiUsed?.model || '').trim();
                             for (const msg of messages) {
-                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs));
+                                const newId = appendGeneratorContent(msg.mesId, generatorName, msg.activeSwipeId, storeText, _buildVersionMeta(promptIds?.length ? promptIds : null, effectiveModuleDataAnchor, effectiveFloorAnchor, extraRefs, externalRefs, usedModel));
                                 if (newId >= 0) {
                                     if (!isModule) generatedContentCache.set(msg.mesId, generatorName, storeText);
                                     savedCount++;
@@ -1626,6 +1630,7 @@ export const moduleAiGenerator = {
                     floorAnchorFloor: effectiveFloorAnchor, // 锚点解析出的具体楼层（latest/current 也有实际楼层号）
                     refs: extraRefs,     // 本次引用的番外坐标（套娃番外「指向」）
                     externalRefs,        // 本次引用的跨聊天 module_data / 角色资料
+                    model: String(result?.debug?.apiUsed?.model || runningDebugData?.apiUsed?.model || '').trim(),
                     ...(extraImageTarget ? { extraImageTarget } : {}),
                 };
                 const key = _pendingKey(generatorName, mesId);

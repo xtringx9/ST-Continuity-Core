@@ -229,8 +229,8 @@ test('extractChatu8TagsFromBody, stripChatu8TagsFromBody, computeMigratedSlotAnc
     assert.equal(plan.slots.length, 2);
     assert.equal(plan.slots[0].activeImageId, 'img_m2');
     assert.equal(plan.slots[1].anchor.para, 1);
-    assert.match(plan.text, /\[scene\|pos:第一段描写放学后的教室光线。/);
-    assert.match(plan.text, /\[scene\|pos:第二段她们来到天台吹风。/);
+    assert.match(plan.text, /\[scene\|id:s1\|pos:第一段描写放学后的教室光线。/);
+    assert.match(plan.text, /\[scene\|id:s2\|pos:第二段她们来到天台吹风。/);
 });
 
 console.log(`All ${passed} media & migration checks passed.`);

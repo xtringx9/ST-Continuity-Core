@@ -18,6 +18,8 @@ import { openSharedLightbox } from './ImageManager.js';
 import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
 import { toFetchUrl } from '../../shared/imageBridge.js';
 import { IMAGE_FAVORITES_CHANGED_EVENT } from '../../services/image/imageFavoriteBridge.js';
+import { getImageIndex } from '../../singleton/imageIndexStore.js';
+import { normalizeMediaPath } from '../../services/image/ccoreMediaCore.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -154,6 +156,7 @@ function render() {
             im.className = 'np-fav-thumb-img';
             im.src = src;
             im.alt = item.key;
+            if (isItemCcore(item)) { const idxRec = getImageIndex()?.items?.[normalizeMediaPath(item.path)]; if (idxRec) el.title = [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · '); }
             im.addEventListener('click', () => {
                 // 打开共享 lightbox：合并组全部 item 作为组内列表（可左右切图）
                 const lbList = m.items.map(i => ({
@@ -161,7 +164,7 @@ function render() {
                     source: isItemCcore(i) ? 'ccore' : 'chatu8',
                     ccoreCat: i.cat,
                     cat: i.cat,
-                    title: i.label || (catName(i.cat) + ' #' + i.key),
+                    title: (() => { const idxRec = isItemCcore(i) ? getImageIndex()?.items?.[normalizeMediaPath(i.path)] : null; const src = idxRec ? [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · ') : ''; return src ? `${src}${i.label ? ' | ' + i.label : ''}` : (i.label || (catName(i.cat) + ' #' + i.key)); })(),
                     path: i.path,
                     meta: null,
                 }));

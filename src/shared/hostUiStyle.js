@@ -16,6 +16,7 @@ export function ensureHostUiCss(targetDoc = null) {
     const link = d.createElement('link');
     link.id = HOST_UI_CSS_ID;
     link.rel = 'stylesheet';
-    link.href = `${extensionFolderPath}/assets/css/ccore-host-ui.css`;
+    const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
+    link.href = new URL(`${extensionFolderPath}/assets/css/ccore-host-ui.css`, baseHref).href;
     d.head.appendChild(link);
 }

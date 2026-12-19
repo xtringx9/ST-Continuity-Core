@@ -12,6 +12,7 @@ import {
     appendImageToSlot,
     removeImageFromSlot,
 } from './imagePlanStore.js';
+import { recordIndexedImage, removeIndexedImages } from '../../singleton/imageIndexStore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -187,6 +188,28 @@ export async function generateSlotImagesBatch(mesId, outerSwipeId, planSwipeId, 
             if (!written) {
                 throw new Error('写回配图方案失败（方案或槽位可能已被删除）');
             }
+            try {
+                const details = getCurrentChatDetails();
+                const latestPlanAfter = readImagePlanVersion(mesId, outerSwipeId, planSwipeId);
+                const slotIdx = Math.max(0, (latestPlanAfter?.slots || []).findIndex(s => s && s.slotId === slotId));
+                recordIndexedImage({
+                    path: imageRecord.path,
+                    charName: details?.characterName || '',
+                    chatName: details?.sessionName || '',
+                    mesId,
+                    outerSwipeId,
+                    planSwipeId,
+                    slotId,
+                    slotIndex: slotIdx,
+                    imageId: imageRecord.imageId,
+                    promptSummary: String(latestSlot?.prompt?.scene || latestSlot?.prompt?.nl || slotId).trim(),
+                    presetId: latestSlot?.prompt?.presetId || '',
+                    seed: imageRecord.seed,
+                    createdAt: imageRecord.createdAt,
+                    isActive: true,
+                    speaker: details?.characterName || '',
+                });
+            } catch { /* 索引写入异常不影响主流程 */ }
             imageRecords.push(imageRecord);
         } catch (err) {
             if (err?.name === 'AbortError') {
@@ -263,6 +286,9 @@ export async function deleteSlotSingleImage(mesId, outerSwipeId, planSwipeId, sl
     }
 
     const { updated } = removeImageFromSlot(mesId, outerSwipeId, planSwipeId, slotId, imageId);
+    if (targetImg?.path) {
+        try { removeIndexedImages([targetImg.path]); } catch { /* 忽略 */ }
+    }
     return updated;
 }
 
@@ -293,6 +319,9 @@ export async function deletePlanDiskImages(planOrSlots) {
             failed += 1;
             warnLog(LOG_TAG, `清理图片失败 (${path}):`, err);
         }
+    }
+    if (paths.size > 0) {
+        try { removeIndexedImages([...paths]); } catch { /* 忽略 */ }
     }
     return { deleted, failed };
 }

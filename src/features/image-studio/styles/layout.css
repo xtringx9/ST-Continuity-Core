@@ -445,6 +445,10 @@
     word-break: break-word;
 }
 
+.np-tools-result:empty {
+    display: none;
+}
+
 .np-tools-result.error {
     color: var(--text-error, #ff6b6b);
     border-color: var(--text-error, #ff6b6b);
@@ -4081,4 +4085,98 @@ dialog.np-char-ai-dialog .np-avatar-gen-run-bar [data-el="status"] {
 .np-bind-badge.is-changed {
     border-color: var(--accent-color, #2563eb);
     color: var(--accent-color, #2563eb);
+}
+
+/* ============ 图片管理左侧可折叠角色栏（复用 editor-shell .md-split/.binding-tree-*） ============ */
+#view-vibe.active {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    height: 100%;
+}
+
+#view-vibe .np-img-split {
+    flex: 1;
+    min-height: 0;
+}
+
+.np-img-split.np-img-aside-disabled > .md-aside,
+.np-img-split.np-img-aside-disabled #np-img-aside-toggle,
+.np-img-split.np-img-aside-disabled #np-img-mobile-back {
+    display: none !important;
+}
+
+.np-img-ccore-chat-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.np-img-ccore-chat-controls .manage-chat-select {
+    max-width: 220px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.np-img-view-modes {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.np-img-view-modes .np-read-mode {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.np-img-has-media-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success-color, #22c55e);
+    flex-shrink: 0;
+}
+
+.np-img-aside-badge {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    color: var(--text-muted, #6b7280);
+    flex-shrink: 0;
+}
+
+.np-img-aside-badge.has-media {
+    border-color: color-mix(in srgb, var(--success-color, #22c55e) 55%, transparent);
+    color: var(--success-color, #16a34a);
+    font-weight: 600;
+}
+
+#np-img-aside-list .binding-tree-row.is-empty-char {
+    opacity: 0.62;
+}
+
+#np-img-aside-list .binding-tree-row.is-empty-char:hover,
+#np-img-aside-list .binding-tree-row.is-empty-char.active {
+    opacity: 1;
+}
+
+@media (max-width: 768px) {
+    .np-img-split.mobile-show-list > .md-main {
+        display: none;
+    }
+
+    .np-img-split.mobile-show-list > .md-aside {
+        width: 100%;
+        flex: 1 1 auto;
+    }
+
+    .np-img-split:not(.mobile-show-list) > .md-aside {
+        display: none;
+    }
 }

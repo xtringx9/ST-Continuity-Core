@@ -27,6 +27,7 @@ import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.j
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
+import { scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
 import {
     hasChatu8MediaSource,
     getMediaSource,
@@ -2270,7 +2271,18 @@ function wirePresetSourceSyncEvents() {
 }
 
 function applyNavVisibilityWithSource() {
-    const activeSection = doc.querySelector('.content-area .view-section.active');
+    const showReadTab = hasChatu8MediaSource() && getMediaSource() === 'chatu8';
+    const readNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-read"]');
+    if (readNavItem) {
+        readNavItem.style.display = showReadTab ? '' : 'none';
+    }
+    let activeSection = doc.querySelector('.content-area .view-section.active');
+    if (!showReadTab && activeSection?.id === 'view-read') {
+        doc.querySelectorAll('.main-nav .nav-item').forEach(i => i.classList.toggle('active', i.getAttribute('data-target') === 'view-vibe'));
+        doc.querySelectorAll('.content-area .view-section').forEach(s => s.classList.toggle('active', s.id === 'view-vibe'));
+        activeSection = doc.getElementById('view-vibe');
+        try { renderImageManagerOnDemand(doc); } catch { /* 忽略 */ }
+    }
     const target = activeSection ? activeSection.id.replace(/^view-/, '') : 'preset';
     const hasChatu8 = hasChatu8PresetSource();
     if (!hasChatu8 && presetSource === 'chatu8') {
@@ -2379,6 +2391,40 @@ function bindPresetSourceControls() {
 }
 
 function bindChatu8PresetImporterButton() {
+    const rebuildIdxBtn = doc.getElementById('np-rebuild-media-index');
+    if (rebuildIdxBtn) {
+        rebuildIdxBtn.addEventListener('click', async () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            rebuildIdxBtn.disabled = true;
+            const origText = rebuildIdxBtn.textContent;
+            rebuildIdxBtn.textContent = '扫描中…';
+            try {
+                const res = await scanAllChatsToImageIndex({
+                    onProgress: ({ doneChats, totalChats, imageCount }) => {
+                        rebuildIdxBtn.textContent = `扫描 ${doneChats}/${totalChats}…`;
+                        if (resultEl) showToolsResult(resultEl, `正在扫描聊天索引：${doneChats}/${totalChats}，已发现 ${imageCount} 张图片…`, false);
+                    },
+                });
+                const summary = `媒体索引重建完成：扫描 ${res.chars} 个角色 / ${res.chats} 个聊天，共索引 ${res.images} 张图片`
+                    + (res.failedChats > 0 ? `（失败 ${res.failedChats} 个聊天）` : '');
+                if (resultEl) showToolsResult(resultEl, summary, false);
+                showToast(doc, summary, res.failedChats > 0 ? 'warning' : 'success');
+                try {
+                    const active = doc.querySelector('.content-area .view-section.active');
+                    if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
+                    if (active?.id === 'view-read') refreshReadMode();
+                } catch { /* 忽略 */ }
+            } catch (err) {
+                const errMsg = `媒体索引重建失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, errMsg, true);
+                showToast(doc, errMsg, 'error');
+            } finally {
+                rebuildIdxBtn.disabled = false;
+                rebuildIdxBtn.textContent = origText;
+            }
+        });
+    }
+
     const migrateChatBtn = doc.getElementById('np-migrate-chatu8-chat');
     if (migrateChatBtn) {
         migrateChatBtn.addEventListener('click', () => {

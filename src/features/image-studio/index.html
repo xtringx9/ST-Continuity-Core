@@ -41,11 +41,11 @@
             <div class="nav-item" data-target="view-vibe">
                 <span class="nav-text" data-i18n="ccore_nai_tab_images">图片管理</span>
             </div>
-            <div class="nav-item" data-target="view-fav">
-                <span class="nav-text" data-i18n="ccore_nai_tab_image_fav">图片收藏</span>
-            </div>
             <div class="nav-item" data-target="view-read">
                 <span class="nav-text" data-i18n="ccore_nai_tab_read">阅读</span>
+            </div>
+            <div class="nav-item" data-target="view-fav">
+                <span class="nav-text" data-i18n="ccore_nai_tab_image_fav">图片收藏</span>
             </div>
             <div class="nav-item" data-target="view-parse">
                 <span class="nav-text" data-i18n="ccore_nai_tab_parse">解析</span>
@@ -81,48 +81,69 @@
                 <button id="np-scroll-top" class="np-scroll-top" title="回到顶部" style="display:none;">↑</button>
             </div>
 
-            <!-- 视图：图片管理（三路并列：文内生图 / 角色预设 / 服装预设） -->
+            <!-- 视图：图片管理（本插件源：左侧可折叠角色栏 + 右侧分组/连续流；智绘姬源保持原工具条） -->
             <div id="view-vibe" class="view-section">
-                <div class="np-img-toolbar">
-                    <div class="np-img-cats" id="np-img-cats">
-                        <button class="np-img-cat-btn" id="np-img-cat-btn" title="切换图片来源">
-                            <span id="np-img-cat-label">文生图</span><span class="np-img-cat-caret">▾</span>
-                        </button>
-                    </div>
-                    <div class="np-img-sub" id="np-img-sub">
-                        <!-- 文内生图：按提示词/按预设/按角色可叠加 toggle（空=全部按排序铺开） -->
-                        <div class="np-img-sub-group np-img-sub-toggle" data-for="chat">
-                            <button class="np-img-sub-btn" data-group="character" title="按 角色→聊天→楼层 分组（需先扫描聊天）">+按角色</button>
-                            <button class="np-img-sub-btn" data-group="prompt">+按提示词</button>
-                            <button class="np-img-sub-btn" data-group="preset">+按预设</button>
-                            <button class="np-img-sub-btn np-img-sub-btn-extra" id="np-img-only-current" title="只看每个提示词当前选中的那张图（需开启按提示词）">只看当前选中</button>
+                <div class="md-split np-img-split" id="np-img-split">
+                    <aside class="md-aside" id="np-img-aside">
+                        <div class="md-toolbar">
+                            <input type="search" class="reader-char-search" id="np-img-aside-search" placeholder="搜索角色…" />
                         </div>
-                        <!-- 角色/服装：按提示词/按预设可叠加的独立开关（默认不选） -->
-                        <div class="np-img-sub-group np-img-sub-toggle" data-for="presetcat">
-                            <button class="np-img-sub-btn" data-group="prompt">+按提示词</button>
-                            <button class="np-img-sub-btn" data-group="preset">+按预设</button>
+                        <div class="md-list" id="np-img-aside-list"></div>
+                    </aside>
+                    <section class="md-main" id="np-img-main">
+                        <div class="np-img-toolbar">
+                            <button type="button" class="btn-back-icon mobile-only" id="np-img-mobile-back" title="返回角色列表">❮</button>
+                            <button type="button" class="btn-back-icon md-aside-toggle" id="np-img-aside-toggle" title="收起/展开角色栏">❮</button>
+                            <div class="np-img-cats" id="np-img-cats">
+                                <button class="np-img-cat-btn" id="np-img-cat-btn" title="切换图片来源">
+                                    <span id="np-img-cat-label">文生图</span><span class="np-img-cat-caret">▾</span>
+                                </button>
+                            </div>
+                            <div class="np-img-ccore-chat-controls" id="np-img-ccore-chat-controls" style="display:none;">
+                                <select class="manage-chat-select" id="np-img-chat-select" title="筛选聊天会话" style="display:none;">
+                                    <option value="">全部聊天</option>
+                                </select>
+                                <div class="np-read-mode-group np-img-view-modes" id="np-img-view-modes">
+                                    <button type="button" class="np-read-mode active" data-view="floor" title="按楼层分组展示">按楼层</button>
+                                    <button type="button" class="np-read-mode" data-view="stream" title="连续流平铺展示">连续流</button>
+                                </div>
+                            </div>
+                            <div class="np-img-sub" id="np-img-sub">
+                                <!-- 文内生图：按提示词/按预设/按角色可叠加 toggle（空=全部按排序铺开） -->
+                                <div class="np-img-sub-group np-img-sub-toggle" data-for="chat">
+                                    <button class="np-img-sub-btn" data-group="character" title="按 角色→聊天→楼层 分组（需先扫描聊天）">+按角色</button>
+                                    <button class="np-img-sub-btn" data-group="prompt">+按提示词</button>
+                                    <button class="np-img-sub-btn" data-group="preset">+按预设</button>
+                                    <button class="np-img-sub-btn np-img-sub-btn-extra" id="np-img-only-current" title="只看每个提示词当前选中的那张图">只看当前选中</button>
+                                </div>
+                                <!-- 角色/服装：按提示词/按预设可叠加的独立开关（默认不选） -->
+                                <div class="np-img-sub-group np-img-sub-toggle" data-for="presetcat">
+                                    <button class="np-img-sub-btn" data-group="prompt">+按提示词</button>
+                                    <button class="np-img-sub-btn" data-group="preset">+按预设</button>
+                                </div>
+                            </div>
+                            <button id="np-img-sort" class="btn-sort" title="排序方式"></button>
+                            <button class="np-img-all-collapse" id="np-img-all-collapse" title="全部折叠（所有分组）">⯅</button>
+                            <button class="np-img-all-expand" id="np-img-all-expand" title="全部展开（所有分组）">⯆</button>
+                            <input type="text" id="np-img-search" class="np-img-search" placeholder="搜索分组名 / 提示词…" />
                         </div>
-                    </div>
-                    <button id="np-img-sort" class="btn-sort" title="排序方式"></button>
-                    <button class="np-img-all-collapse" id="np-img-all-collapse" title="全部折叠（所有分组）">⯅</button>
-                    <button class="np-img-all-expand" id="np-img-all-expand" title="全部展开（所有分组）">⯆</button>
-                    <input type="text" id="np-img-search" class="np-img-search" placeholder="搜索分组名 / 提示词…" />
+                        <!-- 批量操作栏（管理模式显示） -->
+                        <div class="np-img-batchbar" id="np-img-batchbar" style="display:none;">
+                            <span id="np-img-sel-count">已选 0 张</span>
+                            <div class="np-img-batch-actions">
+                                <button class="btn-secondary" id="np-img-sel-clear">清空</button>
+                                <button class="btn-secondary" id="np-img-sel-fav" disabled>收藏已选</button>
+                                <button class="btn-danger" id="np-img-sel-delete" disabled>删除已选</button>
+                            </div>
+                        </div>
+                        <!-- 顶部页码导航（分组分页，一直存在） -->
+                        <div class="np-img-pager" id="np-img-pager-top"></div>
+                        <div class="np-img-list" id="np-img-list">
+                            <!-- 分组与图片网格由 JS 生成 -->
+                        </div>
+                        <div class="np-img-empty" id="np-img-empty" style="display:none;">该分类暂无图片</div>
+                    </section>
                 </div>
-                <!-- 批量操作栏（管理模式显示） -->
-                <div class="np-img-batchbar" id="np-img-batchbar" style="display:none;">
-                    <span id="np-img-sel-count">已选 0 张</span>
-                    <div class="np-img-batch-actions">
-                        <button class="btn-secondary" id="np-img-sel-clear">清空</button>
-                        <button class="btn-secondary" id="np-img-sel-fav" disabled>收藏已选</button>
-                        <button class="btn-danger" id="np-img-sel-delete" disabled>删除已选</button>
-                    </div>
-                </div>
-                <!-- 顶部页码导航（分组分页，一直存在） -->
-                <div class="np-img-pager" id="np-img-pager-top"></div>
-                <div class="np-img-list" id="np-img-list">
-                    <!-- 分组与图片网格由 JS 生成 -->
-                </div>
-                <div class="np-img-empty" id="np-img-empty" style="display:none;">该分类暂无图片</div>
             </div>
 
             <!-- 视图：图片收藏（红心图片聚合，独立标签筛选） -->
@@ -237,15 +258,21 @@
                     <div class="toolbox-container">
                         <div class="form-section-title" data-i18n="ccore_nai_tools_title">数据工具</div>
                         <div class="toolbox-actions">
-                            <button id="np-import-legacy" class="btn-secondary" data-i18n="ccore_nai_import_legacy">导入旧配置</button>
-                            <button id="np-sync-images" class="btn-secondary" data-i18n="ccore_nai_sync_images">同步旧配置图片到智绘姬</button>
+                            <button id="np-rebuild-media-index" class="btn-secondary">扫描重建媒体索引</button>
                             <button id="np-print-config" class="btn-secondary" data-i18n="ccore_nai_print_config">打印配置</button>
-                            <button id="np-print-chatu8" class="btn-secondary">打印智绘姬预设</button>
-                            <button id="np-import-chatu8-chars" class="btn-secondary">从智绘姬导入角色</button>
-                            <button id="np-import-chatu8-presets" class="btn-secondary">从智绘姬导入预设</button>
-                            <button id="np-migrate-chatu8-chat" class="btn-secondary">迁移当前聊天智绘姬图片</button>
+                            <button id="np-import-legacy" class="btn-secondary" data-i18n="ccore_nai_import_legacy">导入旧配置</button>
                             <button id="np-backdate-defaults" class="btn-secondary">回填默认预设日期</button>
                         </div>
+
+                        <div class="form-section-title" style="margin-top:18px;">智绘姬迁移与兼容</div>
+                        <div class="toolbox-actions">
+                            <button id="np-import-chatu8-chars" class="btn-secondary">从智绘姬导入角色</button>
+                            <button id="np-import-chatu8-presets" class="btn-secondary">从智绘姬导入预设</button>
+                            <button id="np-migrate-chatu8-chat" class="btn-secondary">迁移聊天智绘姬图片</button>
+                            <button id="np-sync-images" class="btn-secondary" data-i18n="ccore_nai_sync_images">同步旧配置图片到智绘姬</button>
+                            <button id="np-print-chatu8" class="btn-secondary">打印智绘姬预设</button>
+                        </div>
+
                         <div id="np-tools-result" class="np-tools-result"></div>
                     </div>
                 </div>

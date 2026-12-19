@@ -840,6 +840,10 @@ button:disabled,
     flex-wrap: wrap;
 }
 
+.form-group.cc-mod-pick > div {
+    flex: 0 0 auto;
+}
+
 .cc-mod-pick-title {
     font-weight: bold;
     white-space: nowrap;

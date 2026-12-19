@@ -22,7 +22,7 @@ import { resolvePreset } from '../services/image/presetResolver.js';
 import imageCharacterStore from '../singleton/imageCharacterStore.js';
 import { resolveCharacterRefForParser } from '../services/image/characterResolver.js';
 import { normalizeImagePlan } from '../services/image/imagePlanModel.js';
-import { parseImagePlanText, serializeImagePlanToTags } from '../services/image/imagePlanParser.js';
+import { parseImagePlanText, serializeImagePlanToTags, mergeImagePlansCore, preserveImagesOnEditedSlots } from '../services/image/imagePlanParser.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
 import { createEmptyImagePlanVersion, readImagePlanVersion, writeImagePlanVersion, saveImagePlan, deleteImagePlan, addSlotToPlanVersion, getOuterSwipeId } from '../services/image/imagePlanStore.js';
 import { deletePlanDiskImages } from '../services/image/slotImageService.js';
@@ -283,6 +283,9 @@ function toggleInlineMenu(triggerButton, mesId) {
     // 向右展开：菜单插入到 Cc 之后（同一浮动容器内，横向排列）
     triggerButton.after(currentMenu);
 
+    // 桌面端单行防溢出：若超出消息底部可用宽度，将多余项收纳到向上展开的「⋯」菜单
+    fitDesktopMenuOverflow(triggerButton, currentMenu);
+
     // Cc 激活样式
     triggerButton.css({
         backgroundColor: 'rgba(128, 128, 128, 0.3)',
@@ -305,6 +308,77 @@ function toggleInlineMenu(triggerButton, mesId) {
 }
 
 /**
+ * 桌面端单行溢出收纳：将右侧放不下的生成器框移入「⋯」向上弹出菜单，保持紧贴消息底部单行
+ */
+function fitDesktopMenuOverflow(triggerButton, menu) {
+    if (isNarrowViewport() || !menu?.[0]) return;
+    const menuEl = menu[0];
+    const hostContainer = menuEl.closest('.mes_block') || menuEl.closest('.mes') || menuEl.parentElement;
+    if (!hostContainer) return;
+
+    const getAvailableRight = () => hostContainer.getBoundingClientRect().right - 8;
+    const isOverflowing = () => {
+        const rect = menuEl.getBoundingClientRect();
+        return rect.right > getAvailableRight();
+    };
+
+    if (!isOverflowing()) return;
+
+    const boxes = Array.from(menuEl.children).filter(el => el.classList?.contains(MENU_BOX_CLASS));
+    // 末位是 Swipe 管理框，保持可见；仅折叠中间的生成器框（优先折叠自定义，最后才是配图）
+    const swipeBox = boxes[boxes.length - 1] || null;
+    const candidates = boxes.filter((el) => {
+        if (el === swipeBox) return false;
+        const verKey = el.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
+        return verKey !== 'modules';
+    });
+    // 优先把自定义生成器放进候选末尾先收起，配图放最后
+    candidates.sort((a, b) => {
+        const ka = a.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
+        const kb = b.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
+        if (ka === IMAGE_GEN_NAME && kb !== IMAGE_GEN_NAME) return -1;
+        if (kb === IMAGE_GEN_NAME && ka !== IMAGE_GEN_NAME) return 1;
+        return 0;
+    });
+    if (candidates.length === 0) return;
+
+    const moreWrap = $('<div>').addClass('ccore-mes-menu-more-wrap');
+    const moreBox = $('<div>').addClass(`${MENU_BOX_CLASS} ccore-mes-menu-more-btn`);
+    const moreBtn = $('<div>')
+        .attr('title', '更多生成任务')
+        .attr('role', 'button')
+        .attr('tabindex', '0')
+        .addClass(`${MENU_BTN_CLASS} interactable`)
+        .html('<i class="fa-solid fa-ellipsis"></i>');
+    const popover = $('<div>').addClass('ccore-mes-menu-more-popover');
+
+    moreBtn.on('click', (e) => {
+        e.stopPropagation();
+        moreWrap.toggleClass('is-open');
+    });
+    moreBox.append(moreBtn);
+    moreWrap.append(moreBox, popover);
+
+    if (swipeBox) {
+        $(swipeBox).before(moreWrap);
+    } else {
+        menu.append(moreWrap);
+    }
+
+    const folded = [];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+        if (!isOverflowing()) break;
+        const box = candidates[i];
+        folded.unshift(box);
+        popover.prepend(box);
+    }
+
+    if (folded.length === 0) {
+        moreWrap.remove();
+    }
+}
+
+/**
  * 创建 inline 菜单（多框横向排列）
  *
  * 布局：[模块框: 版本切换 重新生成 弹窗生成 编辑 继续 转移] [gen1框: label 版本切换 重新生成 弹窗生成 编辑 继续] ...
@@ -317,7 +391,7 @@ function createInlineMenu(triggerButton, mesId) {
 
     // 1. 模块框：仅模块异步开启时出现（编辑/继续/转移一起隐藏）
     if (isModuleAsyncEnabled()) {
-        const moduleRegenIcon = hasPendingResult('modules', mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
+        const moduleRegenIcon = hasPendingResult('modules', mesId) ? 'fa-hourglass-half' : 'fa-play';
         const moduleActions = [
             { action: 'regenerate', icon: moduleRegenIcon, title: '生成模块', needAsync: true },
             { action: 'edit', icon: 'fa-pen-to-square', title: '编辑模块', needAsync: true },
@@ -327,26 +401,26 @@ function createInlineMenu(triggerButton, mesId) {
         menu.append(createMenuBox(moduleActions, true, triggerButton, mesId, null, 'modules'));
     }
 
-    // 2. 各 generator 框：每个启用的 generator 一个重新生成 + 编辑 + 版本切换（带 displayName label）
+    // 2. 正文配图框（对齐生成任务栏顺序：模块 → 配图 → 自定义 generator）
+    if (configManager.isImageGenerationEnabled()) {
+        const imageRegenIcon = hasPendingResult(IMAGE_GEN_NAME, mesId) ? 'fa-hourglass-half' : 'fa-play';
+        const imageActions = [
+            { action: `generate:${IMAGE_GEN_NAME}`, icon: imageRegenIcon, title: '生成配图规划', needAsync: false },
+            { action: `edit:${IMAGE_GEN_NAME}`, icon: 'fa-pen-to-square', title: '编辑配图方案', needAsync: false },
+        ];
+        menu.append(createMenuBox(imageActions, true, triggerButton, mesId, '配图', IMAGE_GEN_NAME));
+    }
+
+    // 3. 各自定义 generator 框：每个启用的 generator 一个生成 + 编辑 + 版本切换（带 displayName label）
     const generators = configManager.getGenerators(); // 默认只返回启用的
     for (const gen of generators) {
-        const genRegenIcon = hasPendingResult(gen.name, mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
+        const genRegenIcon = hasPendingResult(gen.name, mesId) ? 'fa-hourglass-half' : 'fa-play';
         const genActions = [
             { action: `generate:${gen.name}`, icon: genRegenIcon, title: `生成${gen.displayName}`, needAsync: true },
             { action: `edit:${gen.name}`, icon: 'fa-pen-to-square', title: `编辑${gen.displayName}`, needAsync: true },
             { action: `continue:${gen.name}`, icon: 'fa-forward', title: `继续生成${gen.displayName}`, needAsync: true },
         ];
         menu.append(createMenuBox(genActions, true, triggerButton, mesId, gen.displayName, gen.name));
-    }
-
-    // 2.5 正文配图框（仅 image_config.enabled 开启时显示：生成 / 弹窗生成 / 编辑）
-    if (configManager.isImageGenerationEnabled()) {
-        const imageRegenIcon = hasPendingResult(IMAGE_GEN_NAME, mesId) ? 'fa-hourglass-half' : 'fa-arrows-rotate';
-        const imageActions = [
-            { action: `generate:${IMAGE_GEN_NAME}`, icon: imageRegenIcon, title: 'AI 配图规划', needAsync: false },
-            { action: `edit:${IMAGE_GEN_NAME}`, icon: 'fa-pen-to-square', title: '编辑配图方案', needAsync: false },
-        ];
-        menu.append(createMenuBox(imageActions, true, triggerButton, mesId, '配图', IMAGE_GEN_NAME));
     }
 
     // 3. 独立节点管理框（菜单末位）：插入一新空白节点 / 删除当前外层节点（均对所有 generator 生效，后续 key 随之后移/前移）
@@ -538,7 +612,7 @@ function createMenuBox(actions, asyncEnabled, triggerButton, mesId, label, genNa
         if (isGenerate) {
             const genForPrompt = action === 'regenerate' ? 'modules' : action.substring('generate:'.length);
             const promptBtn = $('<div>')
-                .attr('title', '弹窗生成（编辑提示词后生成）')
+                .attr('title', '编辑提示词后生成')
                 .attr('data-generator', genForPrompt)
                 .addClass(`mes_ai_prompt_generate ${MENU_BTN_CLASS} interactable`)
                 .attr('tabindex', '0')
@@ -2515,9 +2589,9 @@ function setRegenButtonState(button, state, generatorName = 'modules', mesId) {
             break;
         default: { // IDLE — 根据是否有待处理结果决定图标
             const hasPending = mesId !== undefined && hasPendingResult(generatorName, mesId);
-            const idleIcon = hasPending ? 'fa-hourglass-half' : 'fa-arrows-rotate';
+            const idleIcon = hasPending ? 'fa-hourglass-half' : 'fa-play';
             button.html(`<i class="fa-solid ${idleIcon}"></i>`)
-                .attr('title', hasPending ? '有待处理结果，点击查看' : '重新生成')
+                .attr('title', hasPending ? '有待处理结果，点击查看' : '生成')
                 .css('opacity', 0.7);
         }
     }
@@ -2704,6 +2778,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             <div class="ccore-img-edit-toolbar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:11px;">
                 <div class="ccore-img-edit-slots" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-right:auto;"></div>
                 <button type="button" class="ccore-img-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="在当前方案下新增一个图形化配图槽位">+ 新增槽位</button>
+                <button type="button" class="ccore-img-edit-merge menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;display:none;" title="将另一个版本的槽位追加合并到当前方案">合并方案</button>
                 <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="按当前正文段落填入 <image> 示例标签">填入示例</button>
             </div>
             <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <image>...</image> 与 [scene|...]/[char|...] 标签；或点击上方「+ 新增槽位」图形化添加" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
@@ -2795,6 +2870,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         $textarea.data('saved-value', text);
         $verLabel.text(`${idx + 1}\u200b/\u200b${ids.length}`);
         $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', ids.length > 1 ? 'visible' : 'hidden');
+        $editArea.find('.ccore-img-edit-merge').css('display', ids.length >= 2 ? '' : 'none');
         renderSlotChips(plan, planSwipeId);
         refreshLiveParseStatus();
         scrollTextareaToBottom($textarea);
@@ -2917,6 +2993,56 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         });
     });
 
+    $editArea.find('.ccore-img-edit-merge').on('click', async (e) => {
+        e.stopPropagation();
+        if (ids.length < 2 || currentIndex < 0) return;
+        if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) {
+            showToast('文本框有未保存改动，请先点右上角 ✓ 保存或 ✕ 取消', 'warning');
+            return;
+        }
+        const targetSwipe = ids[currentIndex];
+        const otherEntries = ids
+            .map((sid, idx) => ({ sid, idx, plan: readImagePlanVersion(mesId, outerSwipeId, sid) }))
+            .filter(item => item.sid !== targetSwipe && item.plan);
+        if (otherEntries.length === 0) return;
+
+        const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left', fontSize: '13px' });
+        const $sel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' });
+        for (const item of otherEntries) {
+            const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
+            $sel.append($('<option>').val(String(item.sid)).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）`));
+        }
+        const $delCb = $('<input type="checkbox">');
+        $body.append(
+            $('<p>').css('margin', 0).text(`将所选版本的全部槽位与已生成图片追加合并到当前版本 ${currentIndex + 1}（slotId 自动重编避免冲突）：`),
+            $sel,
+            $('<label>').css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
+                .append($delCb, document.createTextNode('合并后删除源方案（保留磁盘图片文件）')),
+        );
+
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
+            okButton: '确认合并',
+            cancelButton: '取消',
+        }).show();
+        if (result !== POPUP_RESULT.AFFIRMATIVE) return;
+
+        const srcSwipe = Number($sel.val());
+        const targetPlan = readImagePlanVersion(mesId, outerSwipeId, targetSwipe);
+        const sourcePlan = readImagePlanVersion(mesId, outerSwipeId, srcSwipe);
+        if (!targetPlan || !sourcePlan) return;
+
+        const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+        const { plan: merged, addedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
+        writeImagePlanVersion(mesId, outerSwipeId, targetSwipe, merged);
+        if ($delCb.prop('checked')) {
+            deleteImagePlan(mesId, outerSwipeId, srcSwipe);
+        }
+        refreshIds();
+        const nextIdx = Math.max(0, ids.indexOf(targetSwipe));
+        loadVersion(nextIdx);
+        showToast(`已合并 ${addedCount} 个槽位到版本 ${nextIdx + 1}`, 'success');
+    });
+
     $editArea.find('.ccore-img-edit-sample').on('click', (e) => {
         e.stopPropagation();
         const { paragraphs, defaultSize } = getParseParams();
@@ -2969,15 +3095,9 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         const prevPlan = targetId !== null ? readImagePlanVersion(mesId, outerSwipeId, targetId) : null;
         const prevSlots = Array.isArray(prevPlan?.slots) ? prevPlan.slots : [];
 
-        // 按 slotId / 顺序尽量保留已生成的图片指针，避免微调文本丢失已出图
-        const mergedSlots = parsed.slots.map((slot, idx) => {
-            const matchedPrev = prevSlots.find(s => s && s.slotId === slot.slotId) || prevSlots[idx];
-            if (!matchedPrev) return slot;
-            return {
-                ...slot,
-                images: Array.isArray(matchedPrev.images) ? matchedPrev.images : [],
-                activeImageId: matchedPrev.activeImageId || '',
-            };
+        // 按 slotId → anchor.quote → 数量一致时同索引，精准保留已生成的图片指针与 migratedFrom 元数据
+        const mergedSlots = preserveImagesOnEditedSlots(parsed.slots, prevSlots, {
+            explicitSlotIds: parsed.explicitSlotIds,
         });
 
         const nextPlan = normalizeImagePlan({
@@ -3166,6 +3286,7 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
         $textarea.data('saved-value', versions[ids[idx]] || '');
         $verLabel.text(`${idx + 1}\u200b/\u200b${ids.length}`);
         $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', ids.length > 1 ? 'visible' : 'hidden');
+        $editArea.find('.ccore-img-edit-merge').css('display', ids.length >= 2 ? '' : 'none');
         scrollTextareaToBottom($textarea);
     };
 

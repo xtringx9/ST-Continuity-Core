@@ -84,9 +84,8 @@ function describeGlobalGroupValue(globalCfg, groupKey) {
     }
     if (groupKey === 'api') {
         if (!g.useIndependentApi) return '主 API（跟随 ST 主接口）';
-        const model = g.customApi?.model || '未选模型';
         const url = g.customApi?.apiurl || '未填 URL';
-        return `独立 API · ${model} (${url})`;
+        return `独立 API · ${url}`;
     }
     if (groupKey === 'model') {
         const m = g.customApi?.model || '未设置';
@@ -98,7 +97,7 @@ function describeGlobalGroupValue(globalCfg, groupKey) {
     return '';
 }
 
-function buildApiHtml(prefix, useIndependentApi, customApi, apiManagerEnabled, apiProfiles) {
+function buildApiHtml(prefix, useIndependentApi, customApi, apiManagerEnabled, apiProfiles, { hideModel = false } = {}) {
     const ca = customApi && typeof customApi === 'object' ? customApi : {};
     const apiProfileOptions = apiManagerEnabled && apiProfiles.length > 0
         ? `<div class="form-group form-full-width">
@@ -109,6 +108,14 @@ function buildApiHtml(prefix, useIndependentApi, customApi, apiManagerEnabled, a
                 </select>
            </div>`
         : '';
+
+    const modelBlock = hideModel ? '' : `
+            <label style="margin-top:8px;">${escapeHtml(translate('ccore_settings_fetch_models'))}:</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+                <select id="${prefix}-custom-api-model" style="flex:1;"></select>
+                <input type="text" id="${prefix}-custom-api-model-custom" value="${escapeHtml(ca.model || '')}" placeholder="${escapeHtml(translate('ccore_settings_custom_api_model_manual'))}" style="flex:1; display:none;">
+                <button type="button" id="${prefix}-custom-api-fetch" class="btn-secondary">${escapeHtml(translate('ccore_settings_fetch_models'))}</button>
+            </div>`;
 
     return `
         <div class="form-group form-full-width">
@@ -123,12 +130,7 @@ function buildApiHtml(prefix, useIndependentApi, customApi, apiManagerEnabled, a
             <input type="text" id="${prefix}-custom-api-url" value="${escapeHtml(ca.apiurl || '')}" placeholder="https://api.openai.com/v1">
             <label style="margin-top:8px;">API Key:</label>
             <input type="password" id="${prefix}-custom-api-key" value="${escapeHtml(ca.key || '')}" placeholder="sk-...">
-            <label style="margin-top:8px;">${escapeHtml(translate('ccore_settings_fetch_models'))}:</label>
-            <div style="display:flex; gap:6px; align-items:center;">
-                <select id="${prefix}-custom-api-model" style="flex:1;"></select>
-                <input type="text" id="${prefix}-custom-api-model-custom" value="${escapeHtml(ca.model || '')}" placeholder="${escapeHtml(translate('ccore_settings_custom_api_model_manual'))}" style="flex:1; display:none;">
-                <button type="button" id="${prefix}-custom-api-fetch" class="btn-secondary">${escapeHtml(translate('ccore_settings_fetch_models'))}</button>
-            </div>
+            ${modelBlock}
             <label style="margin-top:8px;">${escapeHtml(translate('ccore_settings_custom_api_source'))}:</label>
             <select id="${prefix}-custom-api-source">
                 <option value="openai" ${ca.source === 'claude' || ca.source === 'custom' ? '' : 'selected'}>OpenAI</option>
@@ -211,7 +213,7 @@ async function fetchModelsForApiConfig({ apiurl, key, secretId, source = 'openai
     return models;
 }
 
-function bindCustomApiControls(container, prefix, targetObj, apiProfiles, onChange) {
+function bindCustomApiControls(container, prefix, targetObj, apiProfiles, onChange, { hideModel = false } = {}) {
     const $ = (suffix) => container.querySelector(`#${prefix}-${suffix}`);
     if (!targetObj.customApi || typeof targetObj.customApi !== 'object') {
         targetObj.customApi = { ...DEFAULT_CUSTOM_API };
@@ -263,7 +265,9 @@ function bindCustomApiControls(container, prefix, targetObj, apiProfiles, onChan
             customApi.apiurl = $('custom-api-url').value;
             customApi.key = $('custom-api-key').value;
             if (customApi.key) customApi.secretId = '';
-            customApi.model = modelSel?.value === MANUAL ? (modelCustom?.value || '').trim() : (modelSel?.value || '');
+            if (!hideModel && modelSel) {
+                customApi.model = modelSel.value === MANUAL ? (modelCustom?.value || '').trim() : (modelSel.value || '');
+            }
             customApi.source = $('custom-api-source')?.value || 'openai';
             const tempVal = parseFloat($('custom-api-temperature')?.value);
             customApi.temperature = Number.isFinite(tempVal) ? tempVal : 0.3;
@@ -377,18 +381,18 @@ function renderScopeOverrideForm(doc, container, {
     const effUseInd = isApiOv ? (ov.useIndependentApi === true) : (g.useIndependentApi === true);
     const effApi = isApiOv ? (ov.customApi || {}) : (g.customApi || {});
 
-    const groupCard = (groupKey, title, overridden, controlHtml) => `
-        <div class="cc-form-section" style="padding:${compact ? '10px 12px' : '12px 14px'};margin-bottom:10px;">
+    const groupCard = (groupKey, title, overridden, controlHtml, { disabled = false, disabledHint = '' } = {}) => `
+        <div class="cc-form-section" style="padding:${compact ? '10px 12px' : '12px 14px'};margin-bottom:10px;${disabled ? 'opacity:0.55;' : ''}">
             <div class="form-section-title cc-section-head" style="margin-bottom:${overridden ? '8px' : '4px'};">
                 <span>${escapeHtml(title)}</span>
-                <label class="async-toggle" style="padding:2px 8px;margin:0;border-radius:4px;font-weight:normal;">
-                    <input type="checkbox" data-ov-toggle="${groupKey}" ${overridden ? 'checked' : ''}>
+                <label class="async-toggle" style="padding:2px 8px;margin:0;border-radius:4px;font-weight:normal;${disabled ? 'cursor:not-allowed;' : ''}">
+                    <input type="checkbox" data-ov-toggle="${groupKey}" ${overridden ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
                     <span>单独覆写</span>
                 </label>
             </div>
             ${overridden
                 ? controlHtml
-                : `<div style="font-size:12px;opacity:0.72;">跟随全局：${escapeHtml(describeGlobalGroupValue(g, groupKey))}</div>`}
+                : `<div style="font-size:12px;opacity:0.72;">${escapeHtml(disabled && disabledHint ? disabledHint : `跟随全局：${describeGlobalGroupValue(g, groupKey)}`)}</div>`}
         </div>
     `;
 
@@ -409,17 +413,17 @@ function renderScopeOverrideForm(doc, container, {
         </div>
     `;
 
-    const apiControl = buildApiHtml(prefix, ov.useIndependentApi === true, ov.customApi, apiManagerEnabled, apiProfiles);
+    const apiControl = buildApiHtml(prefix, ov.useIndependentApi === true, ov.customApi, apiManagerEnabled, apiProfiles, { hideModel: true });
 
     const modelControl = `
         <div class="form-group form-full-width" style="margin-bottom:0;">
             <label style="margin-bottom:4px;">覆写模型名（独立于 API 地址/密钥）</label>
             <div style="display:flex; gap:6px; align-items:center;">
-                <select id="${prefix}-ov-model-select" style="flex:1;"></select>
-                <input type="text" id="${prefix}-ov-model-custom" value="${escapeHtml(ov.model || '')}" placeholder="${escapeHtml(translate('ccore_settings_custom_api_model_manual'))}" style="flex:1; display:none;">
-                <button type="button" id="${prefix}-ov-model-fetch" class="btn-secondary">${escapeHtml(translate('ccore_settings_fetch_models'))}</button>
+                <select id="${prefix}-ov-model-select" style="flex:1;" ${effUseInd ? '' : 'disabled'}></select>
+                <input type="text" id="${prefix}-ov-model-custom" value="${escapeHtml(ov.model || '')}" placeholder="${escapeHtml(translate('ccore_settings_custom_api_model_manual'))}" style="flex:1; display:none;" ${effUseInd ? '' : 'disabled'}>
+                <button type="button" id="${prefix}-ov-model-fetch" class="btn-secondary" ${effUseInd ? '' : 'disabled'}>${escapeHtml(translate('ccore_settings_fetch_models'))}</button>
             </div>
-            ${effUseInd ? '' : '<div style="font-size:11px;opacity:0.72;margin-top:4px;">提示：仅在当前生效通道为「独立 API」时生效（目前使用 ST 主 API）。</div>'}
+            ${effUseInd ? '' : '<div style="font-size:11px;opacity:0.78;margin-top:4px;">当前使用 ST 主 API，模型跟随主 API（开启独立 API 后可单独覆写）。</div>'}
         </div>
     `;
 
@@ -445,7 +449,10 @@ function renderScopeOverrideForm(doc, container, {
             ${groupCard('generationMode', GROUP_META.generationMode, isModeOv, modeControl)}
             ${groupCard('preset', GROUP_META.preset, isPresetOv, presetControl)}
             ${groupCard('api', GROUP_META.api, isApiOv, apiControl)}
-            ${groupCard('model', GROUP_META.model, isModelOv, modelControl)}
+            ${groupCard('model', GROUP_META.model, isModelOv, modelControl, {
+                disabled: !effUseInd,
+                disabledHint: '当前使用 ST 主 API，模型跟随主 API（开启独立 API 后可单独覆写）',
+            })}
             ${groupCard('showDebug', GROUP_META.showDebug, isDebugOv, debugControl)}
         </div>
     `;
@@ -490,7 +497,13 @@ function renderScopeOverrideForm(doc, container, {
     }
 
     if (isApiOv) {
-        bindCustomApiControls(container, prefix, ov, apiProfiles, onChange);
+        const prevUseInd = ov.useIndependentApi === true;
+        bindCustomApiControls(container, prefix, ov, apiProfiles, () => {
+            onChange?.();
+            if ((ov.useIndependentApi === true) !== prevUseInd) {
+                rerenderSelf();
+            }
+        }, { hideModel: true });
     }
 
     if (isModelOv) {

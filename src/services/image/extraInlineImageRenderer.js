@@ -9,7 +9,6 @@ import {
     locateAnchorInParagraphs,
 } from './paragraphAnchor.js';
 import {
-    removeSlotFromExtraPlan,
     switchExtraSlotActiveImage,
 } from './extraImageStore.js';
 import {
@@ -28,7 +27,6 @@ import { showToast } from '../../shared/Toast.js';
 
 const EXTRA_IMG_CARD_ATTR = 'data-ccore-extra-img-card';
 const INLINE_IMG_CARD_ATTR = 'data-ccore-inline-image';
-const EXTRA_LIGHTBOX_STYLE_ID = 'ccore-extra-inline-lightbox-style';
 const FA_CLONE_ATTR = 'data-ccore-fa-clone';
 
 function escapeHtml(text) {
@@ -46,18 +44,109 @@ function syncDisplayMaxWidth(doc) {
     doc.documentElement.style.setProperty('--ccore-img-max-width', `${width}px`);
 }
 
+const EXTRA_FA_STYLE_ID = 'ccore-extra-fa-style';
+
+function extractFontAwesomeFontFaces() {
+    if (typeof document === 'undefined') return [];
+    const faces = [];
+    const seen = new Set();
+    const sheets = Array.from(document.styleSheets || []);
+    for (const sheet of sheets) {
+        let rules;
+        try {
+            rules = sheet.cssRules;
+        } catch {
+            continue;
+        }
+        if (!rules) continue;
+        const baseHref = sheet.href || document.baseURI;
+        for (let i = 0; i < rules.length; i++) {
+            const rule = rules[i];
+            if (!rule || rule.type !== 5) continue; // CSSFontFaceRule
+            const text = rule.cssText || '';
+            if (!/font\s*awesome/i.test(text)) continue;
+            // 将相对 url(...) 转为基于所属 stylesheet 的绝对 URL，避免在 iframe 内解析失败
+            const rewritten = text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, quote, rawUrl) => {
+                const u = String(rawUrl || '').trim();
+                if (!u || /^data:|^blob:|^https?:|^\//i.test(u)) return full;
+                try {
+                    const abs = new URL(u, baseHref).href;
+                    return `url(${quote || '"'}${abs}${quote || '"'})`;
+                } catch {
+                    return full;
+                }
+            });
+            if (!seen.has(rewritten)) {
+                seen.add(rewritten);
+                faces.push(rewritten);
+            }
+        }
+    }
+    return faces;
+}
+
 function ensureFontAwesomeInDoc(doc) {
     if (!doc?.head || typeof document === 'undefined' || doc === document) return;
-    if (doc.head.querySelector(`link[${FA_CLONE_ATTR}="1"]`)) return;
-    const links = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'));
-    for (const srcLink of links) {
-        const href = srcLink.href || srcLink.getAttribute('href') || '';
-        if (!/font-?awesome|\/all(\.min)?\.css/i.test(href)) continue;
+    const clonedHrefs = new Set(
+        Array.from(doc.head.querySelectorAll(`link[${FA_CLONE_ATTR}="1"]`))
+            .map(l => l.href || l.getAttribute('href') || '')
+            .filter(Boolean),
+    );
+    const appendFaLink = (href) => {
+        if (!href || clonedHrefs.has(href)) return;
         const clone = doc.createElement('link');
         clone.rel = 'stylesheet';
-        clone.href = srcLink.href;
+        clone.href = href;
         clone.setAttribute(FA_CLONE_ATTR, '1');
         doc.head.appendChild(clone);
+        clonedHrefs.add(href);
+    };
+
+    // 仅克隆文件名明确属于独立 FontAwesome CSS 的 <link>，严禁克隆 ST 主 style.css / themes / extensions
+    const faFileRe = /(?:^|\/)(?:font-?awesome[^/]*|fontawesome[^/]*|all(?:\.min)?|fa-(?:all|solid|regular|brands|v4-shims)(?:\.min)?|(?:solid|regular|brands)(?:\.min)?)\.css(?:[?#]|$)/i;
+    const excludeRe = /\/(?:style|themes|extensions)\b/i;
+    const links = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'));
+    for (const srcLink of links) {
+        const rawHref = srcLink.href || srcLink.getAttribute('href') || '';
+        if (!rawHref || excludeRe.test(rawHref) || !faFileRe.test(rawHref)) continue;
+        appendFaLink(rawHref);
+    }
+
+    // 零污染兜底：仅提取 FontAwesome 的 @font-face 与行内图实际使用的少量图标规则，不引入任何宿主页布局 CSS
+    if (!doc.getElementById(EXTRA_FA_STYLE_ID)) {
+        const fontFaces = extractFontAwesomeFontFaces();
+        const style = doc.createElement('style');
+        style.id = EXTRA_FA_STYLE_ID;
+        style.setAttribute('data-ccore-fa-style', '1');
+        style.textContent = `
+${fontFaces.join('\n')}
+.fa-solid, .fa-regular {
+    font-family: "Font Awesome 6 Free", "Font Awesome 5 Free", "FontAwesome";
+    font-style: normal;
+    font-variant: normal;
+    line-height: 1;
+    text-rendering: auto;
+    -webkit-font-smoothing: antialiased;
+    display: inline-block;
+}
+.fa-solid { font-weight: 900; }
+.fa-regular { font-weight: 400; }
+.fa-spin { animation: ccore-fa-spin 1.2s infinite linear; }
+@keyframes ccore-fa-spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+.fa-image::before { content: "\\f03e"; }
+.fa-pen-to-square::before { content: "\\f044"; }
+.fa-play::before { content: "\\f04b"; }
+.fa-spinner::before { content: "\\f110"; }
+.fa-triangle-exclamation::before { content: "\\f071"; }
+.fa-expand::before { content: "\\f065"; }
+.fa-heart::before { content: "\\f004"; }
+.fa-trash-can::before { content: "\\f2ed"; }
+.fa-xmark::before { content: "\\f00d"; }
+        `.trim();
+        doc.head.appendChild(style);
     }
 }
 
@@ -66,62 +155,69 @@ function ensureExtraInlineAssets(doc) {
     ensureInlineImageCss(doc);
     ensureFontAwesomeInDoc(doc);
     syncDisplayMaxWidth(doc);
-    if (doc.getElementById(EXTRA_LIGHTBOX_STYLE_ID)) return;
-    const style = doc.createElement('style');
-    style.id = EXTRA_LIGHTBOX_STYLE_ID;
-    style.textContent = `
-        dialog.ccore-extra-lightbox {
-            border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
-            border-radius: 10px;
-            padding: 10px;
-            max-width: 92vw;
-            max-height: 92vh;
-            background: var(--bg-card, #18181c);
-            color: var(--text-primary, #f3f4f6);
-            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
-            margin: auto;
-        }
-        dialog.ccore-extra-lightbox::backdrop {
-            background: rgba(0, 0, 0, 0.72);
-        }
-        .ccore-extra-lightbox-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            margin-bottom: 8px;
-            font-size: 12px;
-        }
-        .ccore-extra-lightbox-img {
-            display: block;
-            max-width: 86vw;
-            max-height: 78vh;
-            object-fit: contain;
-            border-radius: 6px;
-        }
-    `;
-    doc.head.appendChild(style);
 }
 
-function openExtraLightbox(doc, img, slot) {
-    if (!doc?.body || !img?.path) return;
-    doc.querySelector('dialog.ccore-extra-lightbox')?.remove();
+function openExtraLightbox(doc, slot, startImageId) {
+    if (!doc?.body) return;
+    const images = Array.isArray(slot?.images) ? slot.images : [];
+    if (images.length === 0) return;
+
+    doc.querySelector('dialog.ccore-img-lightbox')?.remove();
+    let currentIdx = Math.max(0, images.findIndex(img => img.imageId === startImageId));
     const dlg = doc.createElement('dialog');
-    dlg.className = 'ccore-extra-lightbox';
-    const title = slot?.prompt?.scene || slot?.slotId || '番外配图';
-    dlg.innerHTML = `
-        <div class="ccore-extra-lightbox-head">
-            <span>${escapeHtml(title)}</span>
-            <button type="button" class="btn-secondary" data-act="close" style="padding:2px 8px;font-size:12px;">✕</button>
-        </div>
-        <img class="ccore-extra-lightbox-img" src="${escapeHtml(toFetchUrl(img.path))}" alt="${escapeHtml(title)}" />
-    `;
-    const close = () => {
+    dlg.className = 'ccore-img-lightbox';
+
+    const closeLb = () => {
         try { if (dlg.open) dlg.close(); } catch { /* 忽略 */ }
         dlg.remove();
     };
-    dlg.querySelector('[data-act="close"]')?.addEventListener('click', close);
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+
+    const renderLb = () => {
+        const img = images[currentIdx];
+        const multi = images.length > 1;
+        const seedText = img.seed !== null && img.seed !== undefined ? `Seed: ${img.seed}` : 'Seed: 未知';
+        dlg.innerHTML = `
+            <div class="ccore-img-lightbox-body">
+                <img class="ccore-img-lightbox-img" src="${escapeHtml(toFetchUrl(img.path))}" alt="${escapeHtml(slot.slotId)}" />
+            </div>
+            <div class="ccore-img-lightbox-bar">
+                ${multi ? '<button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="prev" title="上一张">‹ 上一张</button>' : ''}
+                <span>${currentIdx + 1} / ${images.length} · ${escapeHtml(slot.prompt?.size || '')} · ${escapeHtml(seedText)}</span>
+                ${multi ? '<button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="next" title="下一张">下一张 ›</button>' : ''}
+                <button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="close" title="关闭">✕ 关闭</button>
+            </div>
+        `;
+        dlg.querySelector('[data-lb="prev"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            currentIdx = (currentIdx - 1 + images.length) % images.length;
+            renderLb();
+        });
+        dlg.querySelector('[data-lb="next"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            currentIdx = (currentIdx + 1) % images.length;
+            renderLb();
+        });
+        dlg.querySelector('[data-lb="close"]')?.addEventListener('click', closeLb);
+    };
+
+    dlg.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        closeLb();
+    });
+    dlg.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft' && images.length > 1) {
+            currentIdx = (currentIdx - 1 + images.length) % images.length;
+            renderLb();
+        } else if (e.key === 'ArrowRight' && images.length > 1) {
+            currentIdx = (currentIdx + 1) % images.length;
+            renderLb();
+        }
+    });
+    dlg.addEventListener('click', (e) => {
+        if (e.target === dlg) closeLb();
+    });
+
+    renderLb();
     doc.body.appendChild(dlg);
     dlg.showModal();
 }
@@ -235,7 +331,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         if (activeIdx < 0) {
             if (readOnly) continue;
             const pill = doc.createElement('div');
-            pill.className = 'ccore-cc-capsule ccore-inline-image-pill';
+            pill.className = 'ccore-cc-pill ccore-inline-image-pill';
             pill.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
             pill.setAttribute(INLINE_IMG_CARD_ATTR, '1');
             pill.setAttribute('data-slot-id', slot.slotId);
@@ -246,8 +342,8 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             if (isGen) {
                 const abortBtn = buildCcPillButton(doc, {
                     iconClass: 'fa-solid fa-spinner fa-spin',
-                    label: '中止',
-                    title: '正在生图，点击中止',
+                    label: runtime.progressText || '生成中…',
+                    title: '正在生图（点击中止）',
                     onClick: () => {
                         abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
                     },
@@ -267,10 +363,11 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 retryBtn.setAttribute('data-act', 'generate');
                 pill.appendChild(retryBtn);
             } else {
+                const previewDesc = slot.prompt?.scene || slot.anchor?.quote || slot.slotId;
                 const genBtn = buildCcPillButton(doc, {
-                    iconClass: 'fa-solid fa-paintbrush',
-                    label: slot.slotId,
-                    title: slot.prompt?.scene || '生成图片',
+                    iconClass: 'fa-regular fa-image',
+                    label: '生成',
+                    title: `生成配图：${previewDesc}`,
                     onClick: () => {
                         generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
                     },
@@ -281,7 +378,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
 
             const editBtn = buildCcPillButton(doc, {
                 iconClass: 'fa-solid fa-pen-to-square',
-                title: '编辑配图槽位',
+                title: `编辑配图槽位 ${slot.slotId}`,
                 onClick: () => {
                     openImageSlotEditor({
                         mesId,
@@ -295,24 +392,6 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             });
             editBtn.setAttribute('data-act', 'edit');
             pill.appendChild(editBtn);
-
-            const delBtn = buildCcPillButton(doc, {
-                iconClass: 'fa-solid fa-trash-can',
-                title: '删除该槽位',
-                className: 'danger',
-                onClick: async () => {
-                    const ok = await confirmWithDialog(doc, {
-                        title: '删除槽位',
-                        message: `确定删除番外配图槽位「${escapeHtml(slot.slotId)}」？`,
-                        confirmText: '删除',
-                    });
-                    if (!ok) return;
-                    removeSlotFromExtraPlan(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-                    onRefresh?.();
-                },
-            });
-            delBtn.setAttribute('data-act', 'delete');
-            pill.appendChild(delBtn);
 
             mountCardAtAnchor(pill, articleEl, located, afterCursors);
             continue;
@@ -344,7 +423,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         const expandBtn = buildCcPillButton(doc, {
             iconClass: 'fa-solid fa-expand',
             title: '查看大图预览',
-            onClick: () => openExtraLightbox(doc, currentImg, slot),
+            onClick: () => openExtraLightbox(doc, slot, currentImg.imageId),
         });
         expandBtn.setAttribute('data-act', 'expand');
         topBar.appendChild(expandBtn);
@@ -431,7 +510,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         if (!readOnly) {
             const regenIcon = runtime.status === 'generating'
                 ? 'fa-solid fa-spinner fa-spin'
-                : (runtime.status === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-arrows-rotate');
+                : (runtime.status === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-play');
             const regenBtn = buildCcPillButton(doc, {
                 iconClass: regenIcon,
                 title: runtime.status === 'generating'

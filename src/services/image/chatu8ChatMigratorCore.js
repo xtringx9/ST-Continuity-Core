@@ -284,11 +284,11 @@ export function computeMigratedSlotAnchor(rawBody, tagStartPos, { startTag = 'im
 }
 
 /**
- * 扫描当前聊天的智绘姬文内图，生成按楼层汇总的迁移计划
+ * 扫描聊天的智绘姬文内图（遍历全部外层 swipe 分支），生成按 (楼层, swipe) 汇总的迁移计划
  * @param {Array<Object>} chatMessages
  * @param {Object} chatu8Settings
  * @param {{ hasExistingPlanFn?: (mesId: number, outerSwipeId: number|string) => boolean, defaultSize?: string }} [options]
- * @returns {{ floors: Array<Object>, summary: { matchedFloors: number, totalSlots: number, totalImages: number, missingImages: number, conflictFloors: number } }}
+ * @returns {{ floors: Array<Object>, summary: { matchedFloors: number, totalBranches: number, nonActiveBranches: number, totalSlots: number, totalImages: number, missingImages: number, conflictFloors: number } }}
  */
 export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, {
     hasExistingPlanFn = null,
@@ -301,6 +301,8 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
     const endTag = chatu8.endTag || '###';
 
     const floors = [];
+    const matchedFloorSet = new Set();
+    let nonActiveBranches = 0;
     let totalSlots = 0;
     let totalImages = 0;
     let missingImages = 0;
@@ -309,92 +311,117 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
     for (let mesId = 0; mesId < messages.length; mesId++) {
         const mes = messages[mesId];
         if (!mes) continue;
-        const outerSwipeId = mes.swipe_id ?? 0;
-        const rawBody = typeof mes.mes === 'string'
-            ? mes.mes
-            : (Array.isArray(mes.swipes) ? String(mes.swipes[outerSwipeId] || '') : '');
-        if (!rawBody) continue;
+        const activeSwipeId = Number.isFinite(Number(mes.swipe_id)) ? Math.trunc(Number(mes.swipe_id)) : 0;
+        const hasSwipesArr = Array.isArray(mes.swipes) && mes.swipes.length > 0;
+        const branches = [];
 
-        const tags = extractChatu8TagsFromBody(rawBody, { startTag, endTag });
-        if (tags.length === 0) continue;
-
-        const seenMd5 = new Set();
-        const slots = [];
-        for (const t of tags) {
-            const md5 = resolveChatu8StorageKey(t.raw, storage, { startTag, endTag });
-            if (!md5) {
-                missingImages += 1;
-                continue;
+        if (hasSwipesArr) {
+            const swipeCount = mes.swipes.length;
+            for (let sIdx = 0; sIdx < swipeCount; sIdx++) {
+                const isActive = sIdx === activeSwipeId;
+                const body = (isActive && typeof mes.mes === 'string' && mes.mes)
+                    ? mes.mes
+                    : (typeof mes.swipes[sIdx] === 'string' ? mes.swipes[sIdx] : '');
+                if (!body) continue;
+                branches.push({ outerSwipeId: sIdx, isActiveSwipe: isActive, swipeCount, rawBody: body });
             }
-            if (seenMd5.has(md5)) continue;
-            seenMd5.add(md5);
-
-            const entry = storage[md5];
-            const rawImgs = Array.isArray(entry?.images) ? entry.images : [];
-            if (rawImgs.length === 0) {
-                missingImages += 1;
-                continue;
+        } else {
+            const body = typeof mes.mes === 'string' ? mes.mes : '';
+            if (body) {
+                branches.push({ outerSwipeId: activeSwipeId, isActiveSwipe: true, swipeCount: 1, rawBody: body });
             }
-
-            const sortedImgs = rawImgs
-                .map((im, origIdx) => ({
-                    uuid: String(im?.uuid || ''),
-                    path: String(im?.path || '').trim(),
-                    isVideo: Boolean(im?.isVideo),
-                    date: Number(im?.date) || 0,
-                    genParams: im?.genParams && typeof im.genParams === 'object' ? { ...im.genParams } : {},
-                    origIdx,
-                }))
-                .filter(im => !im.isVideo && (im.path || im.uuid))
-                .sort((a, b) => a.date - b.date);
-
-            if (sortedImgs.length === 0) continue;
-
-            const rawIdx = typeof entry.index === 'number' && entry.index >= 0
-                ? Math.min(entry.index, sortedImgs.length - 1)
-                : sortedImgs.length - 1;
-
-            const anchor = computeMigratedSlotAnchor(rawBody, t.start, { startTag, endTag });
-            slots.push({
-                slotId: `s${slots.length + 1}`,
-                md5,
-                raw: t.raw,
-                tag: t.tag,
-                promptText: String(entry.change || t.raw || '').trim(),
-                anchor,
-                images: sortedImgs,
-                activeIndex: rawIdx,
-                defaultSize,
-            });
         }
 
-        if (slots.length === 0) continue;
+        for (const branch of branches) {
+            const { outerSwipeId, isActiveSwipe, swipeCount, rawBody } = branch;
+            const tags = extractChatu8TagsFromBody(rawBody, { startTag, endTag });
+            if (tags.length === 0) continue;
 
-        const hasExistingPlan = typeof hasExistingPlanFn === 'function'
-            ? Boolean(hasExistingPlanFn(mesId, outerSwipeId))
-            : Boolean((mes.ccore || mes.extra?.ccore)?.generators?.images?.[String(outerSwipeId)]);
-        if (hasExistingPlan) conflictFloors += 1;
+            const seenMd5 = new Set();
+            const slots = [];
+            for (const t of tags) {
+                const md5 = resolveChatu8StorageKey(t.raw, storage, { startTag, endTag });
+                if (!md5) {
+                    missingImages += 1;
+                    continue;
+                }
+                if (seenMd5.has(md5)) continue;
+                seenMd5.add(md5);
 
-        totalSlots += slots.length;
-        const floorImgCount = slots.reduce((sum, s) => sum + s.images.length, 0);
-        totalImages += floorImgCount;
+                const entry = storage[md5];
+                const rawImgs = Array.isArray(entry?.images) ? entry.images : [];
+                if (rawImgs.length === 0) {
+                    missingImages += 1;
+                    continue;
+                }
 
-        floors.push({
-            mesId,
-            outerSwipeId,
-            speaker: mes.is_user ? (mes.name || '用户') : (mes.name || '角色'),
-            hasExistingPlan,
-            rawBody,
-            cleanedBody: stripChatu8TagsFromBody(rawBody, { startTag, endTag }),
-            slots,
-            imageCount: floorImgCount,
-        });
+                const sortedImgs = rawImgs
+                    .map((im, origIdx) => ({
+                        uuid: String(im?.uuid || ''),
+                        path: String(im?.path || '').trim(),
+                        isVideo: Boolean(im?.isVideo),
+                        date: Number(im?.date) || 0,
+                        genParams: im?.genParams && typeof im.genParams === 'object' ? { ...im.genParams } : {},
+                        origIdx,
+                    }))
+                    .filter(im => !im.isVideo && (im.path || im.uuid))
+                    .sort((a, b) => a.date - b.date);
+
+                if (sortedImgs.length === 0) continue;
+
+                const rawIdx = typeof entry.index === 'number' && entry.index >= 0
+                    ? Math.min(entry.index, sortedImgs.length - 1)
+                    : sortedImgs.length - 1;
+
+                const anchor = computeMigratedSlotAnchor(rawBody, t.start, { startTag, endTag });
+                slots.push({
+                    slotId: `s${slots.length + 1}`,
+                    md5,
+                    raw: t.raw,
+                    tag: t.tag,
+                    promptText: String(entry.change || t.raw || '').trim(),
+                    anchor,
+                    images: sortedImgs,
+                    activeIndex: rawIdx,
+                    defaultSize,
+                });
+            }
+
+            if (slots.length === 0) continue;
+
+            const hasExistingPlan = typeof hasExistingPlanFn === 'function'
+                ? Boolean(hasExistingPlanFn(mesId, outerSwipeId))
+                : Boolean((mes.ccore || mes.extra?.ccore)?.generators?.images?.[String(outerSwipeId)]);
+            if (hasExistingPlan) conflictFloors += 1;
+
+            matchedFloorSet.add(mesId);
+            if (!isActiveSwipe) nonActiveBranches += 1;
+            totalSlots += slots.length;
+            const floorImgCount = slots.reduce((sum, s) => sum + s.images.length, 0);
+            totalImages += floorImgCount;
+
+            floors.push({
+                key: `${mesId}:${outerSwipeId}`,
+                mesId,
+                outerSwipeId,
+                isActiveSwipe,
+                swipeCount,
+                speaker: mes.is_user ? (mes.name || '用户') : (mes.name || '角色'),
+                hasExistingPlan,
+                rawBody,
+                cleanedBody: stripChatu8TagsFromBody(rawBody, { startTag, endTag }),
+                slots,
+                imageCount: floorImgCount,
+            });
+        }
     }
 
     return {
         floors,
         summary: {
-            matchedFloors: floors.length,
+            matchedFloors: matchedFloorSet.size,
+            totalBranches: floors.length,
+            nonActiveBranches,
             totalSlots,
             totalImages,
             missingImages,
@@ -404,7 +431,7 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
 }
 
 /**
- * 将单个楼层的迁移槽位与已独立上传的 ccore 图片指针组装为标准 ImagePlan
+ * 将单个楼层/swipe 的迁移槽位与已独立上传（或去重复用）的 ccore 图片指针组装为标准 ImagePlan
  * @param {Object} floorPlan
  * @param {Array<Array<{ imageId: string, path: string, seed?: number|null, createdAt?: number }>>} uploadedBySlotIdx
  * @param {{ defaultSize?: string }} [options]
@@ -431,6 +458,12 @@ export function buildMigratedImagePlan(floorPlan, uploadedBySlotIdx = [], { defa
                 presetId: '',
                 characters: [],
             },
+            migratedFrom: {
+                source: 'chatu8',
+                md5: String(s.md5 || '').trim(),
+                rawPrompt: String(s.promptText || '').trim(),
+                originalTag: String(s.raw || '').trim(),
+            },
             images: imgs,
             activeImageId: imgs[actIdx].imageId,
         });
@@ -438,6 +471,7 @@ export function buildMigratedImagePlan(floorPlan, uploadedBySlotIdx = [], { defa
 
     const plan = normalizeImagePlan({
         version: '1.0.0',
+        source: 'migrated',
         slots,
         text: '',
     }, { defaultSize });

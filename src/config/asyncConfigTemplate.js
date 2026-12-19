@@ -179,8 +179,12 @@ export function resolveScopeAsyncConfigCore(globalCfg, scopeName = 'modules', { 
         resolved.presetName = String(ov.presetName || '');
     }
     if (ov.useIndependentApi !== undefined || ov.customApi !== undefined) {
+        const nextApi = normalizeCustomApi(ov.customApi);
+        if (!nextApi.model && resolved.customApi?.model) {
+            nextApi.model = resolved.customApi.model;
+        }
         resolved.useIndependentApi = ov.useIndependentApi === true;
-        resolved.customApi = normalizeCustomApi(ov.customApi);
+        resolved.customApi = nextApi;
     }
     if (ov.model !== undefined) {
         resolved.customApi = {

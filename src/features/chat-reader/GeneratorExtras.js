@@ -18,12 +18,12 @@ import {
     resolveGeneratorPromptCandidates,
     findPromptCandidateById,
 } from '../../services/promptLibraryService.js';
-import { parseImagePlanText } from '../../services/image/imagePlanParser.js';
+import { parseImagePlanText, mergeImagePlansCore, preserveImagesOnEditedSlots } from '../../services/image/imagePlanParser.js';
 import { splitPlainTextToParagraphs } from '../../services/image/paragraphAnchor.js';
 import { resolvePreset } from '../../services/image/presetResolver.js';
 import { resolveCharacterRefForParser } from '../../services/image/characterResolver.js';
 import { deletePlanDiskImages, IMAGE_SLOT_STATE_EVENT } from '../../services/image/slotImageService.js';
-import { openImageSlotEditor } from '../../ui/imageSlotEditorModal.js';
+import { ensureInlineImageCss, openImageSlotEditor } from '../../ui/imageSlotEditorModal.js';
 import { getActiveExtraImagePlanFromVersion } from '../../services/image/extraImageBucketCore.js';
 import {
     EXTRA_IMAGE_UPDATED_EVENT,
@@ -1122,6 +1122,15 @@ function renderReaderMetaLabel(entry) {
         const floor = Math.trunc(memFloor);
         metaEl.append(doc.createTextNode(' · '));
         appendFloorLink(floor, `记忆 #${floor}`, `本版生成时使用的楼层记忆，在阅读中打开第 ${floor} 层`);
+    }
+    const usedModel = String(entry?.versions?.[entry.index]?.meta?.model || '').trim();
+    if (usedModel) {
+        metaEl.append(doc.createTextNode(' · '));
+        const modelSpan = doc.createElement('span');
+        modelSpan.className = 'extras-model-tag';
+        modelSpan.textContent = usedModel;
+        modelSpan.title = `生成时使用的 LLM 模型：${usedModel}`;
+        metaEl.appendChild(modelSpan);
     }
 }
 
@@ -2669,6 +2678,7 @@ function openExtraImageManageDialog() {
                     <select id="dlg-extra-plan-ver">${buildPlanOptions(active)}</select>
                     <button type="button" class="btn-secondary" id="dlg-extra-plan-next" title="下一个方案">›</button>
                     <button type="button" class="btn-secondary" id="dlg-extra-plan-new" title="新建空白配图方案">+ 新建方案</button>
+                    <button type="button" class="btn-secondary" id="dlg-extra-plan-merge" title="将另一个版本的配图槽位追加合并到当前方案" disabled>合并方案</button>
                     <button type="button" class="btn-secondary" id="dlg-extra-plan-del" ${active ? '' : 'disabled'}>删除方案</button>
                 </div>
                 <div class="ccore-extra-plan-slots" id="dlg-extra-plan-slots"></div>
@@ -2700,15 +2710,8 @@ function openExtraImageManageDialog() {
                         return;
                     }
                     const prevSlots = Array.isArray(active?.plan?.slots) ? active.plan.slots : [];
-                    const mergedSlots = check.parsed.slots.map((s, idx) => {
-                        const prev = prevSlots[idx];
-                        if (!prev) return s;
-                        return {
-                            ...s,
-                            slotId: prev.slotId || s.slotId,
-                            images: Array.isArray(prev.images) ? prev.images : [],
-                            activeImageId: prev.activeImageId || '',
-                        };
+                    const mergedSlots = preserveImagesOnEditedSlots(check.parsed.slots, prevSlots, {
+                        explicitSlotIds: check.parsed.explicitSlotIds,
                     });
                     const nextPlan = {
                         text: rawText,
@@ -2739,6 +2742,7 @@ function openExtraImageManageDialog() {
     const nextBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-next');
     const verSel = dlg.dialogElement?.querySelector('#dlg-extra-plan-ver');
     const newPlanBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-new');
+    const mergePlanBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-merge');
     const delPlanBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-del');
     const slotsWrap = dlg.dialogElement?.querySelector('#dlg-extra-plan-slots');
     const rawTa = dlg.dialogElement?.querySelector('#dlg-extra-plan-raw');
@@ -2828,6 +2832,7 @@ function openExtraImageManageDialog() {
         if (verSel) verSel.innerHTML = buildPlanOptions(active);
         if (prevBtn) prevBtn.disabled = ids.length <= 1;
         if (nextBtn) nextBtn.disabled = ids.length <= 1;
+        if (mergePlanBtn) mergePlanBtn.disabled = ids.length < 2;
         if (delPlanBtn) delPlanBtn.disabled = !active;
         if (rawTa) rawTa.value = active?.plan?.text || '';
         renderSlotChips();
@@ -2874,6 +2879,58 @@ function openExtraImageManageDialog() {
     });
 
     rawTa?.addEventListener('input', updateStatusLine);
+
+    mergePlanBtn?.addEventListener('click', async () => {
+        if (!active || !Number.isFinite(active.planSwipeId)) return;
+        const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+        const otherEntries = ids
+            .map((sid, idx) => ({ sid, idx, plan: readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, sid) }))
+            .filter(item => item.sid !== active.planSwipeId && item.plan);
+        if (otherEntries.length === 0) return;
+
+        const optsHtml = otherEntries.map((item) => {
+            const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
+            return `<option value="${item.sid}">方案 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）</option>`;
+        }).join('');
+
+        const mergeDlg = new IframeDialog(doc);
+        mergeDlg.open({
+            title: '合并配图方案',
+            content: `
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+                    <p style="margin:0;">将所选方案的槽位与图片追加合并到当前方案（slotId 自动重编避免冲突）：</p>
+                    <select id="dlg-extra-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                        <input type="checkbox" id="dlg-extra-merge-del-src" />
+                        <span>合并后删除源方案（保留磁盘图片文件）</span>
+                    </label>
+                </div>`,
+            buttons: [
+                { text: '取消', className: 'btn-secondary', onClick: () => mergeDlg.close() },
+                {
+                    text: '确认合并',
+                    className: 'btn-primary',
+                    onClick: () => {
+                        const srcId = Number(mergeDlg.dialogElement?.querySelector('#dlg-extra-merge-src')?.value);
+                        const delSrc = Boolean(mergeDlg.dialogElement?.querySelector('#dlg-extra-merge-del-src')?.checked);
+                        const targetPlan = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+                        const sourcePlan = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
+                        if (!targetPlan || !sourcePlan) { mergeDlg.close(); return; }
+                        const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+                        const { plan: merged, addedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
+                        writeExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, merged);
+                        if (delSrc) {
+                            deleteExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
+                        }
+                        mergeDlg.close();
+                        refreshDialogState();
+                        rerenderActiveExtraReader();
+                        showToast(doc, `已合并 ${addedCount} 个槽位`, 'success');
+                    },
+                },
+            ],
+        });
+    });
 
     delPlanBtn?.addEventListener('click', async () => {
         if (!active || !Number.isFinite(active.planSwipeId)) return;

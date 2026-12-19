@@ -574,7 +574,7 @@ function renderBuiltinImagesDetail(detailEl) {
                             <span>规划期屏蔽模块写作规则（推荐）</span>
                         </label>
                     </div>
-                    <div class="form-group form-stacked form-full-width" id="gen-img-module-pick-wrap" style="display:${filterMode === 'selected' ? '' : 'none'};"></div>
+                    <div class="form-full-width" id="gen-img-module-pick-wrap" style="display:${filterMode === 'selected' ? '' : 'none'};"></div>
                 </div>
             </div>
             <div id="gen-tab-img-engine" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-img-engine' ? 'active' : ''}">
