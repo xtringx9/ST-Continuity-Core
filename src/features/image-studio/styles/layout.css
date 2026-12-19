@@ -2884,7 +2884,7 @@
 
 .np-char-avatar-box {
     flex: 0 0 auto;
-    width: 148px;
+    width: 132px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2980,7 +2980,8 @@
 }
 
 .np-char-base-inputs {
-    flex: 1 1 260px;
+    flex: 1 1 180px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -3436,14 +3437,12 @@ dialog.np-charlib-dialog::backdrop {
 
 .np-char-base-row-2 {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
     gap: 8px 12px;
 }
 
-@media (max-width: 600px) {
-    .np-char-base-row-2 {
-        grid-template-columns: 1fr;
-    }
+.np-char-base-row-2 > .form-group {
+    min-width: 0;
 }
 
 dialog.np-bind-dialog {
@@ -3942,4 +3941,144 @@ dialog.np-charlib-dialog .np-field-dialog-foot .btn-secondary,
 
 .np-chatu8-preset-controls {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 角色库 AI 建卡与改字段弹窗（复用 .np-field-dialog，零 backdrop-filter） */
+dialog.np-char-ai-dialog {
+    width: min(92vw, 620px);
+}
+
+dialog.np-char-ai-dialog .np-char-ai-mode-tabs button,
+dialog.np-char-ai-dialog .np-avatar-gen-run-bar button,
+dialog.np-char-ai-dialog .np-char-ai-profile-panel button,
+dialog.np-char-ai-dialog .np-field-dialog-foot button {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+}
+
+dialog.np-char-ai-dialog .np-avatar-gen-run-bar {
+    justify-content: flex-end;
+}
+
+dialog.np-char-ai-dialog .np-avatar-gen-run-bar [data-el="status"] {
+    margin-right: auto;
+}
+
+.np-char-ai-profile-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    border-radius: 6px;
+    background: var(--bg-panel, #f9fafb);
+}
+
+.np-char-ai-profile-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-profile-row select {
+    flex: 1 1 150px;
+    min-width: 0;
+    height: 28px;
+    font-size: 12px;
+}
+
+.np-char-ai-profile-list {
+    max-height: 180px;
+    overflow-y: auto;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    border-radius: 4px;
+    padding: 4px 6px;
+    background: var(--bg-input, #fff);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.np-char-ai-profile-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 12px;
+    padding: 3px 2px;
+    cursor: pointer;
+}
+
+.np-char-ai-profile-item span {
+    word-break: break-word;
+}
+
+.np-char-ai-profile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.np-char-ai-profile-status {
+    font-size: 11px;
+    color: var(--text-secondary, #6b7280);
+    margin-right: auto;
+}
+
+.np-char-ai-top-bar {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-mode-tabs {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-note {
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--bg-panel, #f9fafb);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.np-char-ai-meta-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.np-char-ai-meta-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
+    background: var(--bg-panel, #f9fafb);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.np-bind-badge.is-added {
+    border-color: var(--success-color, #22c55e);
+    color: var(--success-color, #16a34a);
+}
+
+.np-bind-badge.is-changed {
+    border-color: var(--accent-color, #2563eb);
+    color: var(--accent-color, #2563eb);
 }

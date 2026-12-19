@@ -18,6 +18,27 @@ import { setDupContext, setDeleteDoc, deleteImageItem, deleteImageItems, isDelet
 import configManager from '../../singleton/configManager.js';
 import { showToast } from '../../shared/Toast.js';
 import { scanCurrentChat, getChatScanForCurrentChat, getAllChatScans, setChatScanDoc } from './ChatScan.js';
+import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
+import {
+    collectChatCcoreImages,
+    collectCharacterAvatarAssets,
+    collectPresetPreviewAssets,
+} from '../../services/image/ccoreMediaCore.js';
+import {
+    IMAGE_FAVORITES_CHANGED_EVENT,
+    isCcoreImageFavorited,
+    toggleCcoreImageFavorite,
+} from '../../services/image/imageFavoriteBridge.js';
+import { toFetchUrl } from '../../shared/imageBridge.js';
+import { switchSlotActiveImage } from '../../services/image/imagePlanStore.js';
+import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
+import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
+import { deleteExtraSlotSingleImage } from '../../services/image/extraImageService.js';
+import { ready as charStoreReady, getImageCharacterStore } from '../../singleton/imageCharacterStore.js';
+import { ready as promptLibReady, getPromptLibrary } from '../../singleton/promptLibraryStore.js';
+import { confirmWithDialog } from '../../shared/IframeDialog.js';
+import { saveChatConditional } from '../../../../../../../script.js';
+import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -658,6 +679,9 @@ function favKeyFor(img) {
 }
 
 function isFavorited(img) {
+    if (img?.source === 'ccore' || getMediaSource() === 'ccore') {
+        return isCcoreImageFavorited(img?.path || '');
+    }
     if (favMap.size === 0) reloadFavs();
     return favMap.has(favKeyFor(img));
 }
@@ -665,6 +689,9 @@ function isFavorited(img) {
 // 切换收藏（只收藏/取消，不弹标签窗；标签在收藏 tab 内管理）
 // B2 双向联动：若该图是双写副本（dupReverse 反查到对侧），对侧 key 一并收藏/取消。
 function toggleFavoriteImage(img) {
+    if (img?.source === 'ccore' || getMediaSource() === 'ccore') {
+        return toggleCcoreFavoriteForManager(img);
+    }
     const key = favKeyFor(img);
     const existed = favMap.has(key);
     // 收集对侧 key（同内容 hash 桶里其它 cat 的项）——双向图红心同步
@@ -722,6 +749,7 @@ function findDupFavKeys(img) {
 
 // 批量收藏已选（管理模式「收藏已选」）
 function favoriteSelectedImages() {
+    if (getMediaSource() === 'ccore') return favoriteCcoreSelectedImages();
     const items = [];
     for (const g of _allGroups) {
         for (const img of g.images) {
@@ -780,6 +808,7 @@ const selectedSet = new Set();     // 已选图片唯一 key（见 imgKey）
 
 // 图片项的唯一 key（跨分组稳定，重渲不丢失选择）
 function imgKey(img) {
+    if (img?.source === 'ccore') return img.key || img.path || '';
     if (currentCat === 'chat') return 'chat:' + (img.entry?.uuid || img.path);
     return currentCat + ':' + img.imageId;
 }
@@ -795,6 +824,7 @@ function toggleSelect(img) {
 
 function updateBatchBar() {
     if (!doc) return;
+    if (getMediaSource() === 'ccore') return updateCcoreBatchBar();
     const bar = doc.getElementById('np-img-batchbar');
     const count = doc.getElementById('np-img-sel-count');
     const del = doc.getElementById('np-img-sel-delete');
@@ -888,6 +918,7 @@ function ensureFullDupScan() {
 
 // 批量删除已选图片（逐张走副本确认）
 async function deleteSelected() {
+    if (getMediaSource() === 'ccore') return deleteCcoreSelected();
     if (selectedSet.size === 0) return;
     // 先补全反向索引（可能不在文生图视图），再检查就绪
     try { await ensureFullDupScan(); } catch (e) { /* 扫描失败不阻塞删除，仅提示 */ }
@@ -945,6 +976,9 @@ function removeFavByDeletedItem(item) {
 
 // 删除 lightbox 当前查看的图片（复用管理模式的删除入口）
 async function deleteLightboxImage() {
+    if (getMediaSource() === 'ccore' || _lbList[_lbIndex]?.source === 'ccore') {
+        return deleteCcoreLightboxImage();
+    }
     if (!_lbList.length || _lbIndex < 0) return;
     const item = buildDeleteItem(_lbList[_lbIndex]);
     if (!item || !item.path) return;
@@ -1284,6 +1318,18 @@ function buildImageCell(img, groupImages) {
     el.appendChild(check);
 
     // 「设为当前选中」hover 快捷按钮（仅文生图有 md5 概念；非管理模式显示；当前选中图不显示）
+    const isCcoreChatCell = Boolean(img?.source === 'ccore' && img.ccoreItem?.cat === 'ccore_chat');
+    if (isCcoreChatCell && !manageMode && !img.isCurrent) {
+        const curBtn = doc.createElement('span');
+        curBtn.className = 'np-img-setcurrent';
+        curBtn.textContent = '✓当前';
+        curBtn.title = '设为该插槽当前显示版本';
+        curBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setCcoreCurrentImage(img);
+        });
+        el.appendChild(curBtn);
+    }
     const md5 = (img.chatMeta && img.chatMeta.md5) || '';
     if (currentCat === 'chat' && md5 && !manageMode && !img.isCurrent) {
         const curBtn = doc.createElement('span');
@@ -1300,7 +1346,7 @@ function buildImageCell(img, groupImages) {
     const srcPromise = currentCat === 'chat'
         ? resolveImageSrc(img.entry)
         : resolveConfigImageSrc(img.imageId);
-    srcPromise.then(src => {
+    (img?.source === 'ccore' ? Promise.resolve(toFetchUrl(img.path)) : srcPromise).then(src => {
         if (!src) { loading.textContent = '读取失败'; return; }
         loading.remove();
         const im = doc.createElement('img');
@@ -1365,6 +1411,8 @@ function setCurrentImage(md5, img) {
 
 function render() {
     if (!doc) return;
+    syncCcoreManagerToolbarUi();
+    if (getMediaSource() === 'ccore') return renderCcoreManager();
     reloadChatScan(); // 同步聊天扫描结果（可能已被扫描按钮更新）
     const list = doc.getElementById('np-img-list');
     const empty = doc.getElementById('np-img-empty');
@@ -1549,6 +1597,15 @@ function openLightbox(groupImages, index) {
 // lightbox 删除按钮：反向索引未就绪时置灰
 function updateLightboxDeleteBtn() {
     if (!doc) return;
+    const item = _lbList[_lbIndex];
+    if (getMediaSource() === 'ccore' || item?.source === 'ccore') {
+        const btn = doc.getElementById('np-lightbox-delete');
+        if (!btn) return;
+        const canDel = item?.ccoreItem?.cat === 'ccore_chat';
+        btn.disabled = !canDel;
+        btn.title = canDel ? '删除这张正文插图' : '角色头像 / 画风预览请前往对应管理页删除';
+        return;
+    }
     const btn = doc.getElementById('np-lightbox-delete');
     if (!btn) return;
     const ready = isDeleteReady();
@@ -1563,7 +1620,8 @@ function updateLightboxSetCurBtn() {
     if (!btn) return;
     const item = _lbList[_lbIndex];
     const md5 = (item && item.chatMeta && item.chatMeta.md5) || '';
-    btn.style.display = (md5 && !item.isCurrent) ? '' : 'none';
+    const isCcoreChat = Boolean(item?.ccoreItem?.cat === 'ccore_chat');
+    btn.style.display = ((md5 || isCcoreChat) && !item.isCurrent) ? '' : 'none';
 }
 
 // 渲染当前索引的图片（异步取 src；防止切图竞态：用会话计数器守卫）
@@ -1599,7 +1657,9 @@ async function renderLightbox() {
     info.innerHTML = html;
 
     let src = null;
-    if (item.entry) {
+    if (item.source === 'ccore' && item.path) {
+        src = toFetchUrl(item.path);
+    } else if (item.entry) {
         // 文内图（图片管理）
         src = await resolveImageSrc(item.entry);
     } else if (item.imageId) {
@@ -1608,7 +1668,7 @@ async function renderLightbox() {
     } else if (item.path) {
         // 纯 path 项（收藏 tab 等）：直接 fetch
         try {
-            const res = await fetch(item.path, { headers: getRequestHeaders() });
+            const res = await fetch(toFetchUrl(item.path) || item.path, { headers: getRequestHeaders() });
             if (res.ok) src = URL.createObjectURL(await res.blob());
         } catch (e) { /* 读取失败 */ }
     }
@@ -1659,7 +1719,7 @@ async function downloadLightboxImage() {
     // 优先：按 path 重新 fetch 服务器原图（带鉴权头）
     if (item.path) {
         try {
-            const res = await fetch(item.path, { headers: getRequestHeaders() });
+            const res = await fetch(toFetchUrl(item.path) || item.path, { headers: getRequestHeaders() });
             if (res.ok) {
                 blob = await res.blob();
                 filename = item.path.split('/').pop() || '';
@@ -1794,7 +1854,19 @@ function bindControls() {
     ];
     const catBtn = doc.getElementById('np-img-cat-btn');
     const catLabel = doc.getElementById('np-img-cat-label');
+    const syncCatLabel = () => {
+        if (catLabel) {
+            if (getMediaSource() === 'ccore') {
+                catLabel.textContent = getCcoreCatLabel(currentCat);
+            } else {
+                const cur = CATS.find(c => c.cat === currentCat);
+                catLabel.textContent = cur ? cur.label : '文生图';
+            }
+        }
+    };
     const syncSubVisibility = () => {
+        syncCcoreManagerToolbarUi();
+        if (getMediaSource() === 'ccore') return;
         const sub = doc.getElementById('np-img-sub');
         if (!sub) return;
         // chat 显示 chat 组；角色/服装显示 presetcat 组（分隔线一起显示）
@@ -1805,10 +1877,6 @@ function bindControls() {
         // 「只看当前选中」开关显隐跟随（仅 chat + 按提示词激活）
         const onlyCur = doc.getElementById('np-img-only-current');
         if (onlyCur && typeof onlyCur._npSync === 'function') onlyCur._npSync();
-    };
-    const syncCatLabel = () => {
-        const cur = CATS.find(c => c.cat === currentCat);
-        if (catLabel) catLabel.textContent = cur ? cur.label : '文生图';
     };
     let catMenu = null;
     const closeCatMenu = () => {
@@ -1839,7 +1907,7 @@ function bindControls() {
             CATS.forEach(c => {
                 const item = doc.createElement('div');
                 item.className = 'np-img-cat-menu-item' + (c.cat === currentCat ? ' active' : '');
-                item.textContent = c.label;
+                item.textContent = getMediaSource() === 'ccore' ? getCcoreCatLabel(c.cat) : c.label;
                 item.style.padding = '7px 12px';
                 item.style.cursor = 'pointer';
                 item.style.borderRadius = '4px';
@@ -1896,7 +1964,7 @@ function bindControls() {
     const onlyCurrentBtn = doc.getElementById('np-img-only-current');
     if (onlyCurrentBtn) {
         const syncOnlyCurrent = () => {
-            const visible = currentCat === 'chat' && chatGroupDims.has('prompt');
+            const visible = currentCat === 'chat' && (getMediaSource() === 'ccore' || chatGroupDims.has('prompt'));
             onlyCurrentBtn.style.display = visible ? '' : 'none';
             onlyCurrentBtn.classList.toggle('active', visible && chatOnlyCurrent);
             onlyCurrentBtn.disabled = !visible;
@@ -2003,6 +2071,10 @@ function bindControls() {
     if (lbSetCurBtn) lbSetCurBtn.addEventListener('click', () => {
         const item = _lbList[_lbIndex];
         if (!item) return;
+        if (item.ccoreItem?.cat === 'ccore_chat') {
+            setCcoreCurrentImage(item);
+            return;
+        }
         const md5 = (item.chatMeta && item.chatMeta.md5) || '';
         if (!md5) { showToast(doc, '此图无法设为当前选中', 'info'); return; }
         setCurrentImage(md5, item);
@@ -2062,7 +2134,400 @@ function bindControls() {
 // 轻量初始化：仅绑定事件，不主动渲染。
 // 渲染推迟到用户实际切到「图片管理」tab 时（renderImageManagerOnDemand），
 // 避免打开抽屉/渲染预设时与图片读取抢资源、影响其他功能。
+/* ============ 本插件媒体源（文内插图 / 角色头像 / 画风预览） ============ */
+
+let ccoreManagerEventsBound = false;
+
+function getCcoreCatLabel(cat) {
+    if (cat === 'character') return '角色头像';
+    if (cat === 'outfit') return '画风预览';
+    return '文内插图';
+}
+
+function getStContextForManager() {
+    try {
+        return globalThis.SillyTavern?.getContext?.() || null;
+    } catch {
+        return null;
+    }
+}
+
+function syncCcoreManagerToolbarUi() {
+    if (!doc) return;
+    const isCcore = getMediaSource() === 'ccore';
+    const catLabel = doc.getElementById('np-img-cat-label');
+    if (catLabel) {
+        if (isCcore) {
+            catLabel.textContent = getCcoreCatLabel(currentCat);
+        } else {
+            const labels = { chat: '文生图', character: '角色图', outfit: '服装图' };
+            catLabel.textContent = labels[currentCat] || '文生图';
+        }
+    }
+
+    const sub = doc.getElementById('np-img-sub');
+    if (sub) {
+        const chatGroup = sub.querySelector('.np-img-sub-group[data-for="chat"]');
+        const presetGroup = sub.querySelector('.np-img-sub-group[data-for="presetcat"]');
+        if (isCcore) {
+            if (chatGroup) {
+                chatGroup.style.display = currentCat === 'chat' ? 'inline-flex' : 'none';
+                chatGroup.querySelectorAll('.np-img-sub-btn[data-group]').forEach(btn => {
+                    btn.style.display = 'none';
+                });
+            }
+            if (presetGroup) presetGroup.style.display = 'none';
+        } else {
+            if (chatGroup) {
+                chatGroup.style.display = currentCat === 'chat' ? 'inline-flex' : 'none';
+                chatGroup.querySelectorAll('.np-img-sub-btn[data-group]').forEach(btn => {
+                    btn.style.display = '';
+                });
+            }
+            if (presetGroup) {
+                presetGroup.style.display = (currentCat === 'character' || currentCat === 'outfit') ? 'inline-flex' : 'none';
+            }
+        }
+    }
+
+    const onlyCur = doc.getElementById('np-img-only-current');
+    if (onlyCur) {
+        if (isCcore) {
+            const vis = currentCat === 'chat';
+            onlyCur.style.display = vis ? '' : 'none';
+            onlyCur.disabled = !vis;
+            onlyCur.classList.toggle('active', vis && chatOnlyCurrent);
+        } else if (typeof onlyCur._npSync === 'function') {
+            onlyCur._npSync();
+        }
+    }
+}
+
+function buildCcoreGroups() {
+    if (currentCat === 'character') {
+        const charStore = getImageCharacterStore();
+        const assets = collectCharacterAvatarAssets(charStore);
+        const byChar = new Map();
+        for (const a of assets) {
+            const gKey = a.charId || a.charName;
+            if (!byChar.has(gKey)) {
+                byChar.set(gKey, {
+                    key: gKey,
+                    label: a.group && a.group !== '未分组' ? `[${a.group}] ${a.charName}` : a.charName,
+                    date: a.createdAt || 0,
+                    images: [],
+                });
+            }
+            const grp = byChar.get(gKey);
+            grp.date = Math.max(grp.date, a.createdAt || 0);
+            grp.images.push({
+                source: 'ccore',
+                ccoreCat: 'ccore_char',
+                ccoreItem: a,
+                key: a.key,
+                title: `${a.charName} 头像`,
+                path: a.path,
+                date: a.createdAt || 0,
+                isCurrent: a.isCurrentAvatar,
+                meta: null,
+            });
+        }
+        return [...byChar.values()];
+    }
+
+    if (currentCat === 'outfit') {
+        const lib = getPromptLibrary();
+        const assets = collectPresetPreviewAssets(lib);
+        const byGroup = new Map();
+        for (const a of assets) {
+            const gKey = a.groupId || a.groupName || '画风预设';
+            if (!byGroup.has(gKey)) {
+                byGroup.set(gKey, {
+                    key: gKey,
+                    label: a.groupName || '画风预设',
+                    date: a.createdAt || 0,
+                    images: [],
+                });
+            }
+            const grp = byGroup.get(gKey);
+            grp.date = Math.max(grp.date, a.createdAt || 0);
+            grp.images.push({
+                source: 'ccore',
+                ccoreCat: 'ccore_preset',
+                ccoreItem: a,
+                key: a.key,
+                title: a.label,
+                path: a.path,
+                date: a.createdAt || 0,
+                isCurrent: false,
+                meta: { yushe: a.label },
+            });
+        }
+        return [...byGroup.values()];
+    }
+
+    // chat -> 当前聊天本插件正文插图
+    const ctx = getStContextForManager();
+    const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const list = collectChatCcoreImages(chatArr, {
+        chatId: ctx?.chatId || '',
+        chatName: ctx?.chatId || '',
+        characterName: ctx?.name2 || '',
+    });
+    const byFloor = new Map();
+    for (const a of list) {
+        if (chatOnlyCurrent && !a.isActive) continue;
+        const gKey = `floor_${a.mesId}`;
+        if (!byFloor.has(gKey)) {
+            byFloor.set(gKey, {
+                key: gKey,
+                label: `楼层 ${a.mesId} · ${a.speaker}`,
+                date: a.createdAt || 0,
+                images: [],
+            });
+        }
+        const grp = byFloor.get(gKey);
+        grp.date = Math.max(grp.date, a.createdAt || 0);
+        grp.images.push({
+            source: 'ccore',
+            ccoreCat: 'ccore_chat',
+            ccoreItem: a,
+            key: a.key,
+            title: `${a.slotId} · ${a.promptSummary}`,
+            path: a.path,
+            date: a.createdAt || 0,
+            isCurrent: a.isActive,
+            meta: {
+                resolvedPrompt: a.promptSummary,
+                yushe: a.presetId,
+                seed: a.seed ?? '',
+            },
+        });
+    }
+    return [...byFloor.values()];
+}
+
+function renderCcoreManager() {
+    if (!doc) return;
+    const list = doc.getElementById('np-img-list');
+    const empty = doc.getElementById('np-img-empty');
+    if (!list) return;
+    list.innerHTML = '';
+    removePager();
+
+    _allGroups = buildCcoreGroups();
+    if (searchTerm) {
+        _allGroups = _allGroups.filter(g => (
+            g.label.toLowerCase().includes(searchTerm)
+            || g.images.some(im => (im.title || '').toLowerCase().includes(searchTerm))
+        ));
+    }
+    sortGroupNodes(_allGroups);
+
+    let totalLeaf = 0;
+    _allGroups.forEach(g => { totalLeaf += countLeafGroups(g); });
+    _defaultCollapseLeaf = totalLeaf >= LEAF_COLLAPSE_THRESHOLD;
+
+    if (_allGroups.length === 0) {
+        if (empty) {
+            empty.textContent = currentCat === 'chat'
+                ? '当前聊天暂无本插件生成的正文插图'
+                : (currentCat === 'character' ? '角色库暂无头像图片' : '提示词库画风预设暂无预览图');
+            empty.style.display = 'block';
+        }
+        updateCcoreBatchBar();
+        return;
+    }
+    if (empty) empty.style.display = 'none';
+
+    _pages = computePages();
+    _totalPages = Math.max(1, _pages.length);
+    if (_currentPage > _totalPages) _currentPage = _totalPages;
+    if (_currentPage < 1) _currentPage = 1;
+
+    const page = _pages[_currentPage - 1] || { start: 0, end: _allGroups.length };
+    appendGroups(page.start, page.end);
+    renderPager();
+    updateCcoreBatchBar();
+}
+
+function toggleCcoreFavoriteForManager(img) {
+    if (!img?.path) return false;
+    const next = toggleCcoreImageFavorite({
+        path: img.path,
+        cat: img.ccoreCat || img.ccoreItem?.cat || 'ccore_chat',
+        label: img.title || '',
+    });
+    showToast(doc, next ? '已收藏 ♥' : '已取消收藏', next ? 'success' : 'info');
+    render();
+    return next;
+}
+
+function favoriteCcoreSelectedImages() {
+    let added = 0;
+    for (const g of _allGroups) {
+        for (const img of (g.images || [])) {
+            if (selectedSet.has(imgKey(img)) && !isCcoreImageFavorited(img.path)) {
+                toggleCcoreImageFavorite({
+                    path: img.path,
+                    cat: img.ccoreCat || img.ccoreItem?.cat || 'ccore_chat',
+                    label: img.title || '',
+                    forceState: true,
+                });
+                added += 1;
+            }
+        }
+    }
+    showToast(doc, added ? `已收藏 ${added} 张` : '所选图片已全部收藏', added ? 'success' : 'info');
+    render();
+}
+
+function updateCcoreBatchBar() {
+    if (!doc) return;
+    const bar = doc.getElementById('np-img-batchbar');
+    const count = doc.getElementById('np-img-sel-count');
+    const del = doc.getElementById('np-img-sel-delete');
+    const fav = doc.getElementById('np-img-sel-fav');
+    if (bar) bar.style.display = manageMode ? 'flex' : 'none';
+    if (count) count.textContent = `已选 ${selectedSet.size} 张`;
+    const canBatchDel = currentCat === 'chat';
+    if (del) {
+        del.disabled = !canBatchDel || selectedSet.size === 0;
+        del.title = canBatchDel ? '删除已选正文插图' : '角色头像 / 画风预览请到对应管理页删除';
+    }
+    if (fav) fav.disabled = selectedSet.size === 0;
+    doc.querySelectorAll('.np-img-fav').forEach(f => { f.style.display = manageMode ? 'none' : 'block'; });
+    doc.querySelectorAll('.np-img-check').forEach(cb => {
+        cb.style.display = manageMode ? 'block' : 'none';
+    });
+}
+
+function setCcoreCurrentImage(img) {
+    const it = img?.ccoreItem;
+    if (!it || it.cat !== 'ccore_chat') return;
+    const res = it.extraGenName
+        ? switchExtraSlotActiveImage(it.mesId, it.extraGenName, it.outerSwipeId, it.extraVersionId, it.planSwipeId, it.slotId, it.imageId)
+        : switchSlotActiveImage(it.mesId, it.outerSwipeId, it.planSwipeId, it.slotId, it.imageId);
+    if (!res) {
+        showToast(doc, '切换当前版本失败', 'error');
+        return;
+    }
+    try { saveChatConditional?.(); } catch { /* 忽略 */ }
+    if (!it.extraGenName) {
+        try { renderInlineImagesForMessage(it.mesId); } catch { /* 忽略 */ }
+    }
+    showToast(doc, '已设为当前选中版本', 'success');
+    render();
+    if (_lbList && _lbList.length > 0) {
+        _lbList.forEach(lb => {
+            if (
+                lb.ccoreItem
+                && lb.ccoreItem.mesId === it.mesId
+                && lb.ccoreItem.slotId === it.slotId
+                && (lb.ccoreItem.extraGenName || '') === (it.extraGenName || '')
+                && (lb.ccoreItem.extraVersionId ?? null) === (it.extraVersionId ?? null)
+            ) {
+                lb.isCurrent = lb.ccoreItem.imageId === it.imageId;
+                lb.ccoreItem.isActive = lb.isCurrent;
+            }
+        });
+        updateLightboxSetCurBtn();
+    }
+    try { window.__refreshReadMode?.(); } catch { /* 忽略 */ }
+}
+
+async function deleteCcoreImagesList(items) {
+    const chatItems = items.filter(im => im?.ccoreItem?.cat === 'ccore_chat');
+    if (chatItems.length === 0) {
+        showToast(doc, '仅支持在此删除正文插图，头像或画风图请至对应管理页移除', 'warning');
+        return false;
+    }
+    const ok = await confirmWithDialog(doc, {
+        title: '删除图片',
+        message: chatItems.length === 1
+            ? '确定删除这张正文插图？（将同步删除磁盘文件）'
+            : `确定批量删除选中的 ${chatItems.length} 张正文插图？（将同步删除磁盘文件）`,
+        confirmText: '确认删除',
+    });
+    if (!ok) return false;
+
+    const affectedMes = new Set();
+    let deleted = 0;
+    for (const im of chatItems) {
+        const c = im.ccoreItem;
+        const done = c.extraGenName
+            ? await deleteExtraSlotSingleImage(c.mesId, c.extraGenName, c.outerSwipeId, c.extraVersionId, c.planSwipeId, c.slotId, c.imageId)
+            : await deleteSlotSingleImage(c.mesId, c.outerSwipeId, c.planSwipeId, c.slotId, c.imageId);
+        if (done) {
+            deleted += 1;
+            if (!c.extraGenName) affectedMes.add(c.mesId);
+            if (isCcoreImageFavorited(c.path)) {
+                toggleCcoreImageFavorite({ path: c.path, forceState: false });
+            }
+        }
+    }
+    if (deleted > 0) {
+        try { await saveChatConditional?.(); } catch { /* 忽略 */ }
+        affectedMes.forEach(mid => {
+            try { renderInlineImagesForMessage(mid); } catch { /* 忽略 */ }
+        });
+        showToast(doc, `已删除 ${deleted} 张正文插图`, 'success');
+    }
+    return deleted > 0;
+}
+
+async function deleteCcoreLightboxImage() {
+    if (!_lbList.length || _lbIndex < 0) return;
+    const ok = await deleteCcoreImagesList([_lbList[_lbIndex]]);
+    if (!ok) return;
+    closeLightbox();
+    render();
+}
+
+async function deleteCcoreSelected() {
+    if (selectedSet.size === 0) return;
+    const picked = [];
+    for (const g of _allGroups) {
+        for (const im of (g.images || [])) {
+            if (selectedSet.has(imgKey(im))) picked.push(im);
+        }
+    }
+    if (picked.length === 0) return;
+    const ok = await deleteCcoreImagesList(picked);
+    if (!ok) return;
+    selectedSet.clear();
+    setManageMode(false);
+    render();
+}
+
+function bindMediaSourceManagerEvents() {
+    if (ccoreManagerEventsBound) return;
+    ccoreManagerEventsBound = true;
+    window.addEventListener(MEDIA_SOURCE_EVENT, () => {
+        if (!doc) return;
+        selectedSet.clear();
+        setManageMode(false);
+        _currentPage = 1;
+        syncCcoreManagerToolbarUi();
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-vibe') render();
+    });
+    window.addEventListener(IMAGE_FAVORITES_CHANGED_EVENT, () => {
+        if (!doc || getMediaSource() !== 'ccore') return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-vibe') render();
+    });
+    Promise.all([charStoreReady().catch(() => {}), promptLibReady().catch(() => {})]).then(() => {
+        if (!doc || getMediaSource() !== 'ccore') return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-vibe' && (currentCat === 'character' || currentCat === 'outfit')) {
+            render();
+        }
+    });
+}
+
 export function initImageManager(iframeDocument) {
+    bindMediaSourceManagerEvents();
     doc = iframeDocument;
     if (!doc.getElementById('np-img-list')) return;
     setDeleteDoc(doc);

@@ -3,7 +3,13 @@ import { extension_settings, getContext } from "../../../../../extensions.js";
 import { saveSettings } from "../../../../../../script.js";
 import { infoLog, errorLog, debugLog } from "../utils/logger.js";
 import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt, DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject } from '../config/moduleConfigTemplate.js';
-import { normalizeAsyncConfig, defaultAsyncConfig, normalizeModuleAsync } from '../config/asyncConfigTemplate.js';
+import {
+    normalizeAsyncConfig,
+    defaultAsyncConfig,
+    normalizeModuleAsync,
+    normalizeScopeAsyncEntry,
+    migrateLegacyScopeAsyncCore,
+} from '../config/asyncConfigTemplate.js';
 // 宏注入配置（module_config.inject）的 schema 与规范化在 moduleConfigTemplate.js，
 // 此处 re-export，供 promptInjector / 编辑器 UI 按原路径引用。
 export { DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject };
@@ -1005,10 +1011,43 @@ class ConfigManager {
      * 获取全局异步配置（顶层键 async_config）。
      * @returns {Object}
      */
+    /**
+     * 懒迁移一次：将旧版 module_config.async / image_config.async / generator.async 中
+     * followGlobal=false 的覆写块集中迁移进 async_config.scopes。
+     */
+    _ensureAsyncScopesMigrated() {
+        if (!this.globalAsyncConfig || this.globalAsyncConfig.scopesMigrated === true || this._migratingAsyncScopes) {
+            return;
+        }
+        this._migratingAsyncScopes = true;
+        try {
+            const moduleAsync = this.getModuleAsyncConfig();
+            const imageConfig = this.getImageConfig();
+            const generators = this.getGenerators(true);
+            const { config: next, migrated } = migrateLegacyScopeAsyncCore(this.globalAsyncConfig, {
+                moduleAsync,
+                imageConfig,
+                generators,
+            });
+            if (migrated) {
+                this.globalAsyncConfig = next;
+                extension_settings[extensionName] = extension_settings[extensionName] || {};
+                extension_settings[extensionName][ASYNC_CONFIG_KEY] = next;
+                if (ENABLE_DEV_SAVE_GUARD) saveSettings();
+                debugLog('已将旧版分域异步覆写迁移至 async_config.scopes');
+            }
+        } catch (err) {
+            errorLog('迁移 async_config.scopes 失败:', err);
+        } finally {
+            this._migratingAsyncScopes = false;
+        }
+    }
+
     getGlobalAsyncConfig() {
         if (!this.isAsyncConfigLoaded) {
             this.loadGlobalAsyncConfig();
         }
+        this._ensureAsyncScopesMigrated();
         return normalizeAsyncConfig(this.globalAsyncConfig);
     }
 
@@ -1022,10 +1061,47 @@ class ConfigManager {
             return;
         }
         if (typeof config !== 'object' || config === null) return;
-        this.globalAsyncConfig = normalizeAsyncConfig(config);
+        this.globalAsyncConfig = normalizeAsyncConfig({ ...config, scopesMigrated: true });
         extension_settings[extensionName][ASYNC_CONFIG_KEY] = this.globalAsyncConfig;
         saveSettings();
         debugLog('全局异步配置已更新到内存缓存');
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-async-config-changed'));
+        } catch (e) {
+            debugLog('广播异步配置变更事件失败:', e);
+        }
+    }
+
+    /**
+     * 读取指定 scope 的按项覆写块（深拷贝）
+     * @param {string} scopeName
+     * @returns {{ overrides: Object }}
+     */
+    getScopeAsyncEntry(scopeName) {
+        const key = String(scopeName || '').trim();
+        if (!key) return { overrides: {} };
+        const g = this.getGlobalAsyncConfig();
+        const entry = g.scopes?.[key];
+        return JSON.parse(JSON.stringify(normalizeScopeAsyncEntry(entry)));
+    }
+
+    /**
+     * 写入单个 scope 的按项覆写块并落盘到 async_config.scopes
+     * @param {string} scopeName
+     * @param {Object} entry
+     */
+    setScopeAsyncEntry(scopeName, entry) {
+        const key = String(scopeName || '').trim();
+        if (!key) return;
+        const g = this.getGlobalAsyncConfig();
+        const nextScopes = { ...(g.scopes || {}) };
+        const norm = normalizeScopeAsyncEntry(entry);
+        if (Object.keys(norm.overrides).length > 0) {
+            nextScopes[key] = norm;
+        } else {
+            delete nextScopes[key];
+        }
+        this.setGlobalAsyncConfig({ ...g, scopes: nextScopes });
     }
 
     /**

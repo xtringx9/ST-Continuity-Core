@@ -2317,9 +2317,12 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         skipStorage: true, // ⚠️ 历史参数，不再参与行为判定（统一由 showDebug 决定弹窗/自动保存）
     };
 
-    // 番外等入口：指定 {{ccore_msg_gen}} 宏读取的版本（缺省=激活版本）
+    // 番外等入口：指定 {{ccore_msg_gen}} 宏读取的版本（缺省=激活版本）；或指定番外配图写回目标
     if (typeof opts.sourceInnerSwipeId === 'number') {
         options.sourceInnerSwipeId = opts.sourceInnerSwipeId;
+    }
+    if (opts.extraImageTarget && typeof opts.extraImageTarget === 'object' && opts.extraImageTarget.genName) {
+        options.extraImageTarget = opts.extraImageTarget;
     }
 
     // 模块 / 正文配图才需要预先解析默认提示词（其他生成内容从 generator_config 读）
@@ -2352,7 +2355,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         || (asyncConfig.askPromptBeforeGenerate && (asyncConfig.generationMode || 'pipeline') !== 'raw');
     // 「正在生成」toast 里带上本次选中的提示词标题（提示词组没有稳定 id，留空）
     let pickedPromptLabel = '';
-    if (shouldAsk && (asyncConfig.generationMode || 'pipeline') !== 'raw') {
+    if (shouldAsk && (isImage || (asyncConfig.generationMode || 'pipeline') !== 'raw')) {
         const generator = (isModule || isImage) ? null : configManager.getGeneratorByName(generatorName);
         // 两级按组选：候选组来自提示词库引用（旧数据回退 promptGroups / generator.prompts）
         let promptGroups;
@@ -2372,7 +2375,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             (isModule || isImage) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             {
                 mesId,
-                title: isModule ? '模块' : (isImage ? '正文配图规划' : (generator?.displayName || generatorName)),
+                title: opts.extraImageTarget?.genName
+                    ? `番外配图 · ${opts.extraImageTarget.displayName || opts.extraImageTarget.genName}`
+                    : (isModule ? '模块' : (isImage ? '正文配图规划' : (generator?.displayName || generatorName))),
                 genName: generatorName,
                 defaultPromptId: moduleDefaultPromptId,
             },
@@ -2386,8 +2391,10 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             return;
         }
         // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块/配图留空则保留默认，避免生成指令丢失）
-        if (edited.prompt) options.pipelineModifier = edited.prompt;
-        else if (!isModule && !isImage) options.pipelineModifier = '';
+        if (edited.prompt) {
+            options.pipelineModifier = edited.prompt;
+            if (isImage) options.rawSystemPrompt = edited.prompt;
+        } else if (!isModule && !isImage) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用」时为 []：显式表示"本版无来源"，不再回退到模式默认值
@@ -2410,7 +2417,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
 
     // 外部入口（番外等）确认弹窗后给一条「正在生成」提示（静默模式下没有按钮状态反馈）
     if (opts.notify) {
-        const label = isModule ? '模块' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName);
+        const label = opts.extraImageTarget?.genName
+            ? `番外配图（${opts.extraImageTarget.displayName || opts.extraImageTarget.genName}）`
+            : (isModule ? '模块' : (isImage ? '正文配图' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName)));
         showToast.info(`正在生成 ${label}${pickedPromptLabel ? ` · ${pickedPromptLabel}` : ''}`);
     }
 
@@ -2456,6 +2465,7 @@ export async function generateWithPromptDialog(mesId, generatorName = 'modules',
         notify: opts.notify === true,
         sourceInnerSwipeId: opts.sourceInnerSwipeId,
         hostDoc: opts.hostDoc || null,
+        extraImageTarget: opts.extraImageTarget || null,
     });
 }
 

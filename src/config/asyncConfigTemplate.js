@@ -39,7 +39,234 @@ export const DEFAULT_ASYNC_CONFIG = {
     ],
     presetName: '', // 指定 ST OpenAI 预设（pipeline dryRun 组装时临时使用；空=用当前预设）
     customApi: { ...DEFAULT_CUSTOM_API },
+    scopes: {}, // 按生成任务 scopeName 存放的按项覆写块：{ [scopeName]: { overrides: { ... } } }
+    scopesMigrated: false, // 一次性将旧 module_config.async / image_config.async / generator.async 迁移进 async_config.scopes
 };
+
+/** 异步配置按项跟随的 5 个语义分组 */
+export const ASYNC_OVERRIDE_GROUPS = ['generationMode', 'preset', 'api', 'model', 'showDebug'];
+
+/**
+ * 规范化单个 scope 的覆写记录（仅保留显式覆写的键，未出现的键跟随全局）
+ * @param {Object} raw
+ * @returns {{ overrides: Object }}
+ */
+export function normalizeScopeAsyncEntry(raw) {
+    const srcOv = (raw && typeof raw === 'object' && raw.overrides && typeof raw.overrides === 'object')
+        ? raw.overrides
+        : {};
+    const overrides = {};
+    if (srcOv.generationMode !== undefined) {
+        overrides.generationMode = normalizeGenerationMode(srcOv.generationMode);
+    }
+    if (srcOv.presetName !== undefined) {
+        overrides.presetName = String(srcOv.presetName || '');
+    }
+    if (srcOv.useIndependentApi !== undefined || srcOv.customApi !== undefined) {
+        overrides.useIndependentApi = srcOv.useIndependentApi === true;
+        overrides.customApi = normalizeCustomApi(srcOv.customApi);
+    }
+    if (srcOv.model !== undefined) {
+        overrides.model = String(srcOv.model || '').trim();
+    }
+    if (srcOv.showDebug !== undefined) {
+        overrides.showDebug = srcOv.showDebug !== false;
+    }
+    return { overrides };
+}
+
+/**
+ * 规范化 scopes 映射（仅保留存在至少一项覆写的 scope；或显式传入空对象时过滤掉无覆写项）
+ * @param {Object} rawScopes
+ * @returns {Object}
+ */
+export function normalizeAsyncScopes(rawScopes) {
+    const out = {};
+    if (!rawScopes || typeof rawScopes !== 'object') return out;
+    for (const [rawKey, entry] of Object.entries(rawScopes)) {
+        const key = String(rawKey || '').trim();
+        if (!key) continue;
+        const norm = normalizeScopeAsyncEntry(entry);
+        if (Object.keys(norm.overrides).length > 0) {
+            out[key] = norm;
+        }
+    }
+    return out;
+}
+
+/** 判断指定 scope 在某分组是否启用了「单独覆写」 */
+export function isScopeGroupOverridden(scopeEntry, groupKey) {
+    const ov = scopeEntry?.overrides;
+    if (!ov || typeof ov !== 'object') return false;
+    if (groupKey === 'generationMode') return ov.generationMode !== undefined;
+    if (groupKey === 'preset') return ov.presetName !== undefined;
+    if (groupKey === 'api') return ov.useIndependentApi !== undefined || ov.customApi !== undefined;
+    if (groupKey === 'model') return ov.model !== undefined;
+    if (groupKey === 'showDebug') return ov.showDebug !== undefined;
+    return false;
+}
+
+/** 获取指定 scope 当前已启用的覆写分组列表 */
+export function getScopeOverriddenGroups(scopeEntry) {
+    return ASYNC_OVERRIDE_GROUPS.filter(g => isScopeGroupOverridden(scopeEntry, g));
+}
+
+/**
+ * 切换指定 scope 某分组的「单独覆写 / 跟随全局」状态
+ * 开启覆写时用当前全局配置作为初始值；关闭时删除该分组覆写键。
+ * @param {Object} scopeEntry
+ * @param {'generationMode'|'preset'|'api'|'model'|'showDebug'} groupKey
+ * @param {boolean} overridden
+ * @param {Object} [globalCfg]
+ * @returns {{ overrides: Object }}
+ */
+export function setScopeGroupOverride(scopeEntry, groupKey, overridden, globalCfg = null) {
+    const entry = (scopeEntry && typeof scopeEntry === 'object') ? scopeEntry : { overrides: {} };
+    if (!entry.overrides || typeof entry.overrides !== 'object') entry.overrides = {};
+    const ov = entry.overrides;
+    const g = normalizeAsyncConfig(globalCfg || {});
+
+    if (groupKey === 'generationMode') {
+        if (overridden) ov.generationMode = ov.generationMode ?? g.generationMode;
+        else delete ov.generationMode;
+    } else if (groupKey === 'preset') {
+        if (overridden) ov.presetName = ov.presetName !== undefined ? ov.presetName : (g.presetName || '');
+        else delete ov.presetName;
+    } else if (groupKey === 'api') {
+        if (overridden) {
+            if (ov.useIndependentApi === undefined) ov.useIndependentApi = g.useIndependentApi === true;
+            if (!ov.customApi || typeof ov.customApi !== 'object') {
+                ov.customApi = JSON.parse(JSON.stringify(g.customApi || DEFAULT_CUSTOM_API));
+            }
+        } else {
+            delete ov.useIndependentApi;
+            delete ov.customApi;
+        }
+    } else if (groupKey === 'model') {
+        if (overridden) {
+            ov.model = ov.model !== undefined ? ov.model : String(ov.customApi?.model || g.customApi?.model || '').trim();
+        } else {
+            delete ov.model;
+        }
+    } else if (groupKey === 'showDebug') {
+        if (overridden) ov.showDebug = ov.showDebug !== undefined ? ov.showDebug : (g.showDebug !== false);
+        else delete ov.showDebug;
+    }
+    return entry;
+}
+
+/**
+ * 零 ST 依赖核心：按「全局默认 + async_config.scopes 按项覆写 + 领域开关」解析生效异步配置
+ * @param {Object} globalCfg
+ * @param {string} [scopeName='modules']
+ * @param {{ moduleAsync?: Object|null, imageConfig?: Object|null }} [domainConfigs]
+ * @returns {Object}
+ */
+export function resolveScopeAsyncConfigCore(globalCfg, scopeName = 'modules', { moduleAsync = null, imageConfig = null } = {}) {
+    const normGlobal = normalizeAsyncConfig(globalCfg);
+    const { scopes, scopesMigrated, ...flatGlobal } = normGlobal;
+    const resolved = {
+        ...flatGlobal,
+        customApi: normalizeCustomApi(flatGlobal.customApi),
+    };
+
+    const scopeKey = String(scopeName || 'modules').trim() || 'modules';
+    const ov = scopes?.[scopeKey]?.overrides || {};
+    if (ov.generationMode !== undefined) {
+        resolved.generationMode = normalizeGenerationMode(ov.generationMode);
+    }
+    if (ov.presetName !== undefined) {
+        resolved.presetName = String(ov.presetName || '');
+    }
+    if (ov.useIndependentApi !== undefined || ov.customApi !== undefined) {
+        resolved.useIndependentApi = ov.useIndependentApi === true;
+        resolved.customApi = normalizeCustomApi(ov.customApi);
+    }
+    if (ov.model !== undefined) {
+        resolved.customApi = {
+            ...resolved.customApi,
+            model: String(ov.model || '').trim(),
+        };
+    }
+    if (ov.showDebug !== undefined) {
+        resolved.showDebug = ov.showDebug !== false;
+    }
+
+    if (scopeKey === 'modules') {
+        resolved.enabled = moduleAsync?.enabled === true;
+        resolved.autoGenerateOnMessageEnd = moduleAsync?.autoGenerateOnMessageEnd !== false;
+        resolved.autoGenerateTrigger = ['always', 'tailCheck'].includes(moduleAsync?.autoGenerateTrigger)
+            ? moduleAsync.autoGenerateTrigger
+            : 'always';
+    } else if (scopeKey === 'images') {
+        resolved.enabled = imageConfig?.enabled === true;
+        resolved.autoGenerateOnMessageEnd = imageConfig?.prompt?.autoGenerateOnMessageEnd === true;
+        resolved.autoGenerateTrigger = ['always', 'tailCheck'].includes(imageConfig?.prompt?.autoGenerateTrigger)
+            ? imageConfig.prompt.autoGenerateTrigger
+            : 'always';
+    }
+
+    return resolved;
+}
+
+/**
+ * 一次性幂等迁移：将旧版随域存储且 followGlobal=false 的异步配置块迁移进 async_config.scopes
+ * @param {Object} globalCfg
+ * @param {{ moduleAsync?: Object|null, imageConfig?: Object|null, generators?: Array<Object> }} [legacy]
+ * @returns {{ config: Object, migrated: boolean }}
+ */
+export function migrateLegacyScopeAsyncCore(globalCfg, { moduleAsync = null, imageConfig = null, generators = [] } = {}) {
+    if (globalCfg?.scopesMigrated === true) {
+        return { config: normalizeAsyncConfig(globalCfg), migrated: false };
+    }
+
+    const next = normalizeAsyncConfig(globalCfg);
+    const nextScopes = { ...(next.scopes || {}) };
+
+    const migrateOne = (scopeName, legacyBlock) => {
+        if (!scopeName || !legacyBlock || typeof legacyBlock !== 'object') return;
+        if (legacyBlock.followGlobal !== false) return;
+        if (nextScopes[scopeName] && Object.keys(nextScopes[scopeName].overrides || {}).length > 0) return;
+
+        const ov = {};
+        if (legacyBlock.generationMode && legacyBlock.generationMode !== next.generationMode) {
+            ov.generationMode = normalizeGenerationMode(legacyBlock.generationMode);
+        }
+        const legPreset = String(legacyBlock.presetName || '');
+        if (legPreset !== next.presetName) {
+            ov.presetName = legPreset;
+        }
+        const legIndApi = legacyBlock.useIndependentApi === true;
+        const legApi = normalizeCustomApi(legacyBlock.customApi);
+        if (legIndApi || legIndApi !== next.useIndependentApi || JSON.stringify(legApi) !== JSON.stringify(next.customApi)) {
+            if (legIndApi || legApi.apiurl || legApi.key || legApi.secretId || legApi.model) {
+                ov.useIndependentApi = legIndApi;
+                ov.customApi = legApi;
+            }
+        }
+        const legShowDebug = legacyBlock.showDebug !== false;
+        if (legShowDebug !== next.showDebug) {
+            ov.showDebug = legShowDebug;
+        }
+        if (Object.keys(ov).length > 0) {
+            nextScopes[scopeName] = normalizeScopeAsyncEntry({ overrides: ov });
+        }
+    };
+
+    migrateOne('modules', moduleAsync);
+    migrateOne('images', imageConfig?.async);
+    if (Array.isArray(generators)) {
+        for (const g of generators) {
+            if (g && g.name && g.async) {
+                migrateOne(g.name, g.async);
+            }
+        }
+    }
+
+    next.scopes = normalizeAsyncScopes(nextScopes);
+    next.scopesMigrated = true;
+    return { config: next, migrated: true };
+}
 
 /**
  * 模块域异步配置默认块（module_config.async）
@@ -155,6 +382,8 @@ export function normalizeAsyncConfig(config) {
         promptGroups: normalizePromptGroups(base.promptGroups),
         presetName: String(base.presetName || ''),
         customApi: normalizeCustomApi(base.customApi),
+        scopes: normalizeAsyncScopes(base.scopes),
+        scopesMigrated: base.scopesMigrated === true,
     };
 }
 
@@ -167,6 +396,8 @@ export function defaultAsyncConfig() {
         ...DEFAULT_ASYNC_CONFIG,
         promptGroups: DEFAULT_ASYNC_CONFIG.promptGroups.map(g => ({ ...g })),
         customApi: { ...DEFAULT_CUSTOM_API },
+        scopes: {},
+        scopesMigrated: false,
     };
 }
 

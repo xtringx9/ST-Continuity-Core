@@ -1849,3 +1849,162 @@ section.module-detail-panel {
 #async-prompt-group-add {
     margin-top: 4px;
 }
+
+/* === 生成任务列表分组头 === */
+.gen-list-group-hdr {
+    display: flex;
+    align-items: center;
+    margin: 8px 8px 4px;
+    padding: 0 2px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text-muted, var(--text-secondary));
+    border-bottom: 1px solid var(--border-color);
+}
+
+.gen-list-group-hdr:not(:first-child) {
+    margin-top: 14px;
+}
+
+.gen-img-provider-select {
+    width: auto;
+    min-width: 140px;
+    height: 26px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 400;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm, 4px);
+    background: var(--bg-input);
+    color: var(--text-input);
+}
+
+/* === 生成任务「配图 → 引擎与显示」样式 === */
+.gen-imgcfg-switch-row {
+    align-items: center;
+    justify-content: space-between;
+}
+
+.gen-imgcfg-apikey-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.gen-imgcfg-apikey-row button {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 10px;
+    white-space: nowrap;
+}
+
+.gen-imgcfg-test-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.gen-imgcfg-test-actions .btn-primary,
+.gen-imgcfg-test-actions .btn-secondary {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.gen-imgcfg-test-status {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, #f9fafb);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-secondary, #4b5563);
+}
+
+.gen-imgcfg-test-status.is-loading {
+    border-color: var(--accent-color, #2563eb);
+    color: var(--accent-color, #2563eb);
+}
+
+.gen-imgcfg-test-status.is-success {
+    border-color: var(--success-color, #22c55e);
+    color: var(--success-color, #22c55e);
+}
+
+.gen-imgcfg-test-status.is-warning {
+    border-color: #f59e0b;
+    color: #b45309;
+}
+
+.gen-imgcfg-test-status.is-error {
+    border-color: var(--danger-color, #ef4444);
+    color: var(--danger-color, #ef4444);
+}
+
+[data-theme="dark"] .gen-imgcfg-test-status.is-warning {
+    color: #fbbf24;
+}
+
+.gen-imgcfg-test-result {
+    margin-top: 8px;
+    padding: 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, #f9fafb);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.gen-imgcfg-test-img-wrap {
+    display: flex;
+    justify-content: center;
+}
+
+.gen-imgcfg-test-img {
+    max-width: 100%;
+    max-height: 460px;
+    border-radius: 6px;
+    cursor: zoom-in;
+    object-fit: contain;
+}
+
+.gen-imgcfg-test-meta {
+    font-size: 11px;
+    color: var(--text-secondary, #4b5563);
+    line-height: 1.5;
+    word-break: break-all;
+}
+
+.gen-imgcfg-test-details summary {
+    font-size: 12px;
+    color: var(--accent-color, #2563eb);
+    cursor: pointer;
+    user-select: none;
+}
+
+.gen-imgcfg-test-prompts-dump {
+    margin: 6px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-input, #fff);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-primary, #111827);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.gen-imgcfg-test-result-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}

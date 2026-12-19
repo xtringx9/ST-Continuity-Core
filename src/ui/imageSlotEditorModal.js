@@ -11,8 +11,11 @@ import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/im
 import { parseImagePlanText, formatImagePlanSummary } from '../services/image/imagePlanParser.js';
 import { getOuterSwipeId, getActiveImagePlan, saveImagePlan, readImagePlanVersion, updateSlotInPlan, removeSlotFromPlan } from '../services/image/imagePlanStore.js';
 import { assembleSlotPrompt, generateSlotImage, deletePlanDiskImages } from '../services/image/slotImageService.js';
+import { readExtraImagePlanVersion, updateSlotInExtraPlan, removeSlotFromExtraPlan } from '../services/image/extraImageStore.js';
+import { generateExtraSlotImage } from '../services/image/extraImageService.js';
 import { parseNaiGridPos, buildNaiDirectPayload, buildStNaiPayload } from '../services/image/naiPayload.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
+import { IframeDialog, confirmWithDialog } from '../shared/IframeDialog.js';
 import { showToast } from '../shared/Toast.js';
 import {
     ready as promptLibraryReady,
@@ -36,15 +39,16 @@ const INLINE_IMAGE_CSS_ID = 'ccore-inline-image-css';
 const GRID_COLS = ['A', 'B', 'C', 'D', 'E'];
 const GRID_ROWS = [1, 2, 3, 4, 5];
 
-export function ensureInlineImageCss() {
-    ensureHostUiCss();
-    if (typeof document === 'undefined') return;
-    if (document.getElementById(INLINE_IMAGE_CSS_ID)) return;
-    const link = document.createElement('link');
+export function ensureInlineImageCss(targetDoc = null) {
+    ensureHostUiCss(targetDoc);
+    const d = targetDoc || (typeof document !== 'undefined' ? document : null);
+    if (!d || !d.head) return;
+    if (d.getElementById(INLINE_IMAGE_CSS_ID)) return;
+    const link = d.createElement('link');
     link.id = INLINE_IMAGE_CSS_ID;
     link.rel = 'stylesheet';
     link.href = `${extensionFolderPath}/assets/css/inline-image-cards.css`;
-    document.head.appendChild(link);
+    d.head.appendChild(link);
 }
 
 function escapeHtml(text) {
@@ -85,34 +89,45 @@ function closeNativePopup(popup) {
  * @param {number|string} params.planSwipeId
  * @param {string} params.slotId
  */
-export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }) {
-    ensureInlineImageCss();
-    const plan = readImagePlanVersion(mesId, outerSwipeId, planSwipeId);
+export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, extraTarget = null, hostDoc = null }) {
+    const d = hostDoc || document;
+    const isIframeMode = Boolean(hostDoc && hostDoc !== document);
+    const btnCls = isIframeMode ? 'btn-secondary' : 'menu_button interactable';
+    const notify = (msg, kind) => (isIframeMode ? showToast(d, msg, kind) : showToast(msg, kind));
+
+    ensureInlineImageCss(d);
+    const isExtra = Boolean(extraTarget && extraTarget.genName && extraTarget.extraVersionId !== undefined && extraTarget.extraVersionId !== null);
+    const readTargetPlan = () => (isExtra
+        ? readExtraImagePlanVersion(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId)
+        : readImagePlanVersion(mesId, outerSwipeId, planSwipeId));
+    const plan = readTargetPlan();
     const sourceSlot = plan?.slots?.find(s => s && s.slotId === slotId);
     if (!sourceSlot) {
-        showToast(`未找到槽位 ${slotId}`, 'error');
+        notify(`未找到槽位 ${slotId}`, 'error');
         return;
     }
 
     const imgCfg = configManager.getImageConfig();
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
     const draft = normalizeSlot(JSON.parse(JSON.stringify(sourceSlot)), { defaultSize });
-    const paragraphs = getParagraphsForMessage(mesId);
+    const paragraphs = (isExtra && typeof extraTarget.sourceText === 'string')
+        ? splitPlainTextToParagraphs(extraTarget.sourceText)
+        : getParagraphsForMessage(mesId);
     let presets = listAvailablePresets();
     let storeLoadTriggered = false;
     let promptLibLoadTriggered = false;
 
-    const root = document.createElement('div');
-    root.className = 'ccore-slot-popup-root';
+    const root = d.createElement('div');
+    root.className = isIframeMode ? 'ccore-slot-popup-root ccore-slot-iframe-mode' : 'ccore-slot-popup-root';
 
     const knownSize = NAI_SIZE_PRESETS.some(s => s.value === draft.prompt.size);
 
     root.innerHTML = `
         <div class="ccore-slot-popup-head">
-            <h3>编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}</h3>
+            <h3>${isExtra ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}` : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`}</h3>
             <div class="ccore-slot-popup-quick">
-                <button type="button" class="menu_button interactable" data-act="save-generate" title="保存设置并立即重新生图">🎨 保存并重绘</button>
-                <button type="button" class="menu_button interactable ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
+                <button type="button" class="${btnCls}" data-act="save-generate" title="保存设置并立即重新生图">🎨 保存并重绘</button>
+                <button type="button" class="${btnCls} ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
             </div>
         </div>
         <div class="ccore-slot-popup-scroll">
@@ -146,7 +161,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         <div class="ccore-slot-section">
             <div class="ccore-slot-section-title">
                 <span>入镜角色 (${draft.prompt.characters.length})</span>
-                <button type="button" class="menu_button interactable" data-act="add-char">+ 添加角色</button>
+                <button type="button" class="${btnCls}" data-act="add-char">+ 添加角色</button>
             </div>
             <div data-el="char-list" style="display:flex;flex-direction:column;gap:8px;"></div>
         </div>
@@ -192,13 +207,13 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     // 填充段落下拉
     const paraSel = $q('[data-field="para"]');
     if (paragraphs.length === 0) {
-        const opt = document.createElement('option');
+        const opt = d.createElement('option');
         opt.value = '0';
         opt.textContent = '（当前消息暂无段落，默认末尾）';
         paraSel.appendChild(opt);
     } else {
         paragraphs.forEach((p, idx) => {
-            const opt = document.createElement('option');
+            const opt = d.createElement('option');
             opt.value = String(idx);
             const snippet = p.text.replace(/\s+/g, ' ').slice(0, 34);
             opt.textContent = `#${idx + 1}：${snippet}${p.text.length > 34 ? '…' : ''}`;
@@ -214,12 +229,12 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
     // 填充尺寸下拉
     const sizeSel = $q('[data-field="size-select"]');
     for (const s of NAI_SIZE_PRESETS) {
-        const opt = document.createElement('option');
+        const opt = d.createElement('option');
         opt.value = s.value;
         opt.textContent = s.label;
         sizeSel.appendChild(opt);
     }
-    const customSizeOpt = document.createElement('option');
+    const customSizeOpt = d.createElement('option');
     customSizeOpt.value = '__CUSTOM__';
     customSizeOpt.textContent = '自定义尺寸…';
     sizeSel.appendChild(customSizeOpt);
@@ -243,7 +258,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             });
         }
         for (const optCfg of presetOptions) {
-            const opt = document.createElement('option');
+            const opt = d.createElement('option');
             opt.value = optCfg.value;
             opt.textContent = optCfg.label;
             presetSel.appendChild(opt);
@@ -254,7 +269,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             if (matched) {
                 draft.prompt.presetId = matched.id;
             } else {
-                const ghost = document.createElement('option');
+                const ghost = d.createElement('option');
                 ghost.value = prevVal;
                 ghost.textContent = `${prevVal}（已失联）`;
                 presetSel.appendChild(ghost);
@@ -372,7 +387,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         if (headLeft) {
             headLeft.querySelector('[data-el="ref-pill"]')?.remove();
             if (ch.ref) {
-                const pill = document.createElement('span');
+                const pill = d.createElement('span');
                 pill.className = 'ccore-slot-ref-pill';
                 pill.setAttribute('data-el', 'ref-pill');
                 const headSuffix = ch.ref.head === 'off' ? '/无头' : '';
@@ -413,18 +428,18 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             ch.ref.name = matchedChar.name;
         }
 
-        const box = document.createElement('div');
+        const box = d.createElement('div');
         box.className = 'ccore-m3-box';
 
         // 1. 角色库选择下拉
-        const selectRow = document.createElement('div');
+        const selectRow = d.createElement('div');
         selectRow.className = 'ccore-m3-select-row';
-        const selLabel = document.createElement('label');
+        const selLabel = d.createElement('label');
         selLabel.textContent = '绑定角色库';
-        const charSel = document.createElement('select');
+        const charSel = d.createElement('select');
         charSel.setAttribute('data-char-m3', 'char-select');
 
-        const noneOpt = document.createElement('option');
+        const noneOpt = d.createElement('option');
         noneOpt.value = '';
         noneOpt.textContent = '不使用角色库（纯手写外貌 tags）';
         charSel.appendChild(noneOpt);
@@ -433,10 +448,10 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         const otherChars = allChars.filter(c => !activeIds.has(c.id));
 
         if (activeChars.length > 0) {
-            const grp = document.createElement('optgroup');
+            const grp = d.createElement('optgroup');
             grp.label = '当前激活角色';
             for (const c of activeChars) {
-                const opt = document.createElement('option');
+                const opt = d.createElement('option');
                 opt.value = c.id;
                 opt.textContent = c.aliases?.length ? `${c.name} (${c.aliases[0]})` : c.name;
                 grp.appendChild(opt);
@@ -445,10 +460,10 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         }
 
         if (otherChars.length > 0) {
-            const grp = document.createElement('optgroup');
+            const grp = d.createElement('optgroup');
             grp.label = activeChars.length > 0 ? '其他角色库角色' : '角色库';
             for (const c of otherChars) {
-                const opt = document.createElement('option');
+                const opt = d.createElement('option');
                 opt.value = c.id;
                 const aliasPart = c.aliases?.length ? ` (${c.aliases[0]})` : '';
                 const groupPart = c.group ? `[${c.group}] ` : '';
@@ -460,7 +475,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
 
         if (ch.ref && !matchedChar) {
             const ghostVal = `__MISSING__:${ch.ref.charId || ch.ref.name}`;
-            const ghostOpt = document.createElement('option');
+            const ghostOpt = d.createElement('option');
             ghostOpt.value = ghostVal;
             ghostOpt.textContent = `${ch.ref.name || ch.ref.charId}（角色库未找到）`;
             charSel.appendChild(ghostOpt);
@@ -501,7 +516,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         box.appendChild(selectRow);
 
         if (ch.ref && !matchedChar) {
-            const warn = document.createElement('div');
+            const warn = d.createElement('div');
             warn.className = 'ccore-slot-warn';
             warn.textContent = `⚠ 角色库中未找到「${ch.ref.name || ch.ref.charId}」，生图时仅使用本幕手写 tags/uc；可重新选择或点击「×」解除绑定。`;
             box.appendChild(warn);
@@ -509,7 +524,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
 
         // 2. 三维度分段按钮
         if (ch.ref) {
-            const dimsRow = document.createElement('div');
+            const dimsRow = d.createElement('div');
             dimsRow.className = 'ccore-m3-dims';
             const dimMeta = [
                 { key: 'view', label: '视角', map: { front: '正面', side: '侧面', back: '背面' } },
@@ -519,16 +534,16 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             ];
 
             for (const dm of dimMeta) {
-                const dimWrap = document.createElement('div');
+                const dimWrap = d.createElement('div');
                 dimWrap.className = 'ccore-m3-dim';
-                const lbl = document.createElement('span');
+                const lbl = d.createElement('span');
                 lbl.className = 'ccore-m3-dim-label';
                 lbl.textContent = dm.label;
-                const seg = document.createElement('div');
+                const seg = d.createElement('div');
                 seg.className = 'ccore-m3-seg';
 
                 for (const optVal of DIM_OPTIONS[dm.key]) {
-                    const btn = document.createElement('button');
+                    const btn = d.createElement('button');
                     btn.type = 'button';
                     btn.textContent = dm.map[optVal] || optVal;
                     btn.classList.toggle('active', ch.ref[dm.key] === optVal);
@@ -550,9 +565,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         // 3. 非空字段勾选芯片（实时联动 add/drop）
         if (ch.ref && matchedChar) {
             const states = computeCharacterFieldStates(matchedChar, store.fields, ch.ref, store.characters);
-            const chipsHead = document.createElement('div');
+            const chipsHead = d.createElement('div');
             chipsHead.className = 'ccore-m3-chips-head';
-            const headSpan = document.createElement('span');
+            const headSpan = d.createElement('span');
             const activeCnt = states.filter(s => s.active).length;
             headSpan.textContent = states.length > 0
                 ? `角色字段勾选 (${activeCnt}/${states.length} 启用，点击切换 add/drop)`
@@ -560,9 +575,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             chipsHead.appendChild(headSpan);
 
             if ((ch.ref.add?.length || 0) > 0 || (ch.ref.drop?.length || 0) > 0) {
-                const resetBtn = document.createElement('button');
+                const resetBtn = d.createElement('button');
                 resetBtn.type = 'button';
-                resetBtn.className = 'menu_button interactable';
+                resetBtn.className = btnCls;
                 resetBtn.style.cssText = 'padding:1px 6px;font-size:10px;';
                 resetBtn.textContent = '重置勾选';
                 resetBtn.addEventListener('click', () => {
@@ -576,10 +591,10 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
             box.appendChild(chipsHead);
 
             if (states.length > 0) {
-                const chipsWrap = document.createElement('div');
+                const chipsWrap = d.createElement('div');
                 chipsWrap.className = 'ccore-m3-chips';
                 for (const st of states) {
-                    const chip = document.createElement('button');
+                    const chip = d.createElement('button');
                     chip.type = 'button';
                     chip.className = 'ccore-m3-chip';
                     if (st.active) chip.classList.add('is-on');
@@ -625,7 +640,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         container.innerHTML = '';
 
         if (draft.prompt.characters.length === 0) {
-            const empty = document.createElement('div');
+            const empty = d.createElement('div');
             empty.style.cssText = 'font-size:11px;opacity:0.65;padding:4px 0;';
             empty.textContent = '当前为纯场景/未添加独立角色（可点击右上角「+ 添加角色」）。';
             container.appendChild(empty);
@@ -634,7 +649,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
         }
 
         draft.prompt.characters.forEach((ch, idx) => {
-            const card = document.createElement('div');
+            const card = d.createElement('div');
             card.className = 'ccore-slot-char-card';
 
             const refInfo = ch.ref
@@ -658,14 +673,14 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                         <strong>角色 ${idx + 1}</strong>
                         ${refInfo}
                     </div>
-                    <button type="button" class="menu_button interactable ccore-slot-btn-danger" data-char-act="remove">移除</button>
+                    <button type="button" class="${btnCls} ccore-slot-btn-danger" data-char-act="remove">移除</button>
                 </div>
                 <div class="ccore-slot-char-m3-mount" data-char-index="${idx}"></div>
                 <div class="ccore-slot-char-layout">
                     <div class="ccore-pos-picker">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
                             <span style="font-size:11px;opacity:0.8;">站位</span>
-                            <button type="button" class="menu_button interactable" data-char-act="clear-pos" style="padding:1px 5px;font-size:10px;">自动</button>
+                            <button type="button" class="${btnCls}" data-char-act="clear-pos" style="padding:1px 5px;font-size:10px;">自动</button>
                         </div>
                         <div class="ccore-pos-grid">${gridHtml}</div>
                         <input type="text" data-char-field="pos" value="${escapeHtml(ch.pos || '')}" placeholder="自动或 x,y" style="width:118px;font-size:11px;padding:3px 6px;border-radius:4px;border:1px solid var(--SmartThemeBorderColor,rgba(128,128,128,0.38));background:rgba(0,0,0,0.22);color:inherit;" />
@@ -779,7 +794,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
 
     const persistDraft = () => {
         syncDraftFromTopFields();
-        const saved = updateSlotInPlan(mesId, outerSwipeId, planSwipeId, slotId, (slot) => {
+        const updater = (slot) => {
             slot.anchor = { ...draft.anchor };
             slot.prompt = {
                 ...slot.prompt,
@@ -805,75 +820,173 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId }
                 })),
             };
             return slot;
-        });
+        };
+        const saved = isExtra
+            ? updateSlotInExtraPlan(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId, updater)
+            : updateSlotInPlan(mesId, outerSwipeId, planSwipeId, slotId, updater);
         if (!saved) {
-            showToast('保存槽位失败（方案或槽位可能已不存在）', 'error');
+            notify('保存槽位失败（方案或槽位可能已不存在）', 'error');
             return false;
         }
+        if (isExtra) extraTarget.onChanged?.();
         return true;
     };
 
     renderCharList();
 
     let handledExternally = false;
-    const popup = new Popup(root, POPUP_TYPE.CONFIRM, '', {
-        okButton: '保存',
-        cancelButton: '取消',
-    });
-    popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
+    let popup = null;
+    let iframeDlg = null;
+
+    const closeModal = () => {
+        if (isIframeMode) {
+            iframeDlg?.close();
+        } else if (popup) {
+            closeNativePopup(popup);
+        }
+    };
+
+    if (isIframeMode) {
+        iframeDlg = new IframeDialog(d);
+        iframeDlg.open({
+            title: isExtra
+                ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}`
+                : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`,
+            content: '<div data-ccore-slot-mount="1" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;"></div>',
+            buttons: [
+                {
+                    text: '取消',
+                    className: 'btn-secondary',
+                    onClick: (dlg) => dlg.close(),
+                },
+                {
+                    text: '保存',
+                    className: 'btn-primary',
+                    onClick: (dlg) => {
+                        if (persistDraft()) {
+                            handledExternally = true;
+                            notify(`已保存槽位 ${slotId}`, 'success');
+                            dlg.close();
+                        }
+                    },
+                },
+            ],
+        });
+        iframeDlg.dialogElement?.classList.add('ccore-slot-iframe-dlg');
+        const mountPoint = iframeDlg.dialogElement?.querySelector('[data-ccore-slot-mount="1"]');
+        if (mountPoint) mountPoint.appendChild(root);
+    } else {
+        popup = new Popup(root, POPUP_TYPE.CONFIRM, '', {
+            okButton: '保存',
+            cancelButton: '取消',
+        });
+        popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
+    }
 
     $q('[data-act="save-generate"]').addEventListener('click', () => {
         if (!persistDraft()) return;
         handledExternally = true;
-        closeNativePopup(popup);
-        generateSlotImage(mesId, outerSwipeId, planSwipeId, slotId);
+        closeModal();
+        if (isExtra) {
+            generateExtraSlotImage(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId);
+        } else {
+            generateSlotImage(mesId, outerSwipeId, planSwipeId, slotId);
+        }
     });
 
     $q('[data-act="delete-slot"]').addEventListener('click', async () => {
-        const latestPlan = readImagePlanVersion(mesId, outerSwipeId, planSwipeId);
+        const latestPlan = readTargetPlan();
         const latestSlot = latestPlan?.slots?.find(s => s && s.slotId === slotId);
         const imgCount = latestSlot?.images?.length || 0;
 
-        const wrap = document.createElement('div');
-        wrap.innerHTML = `<p>确定删除配图槽位 <b>${escapeHtml(slotId)}</b> 吗？</p>`;
-        let deleteDiskCb = null;
-        if (imgCount > 0) {
-            const label = document.createElement('label');
-            label.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px;cursor:pointer;';
-            deleteDiskCb = document.createElement('input');
-            deleteDiskCb.type = 'checkbox';
-            label.append(deleteDiskCb, document.createTextNode(`同时删除磁盘上关联的 ${imgCount} 张图片文件`));
-            wrap.appendChild(label);
+        let deleteDisk = false;
+        let confirmed = false;
+
+        if (isIframeMode) {
+            if (imgCount > 0) {
+                confirmed = await new Promise((resolve) => {
+                    const delDlg = new IframeDialog(d);
+                    let settled = false;
+                    const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+                    delDlg.open({
+                        title: '删除槽位',
+                        content: `<p>确定删除配图槽位 <b>${escapeHtml(slotId)}</b> 吗？</p>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px;cursor:pointer;">
+                                <input type="checkbox" data-del-disk="1" />
+                                <span>同时删除磁盘上关联的 ${imgCount} 张图片文件</span>
+                            </label>`,
+                        onClose: () => finish(false),
+                        buttons: [
+                            { text: '取消', className: 'btn-primary', onClick: () => { finish(false); delDlg.close(); } },
+                            {
+                                text: '删除槽位',
+                                className: 'btn-secondary',
+                                onClick: () => {
+                                    deleteDisk = Boolean(delDlg.dialogElement?.querySelector('[data-del-disk="1"]')?.checked);
+                                    finish(true);
+                                    delDlg.close();
+                                },
+                            },
+                        ],
+                    });
+                });
+            } else {
+                confirmed = await confirmWithDialog(d, {
+                    title: '删除槽位',
+                    message: `确定删除配图槽位 <b>${escapeHtml(slotId)}</b> 吗？`,
+                    confirmText: '删除槽位',
+                });
+            }
+        } else {
+            const wrap = d.createElement('div');
+            wrap.innerHTML = `<p>确定删除配图槽位 <b>${escapeHtml(slotId)}</b> 吗？</p>`;
+            let deleteDiskCb = null;
+            if (imgCount > 0) {
+                const label = d.createElement('label');
+                label.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px;cursor:pointer;';
+                deleteDiskCb = d.createElement('input');
+                deleteDiskCb.type = 'checkbox';
+                label.append(deleteDiskCb, d.createTextNode(`同时删除磁盘上关联的 ${imgCount} 张图片文件`));
+                wrap.appendChild(label);
+            }
+
+            const confirmPopup = new Popup(wrap, POPUP_TYPE.CONFIRM, '', {
+                okButton: '删除槽位',
+                cancelButton: '取消',
+            });
+            confirmPopup.dlg?.classList.add('ccore-st-popup');
+            const res = await confirmPopup.show();
+            confirmed = res === POPUP_RESULT.AFFIRMATIVE;
+            deleteDisk = Boolean(deleteDiskCb?.checked);
         }
 
-        const confirmPopup = new Popup(wrap, POPUP_TYPE.CONFIRM, '', {
-            okButton: '删除槽位',
-            cancelButton: '取消',
-        });
-        confirmPopup.dlg?.classList.add('ccore-st-popup');
-        const res = await confirmPopup.show();
-        if (res !== POPUP_RESULT.AFFIRMATIVE) return;
+        if (!confirmed) return;
 
-        if (deleteDiskCb?.checked && latestSlot) {
+        if (deleteDisk && latestSlot) {
             await deletePlanDiskImages([latestSlot]);
         }
-        const { removed } = removeSlotFromPlan(mesId, outerSwipeId, planSwipeId, slotId);
+        const { removed } = isExtra
+            ? removeSlotFromExtraPlan(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId)
+            : removeSlotFromPlan(mesId, outerSwipeId, planSwipeId, slotId);
         if (removed) {
-            showToast(`已删除槽位 ${slotId}`, 'success');
+            notify(`已删除槽位 ${slotId}`, 'success');
+            if (isExtra) extraTarget.onChanged?.();
             handledExternally = true;
-            closeNativePopup(popup);
+            closeModal();
         } else {
-            showToast('删除槽位失败', 'error');
+            notify('删除槽位失败', 'error');
         }
     });
 
-    popup.show().then((res) => {
-        if (!handledExternally && res === POPUP_RESULT.AFFIRMATIVE) {
-            if (persistDraft()) {
-                showToast(`已保存槽位 ${slotId}`, 'success');
+    if (!isIframeMode && popup) {
+        popup.show().then((res) => {
+            if (!handledExternally && res === POPUP_RESULT.AFFIRMATIVE) {
+                if (persistDraft()) {
+                    notify(`已保存槽位 ${slotId}`, 'success');
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 /**

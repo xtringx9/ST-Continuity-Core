@@ -47,6 +47,7 @@ import {
 } from '../../shared/imageBridge.js';
 import { openFieldManagerDialog } from './ImageCharacterFieldManager.js';
 import { openCharacterAvatarGenerator } from './CharacterAvatarGenerator.js';
+import { openCharacterAiAssistant } from './CharacterAiAssistant.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
@@ -1191,22 +1192,22 @@ function renderCharacterDetail() {
                     <div class="np-char-base-inputs">
                         <div class="np-char-base-row-2">
                             <div class="form-group form-stacked">
-                                <label>角色名称（供 <code>[char|ref:名称]</code> 匹配）</label>
+                                <label title="供 [char|ref:名称] 匹配">角色名称</label>
                                 <input type="text" data-base="name" value="${escapeHtml(draftChar.name)}" placeholder="例如 角色A / Alice" />
                             </div>
                             <div class="form-group form-stacked">
-                                <label>分组 / 世界观（可选，用于左侧折叠归类）</label>
+                                <label title="可选，用于左侧折叠归类">分组 / 世界观</label>
                                 <select data-base="group-select">${groupSelectOptions}</select>
                                 <input type="text" data-base="group-custom" value="" placeholder="输入新分组/世界观名称…" style="display:none;margin-top:4px;" />
                             </div>
                         </div>
                         <div class="np-char-base-row-2">
                             <div class="form-group form-stacked">
-                                <label>别称 / 别名（英文逗号分隔，如 别称1, 别称2）</label>
+                                <label title="英文逗号分隔，如 别称1, 别称2">别称 / 别名</label>
                                 <input type="text" data-base="aliases" value="${escapeHtml((draftChar.aliases || []).join(', '))}" placeholder="可选：别名1, 别名2" />
                             </div>
                             <div class="form-group form-stacked">
-                                <label>继承基底角色（留空字段自动继承，可单设开关屏蔽）</label>
+                                <label title="留空字段自动继承，可单设开关屏蔽">继承基底角色</label>
                                 <select data-base="extends">${extendsOptions}</select>
                             </div>
                         </div>
@@ -1857,6 +1858,28 @@ function openBindingsManagerDialog() {
     dialog.showModal();
 }
 
+function openAiAssistantForCharacters(preferredMode = 'create') {
+    if (getImageCharacterStoreError()) return;
+    const defaultGroup = (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '';
+    openCharacterAiAssistant(doc, {
+        mode: preferredMode === 'edit' && draftChar ? 'edit' : 'create',
+        character: draftChar ? normalizeCharacterEntry(draftChar) : null,
+        defaultGroup,
+        onApplied: (savedChar) => {
+            if (!savedChar?.id) return;
+            selectedCharId = savedChar.id;
+            draftChar = cloneCharDraft(savedChar);
+            originalDraftJson = JSON.stringify(draftChar);
+            draftUploadedAvatarPaths.clear();
+            renderHostCardTree();
+            renderBindingBar();
+            renderFilterBar();
+            renderCharacterList();
+            renderCharacterDetail();
+        },
+    });
+}
+
 function bindEventsOnce() {
     if (listenersBound || !doc) return;
     listenersBound = true;
@@ -1911,6 +1934,9 @@ function bindEventsOnce() {
     $('np-char-save')?.addEventListener('click', handleSaveCharacter);
     $('np-char-preview-lib')?.addEventListener('click', openCharLibPreviewDialog);
     $('np-char-bindings-btn')?.addEventListener('click', openBindingsManagerDialog);
+    $('np-char-ai-btn')?.addEventListener('click', () => {
+        openAiAssistantForCharacters(draftChar ? 'edit' : 'create');
+    });
 
     $('np-char-fields-btn')?.addEventListener('click', () => {
         if (getImageCharacterStoreError()) return;

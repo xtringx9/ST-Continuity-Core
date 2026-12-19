@@ -43,6 +43,7 @@ const openControlsKeys = new Set();
 // 收藏（红心）按钮本地视觉状态与预留回调钩子
 const favoritedKeys = new Set();
 let favoriteHandlerFn = null;
+let favoriteStateCheckerFn = null;
 
 /**
  * 预留红心收藏回调钩子（后续阶段接入真实收藏落盘时注册）
@@ -50,6 +51,27 @@ let favoriteHandlerFn = null;
  */
 export function setImageFavoriteHandler(fn) {
     favoriteHandlerFn = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * 注册行内插图红心收藏态检查器
+ * @param {((ctx: Object) => boolean)|null} fn
+ */
+export function setImageFavoriteStateChecker(fn) {
+    favoriteStateCheckerFn = typeof fn === 'function' ? fn : null;
+}
+
+function isCtxFavorited(cur) {
+    if (!cur || !cur.activeImg) return false;
+    if (favoriteStateCheckerFn) {
+        try {
+            return Boolean(favoriteStateCheckerFn(cur));
+        } catch {
+            return false;
+        }
+    }
+    const favKey = `${cur.mesId}:${cur.outerSwipeId}:${cur.planSwipeId}:${cur.slot?.slotId || ''}:${cur.activeImg.imageId}`;
+    return favoritedKeys.has(favKey);
 }
 
 function escapeHtml(text) {
@@ -315,10 +337,10 @@ function patchSlotImageWrap(wrap, ctx) {
     // 1. 红心状态
     const favBtn = wrap.querySelector('[data-act="favorite"]');
     if (favBtn) {
-        const favKey = `${mesId}:${outerSwipeId}:${planSwipeId}:${slot.slotId}:${activeImg.imageId}`;
-        const isFav = favoritedKeys.has(favKey);
+        const isFav = isCtxFavorited(ctx);
         favBtn.classList.toggle('is-active', isFav);
         favBtn.innerHTML = `<i class="${isFav ? 'fa-solid' : 'fa-regular'} fa-heart"></i>`;
+        favBtn.title = isFav ? '取消收藏' : '收藏';
     }
 
     // 2. 多图切换条显隐与页码
@@ -403,7 +425,7 @@ function buildSlotImageWrap(ctx) {
             const cur = wrap._ccoreCtx;
             if (!cur) return;
             const favKey = `${cur.mesId}:${cur.outerSwipeId}:${cur.planSwipeId}:${cur.slot.slotId}:${cur.activeImg.imageId}`;
-            const nextState = !favoritedKeys.has(favKey);
+            const nextState = !isCtxFavorited(cur);
             let handledResult = true;
             if (favoriteHandlerFn) {
                 const res = await favoriteHandlerFn({
@@ -801,6 +823,18 @@ export function initInlineImageRenderer() {
     window.addEventListener('ccore-image-config-changed', () => {
         syncDisplayMaxWidth();
         scheduleInlineImagesRender(null);
+    });
+
+    window.addEventListener('ccore-image-favorites-changed', () => {
+        document.querySelectorAll('.ccore-inline-image-wrap').forEach((wrap) => {
+            const cur = wrap._ccoreCtx;
+            const favBtn = wrap.querySelector('[data-act="favorite"]');
+            if (!cur || !favBtn) return;
+            const isFav = isCtxFavorited(cur);
+            favBtn.classList.toggle('is-active', isFav);
+            favBtn.innerHTML = `<i class="${isFav ? 'fa-solid' : 'fa-regular'} fa-heart"></i>`;
+            favBtn.title = isFav ? '取消收藏' : '收藏';
+        });
     });
 
     if (shouldRenderInlineImages()) {

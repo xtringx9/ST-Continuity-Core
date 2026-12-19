@@ -32,8 +32,6 @@ let originalModules = []; // 保存时用于比较的原始模块列表
 let currentModules = []; // 当前编辑的模块列表副本
 let originalGlobalSettings = {}; // 保存时用于比较的原始全局设置
 let currentGlobalSettings = {}; // 当前编辑的全局设置副本
-let originalAsyncConfig = {}; // 保存时用于比较的原始模块异步块（module_config.async）
-let currentAsyncConfig = {}; // 当前编辑的模块异步块
 let originalGlobalAsyncConfig = {}; // 保存时用于比较的全局异步配置（async_config）
 let currentGlobalAsyncConfig = {}; // 当前编辑的全局异步配置
 let originalInject = {}; // 保存时用于比较的宏注入配置（module_config.inject）
@@ -141,11 +139,9 @@ export function initModuleEditor(iframeDocument) {
     originalGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings()));
     currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
 
-    // 全局异步（顶层 async_config）与模块异步块（module_config.async）分别加载
+    // 全局异步（顶层 async_config）加载；模块/配图/番外的任务级异步已统一迁至 GeneratorSettings
     originalGlobalAsyncConfig = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig()));
     currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
-    originalAsyncConfig = JSON.parse(JSON.stringify(configManager.getModuleAsyncConfig()));
-    currentAsyncConfig = JSON.parse(JSON.stringify(originalAsyncConfig));
 
     // 宏注入配置（module_config.inject）同样按「草稿 → 保存」处理
     originalInject = configManager.getMacroInjectConfig();
@@ -171,13 +167,24 @@ export function initModuleEditor(iframeDocument) {
     renderToolbox(doc, currentModules);
     renderGlobalSettings(doc, currentGlobalSettings, checkForChanges, currentInject);
     renderAsyncSettings(doc, {
-        containerId: 'view-async', prefix: 'async', mode: 'module',
-        config: currentAsyncConfig, onChange: checkForChanges,
-    });
-    renderAsyncSettings(doc, {
         containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
         config: currentGlobalAsyncConfig, onChange: checkForChanges,
     });
+
+    // 若「生成任务」页保存了 scopes 覆写且当前全局异步页无未保存修改，则静默同步视图
+    if (!window._ccoreModuleEditorAsyncSyncBound) {
+        window._ccoreModuleEditorAsyncSyncBound = true;
+        window.addEventListener('ccore-async-config-changed', () => {
+            if (!doc || JSON.stringify(originalGlobalAsyncConfig) !== JSON.stringify(currentGlobalAsyncConfig)) return;
+            originalGlobalAsyncConfig = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig()));
+            currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
+            renderAsyncSettings(doc, {
+                containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
+                config: currentGlobalAsyncConfig, onChange: checkForChanges,
+            });
+            checkForChanges();
+        });
+    }
 
     // 生成内容视图（合并自 generator-editor）
     initGeneratorSettings(doc);
@@ -410,9 +417,8 @@ function renderMobileSubbar(viewId) {
 function activateView(viewId, { persist = true } = {}) {
     if (!doc || !doc.getElementById) return;
 
-    // 兼容旧版持久化的已移除视图：异步已并入 设置 / 生成内容详情
-    if (viewId === 'view-async') viewId = 'view-settings';
-    if (viewId === 'view-generator-async') viewId = 'view-generators';
+    // 兼容旧版持久化的已移除视图：异步已并入 生成任务 / 异步配置
+    if (viewId === 'view-async' || viewId === 'view-generator-async') viewId = 'view-generators';
 
     const entries = getNavEntries();
     let target = entries.find(e => e.viewId === viewId);
@@ -961,8 +967,7 @@ function deleteModule(index) {
 function checkForChanges() {
     const modulesChanged = JSON.stringify(originalModules) !== JSON.stringify(currentModules);
     const settingsChanged = JSON.stringify(originalGlobalSettings) !== JSON.stringify(currentGlobalSettings);
-    const asyncChanged = JSON.stringify(originalAsyncConfig) !== JSON.stringify(currentAsyncConfig)
-        || JSON.stringify(originalGlobalAsyncConfig) !== JSON.stringify(currentGlobalAsyncConfig);
+    const asyncChanged = JSON.stringify(originalGlobalAsyncConfig) !== JSON.stringify(currentGlobalAsyncConfig);
     const injectChanged = JSON.stringify(originalInject) !== JSON.stringify(currentInject);
     const hasChanges = modulesChanged || settingsChanged || asyncChanged || injectChanged;
 
@@ -1072,8 +1077,8 @@ function clearAllModules() {
 }
 
 function confirmAndSave() {
-    // asyncConfig / asyncModule 变化一并纳入 ChangesSummary 的 diff
-    const summary = generateChangesSummary(originalModules, currentModules, originalGlobalSettings, currentGlobalSettings, originalAsyncConfig, currentAsyncConfig, null, null, originalGlobalAsyncConfig, currentGlobalAsyncConfig, originalInject, currentInject);
+    // 仅传全局异步配置 diff（模块异步已迁入「生成任务」独立保存）
+    const summary = generateChangesSummary(originalModules, currentModules, originalGlobalSettings, currentGlobalSettings, null, null, null, null, originalGlobalAsyncConfig, currentGlobalAsyncConfig, originalInject, currentInject);
     const { html, hasChanges } = summary;
 
     const dialog = new IframeDialog(doc);
@@ -1191,7 +1196,6 @@ function saveAll() {
     configManager.setModules(currentModules);
     configManager.setGlobalSettings(currentGlobalSettings);
     configManager.setGlobalAsyncConfig(currentGlobalAsyncConfig);
-    configManager.setModuleAsyncConfig(currentAsyncConfig);
     // 宏注入配置：只有真的改了才写内存并广播 ccore-macro-inject-changed
     //（promptInjector 据此重建注入点 + 世界书摘除），避免无关保存去动全局世界书
     if (JSON.stringify(originalInject) !== JSON.stringify(currentInject)) {
@@ -1216,16 +1220,6 @@ function saveAll() {
         }
     }
 
-    // 模块异步开关变化：刷新每条消息小 Cc 按钮显隐
-    if ((originalAsyncConfig.enabled || false) !== (currentAsyncConfig.enabled || false)) {
-        try {
-            try { addAiButtonsToAllMessages(); } catch { /* iframe 内无 #chat，交给主窗口 */ }
-            window.parent?.ccoreRefreshAiButtons?.();
-        } catch (err) {
-            debugLog("[ModuleEditor] 刷新小 Cc 按钮失败:", err);
-        }
-    }
-
     // 模块/变量改名：迁移绑定覆盖（按名保留旧 override）
     const { moduleRenames, variableRenames } = computeRenameMigrations(originalModules, currentModules);
     if (moduleRenames.length || variableRenames.length) {
@@ -1240,7 +1234,6 @@ function saveAll() {
     // 保存后，将当前状态设为新的"原始"状态
     originalModules = JSON.parse(JSON.stringify(currentModules));
     originalGlobalSettings = JSON.parse(JSON.stringify(currentGlobalSettings));
-    originalAsyncConfig = JSON.parse(JSON.stringify(currentAsyncConfig));
     originalGlobalAsyncConfig = JSON.parse(JSON.stringify(currentGlobalAsyncConfig));
     originalInject = JSON.parse(JSON.stringify(currentInject));
 
@@ -1251,15 +1244,10 @@ function saveAll() {
 function restoreAll() {
     currentModules = JSON.parse(JSON.stringify(originalModules));
     currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
-    currentAsyncConfig = JSON.parse(JSON.stringify(originalAsyncConfig));
     currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
     currentInject = JSON.parse(JSON.stringify(originalInject));
     renderModuleList();
     renderGlobalSettings(doc, currentGlobalSettings, checkForChanges, currentInject);
-    renderAsyncSettings(doc, {
-        containerId: 'view-async', prefix: 'async', mode: 'module',
-        config: currentAsyncConfig, onChange: checkForChanges,
-    });
     renderAsyncSettings(doc, {
         containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
         config: currentGlobalAsyncConfig, onChange: checkForChanges,

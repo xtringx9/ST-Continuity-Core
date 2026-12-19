@@ -6,14 +6,16 @@ import { extensionFolderPath } from '../singleton/configManager.js';
 const HOST_UI_CSS_ID = 'ccore-host-ui-css';
 
 /**
- * 确保宿主页共用 CSS 已注入到当前 document.head
+ * 确保宿主页共用 CSS 已注入到指定文档（默认为当前 document.head）
+ * @param {Document|null} [targetDoc]
  */
-export function ensureHostUiCss() {
-    if (typeof document === 'undefined') return;
-    if (document.getElementById(HOST_UI_CSS_ID)) return;
-    const link = document.createElement('link');
+export function ensureHostUiCss(targetDoc = null) {
+    const d = targetDoc || (typeof document !== 'undefined' ? document : null);
+    if (!d || !d.head) return;
+    if (d.getElementById(HOST_UI_CSS_ID)) return;
+    const link = d.createElement('link');
     link.id = HOST_UI_CSS_ID;
     link.rel = 'stylesheet';
     link.href = `${extensionFolderPath}/assets/css/ccore-host-ui.css`;
-    document.head.appendChild(link);
+    d.head.appendChild(link);
 }

@@ -48,12 +48,30 @@
                 <span class="nav-text" data-i18n="ccore_nav_profiles">角色绑定</span>
             </div>
 
+            <!-- 顶层项：生成任务（模块 / 配图 / 自定义番外） -->
+            <div class="nav-item" data-target="view-generators">
+                <span class="nav-text" data-i18n="ccore_nav_gen_tasks">生成任务</span>
+            </div>
+
+            <!-- 顶层项：不属于任何分组 -->
+            <div class="nav-item" data-target="view-prompt-library">
+                <span class="nav-text" data-i18n="ccore_nav_prompt_library">提示词库</span>
+            </div>
+            <div class="nav-item" data-target="view-global-async">
+                <span class="nav-text" data-i18n="ccore_nav_global_async">异步配置</span>
+            </div>
+            <div class="nav-item" data-target="view-tools">
+                <span class="nav-text" data-i18n="ccore_nav_tools">工具箱</span>
+            </div>
+
             <!-- 分组：模块（模块配置 / 全局设置 / 异步配置） -->
             <div class="nav-group" data-group="module">
                 <div class="nav-group-head" data-group="module">
                     <span class="nav-group-label" data-i18n="ccore_nav_module">模块</span>
                     <span class="nav-group-chevron" aria-hidden="true">▶</span>
+
                 </div>
+
                 <div class="nav-sub">
                     <div class="nav-item" data-target="view-modules">
                         <span class="nav-text" data-i18n="ccore_nav_modules">配置</span>
@@ -62,30 +80,6 @@
                         <span class="nav-text" data-i18n="ccore_nav_settings">设置</span>
                     </div>
                 </div>
-            </div>
-
-            <!-- 分组：番外（生成内容） -->
-            <div class="nav-group" data-group="theater">
-                <div class="nav-group-head" data-group="theater">
-                    <span class="nav-group-label" data-i18n="ccore_nav_theater">番外</span>
-                    <span class="nav-group-chevron" aria-hidden="true">▶</span>
-                </div>
-                <div class="nav-sub">
-                    <div class="nav-item" data-target="view-generators">
-                        <span class="nav-text" data-i18n="ccore_nav_generators">配置</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 顶层项：不属于任何分组 -->
-            <div class="nav-item" data-target="view-prompt-library">
-                <span class="nav-text" data-i18n="ccore_nav_prompt_library">提示词库</span>
-            </div>
-            <div class="nav-item" data-target="view-global-async">
-                <span class="nav-text" data-i18n="ccore_nav_global_async">全局异步</span>
-            </div>
-            <div class="nav-item" data-target="view-tools">
-                <span class="nav-text" data-i18n="ccore_nav_tools">工具箱</span>
             </div>
         </nav>
 
@@ -126,7 +120,7 @@
                 <!-- 左侧：生成内容列表 -->
                 <aside class="module-list-panel">
                     <div class="list-toolbar">
-                        <input type="text" id="gen-search" data-i18n-placeholder="ccore_search_generator" placeholder="搜索生成内容...">
+                        <input type="text" id="gen-search" data-i18n-placeholder="ccore_search_generator" placeholder="搜索生成任务...">
                         <button id="btn-add-generator" title="新增">+</button>
                     </div>
                     <div class="list-content" id="gen-list">

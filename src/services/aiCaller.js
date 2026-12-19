@@ -228,12 +228,15 @@ const INTERCEPT_MOCK_RESPONSE = '[拦截测试] aiCaller 发送已被调试开�
  * @param {boolean} alreadyPushed 是否已走 pushpop（保留签名兼容；兜底数组与 pushpop 无关）
  * @returns {Array<{role:string, content:string}>}
  */
-function _buildFallbackChat(truncateToMesId, quietPrompt, fallbackPromptRole, alreadyPushed) {
+function _buildFallbackChat(truncateToMesId, quietPrompt, fallbackPromptRole, alreadyPushed, replaceChatWithText = '') {
     const out = [];
+    if (replaceChatWithText) {
+        out.push({ role: 'assistant', content: replaceChatWithText });
+    }
     if (quietPrompt) {
         out.push({ role: fallbackPromptRole, content: quietPrompt });
     }
-    debugLog(LOG_TAG, `兜底数组构造完成：${out.length} 条（仅提示词+角色）`);
+    debugLog(LOG_TAG, `兜底数组构造完成：${out.length} 条（${replaceChatWithText ? '番外正文+' : ''}提示词+角色）`);
     return out;
 }
 
@@ -734,14 +737,11 @@ export const aiCaller = {
         /** @type {Array<{index:number, wasSystem:boolean}>} */
         const hiddenBackup = [];
         let pushedUserMessage = null;
+        let pushedSyntheticStory = null;
         let overrideLastUser = false;
-        // ⚠️ 2026-08-18 收尾状态标识：避免 finally 对已提前清理的操作重复执行（二次 pop / 重复还原楼层 / 重复还原宏 / 重复恢复预设）。
-        //   - hiddenRestored：隐藏楼层是否已还原（提前清理置 true，finally 依据它跳过）
-        //   - pushedPopped：push 的生成指令消息是否已弹出（提前清理置 true，finally 依据它跳过）
-        //   - macroRestored：{{lastUserMessage}} 宏是否已还原（提前清理置 true，finally 依据它跳过）
-        //   - presetRestored：临时应用的 ST OpenAI 预设是否已恢复（提前清理置 true，finally 依据它跳过）
         let hiddenRestored = false;
         let pushedPopped = false;
+        let syntheticPopped = false;
         let macroRestored = false;
         let presetRestored = false;
         // ⚠️ 2026-08-23 swipe 箭头补刷状态：组装完成 pop 后已补刷则置 true，
@@ -776,12 +776,32 @@ export const aiCaller = {
         //   - 边界：目标楼层为非 user 且为最后一层 → 无后续楼层可保留，不隐藏；组装后生成指令直接走兜底 push
         let forceFallbackPush = false;
         let lastUserSearchUpper = (typeof truncateToMesId === 'number' && truncateToMesId >= 0) ? truncateToMesId : -1;
-        const recentFloors = Number(options.recentFloors) || 0;
-        const floorWindow = recentFloors > 0
+        const replaceChatWithText = (typeof options.replaceChatWithText === 'string' && options.replaceChatWithText.trim())
+            ? options.replaceChatWithText
+            : '';
+        const recentFloors = replaceChatWithText ? 0 : (Number(options.recentFloors) || 0);
+        const floorWindow = (!replaceChatWithText && recentFloors > 0)
             ? computePipelineVisibleFloorWindow(chat, truncateToMesId, recentFloors)
             : null;
 
-        if (floorWindow?.bounded && Array.isArray(chat)) {
+        if (replaceChatWithText && Array.isArray(chat)) {
+            for (let i = 0; i < chat.length; i++) {
+                if (!chat[i]) continue;
+                hiddenBackup.push({ index: i, wasSystem: !!chat[i].is_system });
+                chat[i].is_system = true;
+            }
+            pushedSyntheticStory = {
+                name: options.syntheticStoryName || 'Assistant',
+                is_user: false,
+                is_system: false,
+                mes: replaceChatWithText,
+                send_date: Date.now(),
+            };
+            chat.push(pushedSyntheticStory);
+            forceFallbackPush = true;
+            lastUserSearchUpper = -1;
+            debugLog(LOG_TAG, `pipeline 启用番外独占上下文：临时隐藏 ${hiddenBackup.length} 条聊天楼层，仅注入番外正文（len=${replaceChatWithText.length}）`);
+        } else if (floorWindow?.bounded && Array.isArray(chat)) {
             forceFallbackPush = floorWindow.forceFallbackPush;
             lastUserSearchUpper = floorWindow.lastUserSearchUpper;
             for (const idx of floorWindow.hideBeforeIndices) {
@@ -911,7 +931,7 @@ export const aiCaller = {
             // → 自行构造最小可用数组：真实 chat 0..truncateToMesId 楼层转 {role,content} + 末尾生成指令消息
             if (!Array.isArray(assembledChat) || assembledChat.length === 0) {
                 warnLog(LOG_TAG, '提示词组装失败（未捕获到组装结果），改用自行构造数组发送');
-                assembledChat = _buildFallbackChat(truncateToMesId, quietPrompt, fallbackPromptRole, shouldPush);
+                assembledChat = _buildFallbackChat(truncateToMesId, quietPrompt, fallbackPromptRole, shouldPush, replaceChatWithText);
                 capture.prompt = assembledChat.map(m => ({ ...m }));
                 options.onPrompt?.(capture.prompt);
             }
@@ -978,8 +998,12 @@ export const aiCaller = {
                     pushedPopped = true;
                     debugLog(LOG_TAG, '组装完成已弹出临时 push 的生成指令 user 消息');
                 }
-                // ⚠️ pop 后立即补刷 swipe 箭头（比 finally 更早恢复，缩短污染窗口）：
-                //   is_user 指令消息已移出 chat，此时 showSwipeButtons() 必通过守卫，能尽早把箭头刷回。
+            }
+            if (pushedSyntheticStory && !syntheticPopped) {
+                if (_popPushedMessage(pushedSyntheticStory)) {
+                    syntheticPopped = true;
+                    debugLog(LOG_TAG, '组装完成已弹出临时注入的番外正文消息');
+                }
             }
             if (pushedPopped && !swipeRefreshed) {
                 try {
@@ -1107,6 +1131,10 @@ export const aiCaller = {
             if (!pushedPopped && _popPushedMessage(pushedUserMessage)) {
                 pushedPopped = true;
                 debugLog(LOG_TAG, '已弹出临时 push 的生成指令 user 消息');
+            }
+            if (pushedSyntheticStory && !syntheticPopped && _popPushedMessage(pushedSyntheticStory)) {
+                syntheticPopped = true;
+                debugLog(LOG_TAG, '已弹出临时注入的番外正文消息');
             }
             // 还原临时隐藏的楼层：仅当组装完成前尚未还原（含异常/中止早退路径）
             if (!hiddenRestored) {

@@ -23,10 +23,15 @@ import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/them
 import { initImageManager, renderImageManagerOnDemand } from './ImageManager.js';
 import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
-import { initImageGenSettings, refreshImageGenSettings } from './ImageGenSettings.js';
 import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
+import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
+import {
+    hasChatu8MediaSource,
+    getMediaSource,
+    setMediaSource,
+} from './mediaSourceState.js';
 import { openImagePresetEditDialog } from '../../shared/ImagePresetEditorDialog.js';
 import {
     ready as promptLibraryReady,
@@ -123,7 +128,6 @@ export function initImageStudio(iframeDocument) {
     initImageManager(doc);
     initImageFavorites(doc);
     initReadMode(doc);
-    initImageGenSettings(doc);
     initImageCharacters(doc);
     // 跨 tab 联动：图片管理红心切换 → 刷新收藏 tab；收藏 tab 取消 → 刷新图片管理红心
     window.__refreshImageFavTab = () => refreshImageFavorites(doc);
@@ -170,7 +174,6 @@ export function syncNaiPresetData(iframeDocument) {
     renderAll();
     applyNavVisibility();
     promptLibraryReady().then(() => { if (presetSource === 'library') renderAll(); });
-    try { refreshImageGenSettings(doc); } catch (e) { /* 忽略 */ }
     try { refreshImageCharacters(doc); } catch (e) { /* 忽略 */ }
     // 若抽屉上次停在「图片管理」tab（keepAlive 保持激活状态），打开抽屉时也要刷新一次，
     // 否则用户需手动再点一次 tab 才看到新图。refreshImageManagerIfActive 内部会判定
@@ -259,12 +262,6 @@ function bindNavTabs() {
             if (target === 'view-characters') {
                 try { refreshImageCharacters(doc); } catch (e) {
                     errorLog('[智绘姬NAI预设切换] 角色库刷新失败:', e);
-                }
-            }
-            // 切到「生图设置」tab 时刷新预设与提示词列表
-            if (target === 'view-img-settings') {
-                try { refreshImageGenSettings(doc); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 生图设置刷新失败:', e);
                 }
             }
         });
@@ -2281,6 +2278,15 @@ function applyNavVisibilityWithSource() {
     }
     doc.querySelectorAll('.app-header [data-nav]').forEach(b => {
         const nav = b.getAttribute('data-nav');
+        if (nav === 'media') {
+            const onMediaTab = target === 'vibe' || target === 'fav' || target === 'read';
+            const mediaSrc = getMediaSource();
+            b.style.display = (onMediaTab && hasChatu8MediaSource()) ? 'inline-block' : 'none';
+            b.textContent = mediaSrc === 'chatu8' ? '源：智绘姬' : '源：本插件';
+            b.classList.toggle('btn-primary', mediaSrc === 'chatu8');
+            b.classList.toggle('btn-secondary', mediaSrc !== 'chatu8');
+            return;
+        }
         if (nav !== target) {
             b.style.display = 'none';
             return;
@@ -2298,6 +2304,8 @@ function applyNavVisibilityWithSource() {
             } else {
                 b.style.display = 'inline-block';
             }
+        } else if (nav === 'vibe' && b.id === 'np-chat-scan') {
+            b.style.display = getMediaSource() === 'chatu8' ? 'inline-block' : 'none';
         } else {
             b.style.display = 'inline-block';
         }
@@ -2347,9 +2355,48 @@ function bindPresetSourceControls() {
             renderList();
         });
     }
+
+    const mediaToggleBtn = doc.getElementById('np-media-source-toggle');
+    if (mediaToggleBtn) {
+        mediaToggleBtn.addEventListener('click', () => {
+            if (!hasChatu8MediaSource()) {
+                setMediaSource('ccore');
+                applyNavVisibilityWithSource();
+                return;
+            }
+            const next = getMediaSource() === 'ccore' ? 'chatu8' : 'ccore';
+            setMediaSource(next);
+            applyNavVisibilityWithSource();
+            try { refreshImageFavorites(doc); } catch { /* 忽略 */ }
+            try { refreshReadMode(); } catch { /* 忽略 */ }
+            try {
+                const active = doc.querySelector('.content-area .view-section.active');
+                if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
+            } catch { /* 忽略 */ }
+            showToast(doc, `已切换媒体数据源：${next === 'ccore' ? '本插件' : '智绘姬'}`, 'info');
+        });
+    }
 }
 
 function bindChatu8PresetImporterButton() {
+    const migrateChatBtn = doc.getElementById('np-migrate-chatu8-chat');
+    if (migrateChatBtn) {
+        migrateChatBtn.addEventListener('click', () => {
+            openChatu8ChatMigrator(doc, {
+                onMigrated: () => {
+                    try {
+                        const active = doc.querySelector('.content-area .view-section.active');
+                        if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
+                        if (active?.id === 'view-read') refreshReadMode();
+                    } catch { /* 忽略 */ }
+                },
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
     const importChatu8PresetsBtn = doc.getElementById('np-import-chatu8-presets');
     if (!importChatu8PresetsBtn) return;
     importChatu8PresetsBtn.addEventListener('click', () => {

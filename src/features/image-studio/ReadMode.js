@@ -13,6 +13,10 @@ import { getRequestHeaders } from '../../../../../../../script.js';
 import { errorLog } from '../../utils/logger.js';
 import { getAllChatScans } from './ChatScan.js';
 import { openSharedLightbox } from './ImageManager.js';
+import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
+import { collectChatCcoreImages, buildCcoreReadFloors } from '../../services/image/ccoreMediaCore.js';
+import { toFetchUrl } from '../../shared/imageBridge.js';
+import { showToast } from '../../shared/Toast.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -152,6 +156,7 @@ function buildReadItems(scanRecord) {
 
 // 渲染图流（按楼层数分页；非「只看当前」时楼层内按提示词分组）
 function renderRead() {
+    if (getMediaSource() === 'ccore') return renderCcoreRead();
     if (!doc) return;
     const body = doc.getElementById('np-read-body');
     const emptyTip = doc.getElementById('np-read-empty-tip');
@@ -527,6 +532,10 @@ export function initReadMode(iframeDocument) {
     const charBtn = doc.getElementById('np-read-char');
     if (charBtn) {
         charBtn.addEventListener('click', (e) => {
+            if (getMediaSource() === 'ccore') {
+                showToast(doc, '本插件模式直接阅读当前打开的聊天', 'info');
+                return;
+            }
             e.stopPropagation();
             closeMenus();
             renderCharDropdown();
@@ -537,6 +546,10 @@ export function initReadMode(iframeDocument) {
     const chatBtn = doc.getElementById('np-read-chat');
     if (chatBtn) {
         chatBtn.addEventListener('click', (e) => {
+            if (getMediaSource() === 'ccore') {
+                showToast(doc, '本插件模式直接阅读当前打开的聊天', 'info');
+                return;
+            }
             e.stopPropagation();
             closeMenus();
             renderChatDropdown();
@@ -591,11 +604,182 @@ export function initReadMode(iframeDocument) {
     else if (streamBtn) streamBtn.classList.add('active');
     if (onlyBtn) onlyBtn.classList.toggle('active', readState.onlyCurrent);
     syncSortLabel();
+    wireReadMediaEvents();
+}
+
+let readMediaEventsBound = false;
+function wireReadMediaEvents() {
+    if (readMediaEventsBound) return;
+    readMediaEventsBound = true;
+    window.addEventListener(MEDIA_SOURCE_EVENT, () => {
+        readState.page = 1;
+        refreshReadMode();
+    });
+}
+
+function getCurrentStContextForRead() {
+    try {
+        return globalThis.SillyTavern?.getContext?.() || null;
+    } catch {
+        return null;
+    }
+}
+
+function renderCcoreRead() {
+    if (!doc) return;
+    const body = doc.getElementById('np-read-body');
+    const emptyTip = doc.getElementById('np-read-empty-tip');
+    if (!body) return;
+
+    const ctx = getCurrentStContextForRead();
+    const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const charName = ctx?.name2 || '当前角色';
+    const chatName = ctx?.chatId || '当前聊天';
+
+    const charLabel = doc.getElementById('np-read-char-label');
+    const chatLabel = doc.getElementById('np-read-chat-label');
+    if (charLabel) charLabel.textContent = charName;
+    if (chatLabel) chatLabel.textContent = chatName;
+
+    const chatImgs = collectChatCcoreImages(chatArr, {
+        chatId: ctx?.chatId || '',
+        chatName,
+        characterName: charName,
+    });
+    const floors = buildCcoreReadFloors(chatImgs, {
+        onlyCurrent: readState.onlyCurrent,
+        floorOrder: readState.floorOrder,
+    });
+
+    body.innerHTML = '';
+    if (emptyTip) emptyTip.style.display = 'none';
+
+    if (floors.length === 0) {
+        renderReadPager(0);
+        const tip = doc.createElement('div');
+        tip.className = 'np-read-empty-inline';
+        tip.textContent = '当前聊天暂无本插件生成的正文配图';
+        body.appendChild(tip);
+        return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(floors.length / READ_FLOORS_PER_PAGE));
+    if (readState.page > totalPages) readState.page = totalPages;
+    if (readState.page < 1) readState.page = 1;
+    const start = (readState.page - 1) * READ_FLOORS_PER_PAGE;
+    const pageItems = floors.slice(start, start + READ_FLOORS_PER_PAGE);
+
+    if (readState.mode === 'floor') {
+        pageItems.forEach(item => {
+            const group = doc.createElement('div');
+            group.className = 'np-read-floor';
+            const header = doc.createElement('div');
+            header.className = 'np-read-floor-header';
+            header.textContent = `楼层 ${item.floor}`;
+            group.appendChild(header);
+
+            if (readState.onlyCurrent) {
+                const flat = item.slots.flatMap(sl => sl.images);
+                const grid = doc.createElement('div');
+                grid.className = 'np-read-grid np-read-grid-dense';
+                flat.forEach((im, idx) => {
+                    grid.appendChild(buildCcoreReadCell(im, flat, idx, true));
+                });
+                group.appendChild(grid);
+            } else {
+                item.slots.forEach(sl => {
+                    const pWrap = doc.createElement('div');
+                    pWrap.className = 'np-read-prompt-group';
+                    if (item.slots.length > 1) {
+                        const pTitle = doc.createElement('div');
+                        pTitle.className = 'np-read-prompt-title';
+                        pTitle.textContent = sl.promptSummary;
+                        pTitle.title = sl.promptSummary;
+                        pWrap.appendChild(pTitle);
+                    }
+                    const grid = doc.createElement('div');
+                    grid.className = 'np-read-grid';
+                    sl.images.forEach((im, idx) => {
+                        grid.appendChild(buildCcoreReadCell(im, sl.images, idx, false));
+                    });
+                    pWrap.appendChild(grid);
+                    group.appendChild(pWrap);
+                });
+            }
+            body.appendChild(group);
+        });
+    } else {
+        const list = doc.createElement('div');
+        list.className = 'np-read-stream';
+        pageItems.forEach(item => {
+            item.slots.forEach(sl => {
+                const pWrap = doc.createElement('div');
+                pWrap.className = 'np-read-stream-prompt';
+                const head = doc.createElement('div');
+                head.className = 'np-read-stream-head';
+                const floorTag = doc.createElement('span');
+                floorTag.className = 'np-read-floor-tag';
+                floorTag.textContent = `#${item.floor}`;
+                head.appendChild(floorTag);
+                const pText = doc.createElement('span');
+                pText.className = 'np-read-prompt';
+                pText.textContent = sl.promptSummary;
+                pText.title = sl.promptSummary;
+                head.appendChild(pText);
+                pWrap.appendChild(head);
+                sl.images.forEach((im, idx) => {
+                    pWrap.appendChild(buildCcoreReadCell(im, sl.images, idx, false));
+                });
+                list.appendChild(pWrap);
+            });
+        });
+        body.appendChild(list);
+    }
+
+    renderReadPager(totalPages);
+}
+
+function buildCcoreReadCell(img, groupImages, idx, dense) {
+    const cell = doc.createElement('div');
+    cell.className = 'np-read-cell' + (dense ? ' np-read-cell-dense' : '');
+    const thumb = doc.createElement('div');
+    thumb.className = 'np-read-thumb' + (img.isActive ? ' np-img-current' : '');
+
+    const im = doc.createElement('img');
+    im.className = 'np-read-img';
+    im.loading = 'lazy';
+    im.decoding = 'async';
+    im.src = toFetchUrl(img.path);
+    im.alt = img.promptSummary || '';
+    im.title = img.promptSummary || '';
+    im.addEventListener('click', () => {
+        openSharedLightbox(groupImages.map(g => ({
+            source: 'ccore',
+            ccoreCat: 'ccore_chat',
+            ccoreItem: g,
+            key: g.key,
+            title: g.promptSummary || g.slotId || '图片',
+            path: g.path,
+            isCurrent: g.isActive === true,
+            meta: {
+                resolvedPrompt: g.promptSummary || '',
+                yushe: g.presetId || '',
+                seed: g.seed ?? '',
+            },
+        })), idx, { noDelete: true });
+    });
+    thumb.appendChild(im);
+    cell.appendChild(thumb);
+    return cell;
 }
 
 // 每次进入阅读 tab 时刷新（数据可能已更新；恢复持久化的角色/聊天标签）
 export function refreshReadMode() {
     if (!doc) return;
+    if (getMediaSource() === 'ccore') {
+        renderCcoreRead();
+        return;
+    }
     const charLabel = doc.getElementById('np-read-char-label');
     const chatLabel = doc.getElementById('np-read-chat-label');
     if (charLabel) charLabel.textContent = readState.characterName || '选择角色';

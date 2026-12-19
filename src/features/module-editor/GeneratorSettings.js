@@ -1,8 +1,9 @@
 // GeneratorSettings.js
-// 生成内容配置编辑器（合并自 generator-editor，现作为 module-editor 的导航视图「生成内容」）。
-// 数据经 configManager.getGeneratorConfig() / setGeneratorConfig / saveGeneratorConfigNow 存取。
-// 生成配置的保存与 module 配置**完全分离**：本视图自带「保存」按钮，独立校验/落盘，
-// 不触碰 ModuleEditor 的模块保存流程（saveAll / checkForChanges / header-save-btn）。
+// 统一「生成任务」配置编辑器（模块 / 正文配图 / 自定义番外生成内容）。
+//   - 内置置顶任务：
+//       1) 模块 (modules)：启用开关（module_config.async.enabled）、结尾自动生成、提示词组、按项异步覆写
+//       2) 正文配图 (images)：启用开关（image_config.enabled）、结尾自动规划、规划提示词组、上下文楼层/模块注入、按项异步覆写
+//   - 自定义任务：原 generator_config.generators[]，保持自由增删改排序。
 
 import configManager from '../../singleton/configManager.js';
 import { showToast } from '../../shared/Toast.js';
@@ -12,46 +13,132 @@ import { generateGeneratorChangesSummary } from './ChangesSummary.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
-import { isSpecialGenerator } from '../../core/floorModuleStore.js';
+import { isSpecialGenerator, IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
 import * as promptStore from '../../singleton/promptLibraryStore.js';
+import { ensureDefaultImagePromptGroup } from '../../services/promptLibraryService.js';
 import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
+import { mountModulePickList } from '../../shared/ModulePickList.js';
+import {
+    normalizeAsyncScopes,
+    normalizeScopeAsyncEntry,
+    getScopeOverriddenGroups,
+} from '../../config/asyncConfigTemplate.js';
+import { normalizeImageConfig, validateImageConfig } from '../../config/imageConfigTemplate.js';
+import { listAvailablePresets } from '../../services/image/presetResolver.js';
+import { generateImageConfigChangesSummary } from '../../services/image/imageConfigDiff.js';
+import {
+    buildImageTaskEngineHtml,
+    bindImageTaskEnginePanel,
+    collectImageTaskEngineFields,
+    refreshImageTaskTestPresets,
+} from './ImageTaskEnginePanel.js';
+
+const BUILTIN_MODULES_ID = '__builtin_modules__';
+const BUILTIN_IMAGES_ID = '__builtin_images__';
 
 let doc = null;
 let currentGenerators = [];
-let selectedGenId = null;
-let savedGeneratorsJson = ''; // 保存后的 JSON 字符串（用于 hasChanges 检测）
-let genSearchTerm = ''; // 左侧列表搜索关键词（仅过滤列表显示，不影响数据）
-// 上一次渲染详情区的 generator id（用于判断是否切换了 generator）
-let lastDetailGenId = null;
-// 已展开的过滤正则行（key = `${genId}::${index}`，默认折叠只显示名称）
+let currentModuleAsync = {};
+let currentImageTask = { enabled: false, prompt: {} };
+let currentAsyncScopes = {};
+
+let savedGeneratorsJson = '[]';
+let savedModuleAsyncJson = '{}';
+let savedImageTaskJson = '{}';
+let savedAsyncScopesJson = '{}';
+
+let selectedGenId = BUILTIN_MODULES_ID;
+let genSearchTerm = '';
 const expandedFilters = new Set();
-// 详情页当前分栏：内容配置 / 异步配置
 let activeGenDetailTab = 'gen-tab-regex';
+let imageModulePicker = null;
+let _isSavingSelf = false;
+let _eventsBound = false;
+
+function isBuiltinId(id) {
+    return id === BUILTIN_MODULES_ID || id === BUILTIN_IMAGES_ID;
+}
+
+function getScopeKeyForCustomGen(gen) {
+    if (!gen) return '';
+    return String(gen.name || '').trim() || `__draft_${gen.id}`;
+}
+
+function ensureScopeEntry(scopeKey) {
+    if (!scopeKey) return { overrides: {} };
+    if (!currentAsyncScopes[scopeKey] || typeof currentAsyncScopes[scopeKey] !== 'object') {
+        currentAsyncScopes[scopeKey] = { overrides: {} };
+    } else if (!currentAsyncScopes[scopeKey].overrides || typeof currentAsyncScopes[scopeKey].overrides !== 'object') {
+        currentAsyncScopes[scopeKey].overrides = {};
+    }
+    return currentAsyncScopes[scopeKey];
+}
+
+function getCleanScopesForCompare() {
+    const clean = {};
+    for (const [k, v] of Object.entries(currentAsyncScopes || {})) {
+        if (!k || k.startsWith('__draft_')) continue;
+        const norm = normalizeScopeAsyncEntry(v);
+        if (Object.keys(norm.overrides).length > 0) {
+            clean[k] = norm;
+        }
+    }
+    return normalizeAsyncScopes(clean);
+}
+
+function loadImageTaskDraft() {
+    return normalizeImageConfig(JSON.parse(JSON.stringify(configManager.getImageConfig() || {})));
+}
+
+function updateSavedSnapshots() {
+    savedGeneratorsJson = JSON.stringify(currentGenerators);
+    savedModuleAsyncJson = JSON.stringify(currentModuleAsync);
+    savedImageTaskJson = JSON.stringify(currentImageTask);
+    savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
+}
+
+function hasAnyUnsavedChanges() {
+    return JSON.stringify(currentGenerators) !== savedGeneratorsJson
+        || JSON.stringify(currentModuleAsync) !== savedModuleAsyncJson
+        || JSON.stringify(currentImageTask) !== savedImageTaskJson
+        || JSON.stringify(getCleanScopesForCompare()) !== savedAsyncScopesJson;
+}
+
+function getContentTagsHint() {
+    const rawContentTags = configManager.getGlobalSettings()?.contentTag;
+    const contentTags = (Array.isArray(rawContentTags) ? rawContentTags : (rawContentTags ? [rawContentTags] : []))
+        .map(t => String(t || '').trim()).filter(Boolean);
+    const tagsText = contentTags.map(t => `&lt;/${escapeHtml(t)}&gt;`).join(' / ');
+    const tailCheckLabel = contentTags.length
+        ? translate('ccore_option_auto_generate_tail_check').replace('{{tags}}', tagsText)
+        : translate('ccore_option_auto_generate_tail_check_nocfg');
+    const triggerTitle = translate('ccore_settings_auto_generate_trigger_title').replace('{{tags}}', tagsText || '—');
+    return { tailCheckLabel, triggerTitle };
+}
 
 /**
- * 初始化「生成内容」视图。由 ModuleEditor.initModuleEditor 调用。
+ * 初始化「生成任务」视图。由 ModuleEditor.initModuleEditor 调用。
  * @param {Document} iframeDocument iframe 的文档对象
  */
 export function initGeneratorSettings(iframeDocument) {
     doc = iframeDocument;
 
-    // 加载数据（深拷贝避免直接修改引用）
-    const config = configManager.getGeneratorConfig();
-    currentGenerators = JSON.parse(JSON.stringify(config.generators || []));
-    savedGeneratorsJson = JSON.stringify(currentGenerators);
-    selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : null;
+    const genCfg = configManager.getGeneratorConfig();
+    currentGenerators = JSON.parse(JSON.stringify(genCfg.generators || []));
+    currentModuleAsync = JSON.parse(JSON.stringify(configManager.getModuleAsyncConfig()));
+    currentImageTask = loadImageTaskDraft();
+    currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
+    updateSavedSnapshots();
 
-    // 渲染
+    if (!isBuiltinId(selectedGenId) && !currentGenerators.some(g => g.id === selectedGenId)) {
+        selectedGenId = BUILTIN_MODULES_ID;
+    }
+
     renderGeneratorList();
     renderGeneratorDetail();
 
-    // 绑定新增按钮
-    const addBtn = doc.getElementById('btn-add-generator');
-    if (addBtn) {
-        addBtn.addEventListener('click', addGenerator);
-    }
+    doc.getElementById('btn-add-generator')?.addEventListener('click', addGenerator);
 
-    // 绑定左侧搜索框（仅过滤列表；清空即恢复全部）
     const searchInput = doc.getElementById('gen-search');
     if (searchInput) {
         searchInput.addEventListener('input', () => {
@@ -60,23 +147,50 @@ export function initGeneratorSettings(iframeDocument) {
         });
     }
 
-    // 绑定顶栏独立「保存」按钮（仅生成内容 tab 显示；不触碰 module 保存）。
-    // 顶栏按钮常驻 DOM，仅在 init 绑定一次即可（detail 重渲不会重建它）。
-    const headerSaveBtn = doc.getElementById('header-gen-save-btn');
-    if (headerSaveBtn) {
-        headerSaveBtn.addEventListener('click', onSaveClick);
-    }
+    doc.getElementById('header-gen-save-btn')?.addEventListener('click', onSaveClick);
 
     checkForChanges();
 
-    // 提示词库变化时刷新当前生成内容的引用选择（不覆盖正在编辑的其他字段）
-    window.addEventListener(promptStore.PROMPT_LIBRARY_EVENT, () => {
-        const gen = currentGenerators.find(g => g.id === selectedGenId);
-        if (gen) renderPromptRefs(gen);
-    });
+    if (!_eventsBound) {
+        _eventsBound = true;
+        window.addEventListener(promptStore.PROMPT_LIBRARY_EVENT, () => {
+            if (!doc) return;
+            refreshPromptPickerForCurrentSelection();
+            if (selectedGenId === BUILTIN_IMAGES_ID) {
+                refreshImageTaskTestPresets(doc);
+            }
+        });
+        window.addEventListener('ccore-async-config-changed', () => {
+            if (_isSavingSelf || !doc) return;
+            if (hasAnyUnsavedChanges()) return;
+            currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
+            savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
+            renderGeneratorDetail();
+            checkForChanges();
+        });
+        window.addEventListener('ccore-image-config-changed', () => {
+            if (_isSavingSelf || !doc) return;
+            const liveCfg = loadImageTaskDraft();
+            if (!hasAnyUnsavedChanges()) {
+                currentImageTask = liveCfg;
+                savedImageTaskJson = JSON.stringify(currentImageTask);
+                renderGeneratorList();
+                if (selectedGenId === BUILTIN_IMAGES_ID) renderGeneratorDetail();
+                checkForChanges();
+            } else {
+                // 工作台切换了默认画风预设等外部改动时同步基准，避免误报未保存
+                const liveDefaultId = String(liveCfg.nai?.defaultPresetId || '').trim();
+                if (currentImageTask.nai) currentImageTask.nai.defaultPresetId = liveDefaultId;
+                try {
+                    const snap = JSON.parse(savedImageTaskJson || '{}');
+                    if (snap.nai) snap.nai.defaultPresetId = liveDefaultId;
+                    savedImageTaskJson = JSON.stringify(snap);
+                } catch { /* 忽略 */ }
+                if (selectedGenId === BUILTIN_IMAGES_ID) refreshImageTaskTestPresets(doc, liveDefaultId);
+            }
+        });
+    }
 
-    // 视图从隐藏变为可见 / 尺寸变化时重排提示词列表。
-    // 初始化时生成内容视图可能还没显示，量不到真实高度；分页必须等可见后重算。
     const scrollEl = doc.getElementById('gen-detail');
     if (scrollEl && typeof ResizeObserver !== 'undefined' && !scrollEl._ccoreResizeObserved) {
         scrollEl._ccoreResizeObserved = true;
@@ -85,25 +199,19 @@ export function initGeneratorSettings(iframeDocument) {
             if (!scrollEl.clientHeight) return;
             clearTimeout(refitTimer);
             refitTimer = setTimeout(() => {
-                const gen = currentGenerators.find(g => g.id === selectedGenId);
-                if (gen) renderPromptRefs(gen);
+                refreshPromptPickerForCurrentSelection();
             }, 120);
         });
         ro.observe(scrollEl);
     }
 }
 
-/**
- * 检测变更，更新生成内容顶栏「保存」按钮状态（独立于 module 保存按钮）。
- */
 function checkForChanges() {
-    // ⚠️ 先把手头表单内容写回 currentGenerators，否则改动检测不到（保存按钮将一直为灰）
     collectCurrentDetail();
-    // 名称是列表项标签的来源，改完即时同步（避免必须重渲列表才看到新名字）
     syncSelectedListItem();
-    const saveBtn = doc.getElementById('header-gen-save-btn');
+    const saveBtn = doc?.getElementById('header-gen-save-btn');
     if (!saveBtn) return;
-    const hasChanges = JSON.stringify(currentGenerators) !== savedGeneratorsJson;
+    const hasChanges = hasAnyUnsavedChanges();
     saveBtn.disabled = !hasChanges;
     if (hasChanges) {
         saveBtn.classList.remove('btn-secondary');
@@ -114,25 +222,101 @@ function checkForChanges() {
     }
 }
 
-/**
- * 渲染左侧列表（复用 module-list-item / module-item-content / toggle-switch class）
- * 搜索词只过滤显示，不改变 currentGenerators 与其顺序。
- */
+function renderBuiltinItem(listEl, { id, displayName, codeName, enabled, onToggle }) {
+    const item = doc.createElement('div');
+    item.className = 'module-list-item gen-list-item';
+    if (id === selectedGenId) item.classList.add('active');
+    if (!enabled) item.classList.add('disabled');
+    item.dataset.genId = id;
+
+    item.innerHTML = `
+        <div class="module-item-content">
+            <div class="module-item-header">
+                <span class="module-item-name gen-item-name">${escapeHtml(displayName)}</span>
+                <small class="gen-item-id" style="opacity: 0.55; font-size: 0.8em;">#${escapeHtml(codeName)}</small>
+            </div>
+        </div>
+        <div class="module-item-actions">
+            <label class="toggle-switch" title="${escapeHtml(translate('ccore_title_toggle_enabled'))}">
+                <input type="checkbox" class="gen-enable-toggle" ${enabled ? 'checked' : ''}>
+                <span class="slider round"></span>
+            </label>
+        </div>
+    `;
+
+    item.addEventListener('click', () => {
+        collectCurrentDetail();
+        selectedGenId = id;
+        renderGeneratorList();
+        renderGeneratorDetail();
+        if (window.innerWidth <= 768) {
+            doc.body.classList.add('mobile-view-detail-module');
+        }
+    });
+
+    const toggle = item.querySelector('.gen-enable-toggle');
+    toggle?.addEventListener('click', (e) => {
+        onToggle(Boolean(e.target.checked));
+        item.classList.toggle('disabled', !e.target.checked);
+        checkForChanges();
+    });
+    item.querySelector('.module-item-actions')?.addEventListener('click', (e) => e.stopPropagation());
+
+    listEl.appendChild(item);
+}
+
 function renderGeneratorList() {
     const listEl = doc.getElementById('gen-list');
     if (!listEl) return;
     listEl.innerHTML = '';
 
-    const visible = genSearchTerm
+    const builtins = [
+        {
+            id: BUILTIN_MODULES_ID,
+            displayName: '模块',
+            codeName: 'modules',
+            enabled: currentModuleAsync.enabled === true,
+            onToggle: (v) => { currentModuleAsync.enabled = v; },
+        },
+        {
+            id: BUILTIN_IMAGES_ID,
+            displayName: '配图',
+            codeName: IMAGE_GEN_NAME,
+            enabled: currentImageTask.enabled === true,
+            onToggle: (v) => { currentImageTask.enabled = v; },
+        },
+    ];
+
+    const visibleBuiltins = genSearchTerm
+        ? builtins.filter(b => `${b.displayName} ${b.codeName}`.toLowerCase().includes(genSearchTerm))
+        : builtins;
+
+    const visibleCustom = genSearchTerm
         ? currentGenerators.filter(gen => `${gen.displayName || ''} ${gen.name || ''}`.toLowerCase().includes(genSearchTerm))
         : currentGenerators;
 
-    if (visible.length === 0) {
-        listEl.innerHTML = `<div style="padding: 10px; text-align: center; color: var(--text-secondary); font-size: 12px;">${escapeHtml(translate('ccore_gen_empty'))}</div>`;
+    if (visibleBuiltins.length > 0) {
+        const hdr = doc.createElement('div');
+        hdr.className = 'gen-list-group-hdr';
+        hdr.textContent = '内置任务';
+        listEl.appendChild(hdr);
+        visibleBuiltins.forEach(b => renderBuiltinItem(listEl, b));
+    }
+
+    const customHdr = doc.createElement('div');
+    customHdr.className = 'gen-list-group-hdr';
+    customHdr.textContent = '自定义任务';
+    listEl.appendChild(customHdr);
+
+    if (visibleCustom.length === 0) {
+        const empty = doc.createElement('div');
+        empty.style.cssText = 'padding: 10px; text-align: center; color: var(--text-secondary); font-size: 12px;';
+        empty.textContent = translate('ccore_gen_empty');
+        listEl.appendChild(empty);
         return;
     }
 
-    visible.forEach(gen => {
+    visibleCustom.forEach(gen => {
         const item = doc.createElement('div');
         item.className = 'module-list-item gen-list-item';
         if (gen.id === selectedGenId) item.classList.add('active');
@@ -154,19 +338,16 @@ function renderGeneratorList() {
             </div>
         `;
 
-        // 点击选中
         item.addEventListener('click', () => {
             collectCurrentDetail();
             selectedGenId = gen.id;
             renderGeneratorList();
             renderGeneratorDetail();
-            // 移动端适配：点击后切换到详情视图
             if (window.innerWidth <= 768) {
                 doc.body.classList.add('mobile-view-detail-module');
             }
         });
 
-        // 绑定启用/禁用开关事件
         const toggle = item.querySelector('.gen-enable-toggle');
         toggle.addEventListener('click', (e) => {
             gen.enabled = e.target.checked;
@@ -175,23 +356,316 @@ function renderGeneratorList() {
             checkForChanges();
         });
 
-        // 阻止开关容器的点击冒泡，防止触发列表项选中
-        const actions = item.querySelector('.module-item-actions');
-        if (actions) {
-            actions.addEventListener('click', (e) => e.stopPropagation());
-        }
-
+        item.querySelector('.module-item-actions')?.addEventListener('click', (e) => e.stopPropagation());
         listEl.appendChild(item);
     });
 }
 
-/**
- * 渲染右侧详情（复用 settings-container / detail-tabs / form-grid / form-group class）
- */
+function bindCommonDetailEvents(detailEl, scopeName) {
+    detailEl.querySelectorAll('input, select, textarea').forEach(el => {
+        el.addEventListener('input', checkForChanges);
+        el.addEventListener('change', checkForChanges);
+    });
+
+    detailEl.querySelector('#btn-open-prompt-library')?.addEventListener('click', () => {
+        collectCurrentDetail();
+        doc.querySelector('.main-nav .nav-item[data-target="view-prompt-library"]')?.click();
+    });
+
+    detailEl.querySelector('#btn-back-to-list')?.addEventListener('click', () => {
+        doc.body.classList.remove('mobile-view-detail-module');
+    });
+
+    detailEl.querySelectorAll('.detail-tab-item').forEach(tab => {
+        tab.addEventListener('click', () => {
+            activeGenDetailTab = tab.dataset.target;
+            detailEl.querySelectorAll('.detail-tab-item').forEach(t => t.classList.toggle('active', t === tab));
+            detailEl.querySelectorAll('.detail-tab-panel').forEach(p => p.classList.toggle('active', p.id === activeGenDetailTab));
+        });
+    });
+
+    renderAsyncSettings(doc, {
+        containerId: 'gen-tab-async',
+        prefix: 'genasync',
+        mode: 'scope',
+        scopeName,
+        scopeEntry: ensureScopeEntry(scopeName),
+        globalConfig: configManager.getGlobalAsyncConfig(),
+        compact: true,
+        onChange: checkForChanges,
+    });
+}
+
+function mountGroupPickerInto(groupIds, onUpdate, emptyText = '') {
+    const container = doc.getElementById('prompt-refs-container');
+    const countEl = doc.getElementById('prompts-count');
+    if (!container) return;
+    const groups = promptStore.getTextPromptGroups();
+
+    const updateCount = () => {
+        if (!countEl) return;
+        const enabledGroupIds = Array.isArray(groupIds) ? groupIds : [];
+        const enabledGroups = groups.filter(g => enabledGroupIds.includes(g.id));
+        const count = enabledGroups.reduce((n, g) => n + (g.prompts || []).length, 0);
+        countEl.textContent = `${enabledGroups.length} 组 / ${count} 条`;
+    };
+    updateCount();
+
+    mountPromptGroupPicker(doc, container, {
+        groups,
+        promptGroupIds: groupIds || [],
+        ...(emptyText ? { emptyText } : {}),
+        onChange: (state) => {
+            onUpdate(state.promptGroupIds || []);
+            groupIds = state.promptGroupIds || [];
+            updateCount();
+            checkForChanges();
+        },
+    });
+}
+
+function refreshPromptPickerForCurrentSelection() {
+    if (!doc) return;
+    if (selectedGenId === BUILTIN_MODULES_ID) {
+        mountGroupPickerInto(currentModuleAsync.promptGroupIds, (ids) => {
+            currentModuleAsync.promptGroupIds = ids;
+        });
+        return;
+    }
+    if (selectedGenId === BUILTIN_IMAGES_ID) {
+        mountGroupPickerInto(
+            currentImageTask.prompt.promptGroupIds,
+            (ids) => { currentImageTask.prompt.promptGroupIds = ids; },
+            '未选择提示词组（留空则使用内置默认配图规划规则）',
+        );
+        return;
+    }
+    const gen = currentGenerators.find(g => g.id === selectedGenId);
+    if (gen) renderPromptRefs(gen);
+}
+
+function renderBuiltinModulesDetail(detailEl) {
+    const { tailCheckLabel, triggerTitle } = getContentTagsHint();
+    const autoOn = currentModuleAsync.autoGenerateOnMessageEnd !== false;
+    const triggerVal = currentModuleAsync.autoGenerateTrigger === 'tailCheck' ? 'tailCheck' : 'always';
+
+    detailEl.innerHTML = `
+        <div class="settings-container module-detail-view">
+            <div class="detail-tabs">
+                <div class="sticky-title-group">
+                    <button id="btn-back-to-list" class="mobile-only btn-back-icon" title="${escapeHtml(translate('ccore_title_back_to_list'))}">❮</button>
+                    <span class="sticky-module-name">模块</span>
+                </div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
+            </div>
+            <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">自动生成（AI 消息结尾）</div>
+                    <div class="form-group form-full-width">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-mod-auto-gen" ${autoOn ? 'checked' : ''}>
+                            <span>${escapeHtml(translate('ccore_settings_auto_generate_on_message_end'))}</span>
+                        </label>
+                    </div>
+                    <div class="form-group form-full-width" id="gen-mod-auto-trigger-wrap" style="display:${autoOn ? '' : 'none'};">
+                        <label>触发校验条件</label>
+                        <select id="gen-mod-auto-trigger" title="${triggerTitle}">
+                            <option value="always" ${triggerVal === 'always' ? 'selected' : ''}>${escapeHtml(translate('ccore_option_auto_generate_always'))}</option>
+                            <option value="tailCheck" ${triggerVal === 'tailCheck' ? 'selected' : ''}>${tailCheckLabel}</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title cc-section-head">
+                        <span>${escapeHtml(translate('ccore_async_prompt_groups_title'))}</span>
+                        <span class="cc-section-head-actions">
+                            <span class="variable-count" id="prompts-count"></span>
+                            <button type="button" class="btn-secondary" id="btn-open-prompt-library">打开提示词库</button>
+                        </span>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <div id="prompt-refs-container"></div>
+                    </div>
+                </div>
+            </div>
+            <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
+        </div>
+    `;
+
+    const autoCb = doc.getElementById('gen-mod-auto-gen');
+    const trigWrap = doc.getElementById('gen-mod-auto-trigger-wrap');
+    autoCb?.addEventListener('change', () => {
+        if (trigWrap) trigWrap.style.display = autoCb.checked ? '' : 'none';
+    });
+
+    mountGroupPickerInto(currentModuleAsync.promptGroupIds, (ids) => {
+        currentModuleAsync.promptGroupIds = ids;
+    });
+    bindCommonDetailEvents(detailEl, 'modules');
+}
+
+function renderBuiltinImagesDetail(detailEl) {
+    const p = currentImageTask.prompt || {};
+    const { tailCheckLabel, triggerTitle } = getContentTagsHint();
+    const autoOn = p.autoGenerateOnMessageEnd === true;
+    const triggerVal = p.autoGenerateTrigger === 'tailCheck' ? 'tailCheck' : 'always';
+    const filterMode = ['none', 'selected', 'all'].includes(p.moduleFilterMode) ? p.moduleFilterMode : 'selected';
+
+    detailEl.innerHTML = `
+        <div class="settings-container module-detail-view">
+            <div class="detail-tabs">
+                <div class="sticky-title-group">
+                    <button id="btn-back-to-list" class="mobile-only btn-back-icon" title="${escapeHtml(translate('ccore_title_back_to_list'))}">❮</button>
+                    <span class="sticky-module-name">配图</span>
+                </div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-img-engine' ? 'active' : ''}" data-target="gen-tab-img-engine">引擎</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
+            </div>
+            <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">自动规划（AI 消息结尾）</div>
+                    <div class="form-group form-full-width">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-img-auto-gen" ${autoOn ? 'checked' : ''}>
+                            <span>开启 AI 消息结束后自动生成配图规划（仅配图开启且本楼层尚未规划时触发）</span>
+                        </label>
+                    </div>
+                    <div class="form-group form-full-width" id="gen-img-auto-trigger-wrap" style="display:${autoOn ? '' : 'none'};">
+                        <label>触发校验条件</label>
+                        <select id="gen-img-auto-trigger" title="${triggerTitle}">
+                            <option value="always" ${triggerVal === 'always' ? 'selected' : ''}>${escapeHtml(translate('ccore_option_auto_generate_always'))}</option>
+                            <option value="tailCheck" ${triggerVal === 'tailCheck' ? 'selected' : ''}>${tailCheckLabel}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title cc-section-head">
+                        <span>规划提示词组</span>
+                        <span class="cc-section-head-actions">
+                            <span class="variable-count" id="prompts-count"></span>
+                            <button type="button" class="btn-secondary" id="btn-open-prompt-library">打开提示词库</button>
+                        </span>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <div id="prompt-refs-container"></div>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">上下文与模块快照注入</div>
+                    <div class="form-group">
+                        <label for="gen-img-recent-floors">注入正文楼层数</label>
+                        <input type="number" id="gen-img-recent-floors" min="0" max="20" step="1" value="${escapeHtml(String(p.recentFloors ?? 1))}" title="1=仅当前目标楼层，0=全部历史">
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-img-module-filter-mode">模块快照注入</label>
+                        <select id="gen-img-module-filter-mode">
+                            <option value="selected" ${filterMode === 'selected' ? 'selected' : ''}>仅注入指定模块（推荐）</option>
+                            <option value="none" ${filterMode === 'none' ? 'selected' : ''}>不注入任何模块</option>
+                            <option value="all" ${filterMode === 'all' ? 'selected' : ''}>全部模块（跟随常规配置）</option>
+                        </select>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="生图规划期屏蔽 CONTINUITY_PROMPT/ORDER/GUIDE，避免模块输出规则干扰 <image> 格式">
+                            <input type="checkbox" id="gen-img-suppress-module-prompt" ${p.suppressModulePrompt !== false ? 'checked' : ''}>
+                            <span>规划期屏蔽模块写作规则（推荐）</span>
+                        </label>
+                    </div>
+                    <div class="form-group form-stacked form-full-width" id="gen-img-module-pick-wrap" style="display:${filterMode === 'selected' ? '' : 'none'};"></div>
+                </div>
+            </div>
+            <div id="gen-tab-img-engine" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-img-engine' ? 'active' : ''}">
+                ${buildImageTaskEngineHtml()}
+            </div>
+            <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
+        </div>
+    `;
+
+    // 首次进入正文配图时确保默认「生图」提示词组存在，并在尚未保存前同步显示
+    promptStore.ready().then(() => ensureDefaultImagePromptGroup()).then((res) => {
+        if (res?.seeded && selectedGenId === BUILTIN_IMAGES_ID) {
+            const latestPrompt = configManager.getImageConfig()?.prompt;
+            if (Array.isArray(latestPrompt?.promptGroupIds)) {
+                currentImageTask.prompt.promptGroupIds = [...latestPrompt.promptGroupIds];
+                savedImageTaskJson = JSON.stringify(currentImageTask);
+                refreshPromptPickerForCurrentSelection();
+            }
+        }
+    }).catch(() => { /* 忽略 */ });
+
+    const autoCb = doc.getElementById('gen-img-auto-gen');
+    const trigWrap = doc.getElementById('gen-img-auto-trigger-wrap');
+    autoCb?.addEventListener('change', () => {
+        if (trigWrap) trigWrap.style.display = autoCb.checked ? '' : 'none';
+    });
+
+    const filterSel = doc.getElementById('gen-img-module-filter-mode');
+    const pickWrap = doc.getElementById('gen-img-module-pick-wrap');
+    const modules = configManager.getModules(true) || [];
+    const selectedSet = new Set(Array.isArray(p.selectedModules) ? p.selectedModules : []);
+    const items = modules.map(m => ({
+        name: m.name,
+        displayName: m.displayName || m.name,
+        enabled: m.enabled !== false,
+        checked: selectedSet.has(m.name),
+    }));
+    for (const name of selectedSet) {
+        if (!items.some(it => it.name === name)) {
+            items.push({ name, displayName: name, enabled: false, checked: true });
+        }
+    }
+
+    if (pickWrap) {
+        imageModulePicker = mountModulePickList(doc, pickWrap, {
+            title: '选择要注入的模块快照',
+            items,
+            search: true,
+            showEnabledButton: true,
+            emptyText: '当前未配置任何模块（可直接调大上方注入楼层数补充前情）',
+        });
+        pickWrap.addEventListener('change', checkForChanges);
+        pickWrap.addEventListener('click', (e) => {
+            if (e.target.closest?.('[data-act]')) {
+                setTimeout(checkForChanges, 0);
+            }
+        });
+    }
+
+    filterSel?.addEventListener('change', () => {
+        if (pickWrap) pickWrap.style.display = filterSel.value === 'selected' ? '' : 'none';
+    });
+
+    mountGroupPickerInto(
+        currentImageTask.prompt.promptGroupIds,
+        (ids) => { currentImageTask.prompt.promptGroupIds = ids; },
+        '未选择提示词组（留空则使用内置默认配图规划规则）',
+    );
+    bindImageTaskEnginePanel(doc, currentImageTask, { hasUnsavedChanges: hasAnyUnsavedChanges });
+    bindCommonDetailEvents(detailEl, IMAGE_GEN_NAME);
+}
+
 function renderGeneratorDetail() {
     const detailEl = doc.getElementById('gen-detail');
     if (!detailEl) return;
 
+    if (selectedGenId !== BUILTIN_IMAGES_ID && activeGenDetailTab === 'gen-tab-img-engine') {
+        activeGenDetailTab = 'gen-tab-regex';
+    }
+
+    if (selectedGenId === BUILTIN_MODULES_ID) {
+        imageModulePicker = null;
+        renderBuiltinModulesDetail(detailEl);
+        return;
+    }
+    if (selectedGenId === BUILTIN_IMAGES_ID) {
+        renderBuiltinImagesDetail(detailEl);
+        return;
+    }
+
+    imageModulePicker = null;
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) {
         detailEl.innerHTML = `<div style="text-align: center; margin-top: 50px; color: var(--text-muted);"><p>${escapeHtml(translate('ccore_gen_select_prompt'))}</p><p>${escapeHtml(translate('ccore_gen_or_create'))}</p></div>`;
@@ -199,8 +673,6 @@ function renderGeneratorDetail() {
     }
 
     const displayName = gen.displayName || gen.name || translate('ccore_gen_msg_new');
-    lastDetailGenId = gen.id;
-    // 提示词模式：兼容旧值 'select'（当时没有多选面板，实际行为就是全部合并）
     const promptMode = (gen.promptMode === 'all' || gen.promptMode === 'select') ? 'all'
         : (gen.promptMode === 'fixed' ? 'fixed' : 'random');
     detailEl.innerHTML = `
@@ -214,7 +686,6 @@ function renderGeneratorDetail() {
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
-            <!-- 常规：基本信息 + 前置/后置 + 提示词组 + 过滤正则 -->
             <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
                 <div class="form-grid cc-form-section">
                     <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_basic'))}</div>
@@ -228,7 +699,6 @@ function renderGeneratorDetail() {
                         <input type="text" id="gen-display-name" value="${escapeHtml(gen.displayName || '')}" placeholder="${escapeHtml(translate('ccore_gen_msg_new'))}">
                     </div>
                 </div>
-                <!-- 前后置提示词：独立分组（与基本信息/正则同级） -->
                 <div class="form-grid cc-form-section">
                     <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_wrappers'))}</div>
                     <div class="form-group form-full-width form-stacked">
@@ -240,7 +710,6 @@ function renderGeneratorDetail() {
                         <textarea id="gen-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(gen.suffixPrompt || '')}</textarea>
                     </div>
                 </div>
-                <!-- 提示词组引用：与基本信息/正则同款分区标题；右侧放统计、模式、打开提示词库 -->
                 <div class="form-grid cc-form-section">
                     <div class="form-section-title cc-section-head">
                         <span>${escapeHtml(translate('ccore_async_prompt_groups_title'))}</span>
@@ -258,7 +727,6 @@ function renderGeneratorDetail() {
                         <div id="prompt-refs-container"></div>
                     </div>
                 </div>
-                <!-- 过滤正则（仅影响展示清洗，不改落库原文） -->
                 <div class="form-grid cc-form-section">
                     <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_filters'))}</div>
                     <div class="prompts-hint form-full-width">${escapeHtml(translate('ccore_gen_regex_hint'))}</div>
@@ -266,7 +734,6 @@ function renderGeneratorDetail() {
                     <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
                 </div>
             </div>
-            <!-- 异步配置（每个生成内容一套，随本页保存一起提交） -->
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
@@ -274,7 +741,6 @@ function renderGeneratorDetail() {
     renderPromptRefs(gen);
     renderFilterList(gen);
 
-    // 模式切换：重新渲染引用区（fixed 时显示固定条目单选）
     const modeEl = doc.getElementById('gen-prompt-mode');
     modeEl?.addEventListener('change', () => {
         collectCurrentDetail();
@@ -282,90 +748,20 @@ function renderGeneratorDetail() {
         checkForChanges();
     });
 
-    // 绑定详情区输入事件 → checkForChanges
-    detailEl.querySelectorAll('input, select, textarea').forEach(el => {
-        el.addEventListener('input', checkForChanges);
-        el.addEventListener('change', checkForChanges);
-    });
+    doc.getElementById('btn-add-filter')?.addEventListener('click', addFilter);
+    doc.getElementById('btn-delete-gen')?.addEventListener('click', () => deleteGenerator(gen.id));
 
-    doc.getElementById('btn-open-prompt-library')?.addEventListener('click', () => {
-        collectCurrentDetail();
-        doc.querySelector('.main-nav .nav-item[data-target="view-prompt-library"]')?.click();
-    });
-
-    const addFilterBtn = doc.getElementById('btn-add-filter');
-    if (addFilterBtn) {
-        addFilterBtn.addEventListener('click', addFilter);
-    }
-
-    const deleteGenBtn = doc.getElementById('btn-delete-gen');
-    if (deleteGenBtn) {
-        deleteGenBtn.addEventListener('click', () => deleteGenerator(gen.id));
-    }
-
-    // 移动端返回按钮
-    const backBtn = doc.getElementById('btn-back-to-list');
-    if (backBtn) {
-        backBtn.addEventListener('click', () => {
-            doc.body.classList.remove('mobile-view-detail-module');
-        });
-    }
-
-    // 详情页分栏：常规配置 / 异步配置
-    detailEl.querySelectorAll('.detail-tab-item').forEach(tab => {
-        tab.addEventListener('click', () => {
-            activeGenDetailTab = tab.dataset.target;
-            detailEl.querySelectorAll('.detail-tab-item').forEach(t => t.classList.toggle('active', t === tab));
-            detailEl.querySelectorAll('.detail-tab-panel').forEach(p => p.classList.toggle('active', p.id === activeGenDetailTab));
-        });
-    });
-
-    // 异步配置表单（放在内容配置事件绑定之后，避免重复绑定）
-    if (!gen.async || typeof gen.async !== 'object') gen.async = {};
-    renderAsyncSettings(doc, {
-        containerId: 'gen-tab-async',
-        prefix: 'genasync',
-        mode: 'generator',
-        config: gen.async,
-        onChange: checkForChanges,
-    });
+    bindCommonDetailEvents(detailEl, getScopeKeyForCustomGen(gen));
 }
 
-/**
- * 渲染「词组」tab：按组选择提示词库中的提示词组（整组生效，组内全部条目自动包含）。
- * @param {Object} gen 当前生成内容（草稿对象）
- */
 function renderPromptRefs(gen) {
-    const container = doc.getElementById('prompt-refs-container');
-    const countEl = doc.getElementById('prompts-count');
-    if (!container || !gen) return;
-    const groups = promptStore.getTextPromptGroups();
-
-    const updateCount = () => {
-        if (!countEl) return;
-        const enabledGroupIds = Array.isArray(gen.promptGroupIds) ? gen.promptGroupIds : [];
-        const enabledGroups = groups.filter(g => enabledGroupIds.includes(g.id));
-        const count = enabledGroups.reduce((n, g) => n + (g.prompts || []).length, 0);
-        countEl.textContent = `${enabledGroups.length} 组 / ${count} 条`;
-    };
-    updateCount();
-
-    mountPromptGroupPicker(doc, container, {
-        groups,
-        promptGroupIds: gen.promptGroupIds || [],
-        onChange: (state) => {
-            gen.promptGroupIds = state.promptGroupIds;
-            // 组级选择：清掉旧版条目子集过滤，让组内新增条目自动包含
-            gen.promptIds = [];
-            updateCount();
-            checkForChanges();
-        },
+    mountGroupPickerInto(gen?.promptGroupIds || [], (ids) => {
+        if (!gen) return;
+        gen.promptGroupIds = ids;
+        gen.promptIds = [];
     });
 }
 
-/**
- * 渲染过滤正则列表（每条 pattern + flags + replacement）
- */
 function renderFilterList(gen) {
     const container = doc.getElementById('gen-filters-container');
     if (!container) return;
@@ -406,7 +802,6 @@ function renderFilterList(gen) {
         }).join('');
     }
 
-    // 过滤行会随「新增过滤」局部重渲，故监听必须在这里绑定（detail 初次渲染时的统一绑定覆盖不到新行）
     container.querySelectorAll('.gen-filter-mode, .gen-filter-name, .gen-filter-pattern, .gen-filter-flags, .gen-filter-replacement, .gen-filter-enabled-box').forEach(el => {
         el.addEventListener('input', checkForChanges);
         el.addEventListener('change', checkForChanges);
@@ -419,7 +814,6 @@ function renderFilterList(gen) {
         });
     });
 
-    // 折叠：平时只显示名称，点表头展开详情（启用开关/删除/拖拽不触发展开）
     container.querySelectorAll('.gen-filter-header').forEach(header => {
         header.addEventListener('click', (e) => {
             if (e.target.closest('.toggle-switch, .gen-filter-del, .drag-handle')) return;
@@ -436,7 +830,6 @@ function renderFilterList(gen) {
         });
     });
 
-    // 名称/正则变化时同步折叠标题
     container.querySelectorAll('.gen-filter-row').forEach(row => {
         const nameEl = row.querySelector('.gen-filter-name');
         const patternEl = row.querySelector('.gen-filter-pattern');
@@ -464,10 +857,8 @@ function renderFilterList(gen) {
     });
 }
 
-/**
- * 把选中项的 displayName/name 同步到左侧列表项标签（不重渲列表，避免打断输入）。
- */
 function syncSelectedListItem() {
+    if (isBuiltinId(selectedGenId)) return;
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
     const item = doc.querySelector(`#gen-list .gen-list-item[data-gen-id="${gen.id}"]`);
@@ -478,78 +869,102 @@ function syncSelectedListItem() {
     if (idEl) idEl.textContent = `#${gen.name || ''}`;
 }
 
-/**
- * 从当前详情表单收集数据到 currentGenerators。
- * 注意：启用状态由左侧列表 toggle-switch 管理，不在详情区收集。
- */
 function collectCurrentDetail() {
+    if (!doc) return;
+    if (selectedGenId === BUILTIN_MODULES_ID) {
+        const autoCb = doc.getElementById('gen-mod-auto-gen');
+        const trigSel = doc.getElementById('gen-mod-auto-trigger');
+        if (autoCb) currentModuleAsync.autoGenerateOnMessageEnd = autoCb.checked;
+        if (trigSel) currentModuleAsync.autoGenerateTrigger = trigSel.value === 'tailCheck' ? 'tailCheck' : 'always';
+        return;
+    }
+
+    if (selectedGenId === BUILTIN_IMAGES_ID) {
+        const p = currentImageTask.prompt = currentImageTask.prompt || {};
+        const autoCb = doc.getElementById('gen-img-auto-gen');
+        const trigSel = doc.getElementById('gen-img-auto-trigger');
+        const floorsEl = doc.getElementById('gen-img-recent-floors');
+        const modeEl = doc.getElementById('gen-img-module-filter-mode');
+        const suppressEl = doc.getElementById('gen-img-suppress-module-prompt');
+        if (autoCb) p.autoGenerateOnMessageEnd = autoCb.checked;
+        if (trigSel) p.autoGenerateTrigger = trigSel.value === 'tailCheck' ? 'tailCheck' : 'always';
+        if (floorsEl) {
+            const n = parseInt(floorsEl.value, 10);
+            p.recentFloors = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1;
+        }
+        if (modeEl) {
+            p.moduleFilterMode = ['none', 'selected', 'all'].includes(modeEl.value) ? modeEl.value : 'selected';
+        }
+        if (suppressEl) p.suppressModulePrompt = suppressEl.checked;
+        if (p.moduleFilterMode === 'selected' && imageModulePicker) {
+            p.selectedModules = imageModulePicker.getSelected();
+        }
+        collectImageTaskEngineFields(doc, currentImageTask);
+        return;
+    }
+
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
 
+    const oldScopeKey = getScopeKeyForCustomGen(gen);
     const nameEl = doc.getElementById('gen-name');
     const displayNameEl = doc.getElementById('gen-display-name');
     const promptModeEl = doc.getElementById('gen-prompt-mode');
-    const customStylesEl = doc.getElementById('gen-custom-styles');
-    const multiStylesEl = doc.getElementById('gen-multi-styles');
     const prefixPromptEl = doc.getElementById('gen-prefix-prompt');
     const suffixPromptEl = doc.getElementById('gen-suffix-prompt');
 
     if (nameEl) gen.name = nameEl.value.trim();
     if (displayNameEl) gen.displayName = displayNameEl.value.trim();
     if (promptModeEl) gen.promptMode = promptModeEl.value;
-    if (customStylesEl) gen.customStyles = customStylesEl.value;
-    if (multiStylesEl) gen.multiContainerStyles = multiStylesEl.value;
     if (prefixPromptEl) gen.prefixPrompt = prefixPromptEl.value;
     if (suffixPromptEl) gen.suffixPrompt = suffixPromptEl.value;
 
-    // 提示词列表是只读渲染（编辑走弹窗，改动直接写 gen.prompts），这里不需要从 DOM 回写
+    const newScopeKey = getScopeKeyForCustomGen(gen);
+    if (oldScopeKey && newScopeKey && oldScopeKey !== newScopeKey && currentAsyncScopes[oldScopeKey]) {
+        currentAsyncScopes[newScopeKey] = currentAsyncScopes[oldScopeKey];
+        delete currentAsyncScopes[oldScopeKey];
+    }
 
-    const modeSelects = doc.querySelectorAll('.gen-filter-mode');
-    const nameInputs = doc.querySelectorAll('.gen-filter-name');
     const patternInputs = doc.querySelectorAll('.gen-filter-pattern');
-    const flagsInputs = doc.querySelectorAll('.gen-filter-flags');
-    const replacementInputs = doc.querySelectorAll('.gen-filter-replacement');
-    const enabledBoxes = doc.querySelectorAll('.gen-filter-enabled-box');
-    gen.filters = [];
-    for (let i = 0; i < patternInputs.length; i++) {
-        const pattern = (patternInputs[i].value || '').trim();
-        if (!pattern) continue;
-        gen.filters.push({
-            name: (nameInputs[i]?.value || '').trim(),
-            pattern,
-            flags: (flagsInputs[i].value || '').trim(),
-            replacement: replacementInputs[i] ? replacementInputs[i].value : '',
-            mode: modeSelects[i]?.value === 'style' ? 'style' : 'filter',
-            enabled: enabledBoxes[i] ? !!enabledBoxes[i].checked : true,
-        });
+    if (patternInputs.length > 0 || doc.getElementById('gen-filters-container')) {
+        const modeSelects = doc.querySelectorAll('.gen-filter-mode');
+        const nameInputs = doc.querySelectorAll('.gen-filter-name');
+        const flagsInputs = doc.querySelectorAll('.gen-filter-flags');
+        const replacementInputs = doc.querySelectorAll('.gen-filter-replacement');
+        const enabledBoxes = doc.querySelectorAll('.gen-filter-enabled-box');
+        gen.filters = [];
+        for (let i = 0; i < patternInputs.length; i++) {
+            const pattern = (patternInputs[i].value || '').trim();
+            if (!pattern) continue;
+            gen.filters.push({
+                name: (nameInputs[i]?.value || '').trim(),
+                pattern,
+                flags: (flagsInputs[i]?.value || '').trim(),
+                replacement: replacementInputs[i] ? replacementInputs[i].value : '',
+                mode: modeSelects[i]?.value === 'style' ? 'style' : 'filter',
+                enabled: enabledBoxes[i] ? !!enabledBoxes[i].checked : true,
+            });
+        }
     }
 }
 
-/**
- * 新增过滤正则
- */
 function addFilter() {
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
     collectCurrentDetail();
     gen.filters = gen.filters || [];
     gen.filters.push({ name: '', pattern: '', flags: '', replacement: '', mode: 'filter', enabled: true });
-    // 新增行默认展开，便于直接填写
     expandedFilters.add(`${gen.id}::${gen.filters.length - 1}`);
     renderFilterList(gen);
     checkForChanges();
 }
 
-/**
- * 删除过滤正则
- */
 function deleteFilter(index) {
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
     collectCurrentDetail();
     if (!gen.filters) return;
     gen.filters.splice(index, 1);
-    // 删除后索引左移：重建该 generator 的展开状态
     const prefix = `${gen.id}::`;
     [...expandedFilters].filter(k => k.startsWith(prefix)).forEach(k => {
         expandedFilters.delete(k);
@@ -561,9 +976,6 @@ function deleteFilter(index) {
     checkForChanges();
 }
 
-/**
- * 新增 generator
- */
 function addGenerator() {
     collectCurrentDetail();
 
@@ -589,7 +1001,6 @@ function addGenerator() {
     currentGenerators.push(newGen);
     selectedGenId = newGen.id;
 
-    // 新建项名称为空，可能被当前搜索词过滤掉 → 清空搜索，保证新项可见可编辑
     genSearchTerm = '';
     const searchInput = doc.getElementById('gen-search');
     if (searchInput) searchInput.value = '';
@@ -599,10 +1010,8 @@ function addGenerator() {
     checkForChanges();
 }
 
-/**
- * 删除 generator（统一确认弹窗：取消为重点色、删除为次要色）
- */
 async function deleteGenerator(genId) {
+    if (isBuiltinId(genId)) return;
     const confirmed = await confirmWithDialog(doc, {
         title: translate('ccore_binding_delete'),
         message: translate('ccore_gen_confirm_delete'),
@@ -610,76 +1019,132 @@ async function deleteGenerator(genId) {
         cancelText: translate('ccore_btn_cancel'),
     });
     if (!confirmed) return;
+    const target = currentGenerators.find(g => g.id === genId);
+    if (target) {
+        const key = getScopeKeyForCustomGen(target);
+        if (key) delete currentAsyncScopes[key];
+    }
     currentGenerators = currentGenerators.filter(g => g.id !== genId);
-    selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : null;
+    selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : BUILTIN_MODULES_ID;
     renderGeneratorList();
     renderGeneratorDetail();
     checkForChanges();
-    // 移动端：删除后返回列表视图
     doc.body.classList.remove('mobile-view-detail-module');
 }
 
-/**
- * 生成内容保存入口：先校验，再弹变更摘要确认，确认后才落盘（与 module 的 confirmAndSave 体验一致）。
- * @returns {boolean} 是否进入保存确认
- */
+function buildBuiltinAndScopeSummaryHtml() {
+    const sections = [];
+
+    let oldMod = {};
+    try { oldMod = JSON.parse(savedModuleAsyncJson || '{}'); } catch { oldMod = {}; }
+    if (JSON.stringify(oldMod) !== JSON.stringify(currentModuleAsync)) {
+        const items = [];
+        if (Boolean(oldMod.enabled) !== Boolean(currentModuleAsync.enabled)) {
+            items.push(`启用状态：${oldMod.enabled ? '开启' : '关闭'} → ${currentModuleAsync.enabled ? '开启' : '关闭'}`);
+        }
+        if ((oldMod.autoGenerateOnMessageEnd !== false) !== (currentModuleAsync.autoGenerateOnMessageEnd !== false)) {
+            items.push(`结尾自动生成：${currentModuleAsync.autoGenerateOnMessageEnd !== false ? '开启' : '关闭'}`);
+        }
+        if ((oldMod.autoGenerateTrigger || 'always') !== (currentModuleAsync.autoGenerateTrigger || 'always')) {
+            items.push(`自动生成触发：${currentModuleAsync.autoGenerateTrigger || 'always'}`);
+        }
+        if (JSON.stringify(oldMod.promptGroupIds || []) !== JSON.stringify(currentModuleAsync.promptGroupIds || [])) {
+            items.push(`提示词组：${(currentModuleAsync.promptGroupIds || []).length} 组`);
+        }
+        if (items.length) sections.push(`<h4>内置任务：模块 (modules)</h4><ul>${items.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`);
+    }
+
+    let oldImg = {};
+    try { oldImg = normalizeImageConfig(JSON.parse(savedImageTaskJson || '{}')); } catch { oldImg = normalizeImageConfig({}); }
+    const newImg = normalizeImageConfig(currentImageTask);
+    if (JSON.stringify(oldImg) !== JSON.stringify(newImg)) {
+        const presetNameById = new Map();
+        for (const pr of listAvailablePresets()) presetNameById.set(pr.id, pr.name);
+        const promptGroupNameById = new Map();
+        for (const g of (promptStore.getTextPromptGroups() || [])) promptGroupNameById.set(g.id, g.name);
+        const imgDiff = generateImageConfigChangesSummary(oldImg, newImg, { presetNameById, promptGroupNameById });
+        if (imgDiff.hasChanges) {
+            sections.push(`<h4>内置任务：配图 (images)</h4>${imgDiff.html}`);
+        }
+    }
+
+    let oldScopes = {};
+    try { oldScopes = JSON.parse(savedAsyncScopesJson || '{}'); } catch { oldScopes = {}; }
+    const newScopes = getCleanScopesForCompare();
+    if (JSON.stringify(oldScopes) !== JSON.stringify(newScopes)) {
+        const allKeys = new Set([...Object.keys(oldScopes), ...Object.keys(newScopes)]);
+        const items = [];
+        for (const k of allKeys) {
+            if (JSON.stringify(oldScopes[k] || null) === JSON.stringify(newScopes[k] || null)) continue;
+            const ov = getScopeOverriddenGroups(newScopes[k]);
+            items.push(`<code>${escapeHtml(k)}</code>：${ov.length ? `覆写 [${ov.join(', ')}]` : '恢复全部跟随全局'}`);
+        }
+        if (items.length) sections.push(`<h4>任务按项异步覆写</h4><ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`);
+    }
+
+    return sections.join('');
+}
+
 function onSaveClick() {
     collectCurrentDetail();
 
-    // 先校验，失败不弹窗直接提示
     const errors = validateGenerators();
+    const imgValidation = validateImageConfig(normalizeImageConfig(currentImageTask));
+    if (!imgValidation.isValid) {
+        errors.push(...imgValidation.errors.map(e => `配图: ${e}`));
+    }
     if (errors.length > 0) {
         showToast(doc, translate('ccore_gen_error_save_failed') + '\n' + errors.join('\n'), 'error');
         return false;
     }
 
-    // 比对变更摘要（基线 = 上次保存的 savedGeneratorsJson）
     let oldGens = [];
-    try { oldGens = JSON.parse(savedGeneratorsJson || '[]'); } catch (e) { oldGens = []; }
-    const summary = generateGeneratorChangesSummary(oldGens, currentGenerators);
+    try { oldGens = JSON.parse(savedGeneratorsJson || '[]'); } catch { oldGens = []; }
+    const genSummary = generateGeneratorChangesSummary(oldGens, currentGenerators);
+    const extraHtml = buildBuiltinAndScopeSummaryHtml();
 
-    if (!summary.hasChanges) {
+    if (!genSummary.hasChanges && !extraHtml) {
         showSavedFeedback();
         return true;
     }
 
+    const html = `${genSummary.hasChanges ? genSummary.html : ''}${extraHtml}`;
     const dlg = new IframeDialog(doc);
-    const d = dlg;
     dlg.open({
         title: translate('ccore_title_confirm_save'),
-        content: summary.html,
+        content: html,
         buttons: [
             {
                 text: translate('ccore_btn_undo_changes'),
                 className: 'btn-secondary',
-                align: 'left', // 与模块保存弹窗一致：撤销放左下角
+                align: 'left',
                 onClick: (dialog) => {
                     dialog.close();
                     revertGenerators();
                 },
             },
             { text: translate('ccore_btn_cancel'), className: 'btn-secondary', onClick: (dialog) => dialog.close() },
-            { text: translate('ccore_btn_confirm_save'), className: 'btn-primary', onClick: () => {
-                d.close();
-                doSaveGenerators();
-            } },
+            {
+                text: translate('ccore_btn_confirm_save'),
+                className: 'btn-primary',
+                onClick: () => {
+                    dlg.close();
+                    doSaveGenerators();
+                },
+            },
         ],
     });
     return true;
 }
 
-/**
- * 撤销未保存的修改：恢复到上次保存的生成内容配置（与模块保存弹窗的「撤销修改」一致）。
- */
 function revertGenerators() {
-    try {
-        currentGenerators = JSON.parse(savedGeneratorsJson || '[]');
-    } catch {
-        currentGenerators = [];
-    }
-    // 选中项可能已被删除 → 回退到第一项
-    if (!currentGenerators.some(g => g.id === selectedGenId)) {
-        selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : null;
+    try { currentGenerators = JSON.parse(savedGeneratorsJson || '[]'); } catch { currentGenerators = []; }
+    try { currentModuleAsync = JSON.parse(savedModuleAsyncJson || '{}'); } catch { currentModuleAsync = {}; }
+    try { currentImageTask = JSON.parse(savedImageTaskJson || '{}'); } catch { currentImageTask = loadImageTaskDraft(); }
+    try { currentAsyncScopes = JSON.parse(savedAsyncScopesJson || '{}'); } catch { currentAsyncScopes = {}; }
+
+    if (!isBuiltinId(selectedGenId) && !currentGenerators.some(g => g.id === selectedGenId)) {
+        selectedGenId = currentGenerators.length > 0 ? currentGenerators[0].id : BUILTIN_MODULES_ID;
     }
     renderGeneratorList();
     renderGeneratorDetail();
@@ -687,7 +1152,6 @@ function revertGenerators() {
     showToast(translate('ccore_gen_msg_reverted'), 'info');
 }
 
-/** 校验生成内容配置。@returns {string[]} 错误信息数组（空 = 通过） */
 function validateGenerators() {
     const errors = [];
     const names = new Set();
@@ -711,29 +1175,66 @@ function validateGenerators() {
     return errors;
 }
 
-/**
- * 实际写入 generator_config 并立即落盘（独立于 module 配置）。
- */
 function doSaveGenerators() {
     collectCurrentDetail();
+    _isSavingSelf = true;
     try {
+        // 1. 自定义生成器配置
         const config = configManager.getGeneratorConfig();
         config.generators = currentGenerators;
         configManager.setGeneratorConfig(config);
         configManager.saveGeneratorConfigNow();
-        savedGeneratorsJson = JSON.stringify(currentGenerators);
+
+        // 2. 内置模块任务配置（enabled / autoGenerate / promptGroupIds）
+        configManager.setModuleAsyncConfig(currentModuleAsync);
+        configManager.saveModuleConfigNow();
+
+        // 3. 内置配图任务完整配置（保留工作台设定的 defaultPresetId 与既有 profiles）
+        const latestImg = normalizeImageConfig(configManager.getImageConfig());
+        const mergedImg = normalizeImageConfig({
+            ...latestImg,
+            ...currentImageTask,
+            enabled: Boolean(currentImageTask.enabled),
+            nai: {
+                ...(latestImg.nai || {}),
+                ...(currentImageTask.nai || {}),
+                defaultPresetId: String(latestImg.nai?.defaultPresetId || '').trim(),
+                profiles: Array.isArray(latestImg.nai?.profiles) ? latestImg.nai.profiles.map(p => ({ ...p })) : [],
+            },
+            prompt: {
+                ...(latestImg.prompt || {}),
+                ...(currentImageTask.prompt || {}),
+            },
+            display: {
+                ...(latestImg.display || {}),
+                ...(currentImageTask.display || {}),
+            },
+        });
+        configManager.setImageConfig(mergedImg);
+        currentImageTask = normalizeImageConfig(configManager.getImageConfig());
+
+        // 4. 统一写入 async_config.scopes
+        const latestGlobalAsync = configManager.getGlobalAsyncConfig();
+        const cleanScopes = getCleanScopesForCompare();
+        configManager.setGlobalAsyncConfig({
+            ...latestGlobalAsync,
+            scopes: cleanScopes,
+        });
+        currentAsyncScopes = JSON.parse(JSON.stringify(cleanScopes));
+
+        updateSavedSnapshots();
         checkForChanges();
-        // 生成内容全部禁用且模块异步关闭时，主窗口据此隐藏整个小 Cc
         window.parent?.ccoreRefreshAiButtons?.();
         showSavedFeedback();
-        infoLog('[GeneratorSettings] 生成内容保存成功，共', currentGenerators.length, '个');
+        infoLog('[GeneratorSettings] 生成任务配置保存成功，自定义任务共', currentGenerators.length, '个');
     } catch (err) {
         errorLog('[GeneratorSettings] 保存失败:', err);
-        showToast(doc, translate('ccore_gen_error_save_failed') + ': ' + err.message, 'error');
+        showToast(translate('ccore_gen_error_save_failed') + ': ' + err.message, 'error');
+    } finally {
+        _isSavingSelf = false;
     }
 }
 
-/** 顶栏生成保存按钮的「已保存」临时绿态提示 */
 function showSavedFeedback() {
     const btn = doc.getElementById('header-gen-save-btn');
     if (!btn) return;
@@ -746,12 +1247,8 @@ function showSavedFeedback() {
     }, 1000);
 }
 
-/**
- * HTML 转义
- */
 function escapeHtml(text) {
     if (text === undefined || text === null) return '';
-    // textContent→innerHTML 不会转义引号，放进 value="..." 会把属性截断；这里统一补齐
     return String(text)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')

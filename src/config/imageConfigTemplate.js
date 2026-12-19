@@ -67,10 +67,13 @@ export const DEFAULT_IMAGE_CONFIG = {
     prompt: {
         promptGroupIds: [],
         defaultGroupSeeded: false,
+        charAiPromptSeeded: false,
         recentFloors: 1,
         moduleFilterMode: 'selected',
         selectedModules: [],
         suppressModulePrompt: true,
+        autoGenerateOnMessageEnd: false,
+        autoGenerateTrigger: 'always',
     },
     async: {
         followGlobal: true,
@@ -257,12 +260,21 @@ export function normalizeImageConfig(raw) {
             defaultGroupSeeded: typeof rawPrompt.defaultGroupSeeded === 'boolean'
                 ? rawPrompt.defaultGroupSeeded
                 : defaults.prompt.defaultGroupSeeded,
+            charAiPromptSeeded: typeof rawPrompt.charAiPromptSeeded === 'boolean'
+                ? rawPrompt.charAiPromptSeeded
+                : defaults.prompt.charAiPromptSeeded,
             recentFloors: clampInt(rawPrompt.recentFloors, 0, 20, defaults.prompt.recentFloors),
             moduleFilterMode: filterMode,
             selectedModules: normalizeStringList(rawPrompt.selectedModules),
             suppressModulePrompt: typeof rawPrompt.suppressModulePrompt === 'boolean'
                 ? rawPrompt.suppressModulePrompt
                 : defaults.prompt.suppressModulePrompt,
+            autoGenerateOnMessageEnd: typeof rawPrompt.autoGenerateOnMessageEnd === 'boolean'
+                ? rawPrompt.autoGenerateOnMessageEnd
+                : defaults.prompt.autoGenerateOnMessageEnd,
+            autoGenerateTrigger: ['always', 'tailCheck'].includes(rawPrompt.autoGenerateTrigger)
+                ? rawPrompt.autoGenerateTrigger
+                : defaults.prompt.autoGenerateTrigger,
         },
         async: {
             followGlobal: typeof rawAsync.followGlobal === 'boolean'

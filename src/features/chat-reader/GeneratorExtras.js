@@ -14,7 +14,28 @@ import { characters, chat, getCurrentChatDetails } from '../../../../../../../sc
 import { timestampToMoment } from '../../../../../../utils.js';
 import { errorLog, infoLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
-import { resolveGeneratorPromptCandidates, findPromptCandidateById } from '../../services/promptLibraryService.js';
+import {
+    resolveGeneratorPromptCandidates,
+    findPromptCandidateById,
+} from '../../services/promptLibraryService.js';
+import { parseImagePlanText } from '../../services/image/imagePlanParser.js';
+import { splitPlainTextToParagraphs } from '../../services/image/paragraphAnchor.js';
+import { resolvePreset } from '../../services/image/presetResolver.js';
+import { resolveCharacterRefForParser } from '../../services/image/characterResolver.js';
+import { deletePlanDiskImages, IMAGE_SLOT_STATE_EVENT } from '../../services/image/slotImageService.js';
+import { openImageSlotEditor } from '../../ui/imageSlotEditorModal.js';
+import { getActiveExtraImagePlanFromVersion } from '../../services/image/extraImageBucketCore.js';
+import {
+    EXTRA_IMAGE_UPDATED_EVENT,
+    getExtraActiveImagePlan,
+    readExtraImagePlanVersion,
+    saveExtraImagePlan,
+    setActiveExtraImagePlanSwipe,
+    writeExtraImagePlanVersion,
+    deleteExtraImagePlanVersion,
+    addSlotToExtraPlan,
+} from '../../services/image/extraImageStore.js';
+import { renderExtraInlineImagesInContainer } from '../../services/image/extraInlineImageRenderer.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
 import { confirmWithDialog, IframeDialog } from '../../shared/IframeDialog.js';
@@ -37,6 +58,7 @@ import {
     writeGeneratorMeta,
     appendGeneratorContent,
     isSpecialGenerator,
+    IMAGE_GEN_NAME,
     extractVersionText,
     extractVersionMeta,
     writeVersionTextOnNode,
@@ -97,6 +119,13 @@ let srcBtn = null;
 let metaBtn = null;
 let refsBtn = null;
 let delBtn = null;
+let imgMenuEl = null;
+let imgVerRowEl = null;
+let imgVerPrevBtn = null;
+let imgVerLabelEl = null;
+let imgVerNextBtn = null;
+let imgPlanBtn = null;
+let imgManageBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
 let remapSelectEl = null;
@@ -181,6 +210,50 @@ function bindFloorUpdates() {
     if (floorListenerBound) return;
     floorListenerBound = true;
     window.addEventListener(FLOOR_MODULES_UPDATED_EVENT, onFloorModulesUpdated);
+    window.addEventListener(EXTRA_IMAGE_UPDATED_EVENT, onExtraImageUpdated);
+    window.addEventListener(IMAGE_SLOT_STATE_EVENT, onExtraImageSlotState);
+}
+
+function getActiveEntryAndVersion() {
+    const entry = getCurrentEntry();
+    const version = entry?.versions?.[entry.index] || null;
+    return { entry, version };
+}
+
+function rerenderActiveExtraReader() {
+    if (!doc || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const { entry } = getActiveEntryAndVersion();
+    if (!entry) return;
+    saveScrollPos();
+    renderReader(entry);
+}
+
+function onExtraImageUpdated(ev) {
+    if (!doc || !isCurrentChat || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const d = ev?.detail;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version || !d) return;
+    if (d.mesId === entry.mesId && d.genName === entry.genName && String(d.extraVersionId) === String(version.id)) {
+        rerenderActiveExtraReader();
+    }
+}
+
+function onExtraImageSlotState(ev) {
+    if (!doc || !isCurrentChat || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const d = ev?.detail;
+    if (!d?.extraTarget) return;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version) return;
+    if (
+        d.mesId === entry.mesId
+        && d.extraTarget.genName === entry.genName
+        && String(d.extraTarget.extraVersionId) === String(version.id)
+    ) {
+        rerenderActiveExtraReader();
+    }
 }
 
 function onFloorModulesUpdated() {
@@ -237,6 +310,13 @@ function bindDom() {
     metaBtn = doc.getElementById('extras-meta-btn');
     refsBtn = doc.getElementById('extras-refs-btn');
     delBtn = doc.getElementById('extras-del-btn');
+    imgMenuEl = doc.getElementById('extras-img-menu');
+    imgVerRowEl = doc.getElementById('extras-img-ver-row');
+    imgVerPrevBtn = doc.getElementById('extras-img-ver-prev');
+    imgVerLabelEl = doc.getElementById('extras-img-ver-label');
+    imgVerNextBtn = doc.getElementById('extras-img-ver-next');
+    imgPlanBtn = doc.getElementById('extras-img-plan-btn');
+    imgManageBtn = doc.getElementById('extras-img-manage-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
     remapSelectEl = doc.getElementById('extras-remap-target');
@@ -272,10 +352,21 @@ function bindDom() {
     metaBtn?.addEventListener('click', openVersionMetaEdit);
     refsBtn?.addEventListener('click', openVersionRefsEdit);
     delBtn?.addEventListener('click', deleteCurrentVersion);
+    imgVerPrevBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stepActiveExtraImagePlanVersion(-1);
+    });
+    imgVerNextBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stepActiveExtraImagePlanVersion(1);
+    });
+    imgPlanBtn?.addEventListener('click', openExtraImagePlanDialog);
+    imgManageBtn?.addEventListener('click', openExtraImageManageDialog);
 
-    // 「⋯」更多操作菜单：点菜单内按钮后收起；点外部也收起
+    // 「⋯」更多操作菜单：点菜单内按钮后收起（版本切换按钮除外）；点外部也收起
     doc.querySelectorAll('.extras-more-menu button').forEach((btn) => {
         btn.addEventListener('click', () => {
+            if (btn.closest('.extras-img-ver-row')) return;
             const box = btn.closest('details.extras-more');
             if (box) box.open = false;
         });
@@ -893,6 +984,9 @@ function collectEntries(messages) {
                     id,
                     text: extractVersionText(versions[String(id)]),
                     meta: extractVersionMeta(node, id),
+                    images: (versions[String(id)] && typeof versions[String(id)] === 'object')
+                        ? (versions[String(id)].images || null)
+                        : null,
                 })),
                 index,
             });
@@ -1481,9 +1575,43 @@ function renderReader(entry) {
         continueBtn.disabled = !isCurrentChat;
         continueBtn.title = isCurrentChat ? '续写当前版本（结果覆盖该版本）' : '历史聊天不可续写，请先切换到该聊天';
     }
+
+    const activePlan = isCurrentChat
+        ? getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id)
+        : getActiveExtraImagePlanFromVersion(version);
+    const hasExtraImages = Boolean(activePlan?.plan?.slots?.length);
+    const imageFeatureEnabled = Boolean(configManager.getImageConfig()?.enabled);
+    if (imgMenuEl) {
+        imgMenuEl.hidden = !(imageFeatureEnabled || hasExtraImages);
+    }
+    const planIds = Array.isArray(activePlan?.planIds) ? activePlan.planIds : [];
+    if (imgVerRowEl) {
+        const showVerRow = isCurrentChat && planIds.length > 1;
+        imgVerRowEl.hidden = !showVerRow;
+        if (showVerRow && imgVerLabelEl) {
+            const curIdx = Math.max(0, planIds.indexOf(activePlan.planSwipeId));
+            imgVerLabelEl.textContent = `${curIdx + 1}/${planIds.length}`;
+        }
+    }
+    setModifyBtn(imgPlanBtn, '使用「生图」提示词组为当前番外 AI 规划配图');
+    setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
+    const articleEl = bodyEl.querySelector('.ccore-article');
+    if (articleEl && activePlan?.plan?.slots?.length) {
+        renderExtraInlineImagesInContainer(doc, articleEl, {
+            mesId: entry.mesId,
+            genName: entry.genName,
+            outerSwipeId: entry.outer,
+            extraVersionId: version.id,
+            plan: activePlan.plan,
+            planSwipeId: activePlan.planSwipeId ?? 0,
+            sourceText: version.text,
+            readOnly: !isCurrentChat,
+            onRefresh: () => rerenderActiveExtraReader(),
+        });
+    }
     bodyEl.classList.remove('extras-editing');
     restoreScrollPos();
 
@@ -2450,6 +2578,323 @@ async function onGenerateClick() {
     } catch (err) {
         errorLog(LOG_TAG, '番外弹窗生成失败:', err);
     }
+}
+
+/* =====================================================
+ * 番外配图操作（AI 规划 / 新增槽位 / 方案与标签管理）
+ * ===================================================== */
+
+function stepActiveExtraImagePlanVersion(delta) {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const active = getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+    if (ids.length <= 1) return;
+    const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
+    const nextId = ids[(curIdx + delta + ids.length) % ids.length];
+    setActiveExtraImagePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
+    rerenderActiveExtraReader();
+}
+
+async function openExtraImagePlanDialog() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+
+    if (!String(version.text || '').trim()) {
+        showToast('当前番外版本正文为空，无法规划配图', 'warning');
+        return;
+    }
+
+    try {
+        await generateWithPromptDialog(entry.mesId, IMAGE_GEN_NAME, {
+            notify: true,
+            // 番外在 iframe 内：弹窗跟随阅读器样式，与「生成」同一路径与弹窗
+            hostDoc: doc,
+            extraImageTarget: {
+                genName: entry.genName,
+                extraVersionId: version.id,
+                sourceText: version.text,
+                displayName: entry.displayName,
+            },
+        });
+    } catch (err) {
+        errorLog(LOG_TAG, '番外 AI 配图规划失败:', err);
+    }
+}
+
+function openExtraImageManageDialog() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+
+    ensureInlineImageCss(doc);
+    let active = getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    const dlg = new IframeDialog(doc);
+
+    const buildPlanOptions = (curActive) => {
+        const ids = Array.isArray(curActive?.planIds) ? curActive.planIds : [];
+        if (ids.length === 0) return '<option value="">（尚无方案，保存下方标签将自动新建）</option>';
+        return ids.map((id, idx) => `<option value="${id}" ${id === curActive.planSwipeId ? 'selected' : ''}>方案 ${idx + 1}/${ids.length}</option>`).join('');
+    };
+
+    const parseRawPreview = (rawText) => {
+        const trimmed = String(rawText || '').trim();
+        if (!trimmed) return { ok: true, count: 0, text: '标签为空（可点击「+ 新增槽位」直接添加，或粘贴 <image> 标签）' };
+        const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+        const paragraphs = splitPlainTextToParagraphs(version.text);
+        const parsed = parseImagePlanText(trimmed, {
+            paragraphs,
+            defaultSize,
+            resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+            resolveCharacterRef: resolveCharacterRefForParser,
+        });
+        if (!Array.isArray(parsed?.slots) || parsed.slots.length === 0) {
+            return { ok: false, count: 0, text: `解析失败：${parsed?.errors?.[0] || '未识别到有效的 <image> / [scene] 标签'}` };
+        }
+        const warnPart = parsed.errors?.length ? ` · 提示：${parsed.errors[0]}` : '';
+        return { ok: true, count: parsed.slots.length, text: `已识别 ${parsed.slots.length} 个配图槽位${warnPart}`, parsed };
+    };
+
+    dlg.open({
+        title: '配图编辑',
+        content: `
+            <div class="ccore-extra-plan-editor">
+                <div class="ccore-extra-plan-bar">
+                    <button type="button" class="btn-secondary" id="dlg-extra-plan-prev" title="上一个方案">‹</button>
+                    <select id="dlg-extra-plan-ver">${buildPlanOptions(active)}</select>
+                    <button type="button" class="btn-secondary" id="dlg-extra-plan-next" title="下一个方案">›</button>
+                    <button type="button" class="btn-secondary" id="dlg-extra-plan-new" title="新建空白配图方案">+ 新建方案</button>
+                    <button type="button" class="btn-secondary" id="dlg-extra-plan-del" ${active ? '' : 'disabled'}>删除方案</button>
+                </div>
+                <div class="ccore-extra-plan-slots" id="dlg-extra-plan-slots"></div>
+                <textarea id="dlg-extra-plan-raw" class="ccore-extra-plan-raw" rows="10" spellcheck="false" placeholder="在此编写 <image>[scene|...] [char|...]</image> 标签，保存后解析更新槽位">${escapeHtml(active?.plan?.text || '')}</textarea>
+                <div id="dlg-extra-plan-msg" class="ccore-extra-plan-status"></div>
+            </div>`,
+        buttons: [
+            { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
+            {
+                text: '解析并保存',
+                className: 'btn-primary',
+                onClick: () => {
+                    const ta = dlg.dialogElement?.querySelector('#dlg-extra-plan-raw');
+                    const msgEl = dlg.dialogElement?.querySelector('#dlg-extra-plan-msg');
+                    const rawText = String(ta?.value || '').trim();
+                    if (!rawText) {
+                        if (msgEl) {
+                            msgEl.textContent = '标签内容为空，如要清空请点击「删除方案」';
+                            msgEl.classList.add('is-error');
+                        }
+                        return;
+                    }
+                    const check = parseRawPreview(rawText);
+                    if (!check.ok || !check.parsed) {
+                        if (msgEl) {
+                            msgEl.textContent = check.text;
+                            msgEl.classList.add('is-error');
+                        }
+                        return;
+                    }
+                    const prevSlots = Array.isArray(active?.plan?.slots) ? active.plan.slots : [];
+                    const mergedSlots = check.parsed.slots.map((s, idx) => {
+                        const prev = prevSlots[idx];
+                        if (!prev) return s;
+                        return {
+                            ...s,
+                            slotId: prev.slotId || s.slotId,
+                            images: Array.isArray(prev.images) ? prev.images : [],
+                            activeImageId: prev.activeImageId || '',
+                        };
+                    });
+                    const nextPlan = {
+                        text: rawText,
+                        source: active?.plan?.source || 'manual',
+                        createdAt: active?.plan?.createdAt || Date.now(),
+                        slots: mergedSlots,
+                    };
+                    let ok = false;
+                    if (active && Number.isFinite(active.planSwipeId)) {
+                        ok = writeExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, nextPlan);
+                    } else {
+                        ok = saveExtraImagePlan(entry.mesId, entry.genName, entry.outer, version.id, nextPlan, { mode: 'append' }) >= 0;
+                    }
+                    if (!ok) {
+                        showToast(doc, '保存番外配图方案失败', 'error');
+                        return;
+                    }
+                    dlg.close();
+                    showToast(doc, `已保存 ${mergedSlots.length} 个配图槽位`, 'success');
+                    rerenderActiveExtraReader();
+                },
+            },
+        ],
+    });
+    dlg.dialogElement?.classList.add('ccore-extra-plan-dlg');
+
+    const prevBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-prev');
+    const nextBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-next');
+    const verSel = dlg.dialogElement?.querySelector('#dlg-extra-plan-ver');
+    const newPlanBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-new');
+    const delPlanBtn = dlg.dialogElement?.querySelector('#dlg-extra-plan-del');
+    const slotsWrap = dlg.dialogElement?.querySelector('#dlg-extra-plan-slots');
+    const rawTa = dlg.dialogElement?.querySelector('#dlg-extra-plan-raw');
+    const msgEl = dlg.dialogElement?.querySelector('#dlg-extra-plan-msg');
+
+    const updateStatusLine = () => {
+        if (!msgEl || !rawTa) return;
+        const res = parseRawPreview(rawTa.value);
+        msgEl.textContent = res.text;
+        msgEl.classList.toggle('is-error', !res.ok);
+    };
+
+    const renderSlotChips = () => {
+        if (!slotsWrap) return;
+        slotsWrap.innerHTML = '';
+        const slots = Array.isArray(active?.plan?.slots) ? active.plan.slots : [];
+        const label = doc.createElement('span');
+        label.className = 'ccore-extra-plan-slots-label';
+        label.textContent = `槽位 (${slots.length})`;
+        slotsWrap.appendChild(label);
+
+        slots.forEach((s) => {
+            const chip = doc.createElement('button');
+            chip.type = 'button';
+            chip.className = 'ccore-extra-plan-chip';
+            const imgCount = Array.isArray(s.images) ? s.images.length : 0;
+            chip.textContent = `${s.slotId}${imgCount > 0 ? ` (${imgCount}图)` : ''} ✎`;
+            chip.title = s.prompt?.scene || `编辑槽位 ${s.slotId}`;
+            chip.addEventListener('click', () => {
+                if (!active || !Number.isFinite(active.planSwipeId)) return;
+                openImageSlotEditor({
+                    mesId: entry.mesId,
+                    outerSwipeId: entry.outer,
+                    planSwipeId: active.planSwipeId,
+                    slotId: s.slotId,
+                    hostDoc: doc,
+                    extraTarget: {
+                        genName: entry.genName,
+                        extraVersionId: version.id,
+                        sourceText: version.text,
+                        onChanged: () => {
+                            refreshDialogState();
+                            rerenderActiveExtraReader();
+                        },
+                    },
+                });
+            });
+            slotsWrap.appendChild(chip);
+        });
+
+        const addBtn = doc.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-secondary';
+        addBtn.style.cssText = 'padding:3px 9px;font-size:12px;';
+        addBtn.textContent = '+ 新增槽位';
+        addBtn.addEventListener('click', () => {
+            const added = addSlotToExtraPlan(entry.mesId, entry.genName, entry.outer, version.id, {});
+            if (!added || !added.slot) {
+                showToast(doc, '新增番外配图槽位失败', 'error');
+                return;
+            }
+            refreshDialogState();
+            rerenderActiveExtraReader();
+            openImageSlotEditor({
+                mesId: entry.mesId,
+                outerSwipeId: entry.outer,
+                planSwipeId: added.planSwipeId,
+                slotId: added.slot.slotId,
+                hostDoc: doc,
+                extraTarget: {
+                    genName: entry.genName,
+                    extraVersionId: version.id,
+                    sourceText: version.text,
+                    onChanged: () => {
+                        refreshDialogState();
+                        rerenderActiveExtraReader();
+                    },
+                },
+            });
+        });
+        slotsWrap.appendChild(addBtn);
+    };
+
+    const refreshDialogState = () => {
+        active = getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id);
+        const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+        if (verSel) verSel.innerHTML = buildPlanOptions(active);
+        if (prevBtn) prevBtn.disabled = ids.length <= 1;
+        if (nextBtn) nextBtn.disabled = ids.length <= 1;
+        if (delPlanBtn) delPlanBtn.disabled = !active;
+        if (rawTa) rawTa.value = active?.plan?.text || '';
+        renderSlotChips();
+        updateStatusLine();
+    };
+
+    const stepPlanVersion = (delta) => {
+        const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+        if (ids.length <= 1) return;
+        const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
+        const nextId = ids[(curIdx + delta + ids.length) % ids.length];
+        setActiveExtraImagePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
+        refreshDialogState();
+        rerenderActiveExtraReader();
+    };
+
+    prevBtn?.addEventListener('click', () => stepPlanVersion(-1));
+    nextBtn?.addEventListener('click', () => stepPlanVersion(1));
+
+    verSel?.addEventListener('change', () => {
+        const nextId = Number(verSel.value);
+        if (!Number.isFinite(nextId)) return;
+        setActiveExtraImagePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
+        refreshDialogState();
+        rerenderActiveExtraReader();
+    });
+
+    newPlanBtn?.addEventListener('click', () => {
+        const newPlan = {
+            text: '',
+            source: 'manual',
+            createdAt: Date.now(),
+            slots: [],
+        };
+        const newId = saveExtraImagePlan(entry.mesId, entry.genName, entry.outer, version.id, newPlan, { mode: 'append' });
+        if (newId < 0) {
+            showToast(doc, '新建配图方案失败', 'error');
+            return;
+        }
+        setActiveExtraImagePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, newId);
+        refreshDialogState();
+        rerenderActiveExtraReader();
+        showToast(doc, '已新建配图方案，可新增槽位或填写标签', 'success');
+    });
+
+    rawTa?.addEventListener('input', updateStatusLine);
+
+    delPlanBtn?.addEventListener('click', async () => {
+        if (!active || !Number.isFinite(active.planSwipeId)) return;
+        const confirmed = await confirmWithDialog(doc, {
+            title: '删除配图方案',
+            message: '确定删除当前激活的番外配图方案？',
+            hint: '该方案下已生成的图片磁盘文件也将同步删除。',
+            confirmText: '确认删除',
+        });
+        if (!confirmed) return;
+        const targetPlan = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        if (targetPlan) {
+            try { await deletePlanDiskImages(targetPlan); } catch { /* 忽略磁盘删除异常 */ }
+        }
+        deleteExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        refreshDialogState();
+        showToast(doc, '已删除该配图方案', 'success');
+        rerenderActiveExtraReader();
+    });
+
+    refreshDialogState();
 }
 
 /* =====================================================

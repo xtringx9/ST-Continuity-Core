@@ -4,6 +4,7 @@
 import configManager from '../singleton/configManager.js';
 import * as store from '../singleton/promptLibraryStore.js';
 import { buildDefaultImagePlanPrompt } from './image/imagePlanPromptCore.js';
+import { DEFAULT_CHAR_AI_PROMPT_LABEL, buildDefaultCharacterAiPrompt } from './image/characterAiPromptCore.js';
 import { IMAGE_GROUP_TYPE, DEFAULT_IMAGE_PRESET_GROUP_NAME } from './image/imagePresetCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
@@ -357,6 +358,87 @@ export async function ensureDefaultImagePromptGroup() {
         return await seedImagePromptPromise;
     } finally {
         seedImagePromptPromise = null;
+    }
+}
+
+let seedCharAiPromptPromise = null;
+
+/**
+ * 首次自动将「角色库AI建卡与改字段」提示词写入「生图」文本提示词组（不重复生成）
+ */
+export async function ensureDefaultCharacterAiPromptInImageGroup() {
+    if (seedCharAiPromptPromise) return seedCharAiPromptPromise;
+    seedCharAiPromptPromise = (async () => {
+        try {
+            await ensureDefaultImagePromptGroup();
+            await store.ready();
+            if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
+            const imgCfg = configManager.getImageConfig();
+            const promptCfg = imgCfg?.prompt || {};
+            if (promptCfg.charAiPromptSeeded === true) {
+                return { seeded: false, reason: 'already_seeded' };
+            }
+
+            const textGroups = store.getTextPromptGroups();
+            const firstBoundId = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds[0] : '';
+            let targetGroup = (firstBoundId && textGroups.find(g => g.id === firstBoundId))
+                || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+                || null;
+
+            if (!targetGroup) {
+                const groupId = store.createPromptGroupId();
+                store.mutatePromptLibrary((doc) => {
+                    doc.groups.push({
+                        id: groupId,
+                        name: DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+                        type: 'simple',
+                        role: 'user',
+                        quickReplyMode: 'none',
+                        quickReplyClickAction: 'insert',
+                        prompts: [],
+                    });
+                });
+                targetGroup = store.getPromptGroupById(groupId);
+            }
+
+            if (!targetGroup) return { seeded: false, reason: 'no_group' };
+
+            const exists = (targetGroup.prompts || []).some(p => p && p.label === DEFAULT_CHAR_AI_PROMPT_LABEL);
+            if (!exists) {
+                const promptId = store.createLibraryPromptId();
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    if (!grp) return;
+                    if (!Array.isArray(grp.prompts)) grp.prompts = [];
+                    grp.prompts.push({
+                        id: promptId,
+                        label: DEFAULT_CHAR_AI_PROMPT_LABEL,
+                        content: buildDefaultCharacterAiPrompt(),
+                        tags: [],
+                        role: '',
+                    });
+                });
+                await store.savePromptLibraryNow();
+            }
+
+            configManager.setImageConfig({
+                ...imgCfg,
+                prompt: {
+                    ...promptCfg,
+                    charAiPromptSeeded: true,
+                },
+            });
+            infoLog('[PromptLibrary] 已写入默认角色库 AI 辅助提示词到「生图」组', { groupId: targetGroup.id });
+            return { seeded: !exists, groupId: targetGroup.id };
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化角色库 AI 提示词失败:', err);
+            return { seeded: false, reason: 'error' };
+        }
+    })();
+    try {
+        return await seedCharAiPromptPromise;
+    } finally {
+        seedCharAiPromptPromise = null;
     }
 }
 

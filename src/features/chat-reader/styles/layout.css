@@ -2578,3 +2578,30 @@ body.reader-immersive .reader-footer {
     display: block;
 }
 
+
+.extras-img-ver-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding-bottom: 4px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+}
+
+.extras-img-ver-row .btn-secondary {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    text-align: center;
+    line-height: 20px;
+    flex: 0 0 auto;
+}
+
+.extras-img-ver-label {
+    font-size: 11px;
+    color: var(--text-secondary, inherit);
+    white-space: nowrap;
+    text-align: center;
+    flex: 1 1 auto;
+}

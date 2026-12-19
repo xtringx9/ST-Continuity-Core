@@ -1,0 +1,380 @@
+// src/services/image/ccoreMediaCore.js
+// 本插件原生生图资产收集、阅读流构建与收藏切换纯核心逻辑（零 ST 依赖）。
+
+import { normalizeImagePlan } from './imagePlanModel.js';
+import { flattenLibraryImagePresets } from './imagePresetCore.js';
+
+export const IMAGE_GEN_BUCKET_KEY = 'images';
+
+/**
+ * 规范化图片相对路径（统一正斜杠并去除前导斜杠）
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeMediaPath(raw) {
+    return String(raw ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+/**
+ * 构造本插件图片收藏唯一 key
+ * @param {string} rawPath
+ * @returns {string}
+ */
+export function makeCcoreFavKey(rawPath) {
+    const clean = normalizeMediaPath(rawPath);
+    return clean ? `ccore:${clean}` : '';
+}
+
+function readOuterSwipeNodeFromMes(mes) {
+    if (!mes || typeof mes !== 'object') return { outerSwipeId: 0, node: null };
+    const bagContainer = mes.ccore || mes.extra?.ccore || null;
+    const genBag = bagContainer?.generators?.[IMAGE_GEN_BUCKET_KEY];
+    if (!genBag || typeof genBag !== 'object') {
+        return { outerSwipeId: mes.swipe_id ?? 0, node: null };
+    }
+    const outerSwipeId = mes.swipe_id ?? 0;
+    const node = genBag[String(outerSwipeId)] ?? genBag[outerSwipeId] ?? null;
+    return { outerSwipeId, node };
+}
+
+function pickActivePlanEntry(outerNode) {
+    if (!outerNode || typeof outerNode !== 'object') return null;
+    const swipes = outerNode.swipes;
+    if (!swipes || typeof swipes !== 'object') return null;
+
+    const ids = Object.keys(swipes)
+        .map(k => Number(k))
+        .filter(n => !Number.isNaN(n))
+        .sort((a, b) => a - b);
+    if (ids.length === 0) return null;
+
+    let activeId = Number(outerNode.swipe_id);
+    if (Number.isNaN(activeId) || swipes[activeId] === undefined) {
+        activeId = ids[ids.length - 1];
+    }
+    return { planSwipeId: activeId, rawPlan: swipes[activeId] };
+}
+
+function pushPlanSlots(results, plan, {
+    mesId,
+    outerSwipeId,
+    planSwipeId,
+    speaker,
+    chatId,
+    chatName,
+    extraGenName = '',
+    extraVersionId = null,
+}) {
+    for (let slotIdx = 0; slotIdx < plan.slots.length; slotIdx++) {
+        const slot = plan.slots[slotIdx];
+        const imgs = Array.isArray(slot.images) ? slot.images : [];
+        if (imgs.length === 0) continue;
+
+        const charNames = (slot.prompt?.characters || [])
+            .map(c => String(c?.ref?.name || c?.tags || '').trim())
+            .filter(Boolean);
+        const promptSummary = String(
+            slot.prompt?.scene
+            || slot.prompt?.nl
+            || charNames.join(', ')
+            || slot.slotId
+        ).trim();
+
+        for (let imgIdx = 0; imgIdx < imgs.length; imgIdx++) {
+            const img = imgs[imgIdx];
+            const cleanPath = normalizeMediaPath(img.path);
+            if (!cleanPath) continue;
+
+            const item = {
+                key: makeCcoreFavKey(cleanPath),
+                source: 'ccore',
+                cat: 'ccore_chat',
+                mesId,
+                outerSwipeId,
+                planSwipeId,
+                slotId: slot.slotId,
+                slotIndex: slotIdx,
+                imageId: img.imageId,
+                path: cleanPath,
+                seed: img.seed ?? null,
+                createdAt: Number(img.createdAt) || 0,
+                isActive: img.imageId === slot.activeImageId,
+                imgIndex: imgIdx,
+                totalInSlot: imgs.length,
+                promptSummary,
+                presetId: slot.prompt?.presetId || '',
+                characterNames: charNames,
+                speaker,
+                chatId,
+                chatName,
+            };
+            if (extraGenName) {
+                item.extraGenName = extraGenName;
+                item.extraVersionId = extraVersionId;
+            }
+            results.push(item);
+        }
+    }
+}
+
+/**
+ * 收集当前聊天全部本插件楼层配图资产（含正文插图与番外内嵌配图）
+ * @param {Array<Object>} chatMessages
+ * @param {{ chatId?: string, chatName?: string, characterName?: string, defaultSize?: string }} [options]
+ * @returns {Array<Object>}
+ */
+export function collectChatCcoreImages(chatMessages = [], {
+    chatId = '',
+    chatName = '',
+    characterName = '',
+    defaultSize = '832x1216',
+} = {}) {
+    const messages = Array.isArray(chatMessages) ? chatMessages : [];
+    const results = [];
+
+    for (let mesId = 0; mesId < messages.length; mesId++) {
+        const mes = messages[mesId];
+        if (!mes) continue;
+        const speaker = mes.is_user
+            ? (mes.name || '用户')
+            : (mes.name || characterName || '角色');
+
+        const { outerSwipeId, node } = readOuterSwipeNodeFromMes(mes);
+        const active = pickActivePlanEntry(node);
+        if (active && active.rawPlan) {
+            const plan = normalizeImagePlan(active.rawPlan, { defaultSize });
+            pushPlanSlots(results, plan, {
+                mesId,
+                outerSwipeId,
+                planSwipeId: active.planSwipeId,
+                speaker,
+                chatId,
+                chatName,
+            });
+        }
+
+        const bagContainer = mes.ccore || mes.extra?.ccore || null;
+        const gens = bagContainer?.generators;
+        if (!gens || typeof gens !== 'object') continue;
+
+        for (const genName of Object.keys(gens)) {
+            if (genName === 'modules' || genName === IMAGE_GEN_BUCKET_KEY) continue;
+            const genBag = gens[genName];
+            const outerNode = genBag?.[String(outerSwipeId)] ?? genBag?.[outerSwipeId] ?? null;
+            const swipes = outerNode?.swipes;
+            if (!swipes || typeof swipes !== 'object') continue;
+
+            const verIds = Object.keys(swipes)
+                .map(Number)
+                .filter(Number.isFinite)
+                .sort((a, b) => a - b);
+
+            for (const extraVersionId of verIds) {
+                const verEntry = swipes[String(extraVersionId)] ?? swipes[extraVersionId];
+                if (!verEntry || typeof verEntry !== 'object' || !verEntry.images) continue;
+                const extraActive = pickActivePlanEntry(verEntry.images);
+                if (!extraActive || !extraActive.rawPlan) continue;
+                const plan = normalizeImagePlan(extraActive.rawPlan, { defaultSize });
+                pushPlanSlots(results, plan, {
+                    mesId,
+                    outerSwipeId,
+                    planSwipeId: extraActive.planSwipeId,
+                    speaker: `${speaker} · 番外:${genName}`,
+                    chatId,
+                    chatName,
+                    extraGenName: genName,
+                    extraVersionId,
+                });
+            }
+        }
+    }
+
+    return results;
+}
+
+/**
+ * 收集角色库中的全部头像资产
+ * @param {Object} characterStore
+ * @returns {Array<Object>}
+ */
+export function collectCharacterAvatarAssets(characterStore) {
+    const chars = Array.isArray(characterStore?.characters) ? characterStore.characters : [];
+    const results = [];
+
+    for (const ch of chars) {
+        if (!ch || typeof ch !== 'object') continue;
+        const rawList = [];
+        if (ch.avatarPath) rawList.push(ch.avatarPath);
+        if (Array.isArray(ch.avatarPaths)) rawList.push(...ch.avatarPaths);
+
+        const seen = new Set();
+        const activeClean = normalizeMediaPath(ch.avatarPath);
+        for (const raw of rawList) {
+            const clean = normalizeMediaPath(raw);
+            if (!clean || seen.has(clean)) continue;
+            seen.add(clean);
+            results.push({
+                key: makeCcoreFavKey(clean),
+                source: 'ccore',
+                cat: 'ccore_char',
+                charId: ch.id || '',
+                charName: ch.name || '未命名角色',
+                group: ch.group || '未分组',
+                path: clean,
+                isCurrentAvatar: clean === activeClean,
+                createdAt: Number(ch.updatedAt) || 0,
+            });
+        }
+    }
+
+    return results;
+}
+
+/**
+ * 收集提示词库 `type: 'image'` 画风预设的独立预览图资产
+ * @param {Object} promptLibrary
+ * @returns {Array<Object>}
+ */
+export function collectPresetPreviewAssets(promptLibrary) {
+    const presets = flattenLibraryImagePresets(promptLibrary);
+    const results = [];
+    for (const p of presets) {
+        const clean = normalizeMediaPath(p?.previewImageRef?.path);
+        if (!clean) continue;
+        results.push({
+            key: makeCcoreFavKey(clean),
+            source: 'ccore',
+            cat: 'ccore_preset',
+            presetId: p.id,
+            label: p.label || p.name || '未命名预设',
+            groupId: p.groupId || '',
+            groupName: p.groupName || '画风预设',
+            provider: p.provider || 'nai',
+            path: clean,
+            createdAt: Number(p.updatedAt) || Number(p.createdAt) || 0,
+        });
+    }
+    return results;
+}
+
+/**
+ * 按楼层与槽位整理本插件阅读模式数据
+ * @param {Array<Object>} chatImages
+ * @param {{ onlyCurrent?: boolean, floorOrder?: 'asc'|'desc' }} [options]
+ * @returns {Array<{ floor: number, speaker: string, slots: Array<{ slotId: string, promptSummary: string, images: Array<Object> }> }>}
+ */
+export function buildCcoreReadFloors(chatImages = [], { onlyCurrent = false, floorOrder = 'asc' } = {}) {
+    const list = Array.isArray(chatImages) ? chatImages : [];
+    const byFloor = new Map();
+
+    for (const item of list) {
+        if (!item) continue;
+        if (onlyCurrent && !item.isActive) continue;
+
+        const floor = Number(item.mesId);
+        if (!Number.isInteger(floor)) continue;
+
+        if (!byFloor.has(floor)) {
+            byFloor.set(floor, {
+                floor,
+                speaker: item.speaker || '角色',
+                slotMap: new Map(),
+            });
+        }
+        const fNode = byFloor.get(floor);
+        if (!item.extraGenName && item.speaker) {
+            fNode.speaker = item.speaker;
+        }
+        const rawSlotId = item.slotId || `slot_${item.slotIndex}`;
+        const sKey = item.extraGenName
+            ? `${item.extraGenName}::v${item.extraVersionId ?? 0}::${rawSlotId}`
+            : rawSlotId;
+        if (!fNode.slotMap.has(sKey)) {
+            fNode.slotMap.set(sKey, {
+                slotId: rawSlotId,
+                slotIndex: Number(item.slotIndex) || 0,
+                isExtra: Boolean(item.extraGenName),
+                extraOrder: item.extraGenName ? `${item.extraGenName}::${String(item.extraVersionId ?? 0).padStart(6, '0')}` : '',
+                promptSummary: item.extraGenName
+                    ? `[番外:${item.extraGenName}] ${item.promptSummary || rawSlotId}`
+                    : (item.promptSummary || rawSlotId),
+                images: [],
+            });
+        }
+        fNode.slotMap.get(sKey).images.push(item);
+    }
+
+    const floors = [...byFloor.values()].map(fNode => {
+        const slots = [...fNode.slotMap.values()]
+            .sort((a, b) => {
+                if (a.isExtra !== b.isExtra) return a.isExtra ? 1 : -1;
+                if (a.extraOrder !== b.extraOrder) return a.extraOrder.localeCompare(b.extraOrder);
+                return a.slotIndex - b.slotIndex;
+            })
+            .filter(s => s.images.length > 0)
+            .map(({ slotId, slotIndex, promptSummary, images }) => ({
+                slotId,
+                slotIndex,
+                promptSummary,
+                images,
+            }));
+        return {
+            floor: fNode.floor,
+            speaker: fNode.speaker,
+            slots,
+        };
+    }).filter(f => f.slots.length > 0);
+
+    floors.sort((a, b) => (floorOrder === 'desc' ? b.floor - a.floor : a.floor - b.floor));
+    return floors;
+}
+
+/**
+ * 在 imageFavorites 数据结构上切换一张本插件图片的收藏态（按规范化 path 匹配）
+ * @param {{ tags?: Array, items?: Array }} favData
+ * @param {{ path: string, cat?: string, label?: string, tags?: string[] }} entry
+ * @returns {{ favData: { tags: Array, items: Array }, favorited: boolean }}
+ */
+export function toggleFavoriteInStoreData(favData, entry) {
+    const srcTags = Array.isArray(favData?.tags) ? [...favData.tags] : [];
+    const srcItems = Array.isArray(favData?.items) ? [...favData.items] : [];
+    const cleanPath = normalizeMediaPath(entry?.path);
+    if (!cleanPath) {
+        return { favData: { tags: srcTags, items: srcItems }, favorited: false };
+    }
+
+    const key = makeCcoreFavKey(cleanPath);
+    const existingIdx = srcItems.findIndex(it => (
+        it && (it.key === key || (it.source === 'ccore' && normalizeMediaPath(it.path) === cleanPath))
+    ));
+
+    if (existingIdx >= 0) {
+        srcItems.splice(existingIdx, 1);
+        return {
+            favData: { tags: srcTags, items: srcItems },
+            favorited: false,
+        };
+    }
+
+    const now = Date.now();
+    const cat = ['ccore_chat', 'ccore_char', 'ccore_preset'].includes(entry?.cat)
+        ? entry.cat
+        : 'ccore_chat';
+
+    srcItems.unshift({
+        key,
+        source: 'ccore',
+        cat,
+        path: cleanPath,
+        label: String(entry?.label || '').trim(),
+        hash: '',
+        tags: Array.isArray(entry?.tags) ? entry.tags : [],
+        createdAt: now,
+        updatedAt: now,
+    });
+
+    return {
+        favData: { tags: srcTags, items: srcItems },
+        favorited: true,
+    };
+}

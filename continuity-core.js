@@ -10,7 +10,7 @@ import { extensionFolderPath } from "./src/singleton/configManager.js";
 
 // 导入配置管理器
 import { default as configManager } from "./src/singleton/configManager.js";
-import { runLegacyPromptLibraryMigration, ensureDefaultImagePromptGroup } from "./src/services/promptLibraryService.js";
+import { runLegacyPromptLibraryMigration, ensureDefaultImagePromptGroup, ensureDefaultCharacterAiPromptInImageGroup } from "./src/services/promptLibraryService.js";
 
 // 导入事件处理器
 import { EventHandler } from "./src/core/eventHandler.js";
@@ -23,6 +23,7 @@ import { initTabGroup } from "./src/core/context-ui/tabGroup.js";
 // 导入消息 AI 生成按钮
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
 import { initInlineImageRenderer } from "./src/core/context-ui/inlineImageRenderer.js";
+import { initImageFavoriteBridge } from "./src/services/image/imageFavoriteBridge.js";
 import { initImageCharacterResolver } from "./src/services/image/characterResolver.js";
 
 // 供 iframe 内的配置页在开关变化后请求主窗口刷新小 Cc 显隐
@@ -102,7 +103,7 @@ jQuery(async function () {
     initImageCharacterResolver();
 
     // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
-    runLegacyPromptLibraryMigration().then(() => ensureDefaultImagePromptGroup()).catch(() => { /* 失败保留旧数据回退 */ });
+    runLegacyPromptLibraryMigration().then(() => ensureDefaultImagePromptGroup()).then(() => ensureDefaultCharacterAiPromptInImageGroup()).catch(() => { /* 失败保留旧数据回退 */ });
 
     // 智能折叠：正文内联渲染的 <script> 不会执行，改由主文档事件委托统一接管
     initSmartFold();
@@ -193,8 +194,9 @@ jQuery(async function () {
     // 初始化消息 AI 生成按钮
     initMessageAiButton();
 
-    // 初始化正文行内配图卡片渲染器
+    // 初始化正文行内配图卡片渲染器并接通红心收藏持久化
     initInlineImageRenderer();
+    initImageFavoriteBridge();
 
     // C 变量绑定：把角色级/聊天级配置的 ST 原生变量写入当前聊天（核心功能，随扩展启用）
     initVariableBinding();

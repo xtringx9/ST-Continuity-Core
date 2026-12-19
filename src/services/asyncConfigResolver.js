@@ -4,20 +4,11 @@
 
 import configManager from '../singleton/configManager.js';
 import { IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
+import { resolveScopeAsyncConfigCore } from '../config/asyncConfigTemplate.js';
 import { resolveDefaultPromptGroup as resolveDefaultPromptGroupFromLibrary } from './promptLibraryService.js';
 
-/** followGlobal=false 时可被 scope 覆写的字段（raw 两段与 snapshotInterval 始终跟随全局） */
-const OVERRIDE_FIELDS = [
-    'generationMode',
-    'useIndependentApi',
-    'showDebug',
-    'pushUserMessageAsLast',
-    'askPromptBeforeGenerate',
-    'presetName',
-];
-
 /**
- * 取 scope 自己的异步配置块（未合并）
+ * 取 scope 自己的异步配置块（未合并；兼容旧调用）
  * @param {string} [scope]
  * @returns {Object|null}
  */
@@ -29,28 +20,17 @@ export function getScopeAsyncBlock(scope) {
 }
 
 /**
- * 解析 scope 生效的异步配置（global 打底 + scope 覆写）
- * @param {string} [scope] 'modules' 或 generator.name
+ * 解析 scope 生效的异步配置（集中式 async_config.global + async_config.scopes[scope] 按项覆写 + 领域开关）
+ * @param {string} [scope] 'modules' / 'images' / generator.name
  * @returns {Object}
  */
 export function resolveAsyncConfig(scope) {
+    const scopeName = String(scope || 'modules').trim() || 'modules';
     const globalCfg = configManager.getGlobalAsyncConfig();
-    const scopeCfg = getScopeAsyncBlock(scope);
-    const resolved = { ...globalCfg };
-
-    if (scopeCfg && scopeCfg.followGlobal === false) {
-        for (const key of OVERRIDE_FIELDS) resolved[key] = scopeCfg[key];
-        resolved.customApi = scopeCfg.customApi;
-    }
-
-    // 模块开关始终取模块自己的值，不受跟随全局影响
-    if (!scope || scope === 'modules') {
-        resolved.enabled = scopeCfg?.enabled === true;
-        resolved.autoGenerateOnMessageEnd = scopeCfg?.autoGenerateOnMessageEnd !== false;
-        resolved.autoGenerateTrigger = scopeCfg?.autoGenerateTrigger || 'always';
-    }
-
-    return resolved;
+    return resolveScopeAsyncConfigCore(globalCfg, scopeName, {
+        moduleAsync: scopeName === 'modules' ? configManager.getModuleAsyncConfig() : null,
+        imageConfig: scopeName === IMAGE_GEN_NAME ? configManager.getImageConfig() : null,
+    });
 }
 
 /**

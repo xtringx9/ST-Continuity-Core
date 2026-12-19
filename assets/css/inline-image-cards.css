@@ -107,7 +107,12 @@
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn,
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn i,
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn span,
-#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-img-counter {
+#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-img-counter,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-top .ccore-cc-btn,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn span,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-img-counter {
     color: rgba(235, 235, 235, 0.54) !important;
     opacity: 1;
 }
@@ -128,7 +133,12 @@
 #chat .ccore-inline-image-wrap .ccore-img-bar-top .ccore-cc-btn:hover i,
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover,
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover i,
-#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover span {
+#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover span,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-top .ccore-cc-btn:hover,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-top .ccore-cc-btn:hover i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn:hover span {
     opacity: 1;
     color: rgba(255, 255, 255, 0.94) !important;
 }
@@ -148,19 +158,25 @@
 }
 
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.is-active,
-#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.is-active i {
+#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.is-active i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.is-active,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.is-active i {
     color: #ef4444 !important;
     opacity: 1;
 }
 
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.danger:hover,
-#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.danger:hover i {
+#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.danger:hover i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.danger:hover,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn.danger:hover i {
     color: #fecaca !important;
     background: rgba(239, 68, 68, 0.45) !important;
 }
 
 #chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn[data-act="regen"][data-state="error"],
-#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn[data-act="regen"][data-state="error"] i {
+#chat .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn[data-act="regen"][data-state="error"] i,
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn[data-act="regen"][data-state="error"],
+.ccore-article .ccore-inline-image-wrap .ccore-img-bar-bottom .ccore-cc-btn[data-act="regen"][data-state="error"] i {
     color: #fca5a5 !important;
     opacity: 1;
 }
@@ -640,4 +656,210 @@ dialog.popup.ccore-slot-popup-dlg .popup-content {
     word-break: keep-all;
     writing-mode: horizontal-tb;
     line-height: 1.25;
+}
+
+/* iframe 版槽位编辑弹窗（阅读器 / 生成内容总览共用 IframeDialog 风格，无 backdrop-filter） */
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg {
+    width: min(740px, 92vw);
+    max-width: 92vw;
+    max-height: 86vh;
+}
+
+.iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-content,
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-content {
+    width: min(740px, 92vw);
+    max-width: 92vw;
+    max-height: 86vh;
+}
+
+.iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-body,
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 12px 16px;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode {
+    color: var(--text-primary, #111827);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-head {
+    justify-content: flex-end;
+    border-bottom-color: var(--border-color, rgba(128, 128, 128, 0.25));
+    padding-bottom: 6px;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-head h3 {
+    display: none;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-quick button {
+    padding: 4px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-section {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, rgba(128, 128, 128, 0.05));
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-char-card,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-box {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-card, transparent);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-field input,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-field select,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-field textarea,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-select-row select,
+.ccore-slot-popup-root.ccore-slot-iframe-mode [data-char-field="pos"] {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, transparent);
+    color: var(--text-input, var(--text-primary, inherit));
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-pos-cell {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.32));
+    background: var(--bg-input, transparent);
+    color: var(--text-primary, inherit);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-pos-cell.active,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-seg button.active {
+    background: var(--accent-color, #2563eb);
+    border-color: var(--accent-color, #2563eb);
+    color: #fff;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-seg,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-seg button,
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-chip {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.32));
+    background: var(--bg-input, transparent);
+    color: var(--text-primary, inherit);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-m3-chip.is-on {
+    background: color-mix(in srgb, var(--accent-color, #2563eb) 18%, transparent);
+    border-color: color-mix(in srgb, var(--accent-color, #2563eb) 55%, transparent);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-preview pre {
+    background: var(--bg-input, rgba(0, 0, 0, 0.08));
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+    color: var(--text-primary, inherit);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-ref-pill {
+    background: color-mix(in srgb, var(--accent-color, #2563eb) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent-color, #2563eb) 45%, transparent);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-btn-danger {
+    color: var(--danger-color, #ef4444) !important;
+    border-color: color-mix(in srgb, var(--danger-color, #ef4444) 45%, transparent) !important;
+}
+
+/* 番外配图编辑弹窗（IframeDialog） */
+dialog.iframe-dialog-native.ccore-extra-plan-dlg,
+.iframe-dialog-overlay.ccore-extra-plan-dlg .iframe-dialog-content,
+dialog.iframe-dialog-native.ccore-extra-plan-dlg .iframe-dialog-content {
+    width: min(680px, 92vw);
+    max-width: 92vw;
+    max-height: 86vh;
+}
+
+.ccore-extra-plan-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+}
+
+.ccore-extra-plan-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ccore-extra-plan-bar select {
+    flex: 1 1 160px;
+    min-width: 120px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.32));
+    background: var(--bg-input, transparent);
+    color: var(--text-input, var(--text-primary, inherit));
+    font-size: 12px;
+}
+
+.ccore-extra-plan-bar button {
+    padding: 4px 9px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.ccore-extra-plan-slots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: var(--bg-panel, rgba(128, 128, 128, 0.05));
+}
+
+.ccore-extra-plan-slots-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, inherit);
+    margin-right: 2px;
+}
+
+.ccore-extra-plan-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-card, transparent);
+    color: var(--text-primary, inherit);
+    white-space: nowrap;
+}
+
+.ccore-extra-plan-chip:hover {
+    border-color: var(--accent-color, #2563eb);
+    color: var(--accent-color, #2563eb);
+}
+
+.ccore-extra-plan-raw {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.32));
+    background: var(--bg-input, transparent);
+    color: var(--text-input, var(--text-primary, inherit));
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+.ccore-extra-plan-status {
+    font-size: 12px;
+    color: var(--text-secondary, inherit);
+    line-height: 1.4;
+}
+
+.ccore-extra-plan-status.is-error {
+    color: var(--danger-color, #ef4444);
 }

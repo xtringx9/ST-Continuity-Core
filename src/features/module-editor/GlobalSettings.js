@@ -151,13 +151,7 @@ export function renderGlobalSettings(doc, settings, onChange, inject) {
     container.innerHTML = `
         <div class="detail-content">
             <div class="settings-container module-detail-view">
-                <div class="detail-tabs">
-                    <div class="sticky-title-group">
-                        <span class="sticky-module-name">${translate('ccore_nav_settings')}</span>
-                    </div>
-                    <div class="detail-tab-item active" data-target="settings-tab-general">${translate('ccore_settings_tab_general')}</div>
-                    <div class="detail-tab-item" data-target="settings-tab-async">${translate('ccore_settings_tab_async')}</div>
-                </div>
+                    <div class="sticky-title-group" style="margin-bottom:10px;"><span class="sticky-module-name">${translate('ccore_nav_settings')}</span></div>
                 <div id="settings-tab-general" class="detail-tab-panel active">
                 <div class="cc-form-section">
                     <div class="form-section-title">${translate('ccore_title_tag_settings')}</div>
@@ -237,10 +231,6 @@ export function renderGlobalSettings(doc, settings, onChange, inject) {
                 </div>
 
                 <div class="spacer-bottom"></div>
-                </div>
-                <!-- 模块域异步配置（由 ModuleEditor 调用 AsyncSettings.js 渲染） -->
-                <div id="settings-tab-async" class="detail-tab-panel">
-                    <div id="view-async"></div>
                 </div>
             </div>
         </div>

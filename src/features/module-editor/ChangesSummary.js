@@ -263,6 +263,7 @@ const asyncKeyToI18n = {
     'autoGenerateOnMessageEnd': 'ccore_settings_auto_generate_on_message_end',
     'autoGenerateTrigger': 'ccore_settings_auto_generate_trigger',
     'presetName': 'ccore_settings_generation_preset',
+    'scopes': '任务按项覆写',
     'promptGroups': 'ccore_async_prompt_groups_title',
     'promptGroupIds': 'ccore_promptlib_enabled_groups',
     'defaultPromptId': 'ccore_promptlib_default_prompt',
@@ -325,7 +326,7 @@ function compareAsyncConfigs(originalAsyncConfig, currentAsyncConfig, originalAs
         'rawSystemPrompt', 'rawUserPromptTemplate', 'showDebug',
         'pushUserMessageAsLast', 'askPromptBeforeGenerate',
         'autoGenerateOnMessageEnd', 'autoGenerateTrigger', 'presetName', 'followGlobal',
-        'promptGroupIds',
+        'promptGroupIds', 'scopes',
     ];
     for (const key of scalarKeys) {
         if (JSON.stringify(orig[key]) !== JSON.stringify(curr[key])) {
@@ -579,6 +580,14 @@ export function generateChangesSummary(originalModules, currentModules, original
         hasChanges = true;
         html += `<h4>${translate('ccore_title_global_async_changes')}</h4><ul>`;
         globalAsyncChanges.forEach(change => {
+            if (change.key === 'scopes') {
+                const keys1 = Object.keys(change.oldValue && typeof change.oldValue === 'object' ? change.oldValue : {});
+                const keys2 = Object.keys(change.newValue && typeof change.newValue === 'object' ? change.newValue : {});
+                const oStr = keys1.length ? escapeHtml(keys1.join(', ')) : '(无覆写)';
+                const nStr = keys2.length ? escapeHtml(keys2.join(', ')) : '(无覆写)';
+                html += `<li><strong>任务按项覆写</strong>: <span class="change-old">${oStr}</span> → <span class="change-new">${nStr}</span></li>`;
+                return;
+            }
             const label = translate(asyncKeyToI18n[change.key]) || change.key;
             const oldValueFormatted = change.key === 'promptGroups'
                 ? escapeHtml(formatPromptGroups(change.oldValue))
@@ -649,6 +658,7 @@ const generatorKeyToI18nKey = {
     'promptIds': 'ccore_promptlib_prompt_subset',
     'fixedPromptId': 'ccore_promptlib_fixed_prompt',
     'presetName': 'ccore_settings_generation_preset',
+    'scopes': '任务按项覆写',
     'enabled': 'ccore_label_enabled',
     'prompts': 'ccore_gen_title_prompts',
     'prefixPrompt': 'ccore_gen_label_prefix_prompt',

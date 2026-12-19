@@ -15,6 +15,9 @@ import configManager from '../../singleton/configManager.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { openSharedLightbox } from './ImageManager.js';
+import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
+import { toFetchUrl } from '../../shared/imageBridge.js';
+import { IMAGE_FAVORITES_CHANGED_EVENT } from '../../services/image/imageFavoriteBridge.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -60,13 +63,14 @@ function persist(items, tags) {
 
 async function resolveSrc(path) {
     if (!path) return null;
-    if (blobUrlCache.has(path)) return blobUrlCache.get(path);
+    const fetchPath = toFetchUrl(path) || path;
+    if (blobUrlCache.has(fetchPath)) return blobUrlCache.get(fetchPath);
     try {
-        const res = await fetch(path, { headers: getRequestHeaders() });
+        const res = await fetch(fetchPath, { headers: getRequestHeaders() });
         if (!res.ok) return null;
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
-        blobUrlCache.set(path, url);
+        blobUrlCache.set(fetchPath, url);
         return url;
     } catch (e) {
         return null;
@@ -80,8 +84,9 @@ function render() {
     const tip = doc.getElementById('np-fav-empty-tip');
     if (!list) return;
 
-    // 标签筛选
-    let shown = favItems;
+    const activeSource = getMediaSource();
+    const isItemCcore = (f) => f && (f.source === 'ccore' || String(f.key || '').startsWith('ccore:'));
+    let shown = favItems.filter(f => (activeSource === 'ccore' ? isItemCcore(f) : !isItemCcore(f)));
     if (activeTags.length) {
         shown = shown.filter(f => activeTags.every(t => (f.tags || []).includes(t)));
     }
@@ -153,8 +158,10 @@ function render() {
                 // 打开共享 lightbox：合并组全部 item 作为组内列表（可左右切图）
                 const lbList = m.items.map(i => ({
                     key: i.key,
+                    source: isItemCcore(i) ? 'ccore' : 'chatu8',
+                    ccoreCat: i.cat,
                     cat: i.cat,
-                    title: catName(i.cat) + ' #' + i.key,
+                    title: i.label || (catName(i.cat) + ' #' + i.key),
                     path: i.path,
                     meta: null,
                 }));
@@ -249,7 +256,7 @@ function removeFavorite(key) {
     persist(favItems, favTags);
     showToast(doc, '已取消收藏', 'info');
     render();
-    // 通知图片管理刷新红心（若激活）
+    try { window.dispatchEvent(new CustomEvent(IMAGE_FAVORITES_CHANGED_EVENT)); } catch { /* 忽略 */ }
     if (window.__refreshImageManagerFavs) window.__refreshImageManagerFavs();
 }
 
@@ -349,10 +356,14 @@ function collectSelectedTags(dlg) {
 // 清空全部收藏（带确认）
 function clearAllFavorites() {
     if (!doc) return;
+    const activeSource = getMediaSource();
+    const isItemCcore = (f) => f && (f.source === 'ccore' || String(f.key || '').startsWith('ccore:'));
+    const targetItems = favItems.filter(f => (activeSource === 'ccore' ? isItemCcore(f) : !isItemCcore(f)));
+    if (targetItems.length === 0) return;
     const dlg = new IframeDialog(doc);
     dlg.open({
         title: '清空收藏',
-        content: `<p>确定清空全部 <b>${favItems.length}</b> 条图片收藏吗？</p><p style="opacity:0.7">此操作不可恢复。</p>`,
+        content: `<p>确定清空当前数据源（${activeSource === 'ccore' ? '本插件' : '智绘姬'}）的全部 <b>${targetItems.length}</b> 条图片收藏吗？</p><p style="opacity:0.7">此操作不可恢复。</p>`,
         buttons: [
             { text: '取消', className: 'btn-primary', onClick: (d) => d.close() },
             {
@@ -360,10 +371,11 @@ function clearAllFavorites() {
                 className: 'btn-secondary',
                 onClick: (d) => {
                     d.close();
-                    favItems = [];
+                    favItems = favItems.filter(f => (activeSource === 'ccore' ? !isItemCcore(f) : isItemCcore(f)));
                     persist(favItems, favTags);
-                    showToast(doc, '已清空全部收藏', 'success');
+                    showToast(doc, '已清空当前源收藏', 'success');
                     render();
+                    try { window.dispatchEvent(new CustomEvent(IMAGE_FAVORITES_CHANGED_EVENT)); } catch { /* 忽略 */ }
                     if (window.__refreshImageManagerFavs) window.__refreshImageManagerFavs();
                 },
             },
@@ -443,18 +455,26 @@ function openTagManager() {
     });
 }
 
+let favEventsBound = false;
 function bindControls() {
     if (!doc) return;
     const manageBtn = doc.getElementById('np-fav-manage-tags');
     if (manageBtn) manageBtn.addEventListener('click', openTagManager);
     const emptyBtn = doc.getElementById('np-fav-empty');
     if (emptyBtn) emptyBtn.addEventListener('click', clearAllFavorites);
+    if (!favEventsBound) {
+        favEventsBound = true;
+        window.addEventListener(MEDIA_SOURCE_EVENT, () => {
+            if (doc) reload();
+        });
+    }
 }
 
 // 分类显示 emoji（与图片管理副本角标一致：角色👤 服装👗 文生图💬）
 function catLabel(cat) {
-    if (cat === 'character') return '👤';
+    if (cat === 'character' || cat === 'ccore_char') return '👤';
     if (cat === 'outfit') return '👗';
+    if (cat === 'ccore_preset') return '🎨';
     return '💬';
 }
 
@@ -462,6 +482,9 @@ function catLabel(cat) {
 function catName(cat) {
     if (cat === 'character') return '角色';
     if (cat === 'outfit') return '服装';
+    if (cat === 'ccore_char') return '角色头像';
+    if (cat === 'ccore_preset') return '画风预览';
+    if (cat === 'ccore_chat') return '文内插图';
     return '文生图';
 }
 

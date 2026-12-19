@@ -419,8 +419,10 @@ export function normalizeNaiPresetConfig(config) {
         .filter(f => f && f.key)
         .map(f => ({
             key: String(f.key),
-            cat: ['chat', 'character', 'outfit'].includes(f.cat) ? f.cat : 'chat',
+            source: f.source === 'ccore' || String(f.key).startsWith('ccore:') ? 'ccore' : 'chatu8',
+            cat: ['chat', 'character', 'outfit', 'ccore_chat', 'ccore_char', 'ccore_preset'].includes(f.cat) ? f.cat : 'chat',
             path: String(f.path || ''),
+            label: String(f.label || ''),
             hash: String(f.hash || ''), // 内容指纹（双向图两记录同 hash，收藏 tab 去重用）
             tags: Array.isArray(f.tags) ? f.tags.map(t => String(t).trim()).filter(Boolean) : [],
             createdAt: typeof f.createdAt === 'number' ? f.createdAt : now,

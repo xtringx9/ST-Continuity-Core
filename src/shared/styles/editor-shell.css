@@ -719,6 +719,7 @@ button:disabled,
 }
 
 .form-group input[type="text"],
+.form-group input[type="password"],
 .form-group input[type="search"],
 .form-group input[type="number"],
 .form-group select,
@@ -737,6 +738,7 @@ button:disabled,
 
 /* 聚焦：accent 边框 + 3px 柔光环（不改变布局尺寸） */
 .form-group input[type="text"]:focus,
+.form-group input[type="password"]:focus,
 .form-group input[type="search"]:focus,
 .form-group input[type="number"]:focus,
 .form-group select:focus,

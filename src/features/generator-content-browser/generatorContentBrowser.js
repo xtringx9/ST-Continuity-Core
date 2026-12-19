@@ -19,6 +19,9 @@ import {
     installDocHeightBridge,
 } from '../../shared/generatorContentRender.js';
 import { errorLog } from '../../utils/logger.js';
+import { EXTRA_IMAGE_UPDATED_EVENT, getExtraActiveImagePlan } from '../../services/image/extraImageStore.js';
+import { IMAGE_SLOT_STATE_EVENT } from '../../services/image/slotImageService.js';
+import { renderExtraInlineImagesInContainer } from '../../services/image/extraInlineImageRenderer.js';
 
 const PANEL_HTML_URL = new URL('generatorContentBrowser.html', import.meta.url).href;
 
@@ -27,6 +30,7 @@ let panelDoc = null;
 let entries = [];        // 目录数据（楼层倒序）
 let selectedKey = null;  // `${mesId}::${genName}`
 let filterTestOpen = false;
+let extraImageEventsBound = false;
 
 /** 转义为 HTML 文本 */
 function escapeHtml(text) {
@@ -370,6 +374,26 @@ function renderReader(entry) {
     if (jumpBtn) jumpBtn.onclick = () => jumpToFloor(entry.mesId);
 
     body.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry?.genName, entry?.filters))}</div>`;
+    const outerSwipeId = chat?.[entry.mesId]?.swipe_id ?? 0;
+    const activePlan = getExtraActiveImagePlan(entry.mesId, entry.genName, outerSwipeId, version.id);
+    const articleEl = body.querySelector('.ccore-article');
+    if (articleEl && activePlan?.plan?.slots?.length) {
+        renderExtraInlineImagesInContainer(panelDoc, articleEl, {
+            mesId: entry.mesId,
+            genName: entry.genName,
+            outerSwipeId,
+            extraVersionId: version.id,
+            plan: activePlan.plan,
+            planSwipeId: activePlan.planSwipeId,
+            sourceText: version.text,
+            readOnly: false,
+            onRefresh: () => {
+                const keepScroll = body.scrollTop;
+                renderReader(entry);
+                body.scrollTop = keepScroll;
+            },
+        });
+    }
     body.scrollTop = 0;
 
     // 测试区打开时，切换条目/版本后同步测试文本（不自动执行，避免大文本卡顿）
@@ -479,6 +503,30 @@ export function openGeneratorContentBrowser() {
     }
 
     if (!panelModal) panelModal = new IframeModal();
+    if (!extraImageEventsBound) {
+        extraImageEventsBound = true;
+        const onExtraImgEvent = (ev) => {
+            if (!panelDoc || !panelModal?.backdrop?.classList?.contains('open')) return;
+            const entry = entries.find(e => e.key === selectedKey);
+            const version = entry?.versions?.[entry.index];
+            const d = ev?.detail;
+            if (!entry || !version || !d) return;
+            const targetGen = d.extraTarget ? d.extraTarget.genName : d.genName;
+            const targetVer = d.extraTarget ? d.extraTarget.extraVersionId : d.extraVersionId;
+            if (d.mesId !== entry.mesId || targetGen !== entry.genName || String(targetVer) !== String(version.id)) {
+                return;
+            }
+            const body = panelDoc.getElementById('ccore-content-reader-body');
+            const keepScroll = body ? body.scrollTop : 0;
+            renderReader(entry);
+            if (body) body.scrollTop = keepScroll;
+        };
+        window.addEventListener(EXTRA_IMAGE_UPDATED_EVENT, onExtraImgEvent);
+        window.addEventListener(IMAGE_SLOT_STATE_EVENT, (ev) => {
+            if (!ev?.detail?.extraTarget) return;
+            onExtraImgEvent(ev);
+        });
+    }
     panelModal.open(PANEL_HTML_URL, '生成内容总览', {
         variant: 'center',
         // 仅本面板继承 ST 主题（消息底部 iframe 不受影响）

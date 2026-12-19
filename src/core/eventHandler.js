@@ -10,7 +10,7 @@ import { renderInlineImagesForAllMessages, scheduleInlineImagesRender } from "./
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
-import { FLOOR_MODULES_UPDATED_EVENT, readAllGeneratorContents, migrateAllChatGenerators } from "./floorModuleStore.js";
+import { FLOOR_MODULES_UPDATED_EVENT, IMAGE_GEN_NAME, readAllGeneratorContents, migrateAllChatGenerators } from "./floorModuleStore.js";
 import { migrateAllLegacyFloorData } from "../shared/floorBridge.js";
 import { CHAT_MODULE_ENTRIES_UPDATED_EVENT } from "./chatModuleEntryStore.js";
 import { incrementalModulesChanged } from "./pipeline/incrementalModuleCompare.js";
@@ -272,6 +272,91 @@ export class EventHandler {
      *   skipStorage:false 自动存储为 floor 新版本，showDebug 跟随配置。
      *   ⚠️ 模块生成走 Generate(dryRun)+自 sendOpenAIRequest，不会再次触发 GENERATION_ENDED，无死循环。
      */
+    /**
+     * 正文配图结尾自动规划检查与调度
+     */
+    _maybeAutoGenerateImages(msgType) {
+        if (msgType === 'first_message') return;
+        if (!isInChatPage()) return;
+        if (!configManager.isImageGenerationEnabled()) return;
+        const imgAsync = resolveAsyncConfig(IMAGE_GEN_NAME);
+        if (imgAsync.autoGenerateOnMessageEnd !== true) return;
+
+        const lastIdx = chat.length - 1;
+        if (lastIdx < 0) return;
+        const lastMsg = chat[lastIdx];
+        if (!lastMsg || lastMsg.is_user) return;
+
+        let hasImageTask = false;
+        taskRegistry.forEach(t => {
+            if (t.status === 'running' && Number(t.mesId) === lastIdx && t.generatorName === IMAGE_GEN_NAME) hasImageTask = true;
+        });
+        if (hasImageTask) {
+            debugLog(`[EVENTS]楼层 ${lastIdx} 已有配图规划任务，跳过自动触发`);
+            return;
+        }
+
+        const useIndependentApi = imgAsync.useIndependentApi || false;
+        let customApi = null;
+        if (useIndependentApi) {
+            const apiConfig = imgAsync.customApi || {};
+            if (apiConfig.apiurl || apiConfig.secretId) customApi = { ...apiConfig };
+        }
+        const options = {
+            generatorName: IMAGE_GEN_NAME,
+            mode: imgAsync.generationMode || 'pipeline',
+            customApi,
+            showDebug: imgAsync.showDebug !== false,
+            skipStorage: false,
+        };
+
+        debugLog(`[EVENTS]消息接收完毕，自动触发楼层 ${lastIdx} 的正文配图规划`);
+        setTimeout(() => {
+            try {
+                const runIdx = chat.length - 1;
+                if (runIdx < 0) return;
+                const runMsg = chat[runIdx];
+                if (!runMsg || runMsg.is_user) return;
+                if (!runMsg.mes || !String(runMsg.mes).trim()) {
+                    debugLog(`[EVENTS]楼层 ${runIdx} 回复内容为空，跳过自动配图规划`);
+                    return;
+                }
+                if ((imgAsync.autoGenerateTrigger || 'always') === 'tailCheck') {
+                    const gs = configManager.getGlobalSettings() || {};
+                    const verdict = isBodyProperlyClosed(runMsg.mes, {
+                        contentTags: gs.contentTag || [],
+                        moduleTags: [
+                            gs.moduleTag,
+                            gs.moduleUpdateTag,
+                            ...(Array.isArray(gs.compatibleModuleTags) ? gs.compatibleModuleTags : []),
+                        ],
+                        cotTags: Array.isArray(gs.cotTags) ? gs.cotTags : [],
+                    });
+                    if (!verdict.ok) {
+                        debugLog(`[EVENTS]楼层 ${runIdx} 正文未完整收尾（${verdict.reason}），跳过自动配图规划`);
+                        return;
+                    }
+                }
+                const floorSwipeId = runMsg.swipe_id;
+                const existingPlans = readAllGeneratorContents(runIdx, IMAGE_GEN_NAME, floorSwipeId, { includeEmpty: true });
+                if (Object.keys(existingPlans).length > 0) {
+                    debugLog(`[EVENTS]楼层 ${runIdx} 的配图 ${floorSwipeId} 已有方案，跳过自动规划`);
+                    return;
+                }
+                let dupTask = false;
+                taskRegistry.forEach(t => {
+                    if (t.status === 'running' && Number(t.mesId) === runIdx && t.generatorName === IMAGE_GEN_NAME) dupTask = true;
+                });
+                if (dupTask) return;
+                moduleAiGenerator.generate(runIdx, options).catch(err => {
+                    errorLog(`[EVENTS]楼层 ${runIdx} 自动配图规划失败:`, err);
+                });
+            } catch (e2) {
+                errorLog('[EVENTS]延迟自动配图规划异常:', e2);
+            }
+        }, 0);
+    }
+
     initializeAutoModuleGenerate() {
         // ⚠️ 2026-08-23 触发器由 GENERATION_ENDED 改为 MESSAGE_RECEIVED：
         //   - 手动中止正文生成：onStopStreaming 直接 return，不发 MESSAGE_RECEIVED → 自动生成天然不触发，
@@ -287,6 +372,7 @@ export class EventHandler {
                 //   非真实正文生成，避免打开聊天就自动生成模块（版本守卫兜底也挡不住首次）。
                 if (msgType === 'first_message') return;
                 const moduleAsync = resolveAsyncConfig('modules');
+                this._maybeAutoGenerateImages(msgType);
                 if (!moduleAsync.enabled) {
                     debugLog('[EVENTS]自动生成跳过：模块异步未开启');
                     return;
@@ -325,7 +411,7 @@ export class EventHandler {
                 let customApi = null;
                 if (useIndependentApi) {
                     const apiConfig = moduleAsync.customApi || {};
-                    if (apiConfig.apiurl) customApi = { ...apiConfig };
+                    if (apiConfig.apiurl || apiConfig.secretId) customApi = { ...apiConfig };
                 }
                 // ⚠️ 统一路径（2026-08-18）：自动落盘与否只由 showDebug 决定——
                 //   勾选「生成完成弹出面板手动确认」→ 不落盘弹面板等手动；不勾选 → 自动落盘并标 saved。

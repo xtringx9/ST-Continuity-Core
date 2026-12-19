@@ -17,6 +17,7 @@ import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
 import promptLibraryStore from '../singleton/promptLibraryStore.js';
 import { resolvePreset } from './image/presetResolver.js';
+import { saveExtraImagePlan } from './image/extraImageStore.js';
 import imageCharacterStore from '../singleton/imageCharacterStore.js';
 import { buildActiveCharLibText, resolveCharacterRefForParser } from './image/characterResolver.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from './image/paragraphAnchor.js';
@@ -481,20 +482,24 @@ function _buildVersionMeta(promptIds, floorAnchor, floorAnchorFloor, refs = null
 /**
  * 将 AI 返回的配图规划文本解析为结构化 ImagePlan 并计算当前楼层段落锚点
  */
-function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
+function _parseAndBuildImagePlan(rawText, mesId, promptIds = null, extraImageTarget = null) {
     const imgCfg = configManager.getImageConfig();
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
 
     let paragraphs = null;
-    if (typeof document !== 'undefined') {
-        const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mesId))}"] .mes_text`);
-        if (mesTextEl) {
-            paragraphs = extractDomParagraphs(mesTextEl);
+    if (extraImageTarget && typeof extraImageTarget === 'object') {
+        paragraphs = splitPlainTextToParagraphs(String(extraImageTarget.sourceText || ''));
+    } else {
+        if (typeof document !== 'undefined') {
+            const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mesId))}"] .mes_text`);
+            if (mesTextEl) {
+                paragraphs = extractDomParagraphs(mesTextEl);
+            }
         }
-    }
-    if (!paragraphs || paragraphs.length === 0) {
-        const msgText = chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '';
-        paragraphs = splitPlainTextToParagraphs(msgText);
+        if (!paragraphs || paragraphs.length === 0) {
+            const msgText = chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '';
+            paragraphs = splitPlainTextToParagraphs(msgText);
+        }
     }
 
     const parsed = parseImagePlanText(rawText, {
@@ -527,7 +532,7 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null) {
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs, extraImageTarget } = ctx;
         const isImage = generatorName === IMAGE_GEN_NAME;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
@@ -545,13 +550,22 @@ function _createSaveCallback(ctx) {
         try {
             let targetInnerSwipe;
             if (isImage) {
-                const built = _parseAndBuildImagePlan(rawText, mesId, promptIds?.length ? promptIds : null);
+                const built = _parseAndBuildImagePlan(rawText, mesId, promptIds?.length ? promptIds : null, extraImageTarget);
                 if (built.plan.slots.length === 0) {
                     const msg = `保存失败：未解析到有效配图槽位（${built.errors[0] || '请检查 <image> 与 [scene] 标签'}）`;
                     showToast(msg, 'error');
                     return;
                 }
-                if (mode === 'overwrite') {
+                if (extraImageTarget?.genName) {
+                    targetInnerSwipe = saveExtraImagePlan(
+                        mesId,
+                        extraImageTarget.genName,
+                        oSwipe,
+                        extraImageTarget.extraVersionId,
+                        built.plan,
+                        { mode },
+                    );
+                } else if (mode === 'overwrite') {
                     targetInnerSwipe = getActiveGeneratorSwipe(mesId, IMAGE_GEN_NAME, oSwipe);
                     const ok = writeGeneratorVersion(mesId, IMAGE_GEN_NAME, oSwipe, targetInnerSwipe, built.plan);
                     if (!ok) {
@@ -561,7 +575,8 @@ function _createSaveCallback(ctx) {
                     targetInnerSwipe = appendGeneratorVersion(mesId, IMAGE_GEN_NAME, oSwipe, built.plan);
                 }
                 if (targetInnerSwipe < 0) {
-                    const msg = `保存失败：楼层 ${mesId} images 无法写入版本（楼层可能已不存在）`;
+                    const targetDesc = extraImageTarget?.genName ? `番外 ${extraImageTarget.genName}` : IMAGE_GEN_NAME;
+                    const msg = `保存失败：楼层 ${mesId} ${targetDesc} 无法写入配图方案（目标可能已不存在）`;
                     errorLog(LOG_TAG, msg);
                     showToast(msg, 'error');
                     return;
@@ -569,7 +584,7 @@ function _createSaveCallback(ctx) {
                 if (built.warnings.length > 0) {
                     showToast(`已保存 ${built.plan.slots.length} 个槽位（${built.warnings[0]}）`, 'warning');
                 }
-                infoLog(LOG_TAG, `保存配图方案到 floor：mesId=${mesId}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}`);
+                infoLog(LOG_TAG, `保存配图方案到 floor：mesId=${mesId}, target=${extraImageTarget?.genName || IMAGE_GEN_NAME}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}`);
             } else {
                 // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
                 const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs);
@@ -955,6 +970,9 @@ export const moduleAiGenerator = {
 
         const isModule = generatorName === 'modules';
         const isImage = generatorName === IMAGE_GEN_NAME;
+        const extraImageTarget = (isImage && options.extraImageTarget && typeof options.extraImageTarget === 'object' && options.extraImageTarget.genName)
+            ? options.extraImageTarget
+            : null;
         // 本次生成引用的番外坐标收集器：开始前清空（宏展开发生在 _beginGenContext 之前，不能在那里清）
         resetGenerationContextExtraRefs();
         resetGenerationContextExternalRefs();
@@ -1215,12 +1233,14 @@ export const moduleAiGenerator = {
                 return { success: false, text: '', debug: null, storedCount: 0 };
             }
 
-            // 用户提示词：用模板或默认格式
-            const userPrompt = rawUserPrompt
-                ? rawUserPrompt
-                : messages.map(m =>
-                    `--- 楼层 ${m.mesId} (${m.is_user ? '用户' : m.name}) ---\n${m.text}`
-                ).join('\n\n');
+            // 用户提示词：番外配图直接发番外正文；其余走模板或楼层正文拼接
+            const userPrompt = extraImageTarget
+                ? String(extraImageTarget.sourceText || '')
+                : (rawUserPrompt
+                    ? rawUserPrompt
+                    : messages.map(m =>
+                        `--- 楼层 ${m.mesId} (${m.is_user ? '用户' : m.name}) ---\n${m.text}`
+                    ).join('\n\n'));
 
             // ⚠️ raw 模式完全不经过 ST 管线，自家宏不会有人替我们展开
             //    （pipeline 模式在第 934 行的 quietPrompt 处统一展开）。
@@ -1238,7 +1258,7 @@ export const moduleAiGenerator = {
             const expandedRawSystemPrompt = _expandPromptMacros(
                 effectiveRawSystemPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra);
             // 默认用户提示词是楼层正文拼接，正文里的宏交给模型原样看待，不在这里展开
-            const expandedRawUserPrompt = rawUserPrompt
+            const expandedRawUserPrompt = (!extraImageTarget && rawUserPrompt)
                 ? _expandPromptMacros(userPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra)
                 : userPrompt;
 
@@ -1281,7 +1301,12 @@ export const moduleAiGenerator = {
                 pushAsLastUser,
                 customApi,
                 responseLength,
-                ...(imageRecentFloors > 0 ? { recentFloors: imageRecentFloors } : {}),
+                ...(extraImageTarget
+                    ? {
+                        replaceChatWithText: String(extraImageTarget.sourceText || ''),
+                        syntheticStoryName: extraImageTarget.displayName || extraImageTarget.genName || 'Assistant',
+                    }
+                    : (imageRecentFloors > 0 ? { recentFloors: imageRecentFloors } : {})),
                 // 指定 ST OpenAI 预设（dryRun 组装时临时使用；空=用当前预设）
                 ...(effectivePresetName ? { presetName: effectivePresetName } : {}),
                 // 提示词 role（弹窗显式传入 > 条目/组生效 role）
@@ -1376,7 +1401,9 @@ export const moduleAiGenerator = {
             const scope = isSingle ? `#${m0.mesId}` : `#${ids[0]}-${ids[ids.length - 1]}`;
             const details = getCurrentChatDetails();
             const titleBody = `${scope} - ${details?.characterName || ''} / ${details?.sessionName || ''}`;
-            const titleLabel = isModule ? '生成调试' : `生成调试 [${generatorName}]`;
+            const titleLabel = extraImageTarget
+                ? `生成调试 [番外配图:${extraImageTarget.displayName || extraImageTarget.genName}]`
+                : (isModule ? '生成调试' : `生成调试 [${generatorName}]`);
             const runningTaskKey = taskKeys[0];
             runningDebugData = {
                 title: `${titleLabel} ${titleBody}`,
@@ -1415,7 +1442,7 @@ export const moduleAiGenerator = {
             let parsedImageResult = null;
             if (isImage && result.text) {
                 const firstMesId = messages[0]?.mesId;
-                parsedImageResult = _parseAndBuildImagePlan(result.text, firstMesId, promptIds?.length ? promptIds : null);
+                parsedImageResult = _parseAndBuildImagePlan(result.text, firstMesId, promptIds?.length ? promptIds : null, extraImageTarget);
                 extracted = {
                     summary: parsedImageResult.summary,
                     slotsCount: parsedImageResult.plan.slots.length,
@@ -1433,7 +1460,9 @@ export const moduleAiGenerator = {
                 if (isImage) {
                     const msg = messages[0];
                     if (msg && parsedImageResult && parsedImageResult.plan.slots.length > 0) {
-                        const newId = appendGeneratorVersion(msg.mesId, IMAGE_GEN_NAME, msg.activeSwipeId, parsedImageResult.plan);
+                        const newId = extraImageTarget
+                            ? saveExtraImagePlan(msg.mesId, extraImageTarget.genName, msg.activeSwipeId, extraImageTarget.extraVersionId, parsedImageResult.plan, { mode: 'append' })
+                            : appendGeneratorVersion(msg.mesId, IMAGE_GEN_NAME, msg.activeSwipeId, parsedImageResult.plan);
                         if (newId >= 0) {
                             storedCount = 1;
                             hasModules = true;
@@ -1518,7 +1547,9 @@ export const moduleAiGenerator = {
                 ? `#${messages[0].mesId}`
                 : `#${ids[0]}-${ids[ids.length - 1]}`;
             const titleBody = `${scope} - ${charName} / ${chatName}`;
-            const titleLabel = isModule ? '生成调试' : `生成调试 [${generatorName}]`;
+            const titleLabel = extraImageTarget
+                ? `生成调试 [番外配图:${extraImageTarget.displayName || extraImageTarget.genName}]`
+                : (isModule ? '生成调试' : `生成调试 [${generatorName}]`);
             const debugData = {
                 title: `${titleLabel} ${titleBody}`,
                 statusLabel: titleLabel,
@@ -1595,6 +1626,7 @@ export const moduleAiGenerator = {
                     floorAnchorFloor: effectiveFloorAnchor, // 锚点解析出的具体楼层（latest/current 也有实际楼层号）
                     refs: extraRefs,     // 本次引用的番外坐标（套娃番外「指向」）
                     externalRefs,        // 本次引用的跨聊天 module_data / 角色资料
+                    ...(extraImageTarget ? { extraImageTarget } : {}),
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];
