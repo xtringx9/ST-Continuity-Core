@@ -233,6 +233,13 @@ function sanitizePipeValue(text) {
         .trim();
 }
 
+function toOptionalIdSet(ids) {
+    if (ids === null || ids === undefined) return null;
+    if (ids instanceof Set) return ids;
+    if (Array.isArray(ids)) return new Set(ids.map(v => String(v ?? '').trim()).filter(Boolean));
+    return null;
+}
+
 /**
  * 生成单个角色给规划 AI 看的极简目录项（[charlib|name:...|alias:...|on:...|off:...|outfits:...]）
  * 仅列非空字段 key，按默认维度 front/sfw/sfw 与单角色 defaultOverrides 区分 on 与 off。
@@ -240,9 +247,10 @@ function sanitizePipeValue(text) {
  * @param {Array<Object>} fields
  * @param {Array<Object>|null} [allCharacters=null]
  * @param {Object|Array<Object>|null} [outfitStore=null]
+ * @param {{ allowedOutfitIds?: Set<string>|string[]|null }|null} [options=null]
  * @returns {string}
  */
-export function buildCharLibEntry(character, fields = [], allCharacters = null, outfitStore = null) {
+export function buildCharLibEntry(character, fields = [], allCharacters = null, outfitStore = null, options = null) {
     if (!character || typeof character !== 'object') return '';
     const safeName = sanitizePipeValue(character.name || '');
     if (!safeName) return '';
@@ -289,8 +297,10 @@ export function buildCharLibEntry(character, fields = [], allCharacters = null, 
         for (const oid of effOutfitIds) {
             if (oid && !orderedIds.includes(oid)) orderedIds.push(oid);
         }
+        const allowedOutfitSet = toOptionalIdSet(options?.allowedOutfitIds);
         const outfitLabels = [];
         for (const oid of orderedIds) {
+            if (allowedOutfitSet !== null && !allowedOutfitSet.has(oid)) continue;
             const hit = findOutfitInStore(outfitStore, oid);
             if (!hit) continue;
             const oName = sanitizePipeValue(hit.name || '');
@@ -311,13 +321,14 @@ export function buildCharLibEntry(character, fields = [], allCharacters = null, 
  * @param {Array<Object>} fields
  * @param {Array<Object>|null} [allCharacters=null] 完整角色库（用于解析跨激活范围的基底继承）
  * @param {Object|Array<Object>|null} [outfitStore=null]
+ * @param {{ allowedOutfitIds?: Set<string>|string[]|null }|null} [options=null]
  * @returns {string}
  */
-export function buildCharLibDirectory(characters = [], fields = [], allCharacters = null, outfitStore = null) {
+export function buildCharLibDirectory(characters = [], fields = [], allCharacters = null, outfitStore = null, options = null) {
     if (!Array.isArray(characters) || characters.length === 0) return '';
     const pool = Array.isArray(allCharacters) ? allCharacters : characters;
     return characters
-        .map(ch => buildCharLibEntry(ch, fields, pool, outfitStore))
+        .map(ch => buildCharLibEntry(ch, fields, pool, outfitStore, options))
         .filter(Boolean)
         .join('\n');
 }
@@ -359,9 +370,10 @@ export function buildOutfitLibDirectory(outfits = []) {
  * @param {Object} charEntry
  * @param {Object} store
  * @param {Object|Array<Object>|null} [outfitStore=null]
+ * @param {{ allowedDefaultOutfitIds?: Set<string>|string[]|null }|null} [options=null]
  * @returns {{ prompt: string, uc: string, pos: string, missing: boolean, warning: string, matchedCharId: string, matchedCharName: string, fieldStates: Array, matchedOutfitId: string, matchedOutfitName: string, outfitMode: 'none'|'default'|'explicit'|'missing', outfitFieldStates: Array }}
  */
-export function resolveCharacterEntryCore(charEntry, store, outfitStore = null) {
+export function resolveCharacterEntryCore(charEntry, store, outfitStore = null, options = null) {
     const sceneTags = String(charEntry?.tags ?? '').trim();
     const sceneUc = String(charEntry?.uc ?? '').trim();
     const pos = String(charEntry?.pos ?? '').trim();
@@ -440,8 +452,9 @@ export function resolveCharacterEntryCore(charEntry, store, outfitStore = null) 
             warnings.push(`服装库中未找到服装「${rawOutfitRef}」，本次仅使用角色外貌与本幕手写词条`);
         }
     } else if (!dropWholeOutfit) {
+        const allowedDefaultSet = toOptionalIdSet(options?.allowedDefaultOutfitIds);
         const effDefOutfitId = String(eff.character?.defaultOutfitId || '').trim();
-        if (effDefOutfitId && outfitStore) {
+        if (effDefOutfitId && outfitStore && (allowedDefaultSet === null || allowedDefaultSet.has(effDefOutfitId))) {
             matchedOutfit = findOutfitInStore(outfitStore, effDefOutfitId);
             if (matchedOutfit) {
                 outfitMode = 'default';

@@ -718,6 +718,60 @@ button:disabled,
     margin-top: 5px;
 }
 
+/* 兜底基础样式（低权重）：防止弹窗/工具行里的裸 <select> 与 <dialog> 表单控件退回浏览器原生外观 */
+select {
+    padding: 3px 8px;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-size: 12px;
+    font-family: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+select:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+select:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+select option,
+select optgroup {
+    background: var(--bg-panel, #fff);
+    color: var(--text-primary, #111827);
+}
+
+dialog input[type="text"],
+dialog input[type="search"],
+dialog input[type="number"],
+dialog input[type="password"],
+dialog textarea {
+    padding: 4px 8px;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-size: 13px;
+    font-family: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+dialog input[type="text"]:focus,
+dialog input[type="search"]:focus,
+dialog input[type="number"]:focus,
+dialog input[type="password"]:focus,
+dialog textarea:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
 .form-group input[type="text"],
 .form-group input[type="password"],
 .form-group input[type="search"],

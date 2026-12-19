@@ -564,10 +564,16 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             const outfitSel = d.createElement('select');
             outfitSel.setAttribute('data-char-m3', 'outfit-select');
 
+            const activeOutfitInfo = getActiveOutfits();
+            const activeOutfitIds = new Set(activeOutfitInfo.outfitIds || []);
+            const isDefaultOutfitActive = Boolean(effDefaultOutfit && activeOutfitIds.has(effDefaultOutfit.id));
+
             const followOpt = d.createElement('option');
             followOpt.value = '';
             followOpt.textContent = effDefaultOutfit
-                ? `跟随默认服装（${effDefaultOutfit.name}）`
+                ? (isDefaultOutfitActive
+                    ? `跟随默认服装（${effDefaultOutfit.name}）`
+                    : `跟随默认服装（${effDefaultOutfit.name}，当前聊天未激活，不自动套用）`)
                 : '跟随默认服装（未设置）';
             outfitSel.appendChild(followOpt);
 
@@ -576,16 +582,14 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             noneOutOpt.textContent = '不套用服装（仅用本幕手写 tags）';
             outfitSel.appendChild(noneOutOpt);
 
-            const activeOutfitInfo = getActiveOutfits();
-            const activeOutfitIds = new Set(activeOutfitInfo.outfitIds || []);
-            const linkedOutfits = allOutfits.filter(o => linkedIds.has(o.id));
+            const linkedActiveOutfits = allOutfits.filter(o => linkedIds.has(o.id) && activeOutfitIds.has(o.id));
             const activeExtraOutfits = allOutfits.filter(o => !linkedIds.has(o.id) && activeOutfitIds.has(o.id));
-            const otherOutfits = allOutfits.filter(o => !linkedIds.has(o.id) && !activeOutfitIds.has(o.id));
+            const otherOutfits = allOutfits.filter(o => !activeOutfitIds.has(o.id));
 
-            if (linkedOutfits.length > 0) {
+            if (linkedActiveOutfits.length > 0) {
                 const grp = d.createElement('optgroup');
-                grp.label = '角色关联服装';
-                for (const o of linkedOutfits) {
+                grp.label = '角色关联服装（当前激活）';
+                for (const o of linkedActiveOutfits) {
                     const opt = d.createElement('option');
                     opt.value = o.name;
                     const suffix = o.id === effDefaultOutfitId ? ' (默认)' : '';
@@ -609,11 +613,15 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
 
             if (otherOutfits.length > 0) {
                 const grp = d.createElement('optgroup');
-                grp.label = (linkedOutfits.length > 0 || activeExtraOutfits.length > 0) ? '其他服装库' : '服装库';
+                grp.label = (linkedActiveOutfits.length > 0 || activeExtraOutfits.length > 0) ? '其他服装库' : '服装库';
                 for (const o of otherOutfits) {
                     const opt = d.createElement('option');
                     opt.value = o.name;
-                    opt.textContent = o.group ? `[${o.group}] ${o.name}` : o.name;
+                    const label = o.group ? `[${o.group}] ${o.name}` : o.name;
+                    let suffix = '';
+                    if (o.id === effDefaultOutfitId) suffix = ' (默认·未激活)';
+                    else if (linkedIds.has(o.id)) suffix = ' (角色关联·未激活)';
+                    opt.textContent = `${label}${suffix}`;
                     grp.appendChild(opt);
                 }
                 outfitSel.appendChild(grp);
@@ -640,7 +648,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             } else {
                 outfitSel.value = '';
                 const dropAll = Array.isArray(ch.ref.drop) && ch.ref.drop.some(t => String(t).trim().toLowerCase() === 'outfit');
-                resolvedOutfitEntry = dropAll ? null : effDefaultOutfit;
+                resolvedOutfitEntry = (dropAll || !isDefaultOutfitActive) ? null : effDefaultOutfit;
             }
 
             outfitSel.addEventListener('change', () => {

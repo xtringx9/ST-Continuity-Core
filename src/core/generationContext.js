@@ -22,6 +22,8 @@ let generationContextExtraRefs = [];  // [{ generatorName, mesId, versionId }]�
 let generationContextExternalRefs = []; // [{ kind:'moduleData'|'charProfile', charName, chatFile, items? }]（跨聊天/角色资料引用）
 let generationContextSuppressFormalPrompt = false;
 let generationContextModuleFilterNames = null;
+let generationContextScopeSeq = 0;
+let activeGenerationContextScopeId = 0;
 
 /**
  * 设置生成期上下文截止楼层（含该层）。
@@ -158,12 +160,35 @@ export function setGenerationContextModuleFilterNames(names) {
 export function getGenerationContextModuleFilterNames() {
     return Array.isArray(generationContextModuleFilterNames) ? [...generationContextModuleFilterNames] : null;
 }
+export function beginGenerationContextScope({
+    endFloor = null,
+    mode = null,
+    moduleDataAnchor = null,
+    suppressFormalPrompt = false,
+    moduleFilterNames = null,
+} = {}) {
+    const token = ++generationContextScopeSeq;
+    activeGenerationContextScopeId = token;
+    setGenerationContextEndFloor(endFloor);
+    setGenerationContextMode(mode);
+    setGenerationContextModuleDataAnchor(moduleDataAnchor);
+    setGenerationContextSuppressFormalPrompt(suppressFormalPrompt);
+    setGenerationContextModuleFilterNames(moduleFilterNames);
+    return token;
+}
+
+export function endGenerationContextScope(token) {
+    if (!token || token !== activeGenerationContextScopeId) return;
+    clearGenerationContext();
+}
+
 export function clearGenerationContext() {
     generationContextSuppressFormalPrompt = false;
     generationContextModuleFilterNames = null;
     generationContextEndFloor = null;
     generationContextMode = null;
     generationContextModuleDataAnchor = null;
+    activeGenerationContextScopeId = 0;
     // ⚠️ 不清 extraRefs：并发生成时别人的 clear 会提前抹掉本批引用；
     // 每次 generate() 开始时已 reset，快照也已在发送前取走。
 }

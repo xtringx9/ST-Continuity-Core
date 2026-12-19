@@ -180,9 +180,11 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
                     </div>
                 </div>
                 <div class="np-avatar-gen-run-bar">
-                    <button type="button" class="btn-primary" data-act="generate">🎨 开始生成</button>
-                    <button type="button" class="btn-secondary" data-act="abort" style="display:none;">停止</button>
                     <span class="np-avatar-gen-status" data-el="status"></span>
+                    <div class="np-avatar-gen-run-actions">
+                        <button type="button" class="btn-secondary" data-act="abort" style="display:none;">停止</button>
+                        <button type="button" class="btn-primary" data-act="generate">🎨 开始生成</button>
+                    </div>
                 </div>
             </div>
             <div class="np-avatar-gen-right">

@@ -840,7 +840,7 @@ export async function openCharacterAiAssistant(doc, {
                 promptText: finalPrompt,
                 sourceLabel: '工作台::角色库',
                 promptRole: chosenTplObj?.role || '',
-                hideAllChat: true,
+                hideAllChat: false,
             });
             const parsed = storeParsedOutput(res?.text || '', {
                 fields,

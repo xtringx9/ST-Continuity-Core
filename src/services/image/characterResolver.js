@@ -26,7 +26,13 @@ let initialized = false;
  * @returns {Object}
  */
 export function resolveSlotCharacter(charEntry) {
-    return resolveCharacterEntryCore(charEntry, getImageCharacterStore(), getImageOutfitStore());
+    const { outfitIds } = getActiveOutfits();
+    return resolveCharacterEntryCore(
+        charEntry,
+        getImageCharacterStore(),
+        getImageOutfitStore(),
+        { allowedDefaultOutfitIds: new Set(outfitIds) },
+    );
 }
 
 /**
@@ -38,7 +44,14 @@ export function buildActiveCharsOnlyText(contextOverride = null) {
     const store = getImageCharacterStore();
     const outfitStore = getImageOutfitStore();
     const { characters } = getActiveCharacters(contextOverride);
-    return buildCharLibDirectory(characters, store.fields, store.characters, outfitStore);
+    const { outfitIds } = getActiveOutfits(contextOverride);
+    return buildCharLibDirectory(
+        characters,
+        store.fields,
+        store.characters,
+        outfitStore,
+        { allowedOutfitIds: new Set(outfitIds) },
+    );
 }
 
 /**

@@ -205,7 +205,7 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
                     <div data-el="tryon-opts" style="display:none;flex-direction:column;gap:6px;">
                         <div class="np-avatar-gen-dim">
                             <span>模特</span>
-                            <select data-el="model-char" style="flex:1;min-width:0;font-size:12px;">${charOpts}</select>
+                            <select data-el="model-char" style="flex:1;min-width:0;">${charOpts}</select>
                         </div>
                         <div class="np-avatar-gen-dim">
                             <span>构图</span>
@@ -239,9 +239,11 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
                     </div>
                 </div>
                 <div class="np-avatar-gen-run-bar">
-                    <button type="button" class="btn-primary" data-act="generate">🎨 开始生成</button>
-                    <button type="button" class="btn-secondary" data-act="abort" style="display:none;">停止</button>
                     <span class="np-avatar-gen-status" data-el="status"></span>
+                    <div class="np-avatar-gen-run-actions">
+                        <button type="button" class="btn-secondary" data-act="abort" style="display:none;">停止</button>
+                        <button type="button" class="btn-primary" data-act="generate">🎨 开始生成</button>
+                    </div>
                 </div>
             </div>
             <div class="np-avatar-gen-right">

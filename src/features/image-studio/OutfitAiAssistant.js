@@ -719,7 +719,7 @@ export async function openOutfitAiAssistant(doc, {
                 promptText: finalPrompt,
                 sourceLabel: '工作台::服装库',
                 promptRole: chosenTplObj?.role || '',
-                hideAllChat: true,
+                hideAllChat: false,
             });
             const parsed = storeParsedOutput(res?.text || '', {
                 baseFields: runBaseFields,

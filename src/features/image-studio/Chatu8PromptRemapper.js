@@ -135,7 +135,7 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
                         <span>允许重新映射已处理过的槽位</span>
                     </label>
                 </div>
-                <div class="form-group form-stacked" style="justify-content:flex-end;">
+                <div class="form-group form-stacked" style="justify-content:flex-end;align-items:flex-end;">
                     <button type="button" class="btn-secondary" data-act="scan">重新扫描</button>
                 </div>
             </div>

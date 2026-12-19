@@ -26,6 +26,7 @@ import {
     isImageOutfitStoreLoaded,
     getImageOutfitStore,
     getImageOutfitStoreError,
+    getActiveOutfits,
     upsertOutfit,
     saveImageOutfitStoreNow,
     getOutfitBindings,
@@ -52,6 +53,7 @@ import {
 import {
     buildCharLibDirectory,
     buildCharLibEntry,
+    buildOutfitLibDirectory,
     resolveCharacterEntryCore,
 } from '../../services/image/characterResolverCore.js';
 import {
@@ -1020,7 +1022,11 @@ function renderCharacterDetailPreview(container) {
     ].join('\n');
 
     if (libPre) {
-        libPre.textContent = buildCharLibEntry(normChar, store.fields, allCharsWithDraft, outfitStore) || '(空)';
+        const { isGlobal: inGlobalView, ctx: previewCtx } = getBindingEditingState();
+        const libOpts = inGlobalView
+            ? null
+            : { allowedOutfitIds: new Set(getActiveOutfits({ cardKey: previewCtx.cardKey, chatId: previewCtx.chatId }).outfitIds) };
+        libPre.textContent = buildCharLibEntry(normChar, store.fields, allCharsWithDraft, outfitStore, libOpts) || '(空)';
     }
 }
 
@@ -1878,7 +1884,18 @@ function openCharLibPreviewDialog() {
             ? `聊天独立覆盖 (${scopeCtx.cardLabel} · ${scopeCtx.chatFile})`
             : (scopeActive.source === 'card' ? `角色卡默认 (${scopeCtx.cardLabel})` : `${scopeCtx.cardLabel} 未激活任何角色`);
     }
-    const dirText = buildCharLibDirectory(characters, store.fields, store.characters);
+    const outfitLive = isGlobal
+        ? getActiveOutfits()
+        : getActiveOutfits({ cardKey: scopeCtx.cardKey, chatId: scopeCtx.chatId });
+    const charDir = buildCharLibDirectory(
+        characters,
+        store.fields,
+        store.characters,
+        getImageOutfitStore(),
+        { allowedOutfitIds: new Set(outfitLive.outfitIds) },
+    );
+    const outfitDir = buildOutfitLibDirectory(outfitLive.outfits);
+    const dirText = [charDir, outfitDir].filter(Boolean).join('\n');
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-charlib-dialog';
@@ -1887,7 +1904,7 @@ function openCharLibPreviewDialog() {
         <div class="np-field-dialog-head">
             <div>
                 <h3>规划 AI 角色目录预览 (<code>{{ccore_image::charlib}}</code>)</h3>
-                <div class="np-field-dialog-sub">当前生效来源：${escapeHtml(sourceText)} · 激活角色 ${characters.length} 人</div>
+                <div class="np-field-dialog-sub">当前生效来源：${escapeHtml(sourceText)} · 激活角色 ${characters.length} 人 · 激活服装 ${outfitLive.outfits.length} 套</div>
             </div>
             <button type="button" class="header-close-btn" data-act="close">✕</button>
         </div>

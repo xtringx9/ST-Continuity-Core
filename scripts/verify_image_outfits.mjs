@@ -27,6 +27,7 @@ import {
 } from '../src/services/image/imageCharacterModel.js';
 import {
     buildCharLibEntry,
+    buildCharLibDirectory,
     buildOutfitLibDirectory,
     resolveCharacterEntryCore,
 } from '../src/services/image/characterResolverCore.js';
@@ -479,6 +480,101 @@ assert(
     && diffSummary.html.includes('角色库默认提示词')
     && diffSummary.html.includes('服装库默认提示词'),
     'generateImageConfigChangesSummary 展示 3 个默认提示词 ID 变更摘要',
+);
+
+// 13. 按当前聊天/角色卡绑定过滤 [charlib] 的 outfits、默认服装与 [outfitlib]
+const scopedOutfitStore = normalizeImageOutfitStore({
+    schemaVersion: 2,
+    outfits: [
+        { id: 'out_a', name: '服装A', fields: { upper: 'shirt_a' } },
+        { id: 'out_b', name: '服装B', fields: { upper: 'shirt_b' } },
+        { id: 'out_c', name: '服装C', fields: { upper: 'shirt_c' } },
+        { id: 'out_d', name: '服装D', fields: { upper: 'shirt_d' } },
+    ],
+    bindings: {
+        cardDefaults: {},
+        chatOverrides: {
+            'chat_a': ['out_a'],
+            'chat_b': ['out_b', 'out_c'],
+            'chat_none': [],
+        },
+    },
+});
+const roleA = normalizeCharacterEntry({
+    id: 'char_role_a',
+    name: '角色A',
+    fields: { gender: '1girl' },
+    defaultOutfitId: 'out_a',
+    outfitIds: ['out_a', 'out_b', 'out_c'],
+});
+const scopedCharStore = {
+    fields: DEFAULT_CHARACTER_FIELDS,
+    characters: [roleA],
+};
+
+const chatAActive = getActiveOutfitsFromStore(scopedOutfitStore, { chatId: 'chat_a' });
+const chatACharDir = buildCharLibDirectory([roleA], DEFAULT_CHARACTER_FIELDS, [roleA], scopedOutfitStore, {
+    allowedOutfitIds: new Set(chatAActive.outfitIds),
+});
+const chatAOutfitDir = buildOutfitLibDirectory(chatAActive.outfits);
+assert(
+    chatACharDir.includes('outfits:服装A(默认)')
+    && !chatACharDir.includes('服装B')
+    && !chatACharDir.includes('服装C')
+    && chatAOutfitDir === '[outfitlib|name:服装A]',
+    '聊天 A 仅露出角色 A 关联且在聊天 A 激活的服装 A',
+);
+
+const chatBActive = getActiveOutfitsFromStore(scopedOutfitStore, { chatId: 'chat_b' });
+const chatBCharDir = buildCharLibDirectory([roleA], DEFAULT_CHARACTER_FIELDS, [roleA], scopedOutfitStore, {
+    allowedOutfitIds: new Set(chatBActive.outfitIds),
+});
+const chatBOutfitDir = buildOutfitLibDirectory(chatBActive.outfits);
+assert(
+    chatBCharDir.includes('outfits:服装B, 服装C')
+    && !chatBCharDir.includes('服装A')
+    && !chatBCharDir.includes('(默认)')
+    && chatBOutfitDir === '[outfitlib|name:服装B]\n[outfitlib|name:服装C]'
+    && !chatBOutfitDir.includes('服装D'),
+    '聊天 B 仅露出服装 B/C，不泄漏聊天 A 的服装 A 或未绑定服装 D',
+);
+
+const chatNoneActive = getActiveOutfitsFromStore(scopedOutfitStore, { chatId: 'chat_none' });
+const chatNoneCharDir = buildCharLibDirectory([roleA], DEFAULT_CHARACTER_FIELDS, [roleA], scopedOutfitStore, {
+    allowedOutfitIds: new Set(chatNoneActive.outfitIds),
+});
+const chatNoneOutfitDir = buildOutfitLibDirectory(chatNoneActive.outfits);
+assert(
+    !chatNoneCharDir.includes('outfits:') && chatNoneOutfitDir === '',
+    '聊天未绑定服装时 charlib 不含 outfits 且 outfitlib 为空',
+);
+
+const chatBAutoDefault = resolveCharacterEntryCore(
+    { ref: { charId: 'char_role_a', name: '角色A', view: 'front', head: 'on', upper: 'sfw', lower: 'sfw', add: [], drop: [] } },
+    scopedCharStore,
+    scopedOutfitStore,
+    { allowedDefaultOutfitIds: new Set(chatBActive.outfitIds) },
+);
+const chatBExplicitB = resolveCharacterEntryCore(
+    { ref: { charId: 'char_role_a', name: '角色A', outfit: '服装B', view: 'front', head: 'on', upper: 'sfw', lower: 'sfw', add: [], drop: [] } },
+    scopedCharStore,
+    scopedOutfitStore,
+    { allowedDefaultOutfitIds: new Set(chatBActive.outfitIds) },
+);
+const chatBExplicitA = resolveCharacterEntryCore(
+    { ref: { charId: 'char_role_a', name: '角色A', outfit: '服装A', view: 'front', head: 'on', upper: 'sfw', lower: 'sfw', add: [], drop: [] } },
+    scopedCharStore,
+    scopedOutfitStore,
+    { allowedDefaultOutfitIds: new Set(chatBActive.outfitIds) },
+);
+assert(
+    chatBAutoDefault.outfitMode === 'none'
+    && !chatBAutoDefault.prompt.includes('shirt_a')
+    && chatBExplicitB.outfitMode === 'explicit'
+    && chatBExplicitB.prompt.includes('shirt_b')
+    && chatBExplicitA.outfitMode === 'explicit'
+    && chatBExplicitA.prompt.includes('shirt_a'),
+    '聊天 B 省略 outfit 时不自动套用未激活的默认服装 A，显式指定仍兼容解析',
 );
 
 if (failures > 0) {
