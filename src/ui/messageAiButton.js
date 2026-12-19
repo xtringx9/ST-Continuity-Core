@@ -20,7 +20,8 @@ import { ready as promptLibraryReady } from '../singleton/promptLibraryStore.js'
 import { buildDefaultImagePlanPrompt } from '../services/image/imagePlanPromptCore.js';
 import { resolvePreset } from '../services/image/presetResolver.js';
 import imageCharacterStore from '../singleton/imageCharacterStore.js';
-import { resolveCharacterRefForParser } from '../services/image/characterResolver.js';
+import imageOutfitStore from '../singleton/imageOutfitStore.js';
+import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../services/image/characterResolver.js';
 import { normalizeImagePlan } from '../services/image/imagePlanModel.js';
 import { parseImagePlanText, serializeImagePlanToTags, mergeImagePlansCore, preserveImagesOnEditedSlots } from '../services/image/imagePlanParser.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
@@ -2409,7 +2410,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         moduleDefaultPromptId = defaultCand?.promptId || '';
         options.pipelineModifier = defaultCand?.content || defaultCand?.prompt || '';
     } else if (isImage) {
-        await Promise.all([promptLibraryReady(), imageCharacterStore.ready()]);
+        await Promise.all([promptLibraryReady(), imageCharacterStore.ready(), imageOutfitStore.ready()]);
         await ensureDefaultImagePromptGroup();
         const defaultCand = resolveDefaultImagePrompt();
         const rawTemplate = defaultCand?.content || defaultCand?.prompt || '';
@@ -2811,6 +2812,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
             resolveCharacterRef: resolveCharacterRefForParser,
+            resolveOutfitRef: resolveOutfitRefForParser,
         });
         const notes = [...(parsed.warnings || []), ...(parsed.errors || [])];
         if (parsed.slots.length > 0) {

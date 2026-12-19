@@ -10,12 +10,21 @@ import { showToast } from '../../shared/Toast.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
 import { generateGeneratorChangesSummary } from './ChangesSummary.js';
+import { generateChangesSummary } from './ChangesSummary.js';
+import { renderGlobalSettings } from './GlobalSettings.js';
+import { refreshOnModuleConfigChange } from '../../core/contextBottomUI.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
 import { isSpecialGenerator, IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
 import * as promptStore from '../../singleton/promptLibraryStore.js';
-import { ensureDefaultImagePromptGroup } from '../../services/promptLibraryService.js';
+import {
+    ensureDefaultImagePromptGroup,
+    ensureDefaultCharacterAiPromptInImageGroup,
+    ensureDefaultOutfitAiPromptInImageGroup,
+    ensureDefaultSupplementImagePromptInImageGroup,
+    ensureDefaultSlotEditPromptInImageGroup,
+} from '../../services/promptLibraryService.js';
 import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
 import { mountModulePickList } from '../../shared/ModulePickList.js';
 import {
@@ -39,11 +48,15 @@ const BUILTIN_IMAGES_ID = '__builtin_images__';
 let doc = null;
 let currentGenerators = [];
 let currentModuleAsync = {};
+let currentModuleGlobalSettings = {};
+let currentModuleInject = {};
 let currentImageTask = { enabled: false, prompt: {} };
 let currentAsyncScopes = {};
 
 let savedGeneratorsJson = '[]';
 let savedModuleAsyncJson = '{}';
+let savedModuleGlobalSettingsJson = '{}';
+let savedModuleInjectJson = '{}';
 let savedImageTaskJson = '{}';
 let savedAsyncScopesJson = '{}';
 
@@ -93,6 +106,8 @@ function loadImageTaskDraft() {
 function updateSavedSnapshots() {
     savedGeneratorsJson = JSON.stringify(currentGenerators);
     savedModuleAsyncJson = JSON.stringify(currentModuleAsync);
+    savedModuleGlobalSettingsJson = JSON.stringify(currentModuleGlobalSettings);
+    savedModuleInjectJson = JSON.stringify(currentModuleInject);
     savedImageTaskJson = JSON.stringify(currentImageTask);
     savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
 }
@@ -100,6 +115,8 @@ function updateSavedSnapshots() {
 function hasAnyUnsavedChanges() {
     return JSON.stringify(currentGenerators) !== savedGeneratorsJson
         || JSON.stringify(currentModuleAsync) !== savedModuleAsyncJson
+        || JSON.stringify(currentModuleGlobalSettings) !== savedModuleGlobalSettingsJson
+        || JSON.stringify(currentModuleInject) !== savedModuleInjectJson
         || JSON.stringify(currentImageTask) !== savedImageTaskJson
         || JSON.stringify(getCleanScopesForCompare()) !== savedAsyncScopesJson;
 }
@@ -126,6 +143,8 @@ export function initGeneratorSettings(iframeDocument) {
     const genCfg = configManager.getGeneratorConfig();
     currentGenerators = JSON.parse(JSON.stringify(genCfg.generators || []));
     currentModuleAsync = JSON.parse(JSON.stringify(configManager.getModuleAsyncConfig()));
+    currentModuleGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings()));
+    currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig()));
     currentImageTask = loadImageTaskDraft();
     currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
     updateSavedSnapshots();
@@ -166,6 +185,14 @@ export function initGeneratorSettings(iframeDocument) {
             currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
             savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
             renderGeneratorDetail();
+            checkForChanges();
+        });
+        window.addEventListener('ccore-module-settings-imported', (e) => {
+            if (_isSavingSelf || !doc) return;
+            const imported = e?.detail;
+            if (!imported || typeof imported !== 'object') return;
+            currentModuleGlobalSettings = { ...currentModuleGlobalSettings, ...imported };
+            if (selectedGenId === BUILTIN_MODULES_ID) renderGeneratorDetail();
             checkForChanges();
         });
         window.addEventListener('ccore-image-config-changed', () => {
@@ -424,6 +451,62 @@ function mountGroupPickerInto(groupIds, onUpdate, emptyText = '') {
     });
 }
 
+function refreshImageDefaultPromptSelects() {
+    if (!doc || selectedGenId !== BUILTIN_IMAGES_ID) return;
+    const p = currentImageTask.prompt = currentImageTask.prompt || {};
+    const textGroups = promptStore.getTextPromptGroups() || [];
+    const enabledGroupIds = Array.isArray(p.promptGroupIds) ? p.promptGroupIds : [];
+    const enabledSet = new Set(enabledGroupIds);
+
+    const enabledEntries = [];
+    const allEntryMap = new Map();
+    for (const g of textGroups) {
+        for (const pr of (g.prompts || [])) {
+            if (!pr?.id) continue;
+            const tags = Array.isArray(pr.tags) && pr.tags.length > 0 ? ` [${pr.tags.join('/')}]` : '';
+            const label = `[${g.name || '未命名组'}] ${pr.label || '(未命名)'}${tags}`;
+            const entry = { id: pr.id, label, groupId: g.id };
+            allEntryMap.set(pr.id, entry);
+            if (enabledSet.has(g.id)) enabledEntries.push(entry);
+        }
+    }
+
+    const slots = [
+        { elId: 'gen-img-default-plan-prompt', key: 'planDefaultPromptId' },
+        { elId: 'gen-img-default-char-prompt', key: 'charAiPromptId' },
+        { elId: 'gen-img-default-outfit-prompt', key: 'outfitAiPromptId' },
+        { elId: 'gen-img-default-slot-edit-prompt', key: 'slotEditDefaultPromptId' },
+    ];
+
+    for (const slot of slots) {
+        const sel = doc.getElementById(slot.elId);
+        if (!sel) continue;
+        const curVal = String(p[slot.key] || '').trim();
+        sel.innerHTML = '';
+
+        const autoOpt = doc.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = '自动匹配（按用途标签 / 组默认）';
+        sel.appendChild(autoOpt);
+
+        for (const ent of enabledEntries) {
+            const opt = doc.createElement('option');
+            opt.value = ent.id;
+            opt.textContent = ent.label;
+            sel.appendChild(opt);
+        }
+
+        if (curVal && !enabledEntries.some(e => e.id === curVal)) {
+            const ghost = doc.createElement('option');
+            ghost.value = curVal;
+            const known = allEntryMap.get(curVal);
+            ghost.textContent = known ? `${known.label} (未在当前启用组)` : `${curVal} (已缺失)`;
+            sel.appendChild(ghost);
+        }
+        sel.value = curVal;
+    }
+}
+
 function refreshPromptPickerForCurrentSelection() {
     if (!doc) return;
     if (selectedGenId === BUILTIN_MODULES_ID) {
@@ -435,9 +518,13 @@ function refreshPromptPickerForCurrentSelection() {
     if (selectedGenId === BUILTIN_IMAGES_ID) {
         mountGroupPickerInto(
             currentImageTask.prompt.promptGroupIds,
-            (ids) => { currentImageTask.prompt.promptGroupIds = ids; },
+            (ids) => {
+                currentImageTask.prompt.promptGroupIds = ids;
+                refreshImageDefaultPromptSelects();
+            },
             '未选择提示词组（留空则使用内置默认配图规划规则）',
         );
+        refreshImageDefaultPromptSelects();
         return;
     }
     const gen = currentGenerators.find(g => g.id === selectedGenId);
@@ -457,6 +544,7 @@ function renderBuiltinModulesDetail(detailEl) {
                     <span class="sticky-module-name">模块</span>
                 </div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}" data-target="gen-tab-mod-settings">${escapeHtml(translate('ccore_nav_settings'))}</div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
             <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
@@ -489,9 +577,15 @@ function renderBuiltinModulesDetail(detailEl) {
                     </div>
                 </div>
             </div>
+            <div id="gen-tab-mod-settings" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}"></div>
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
+
+    const modSettingsEl = detailEl.querySelector('#gen-tab-mod-settings');
+    if (modSettingsEl) {
+        renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
+    }
 
     const autoCb = doc.getElementById('gen-mod-auto-gen');
     const trigWrap = doc.getElementById('gen-mod-auto-trigger-wrap');
@@ -552,6 +646,22 @@ function renderBuiltinImagesDetail(detailEl) {
                     <div class="form-group form-full-width">
                         <div id="prompt-refs-container"></div>
                     </div>
+                    <div class="form-group">
+                        <label for="gen-img-default-plan-prompt">配图规划默认提示词</label>
+                        <select id="gen-img-default-plan-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-img-default-char-prompt">角色库默认提示词</label>
+                        <select id="gen-img-default-char-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-img-default-outfit-prompt">服装库默认提示词</label>
+                        <select id="gen-img-default-outfit-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-img-default-slot-edit-prompt">槽位修改默认提示词</label>
+                        <select id="gen-img-default-slot-edit-prompt"></select>
+                    </div>
                 </div>
 
                 <div class="form-grid cc-form-section">
@@ -580,21 +690,49 @@ function renderBuiltinImagesDetail(detailEl) {
             <div id="gen-tab-img-engine" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-img-engine' ? 'active' : ''}">
                 ${buildImageTaskEngineHtml()}
             </div>
+            <div id="gen-tab-mod-settings" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}"></div>
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
 
-    // 首次进入正文配图时确保默认「生图」提示词组存在，并在尚未保存前同步显示
-    promptStore.ready().then(() => ensureDefaultImagePromptGroup()).then((res) => {
-        if (res?.seeded && selectedGenId === BUILTIN_IMAGES_ID) {
+    const modSettingsEl = detailEl.querySelector('#gen-tab-mod-settings');
+    if (modSettingsEl) {
+        renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
+    }
+
+    // 首次进入正文配图时确保默认「生图」提示词组与建卡默认条目存在，并在尚未保存前同步显示
+    promptStore.ready()
+        .then(() => ensureDefaultImagePromptGroup())
+        .then(async (res) => {
+            await ensureDefaultCharacterAiPromptInImageGroup().catch(() => {});
+            await ensureDefaultOutfitAiPromptInImageGroup().catch(() => {});
+            await ensureDefaultSupplementImagePromptInImageGroup().catch(() => {});
+            await ensureDefaultSlotEditPromptInImageGroup().catch(() => {});
+            if (selectedGenId !== BUILTIN_IMAGES_ID) return;
             const latestPrompt = configManager.getImageConfig()?.prompt;
-            if (Array.isArray(latestPrompt?.promptGroupIds)) {
-                currentImageTask.prompt.promptGroupIds = [...latestPrompt.promptGroupIds];
+            if (!hasAnyUnsavedChanges() && latestPrompt) {
+                if (res?.seeded && Array.isArray(latestPrompt.promptGroupIds)) {
+                    currentImageTask.prompt.promptGroupIds = [...latestPrompt.promptGroupIds];
+                }
+                if (latestPrompt.planDefaultPromptId && !currentImageTask.prompt.planDefaultPromptId) {
+                    currentImageTask.prompt.planDefaultPromptId = latestPrompt.planDefaultPromptId;
+                }
+                if (latestPrompt.charAiPromptId && !currentImageTask.prompt.charAiPromptId) {
+                    currentImageTask.prompt.charAiPromptId = latestPrompt.charAiPromptId;
+                }
+                if (latestPrompt.outfitAiPromptId && !currentImageTask.prompt.outfitAiPromptId) {
+                    currentImageTask.prompt.outfitAiPromptId = latestPrompt.outfitAiPromptId;
+                }
+                if (latestPrompt.slotEditDefaultPromptId && !currentImageTask.prompt.slotEditDefaultPromptId) {
+                    currentImageTask.prompt.slotEditDefaultPromptId = latestPrompt.slotEditDefaultPromptId;
+                }
                 savedImageTaskJson = JSON.stringify(currentImageTask);
                 refreshPromptPickerForCurrentSelection();
+            } else {
+                refreshImageDefaultPromptSelects();
             }
-        }
-    }).catch(() => { /* 忽略 */ });
+        })
+        .catch(() => { /* 忽略 */ });
 
     const autoCb = doc.getElementById('gen-img-auto-gen');
     const trigWrap = doc.getElementById('gen-img-auto-trigger-wrap');
@@ -640,9 +778,13 @@ function renderBuiltinImagesDetail(detailEl) {
 
     mountGroupPickerInto(
         currentImageTask.prompt.promptGroupIds,
-        (ids) => { currentImageTask.prompt.promptGroupIds = ids; },
+        (ids) => {
+            currentImageTask.prompt.promptGroupIds = ids;
+            refreshImageDefaultPromptSelects();
+        },
         '未选择提示词组（留空则使用内置默认配图规划规则）',
     );
+    refreshImageDefaultPromptSelects();
     bindImageTaskEnginePanel(doc, currentImageTask, { hasUnsavedChanges: hasAnyUnsavedChanges });
     bindCommonDetailEvents(detailEl, IMAGE_GEN_NAME);
 }
@@ -652,6 +794,9 @@ function renderGeneratorDetail() {
     if (!detailEl) return;
 
     if (selectedGenId !== BUILTIN_IMAGES_ID && activeGenDetailTab === 'gen-tab-img-engine') {
+        activeGenDetailTab = 'gen-tab-regex';
+    }
+    if (selectedGenId !== BUILTIN_MODULES_ID && activeGenDetailTab === 'gen-tab-mod-settings') {
         activeGenDetailTab = 'gen-tab-regex';
     }
 
@@ -684,6 +829,7 @@ function renderGeneratorDetail() {
                     <button id="btn-delete-gen" class="btn-delete-small" title="${escapeHtml(translate('ccore_gen_title_delete'))}">🗑️</button>
                 </div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}" data-target="gen-tab-mod-settings">${escapeHtml(translate('ccore_nav_settings'))}</div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
             <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
@@ -734,9 +880,15 @@ function renderGeneratorDetail() {
                     <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
                 </div>
             </div>
+            <div id="gen-tab-mod-settings" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}"></div>
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
+
+    const modSettingsEl = detailEl.querySelector('#gen-tab-mod-settings');
+    if (modSettingsEl) {
+        renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
+    }
 
     renderPromptRefs(gen);
     renderFilterList(gen);
@@ -886,8 +1038,16 @@ function collectCurrentDetail() {
         const floorsEl = doc.getElementById('gen-img-recent-floors');
         const modeEl = doc.getElementById('gen-img-module-filter-mode');
         const suppressEl = doc.getElementById('gen-img-suppress-module-prompt');
+        const planDefEl = doc.getElementById('gen-img-default-plan-prompt');
+        const charDefEl = doc.getElementById('gen-img-default-char-prompt');
+        const outfitDefEl = doc.getElementById('gen-img-default-outfit-prompt');
+        const slotEditDefEl = doc.getElementById('gen-img-default-slot-edit-prompt');
         if (autoCb) p.autoGenerateOnMessageEnd = autoCb.checked;
         if (trigSel) p.autoGenerateTrigger = trigSel.value === 'tailCheck' ? 'tailCheck' : 'always';
+        if (planDefEl) p.planDefaultPromptId = String(planDefEl.value || '').trim();
+        if (charDefEl) p.charAiPromptId = String(charDefEl.value || '').trim();
+        if (outfitDefEl) p.outfitAiPromptId = String(outfitDefEl.value || '').trim();
+        if (slotEditDefEl) p.slotEditDefaultPromptId = String(slotEditDefEl.value || '').trim();
         if (floorsEl) {
             const n = parseInt(floorsEl.value, 10);
             p.recentFloors = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1;
@@ -1054,6 +1214,26 @@ function buildBuiltinAndScopeSummaryHtml() {
         if (items.length) sections.push(`<h4>内置任务：模块 (modules)</h4><ul>${items.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`);
     }
 
+    let oldModSettings = {};
+    let oldModInject = {};
+    try { oldModSettings = JSON.parse(savedModuleGlobalSettingsJson || '{}'); } catch { oldModSettings = {}; }
+    try { oldModInject = JSON.parse(savedModuleInjectJson || '{}'); } catch { oldModInject = {}; }
+    if (
+        JSON.stringify(oldModSettings) !== JSON.stringify(currentModuleGlobalSettings)
+        || JSON.stringify(oldModInject) !== JSON.stringify(currentModuleInject)
+    ) {
+        const modSetDiff = generateChangesSummary(
+            [], [],
+            oldModSettings, currentModuleGlobalSettings,
+            null, null, null, null,
+            null, null,
+            oldModInject, currentModuleInject,
+        );
+        if (modSetDiff.hasChanges) {
+            sections.push(modSetDiff.html);
+        }
+    }
+
     let oldImg = {};
     try { oldImg = normalizeImageConfig(JSON.parse(savedImageTaskJson || '{}')); } catch { oldImg = normalizeImageConfig({}); }
     const newImg = normalizeImageConfig(currentImageTask);
@@ -1061,8 +1241,14 @@ function buildBuiltinAndScopeSummaryHtml() {
         const presetNameById = new Map();
         for (const pr of listAvailablePresets()) presetNameById.set(pr.id, pr.name);
         const promptGroupNameById = new Map();
-        for (const g of (promptStore.getTextPromptGroups() || [])) promptGroupNameById.set(g.id, g.name);
-        const imgDiff = generateImageConfigChangesSummary(oldImg, newImg, { presetNameById, promptGroupNameById });
+        const promptNameById = new Map();
+        for (const g of (promptStore.getTextPromptGroups() || [])) {
+            promptGroupNameById.set(g.id, g.name);
+            for (const pr of (g.prompts || [])) {
+                if (pr?.id) promptNameById.set(pr.id, pr.label || pr.id);
+            }
+        }
+        const imgDiff = generateImageConfigChangesSummary(oldImg, newImg, { presetNameById, promptGroupNameById, promptNameById });
         if (imgDiff.hasChanges) {
             sections.push(`<h4>内置任务：配图 (images)</h4>${imgDiff.html}`);
         }
@@ -1140,6 +1326,8 @@ function onSaveClick() {
 function revertGenerators() {
     try { currentGenerators = JSON.parse(savedGeneratorsJson || '[]'); } catch { currentGenerators = []; }
     try { currentModuleAsync = JSON.parse(savedModuleAsyncJson || '{}'); } catch { currentModuleAsync = {}; }
+    try { currentModuleGlobalSettings = JSON.parse(savedModuleGlobalSettingsJson || '{}'); } catch { currentModuleGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings())); }
+    try { currentModuleInject = JSON.parse(savedModuleInjectJson || '{}'); } catch { currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig())); }
     try { currentImageTask = JSON.parse(savedImageTaskJson || '{}'); } catch { currentImageTask = loadImageTaskDraft(); }
     try { currentAsyncScopes = JSON.parse(savedAsyncScopesJson || '{}'); } catch { currentAsyncScopes = {}; }
 
@@ -1185,9 +1373,20 @@ function doSaveGenerators() {
         configManager.setGeneratorConfig(config);
         configManager.saveGeneratorConfigNow();
 
-        // 2. 内置模块任务配置（enabled / autoGenerate / promptGroupIds）
+        // 2. 内置模块任务配置（enabled / autoGenerate / promptGroupIds / 全局设置 / 宏注入）
+        const modSettingsChanged = JSON.stringify(currentModuleGlobalSettings) !== savedModuleGlobalSettingsJson;
+        const modInjectChanged = JSON.stringify(currentModuleInject) !== savedModuleInjectJson;
         configManager.setModuleAsyncConfig(currentModuleAsync);
+        if (modSettingsChanged) {
+            configManager.setGlobalSettings(currentModuleGlobalSettings);
+        }
+        if (modInjectChanged) {
+            configManager.setMacroInjectConfig(currentModuleInject);
+        }
         configManager.saveModuleConfigNow();
+        if (modSettingsChanged) {
+            try { refreshOnModuleConfigChange(); } catch (err) { errorLog('[GeneratorSettings] 模块设置变化刷新失败:', err); }
+        }
 
         // 3. 内置配图任务完整配置（保留工作台设定的 defaultPresetId 与既有 profiles）
         const latestImg = normalizeImageConfig(configManager.getImageConfig());

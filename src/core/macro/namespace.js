@@ -34,6 +34,20 @@ import {
     MODULE_OUTPUT_POSITIONS,
 } from '../../modules/promptGenerator.js';
 import { setNamespaceMacroResolver, resolveMsgGen, resolveGenRefs } from '../../utils/variableReplacer.js';
+import { getImageCharacterStore } from '../../singleton/imageCharacterStore.js';
+import {
+    buildActiveCharLibText,
+    buildActiveCharsOnlyText,
+    buildActiveOutfitsOnlyText,
+} from '../../services/image/characterResolver.js';
+import { buildCharacterFieldSchemaText } from '../../services/image/characterAiPromptCore.js';
+import { buildOutfitFieldSchemaText } from '../../services/image/outfitAiPromptCore.js';
+import {
+    getOuterSwipeId,
+    getActiveImagePlan,
+    readImagePlanVersion,
+} from '../../services/image/imagePlanStore.js';
+import { serializeImagePlanToTags } from '../../services/image/imagePlanParser.js';
 
 /** 宏类别（新引擎文档/自动补全分组） */
 const MACRO_CATEGORY = 'continuity';
@@ -197,8 +211,111 @@ function resolveGeneratorNamespace(args, ctx = {}) {
 }
 
 /**
+ * 解析 {{ccore_image::...}}。
+ * 支持：
+ *   size / charlib / chars / outfits / char_schema / outfit_schema
+ *   plan[::current|latest|<楼层>][::version::<N>]
+ *   slot[::<slotId>][::<楼层>]
+ *   edit_request / slot_context
+ * @param {string[]} args
+ * @param {{ mesId?: number, imageMacroCtx?: Object }} [ctx]
+ * @returns {string}
+ */
+function resolveImageNamespace(args, ctx = {}) {
+    const aspect = String(args[0] || '').trim().toLowerCase();
+    const imgCtx = ctx?.imageMacroCtx && typeof ctx.imageMacroCtx === 'object' ? ctx.imageMacroCtx : {};
+    const hasTarget = typeof ctx?.mesId === 'number' && Number.isFinite(ctx.mesId);
+
+    if (aspect === 'size') {
+        return String(configManager.getImageConfig()?.nai?.defaultSize || '832x1216').trim() || '832x1216';
+    }
+    if (aspect === 'charlib') return buildActiveCharLibText();
+    if (aspect === 'chars') return buildActiveCharsOnlyText();
+    if (aspect === 'outfits') return buildActiveOutfitsOnlyText();
+    if (aspect === 'char_schema') {
+        return buildCharacterFieldSchemaText(getImageCharacterStore()?.fields || []);
+    }
+    if (aspect === 'outfit_schema') {
+        return buildOutfitFieldSchemaText();
+    }
+    if (aspect === 'edit_request') {
+        return String(imgCtx.userRequest || '');
+    }
+    if (aspect === 'slot_context') {
+        return String(imgCtx.contextText || '');
+    }
+
+    const resolvePlanAt = (targetFloor, versionNum = null) => {
+        if (typeof targetFloor !== 'number' || targetFloor < 0) return null;
+        const outerId = getOuterSwipeId(targetFloor);
+        const active = getActiveImagePlan(targetFloor, outerId);
+        if (!active) return null;
+        if (versionNum !== null) {
+            if (!Number.isInteger(versionNum) || versionNum < 1) return null;
+            const pid = active.planIds?.[versionNum - 1];
+            if (pid === undefined) return null;
+            return readImagePlanVersion(targetFloor, outerId, pid);
+        }
+        return active.plan;
+    };
+
+    if (aspect === 'plan') {
+        const rest = args.slice(1).map(s => String(s || '').trim().toLowerCase()).filter(Boolean);
+        if (rest.length === 0 || (rest.length === 1 && rest[0] === 'current')) {
+            if (imgCtx.currentPlanText) return String(imgCtx.currentPlanText);
+            const floor = hasTarget ? ctx.mesId : (chat?.length ? chat.length - 1 : -1);
+            const plan = resolvePlanAt(floor);
+            return plan?.slots?.length ? serializeImagePlanToTags(plan) : '';
+        }
+        let targetFloor = hasTarget ? ctx.mesId : (chat?.length ? chat.length - 1 : -1);
+        let versionNum = null;
+        for (let i = 0; i < rest.length; i++) {
+            const seg = rest[i];
+            if (seg === 'current') {
+                targetFloor = hasTarget ? ctx.mesId : (chat?.length ? chat.length - 1 : -1);
+            } else if (seg === 'latest') {
+                targetFloor = chat?.length ? chat.length - 1 : -1;
+            } else if (seg === 'version') {
+                const n = Number(rest[++i]);
+                if (!Number.isInteger(n) || n < 1) return '';
+                versionNum = n;
+            } else if (/^\d+$/.test(seg)) {
+                targetFloor = Number(seg);
+            } else {
+                return '';
+            }
+        }
+        const plan = resolvePlanAt(targetFloor, versionNum);
+        return plan?.slots?.length ? serializeImagePlanToTags(plan) : '';
+    }
+
+    if (aspect === 'slot') {
+        const rest = args.slice(1).map(s => String(s || '').trim()).filter(Boolean);
+        if (rest.length === 0) {
+            return String(imgCtx.currentSlotText || '');
+        }
+        const slotId = rest[0];
+        let targetFloor = hasTarget ? ctx.mesId : (chat?.length ? chat.length - 1 : -1);
+        if (rest.length >= 2) {
+            if (rest[1].toLowerCase() === 'latest') {
+                targetFloor = chat?.length ? chat.length - 1 : -1;
+            } else if (/^\d+$/.test(rest[1])) {
+                targetFloor = Number(rest[1]);
+            } else if (rest[1].toLowerCase() !== 'current') {
+                return '';
+            }
+        }
+        const plan = resolvePlanAt(targetFloor);
+        const hit = plan?.slots?.find(s => s && String(s.slotId || '').toLowerCase() === slotId.toLowerCase());
+        return hit ? serializeImagePlanToTags({ slots: [hit] }) : '';
+    }
+
+    return '';
+}
+
+/**
  * 命名空间宏统一入口（新引擎处理器 / variableReplacer 预展开共用）。
- * @param {'module'|'generator'} ns
+ * @param {'module'|'generator'|'image'} ns
  * @param {string[]} args
  * @param {Object} [ctx]
  * @returns {string} 非法写法或坐标不存在时返回空串
@@ -209,6 +326,7 @@ export function resolveNamespaceMacro(ns, args, ctx = {}) {
         if (!Array.isArray(args) || args.length === 0) return '';
         if (ns === 'module') return resolveModuleNamespace(args, ctx);
         if (ns === 'generator') return resolveGeneratorNamespace(args, ctx);
+        if (ns === 'image') return resolveImageNamespace(args, ctx);
         return '';
     } catch (error) {
         errorLog(`[Macro]命名空间宏: ${ns} 展开失败`, error);
@@ -241,9 +359,15 @@ export function registerNamespaceMacros(context) {
         list: true,
         handler: ({ args }) => resolveNamespaceMacro('generator', args),
     });
+    const imageDef = context.macros.register('ccore_image', {
+        category: MACRO_CATEGORY,
+        description: '文生图命名空间宏：ccore_image::size|charlib|chars|outfits|char_schema|outfit_schema|plan[::current|latest|<楼层>][::version::<N>]|slot[::<slotId>][::<楼层>]|edit_request|slot_context',
+        list: true,
+        handler: ({ args }) => resolveNamespaceMacro('image', args),
+    });
     // register 内部 catch 掉异常后返回 null → 这里必须检查，否则注册失败会完全静默
-    if (!moduleDef || !generatorDef) {
-        errorLog('[Macro]命名空间宏注册失败：ccore_module/ccore_generator 未生效（检查 register 选项）');
+    if (!moduleDef || !generatorDef || !imageDef) {
+        errorLog('[Macro]命名空间宏注册失败：ccore_module/ccore_generator/ccore_image 未生效（检查 register 选项）');
         return false;
     }
     return true;

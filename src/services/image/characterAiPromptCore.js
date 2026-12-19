@@ -9,7 +9,8 @@ import {
     resolveEffectiveCharacter,
 } from './imageCharacterModel.js';
 
-export const DEFAULT_CHAR_AI_PROMPT_LABEL = '角色库AI建卡与改字段';
+export const DEFAULT_CHAR_AI_PROMPT_LABEL = '角色库默认提示词';
+export const LEGACY_CHAR_AI_PROMPT_LABELS = Object.freeze(['角色库AI建卡与改字段']);
 
 function splitTagItems(raw) {
     return String(raw ?? '')
@@ -154,7 +155,7 @@ export function buildDefaultCharacterAiPrompt() {
         '（注：若仅想在原有字段基础上补充标签，可将 `mode:replace` 改为 `mode:append`；`tags:` 必须放在每行最后一列。）',
         '',
         '【可用字段 Schema】',
-        '{{ccore_char_schema}}',
+        '{{ccore_image::char_schema}}',
         '',
         '【当前角色状态】',
         '{{ccore_char_current}}',
@@ -172,12 +173,12 @@ export function buildDefaultCharacterAiPrompt() {
  */
 export function expandCharacterAiPrompt(template, { schemaText = '', currentText = '', requestText = '' } = {}) {
     let text = String(template ?? '').trim() || buildDefaultCharacterAiPrompt();
-    const hasSchema = text.includes('{{ccore_char_schema}}');
+    const hasSchema = /\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/i.test(text);
     const hasCurrent = text.includes('{{ccore_char_current}}');
     const hasRequest = text.includes('{{ccore_char_request}}');
 
     text = text
-        .replace(/\{\{ccore_char_schema\}\}/g, () => schemaText)
+        .replace(/\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/gi, () => schemaText)
         .replace(/\{\{ccore_char_current\}\}/g, () => currentText)
         .replace(/\{\{ccore_char_request\}\}/g, () => requestText);
 
@@ -390,5 +391,88 @@ export function planCharacterAiApply(baseChar, parsed, selectionMap = {}, {
         nextChar: normalizeCharacterEntry(working),
         rows,
         appliedCount,
+    };
+}
+
+/**
+ * 勾选「同时生成一套默认服装」时追加到角色 AI 提示词末尾的约定片段
+ * @returns {string}
+ */
+export function buildOutfitCompanionPromptAddon() {
+    return [
+        '',
+        '【附加任务：同时输出该角色的默认服装】',
+        '请在输出完角色字段后，额外另起一行按以下格式输出该角色的一套代表性默认服装（字段仅限：canon/headwear/upper/back_upper/lower/back_lower/accessories/uc）：',
+        '[outfit_meta|name:默认服装名|aliases:可选别名|group:可选分组]',
+        '[outfit_field|id:upper|tags:tag1, tag2]',
+        '[outfit_field|id:lower|tags:tag3, tag4]',
+        '规则：服装外貌词（衣物、制服、鞋袜、配饰、已知作品制服专有 Tag）只写入 `[outfit_field|...]`，不要混入角色身体 `[field|...]`；若属知名作品制服/专属服装，把专有服装 Tag 填入 `canon`（普通日常服装留空）。',
+    ].join('\n');
+}
+
+const VALID_COMPANION_OUTFIT_FIELDS = new Set([
+    'canon',
+    'headwear',
+    'upper',
+    'back_upper',
+    'lower',
+    'back_lower',
+    'accessories',
+    'uc',
+]);
+
+/**
+ * 解析包含可选 `[outfit_meta|...]` / `[outfit_field|...]` 的角色 AI 输出
+ * @param {string} rawText
+ * @param {Array<Object>} [fields=[]]
+ * @returns {ReturnType<typeof parseCharacterAiOutput> & { outfitDraft: { name: string, aliases: string[], group: string, fields: Record<string, string> } | null }}
+ */
+export function parseCharacterAndOutfitAiOutput(rawText, fields = []) {
+    const base = parseCharacterAiOutput(rawText, fields);
+    const cleaned = String(rawText ?? '')
+        .replace(/```[a-zA-Z]*\r?\n?/g, '')
+        .replace(/```/g, '');
+
+    let hasOutfitOutput = false;
+    const outfitMeta = { name: '', aliases: [], group: '' };
+    const outfitFields = {};
+
+    const outfitRe = /\[(outfit_meta|outfit_field)\|([^\]]+)\]/gi;
+    let m;
+    while ((m = outfitRe.exec(cleaned)) !== null) {
+        const kind = m[1].toLowerCase();
+        const body = m[2];
+        if (kind === 'outfit_meta') {
+            hasOutfitOutput = true;
+            const attrs = parsePipeAttrs(body, ['name', 'aliases', 'alias', 'group']);
+            if (attrs.name) outfitMeta.name = attrs.name.trim();
+            const rawAlias = attrs.aliases ?? attrs.alias ?? '';
+            if (rawAlias) outfitMeta.aliases = splitTagItems(rawAlias);
+            if (attrs.group) outfitMeta.group = attrs.group.trim();
+        } else if (kind === 'outfit_field') {
+            const attrs = parsePipeAttrs(body, ['id', 'key', 'field', 'tags', 'tag', 'value']);
+            const fid = String(attrs.id || attrs.key || attrs.field || '').trim().toLowerCase();
+            const tags = cleanJoinedTags(attrs.tags ?? attrs.tag ?? attrs.value ?? '');
+            if (VALID_COMPANION_OUTFIT_FIELDS.has(fid) && tags) {
+                hasOutfitOutput = true;
+                outfitFields[fid] = outfitFields[fid]
+                    ? cleanJoinedTags(`${outfitFields[fid]}, ${tags}`)
+                    : tags;
+            }
+        }
+    }
+
+    const outfitDraft = (hasOutfitOutput && (outfitMeta.name || Object.keys(outfitFields).length > 0))
+        ? {
+            name: outfitMeta.name || (base.meta.name ? `${base.meta.name}默认服装` : '默认服装'),
+            aliases: outfitMeta.aliases,
+            group: outfitMeta.group || base.meta.group || '',
+            fields: outfitFields,
+        }
+        : null;
+
+    return {
+        ...base,
+        outfitDraft,
     };
 }

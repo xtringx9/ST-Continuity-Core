@@ -736,13 +736,31 @@ button:disabled,
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.cc-section-head-actions select,
+.np-char-preview-dim select,
+.np-chatu8-import-item select {
+    flex: 0 1 auto;
+    width: auto;
+    padding: 3px 8px;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    font-size: 12px;
+    font-family: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
 /* 聚焦：accent 边框 + 3px 柔光环（不改变布局尺寸） */
 .form-group input[type="text"]:focus,
 .form-group input[type="password"]:focus,
 .form-group input[type="search"]:focus,
 .form-group input[type="number"]:focus,
 .form-group select:focus,
-.form-group textarea:focus {
+.form-group textarea:focus,
+.cc-section-head-actions select:focus,
+.np-char-preview-dim select:focus,
+.np-chatu8-import-item select:focus {
     outline: none;
     border-color: var(--accent-color, #2563eb);
     box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));

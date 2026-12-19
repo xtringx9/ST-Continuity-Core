@@ -68,6 +68,13 @@ export const DEFAULT_IMAGE_CONFIG = {
         promptGroupIds: [],
         defaultGroupSeeded: false,
         charAiPromptSeeded: false,
+        outfitAiPromptSeeded: false,
+        supplementPromptSeeded: false,
+        slotEditPromptSeeded: false,
+        planDefaultPromptId: '',
+        charAiPromptId: '',
+        outfitAiPromptId: '',
+        slotEditDefaultPromptId: '',
         recentFloors: 1,
         moduleFilterMode: 'selected',
         selectedModules: [],
@@ -93,7 +100,9 @@ export const DEFAULT_IMAGE_CONFIG = {
     },
     display: {
         autoRender: true,
-        maxWidth: 420,
+        sizeMode: 'maxHeight',
+        maxHeight: 520,
+        widthPercent: 60,
     },
 };
 
@@ -263,6 +272,19 @@ export function normalizeImageConfig(raw) {
             charAiPromptSeeded: typeof rawPrompt.charAiPromptSeeded === 'boolean'
                 ? rawPrompt.charAiPromptSeeded
                 : defaults.prompt.charAiPromptSeeded,
+            outfitAiPromptSeeded: typeof rawPrompt.outfitAiPromptSeeded === 'boolean'
+                ? rawPrompt.outfitAiPromptSeeded
+                : defaults.prompt.outfitAiPromptSeeded,
+            supplementPromptSeeded: typeof rawPrompt.supplementPromptSeeded === 'boolean'
+                ? rawPrompt.supplementPromptSeeded
+                : defaults.prompt.supplementPromptSeeded,
+            slotEditPromptSeeded: typeof rawPrompt.slotEditPromptSeeded === 'boolean'
+                ? rawPrompt.slotEditPromptSeeded
+                : defaults.prompt.slotEditPromptSeeded,
+            planDefaultPromptId: String(rawPrompt.planDefaultPromptId ?? '').trim(),
+            charAiPromptId: String(rawPrompt.charAiPromptId ?? '').trim(),
+            outfitAiPromptId: String(rawPrompt.outfitAiPromptId ?? '').trim(),
+            slotEditDefaultPromptId: String(rawPrompt.slotEditDefaultPromptId ?? '').trim(),
             recentFloors: clampInt(rawPrompt.recentFloors, 0, 20, defaults.prompt.recentFloors),
             moduleFilterMode: filterMode,
             selectedModules: normalizeStringList(rawPrompt.selectedModules),
@@ -297,7 +319,9 @@ export function normalizeImageConfig(raw) {
         },
         display: {
             autoRender: typeof rawDisplay.autoRender === 'boolean' ? rawDisplay.autoRender : defaults.display.autoRender,
-            maxWidth: clampInt(rawDisplay.maxWidth, 120, 1200, defaults.display.maxWidth),
+            sizeMode: rawDisplay.sizeMode === 'percent' ? 'percent' : defaults.display.sizeMode,
+            maxHeight: clampInt(rawDisplay.maxHeight, 120, 2000, defaults.display.maxHeight),
+            widthPercent: clampInt(rawDisplay.widthPercent, 15, 100, defaults.display.widthPercent),
         },
     };
 }

@@ -5,6 +5,7 @@
 import {
     normalizeMediaPath,
     collectCharacterAvatarAssets,
+    collectOutfitPreviewAssets,
     collectPresetPreviewAssets,
 } from './ccoreMediaCore.js';
 
@@ -250,14 +251,15 @@ export function getIndexedImagesForChat(index, charName, chatName) {
 }
 
 /**
- * 对比磁盘图片目录与全部已知引用（聊天媒体索引 + 角色头像 + 预设预览图），返回孤立图片路径列表
+ * 对比磁盘图片目录与全部已知引用（聊天媒体索引 + 角色头像 + 服装预览图 + 预设预览图），返回孤立图片路径列表
  * @param {string[]} diskPaths
- * @param {{ index?: Object|null, characterStore?: Object|null, promptLibrary?: Object|null }} [refs]
+ * @param {{ index?: Object|null, characterStore?: Object|null, outfitStore?: Object|null, promptLibrary?: Object|null }} [refs]
  * @returns {string[]}
  */
 export function computeOrphanDiskImages(diskPaths = [], {
     index = null,
     characterStore = null,
+    outfitStore = null,
     promptLibrary = null,
 } = {}) {
     const referenced = new Set();
@@ -269,6 +271,12 @@ export function computeOrphanDiskImages(diskPaths = [], {
 
     if (characterStore) {
         for (const a of collectCharacterAvatarAssets(characterStore)) {
+            if (a?.path) referenced.add(normalizeMediaPath(a.path));
+        }
+    }
+
+    if (outfitStore) {
+        for (const a of collectOutfitPreviewAssets(outfitStore)) {
             if (a?.path) referenced.add(normalizeMediaPath(a.path));
         }
     }

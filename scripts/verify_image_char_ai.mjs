@@ -95,9 +95,9 @@ test('parseCharacterAiOutput parses fenced [char_meta|...] and [field|...], hand
     const raw = [
         '好的，以下为整理结果：',
         '```text',
-        '[char_meta|name:新主角|aliases:小主, Protagonist|group:现代日常|notes:改为冬季校服并补全背面]',
+        '[char_meta|name:新主角|aliases:小主, Protagonist|group:现代日常|notes:改为冬季风格并补全背面]',
         '[field|id:hair|mode:replace|tags:1.2::silver hair::, twintails, ribbon]',
-        '[field|id:默认上装|mode:append|tags:navy blazer, red scarf]',
+        '[field|id:可摘配饰|mode:append|tags:navy scarf, silver earring]',
         '[field|key:uc|tags:long hair, lowres]',
         '[field|id:unknown_slot|tags:halo, floating crystals]',
         '```',
@@ -107,9 +107,9 @@ test('parseCharacterAiOutput parses fenced [char_meta|...] and [field|...], hand
     assert.equal(parsed.meta.name, '新主角');
     assert.deepEqual(parsed.meta.aliases, ['小主', 'Protagonist']);
     assert.equal(parsed.meta.group, '现代日常');
-    assert.equal(parsed.meta.notes, '改为冬季校服并补全背面');
+    assert.equal(parsed.meta.notes, '改为冬季风格并补全背面');
     assert.equal(parsed.fieldSuggestions.length, 3);
-    assert.deepEqual(parsed.fieldSuggestions.map(s => s.fieldId), ['hair', 'outfit_upper', 'uc']);
+    assert.deepEqual(parsed.fieldSuggestions.map(s => s.fieldId), ['hair', 'accessories', 'uc']);
     assert.equal(parsed.fieldSuggestions[1].mode, 'append');
     assert.equal(parsed.unmapped.length, 1);
     assert.equal(parsed.unmapped[0].rawId, 'unknown_slot');
@@ -127,7 +127,7 @@ test('planCharacterAiApply merges append/replace fields accurately and preserves
         extendsCharId: 'parent_1',
         fields: {
             hair: 'short hair',
-            outfit_upper: 'white shirt',
+            accessories: 'white ribbon',
             eyes: 'amber eyes',
         },
         defaultOverrides: { eyewear: 'off' },
@@ -136,13 +136,13 @@ test('planCharacterAiApply merges append/replace fields accurately and preserves
     const parsed = parseCharacterAiOutput([
         '[char_meta|name:被改名|aliases:NewAlias|group:新组]',
         '[field|id:hair|mode:replace|tags:long silver hair]',
-        '[field|id:outfit_upper|mode:append|tags:black blazer, WHITE SHIRT]',
+        '[field|id:accessories|mode:append|tags:silver earring, WHITE RIBBON]',
         '[field|id:uc|mode:replace|tags:short hair]',
     ].join('\n'), fields);
 
     const plan = planCharacterAiApply(baseChar, parsed, {
         hair: { selected: true, mode: 'replace', tags: 'long silver hair' },
-        outfit_upper: { selected: true, mode: 'append', tags: 'black blazer, WHITE SHIRT' },
+        accessories: { selected: true, mode: 'append', tags: 'silver earring, WHITE RIBBON' },
         uc: { selected: false, mode: 'replace', tags: 'short hair' },
     }, {
         fields,
@@ -155,11 +155,11 @@ test('planCharacterAiApply merges append/replace fields accurately and preserves
     assert.equal(plan.nextChar.group, '旧组');
     assert.equal(plan.nextChar.extendsCharId, 'parent_1');
     assert.equal(plan.nextChar.fields.hair, 'long silver hair');
-    assert.equal(plan.nextChar.fields.outfit_upper, 'white shirt, black blazer');
+    assert.equal(plan.nextChar.fields.accessories, 'white ribbon, silver earring');
     assert.equal(plan.nextChar.fields.eyes, 'amber eyes');
     assert.equal(plan.nextChar.fields.uc, undefined);
     assert.equal(plan.nextChar.avatarPath, 'user/images/ccore_images/char_avatar_1.png');
-    assert.equal(DEFAULT_CHAR_AI_PROMPT_LABEL, '角色库AI建卡与改字段');
+    assert.equal(DEFAULT_CHAR_AI_PROMPT_LABEL, '角色库默认提示词');
 });
 
 console.log(`All ${passed} character AI checks passed.`);

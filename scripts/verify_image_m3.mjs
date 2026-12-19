@@ -70,13 +70,13 @@ function assertDeepEqual(actual, expected, msg) {
 }
 
 // ============================================================
-// 1. 22 个默认字段与数据模型归一化（含 head_back、torso 组日常/隐私正背 8 项、v1/v2/v3→v4 迁移）
+// 1. 20 个默认字段与数据模型归一化（v6 移除 outfit_upper/outfit_lower，改由服装库管理）
 // ============================================================
 const defaultFields = createDefaultFields();
-assert(defaultFields.length === 22, 'DEFAULT_CHARACTER_FIELDS 包含全部 22 个默认字段');
+assert(defaultFields.length === 20, 'DEFAULT_CHARACTER_FIELDS 包含全部 20 个默认字段');
 assert(
-    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,body,eyes,face_marks,head_back,body_marks,back_detail,eyewear,accessories,outfit_upper,outfit_lower,sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
-    '22 个默认字段 key 与顺序已包含 canon、head_back、sfw_* 与 nsfw_*',
+    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,body,eyes,face_marks,head_back,body_marks,back_detail,eyewear,accessories,sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
+    '20 个默认字段 key 与顺序已包含 canon、head_back、sfw_* 与 nsfw_*',
 );
 assert(
     defaultFields.find(f => f.id === 'uc')?.role === 'negative'
@@ -121,10 +121,10 @@ const customPreserved = mergeDefaultFieldsInto([
     { id: 'wing_style', key: 'wings', label: '翅膀', group: 'detail', role: 'positive', default: 'on', when: { view: ['back'] } },
 ]);
 assert(
-    customPreserved.length === 23
+    customPreserved.length === 21
     && customPreserved.find(f => f.id === 'eyewear')?.default === 'off'
     && customPreserved.some(f => f.id === 'wing_style' && f.key === 'wings' && f.group === 'torso'),
-    'mergeDefaultFieldsInto 恢复默认 22 项同时将旧 detail 字段无损归入 torso',
+    'mergeDefaultFieldsInto 恢复默认 20 项同时将旧 detail 字段无损归入 torso',
 );
 
 // 旧 schemaVersion=1 / schemaVersion=3 自动补齐 head_back、nsfw_back_upper 与 4 个日常 sfw_* 字段（保留自定义字段）
@@ -138,7 +138,7 @@ const legacyV1Upgraded = normalizeImageCharacterStore({
     characters: [{ id: 'c1', name: '测试角色', group: '  现代组  ', fields: { custom_wing: 'white wings' } }],
 });
 assert(
-    legacyV1Upgraded.schemaVersion === 5
+    legacyV1Upgraded.schemaVersion === 6
     && legacyV1Upgraded.fields.length === 9
     && legacyV1Upgraded.fields.slice(0, 4).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
     && legacyV1Upgraded.fields[5].id === 'nsfw_back_upper'
@@ -147,7 +147,7 @@ assert(
     && legacyV1Upgraded.fields[8].when.head.join(',') === 'on'
     && legacyV1Upgraded.characters[0].group === '现代组'
     && legacyV1Upgraded.characters[0].fields.custom_wing === 'white wings',
-    '旧 schemaVersion=1 文档自动无损升级至 v5（补齐 nsfw_back_upper、4 项日常身形、head_back 与 head 维度并保留自定义字段）',
+    '旧 schemaVersion=1 文档自动无损升级至 v6（补齐 nsfw_back_upper、4 项日常身形、head_back 与 head 维度并保留自定义字段）',
 );
 
 const legacyV3Upgraded = normalizeImageCharacterStore({
@@ -160,11 +160,11 @@ const legacyV3Upgraded = normalizeImageCharacterStore({
     characters: [],
 });
 assert(
-    legacyV3Upgraded.schemaVersion === 5
+    legacyV3Upgraded.schemaVersion === 6
     && legacyV3Upgraded.fields.map(f => f.id).join(',') === 'face_marks,head_back,body_marks,custom_aura'
     && legacyV3Upgraded.fields[0].when.head.join(',') === 'on'
     && legacyV3Upgraded.fields[1].when.head.join(',') === 'on',
-    'schemaVersion=3 无损升级至 v5：插入 head_back 并自动为头部字段补齐 head:[on]',
+    'schemaVersion=3 无损升级至 v6：插入 head_back 并自动为头部字段补齐 head:[on]',
 );
 
 const legacyV4Upgraded = normalizeImageCharacterStore({
@@ -176,10 +176,10 @@ const legacyV4Upgraded = normalizeImageCharacterStore({
     characters: [],
 });
 assert(
-    legacyV4Upgraded.schemaVersion === 5
+    legacyV4Upgraded.schemaVersion === 6
     && legacyV4Upgraded.fields[0].when.head.join(',') === 'on'
     && legacyV4Upgraded.fields[1].when.head.length === 0,
-    'schemaVersion=4 无损升级至 v5：仅头部相关字段自动写入 head:[on]，躯干字段保持不限',
+    'schemaVersion=4 无损升级至 v6：仅头部相关字段自动写入 head:[on]，躯干字段保持不限',
 );
 
 const legacyV2Upgraded = normalizeImageCharacterStore({
@@ -190,12 +190,12 @@ const legacyV2Upgraded = normalizeImageCharacterStore({
     ],
 });
 assert(
-    legacyV2Upgraded.schemaVersion === 5
-    && legacyV2Upgraded.fields.length === 7
-    && legacyV2Upgraded.fields.slice(1, 5).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
-    && legacyV2Upgraded.fields[5].group === 'torso'
-    && legacyV2Upgraded.fields[6].id === 'head_back',
-    '旧 schemaVersion=2 文档自动无损升级至 v5（detail→torso，补齐日常 4 字段与 head_back）',
+    legacyV2Upgraded.schemaVersion === 6
+    && legacyV2Upgraded.fields.length === 6
+    && legacyV2Upgraded.fields.slice(0, 4).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
+    && legacyV2Upgraded.fields[4].group === 'torso'
+    && legacyV2Upgraded.fields[5].id === 'head_back',
+    '旧 schemaVersion=2 文档自动无损升级至 v6（detail→torso，移除 outfit_lower，补齐日常 4 字段与 head_back）',
 );
 
 // 保留 chatOverrides 的显式空数组 []，清理悬挂 charId
@@ -214,8 +214,7 @@ const storeDoc = normalizeImageCharacterStore({
                 eyes: 'blue eyes',
                 back_detail: 'twin braids at back',
                 eyewear: 'red-framed glasses',
-                outfit_upper: 'white shirt',
-                outfit_lower: 'pleated skirt',
+                accessories: 'silver necklace',
                 nsfw_upper: 'bare breasts',
                 nsfw_back_upper: 'bare back, shoulder blades',
                 nsfw_lower: 'front lower nsfw',
@@ -237,7 +236,7 @@ const storeDoc = normalizeImageCharacterStore({
                 gender: '1boy',
                 hair: 'short black hair',
                 eyes: 'amber eyes',
-                outfit_upper: 'black coat',
+                accessories: 'black watch',
             },
         },
     ],
@@ -335,7 +334,7 @@ const resAddDrop = resolveCharacterEntryCore({
         view: 'front',
         upper: 'sfw',
         lower: 'sfw',
-        add: ['outfit_upper', 'back_detail'],
+        add: ['accessories', 'back_detail'],
         drop: ['eyes', 'back_detail'],
     },
     pos: 'C3',
@@ -343,19 +342,19 @@ const resAddDrop = resolveCharacterEntryCore({
     uc: '',
 }, storeDoc);
 assert(
-    resAddDrop.prompt.includes('white shirt')
+    resAddDrop.prompt.includes('silver necklace')
     && !resAddDrop.prompt.includes('blue eyes')
     && !resAddDrop.prompt.includes('twin braids at back'),
-    '3 步优先级：add 启用 outfit_upper，drop 最高优先级排除 eyes 与同在 add 中的 back_detail',
+    '3 步优先级：add 启用 accessories，drop 最高优先级排除 eyes 与同在 add 中的 back_detail',
 );
 
 // 3.5 toggleFieldInCharRef 芯片往返切换
-const outfitUpperField = storeDoc.fields.find(f => f.id === 'outfit_upper');
+const accessoriesField = storeDoc.fields.find(f => f.id === 'accessories');
 const eyesField = storeDoc.fields.find(f => f.id === 'eyes');
 let refDraft = { charId: 'char_a', name: '角色A', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] };
-refDraft = toggleFieldInCharRef(refDraft, outfitUpperField, charA, storeDoc.fields, true);
-assertDeepEqual(refDraft.add, ['outfit_upper'], 'toggleFieldInCharRef 开启默认关字段自动写入 add');
-refDraft = toggleFieldInCharRef(refDraft, outfitUpperField, charA, storeDoc.fields, false);
+refDraft = toggleFieldInCharRef(refDraft, accessoriesField, charA, storeDoc.fields, true);
+assertDeepEqual(refDraft.add, ['accessories'], 'toggleFieldInCharRef 开启默认关字段自动写入 add');
+refDraft = toggleFieldInCharRef(refDraft, accessoriesField, charA, storeDoc.fields, false);
 assertDeepEqual(refDraft.add, [], 'toggleFieldInCharRef 切回基线关闭态自动清空冗余 add');
 refDraft = toggleFieldInCharRef(refDraft, eyesField, charA, storeDoc.fields, false);
 assertDeepEqual(refDraft.drop, ['eyes'], 'toggleFieldInCharRef 关闭基线启用字段自动写入 drop');
@@ -382,12 +381,12 @@ assert(
 // ============================================================
 const dirEntryA = buildCharLibEntry(charA, storeDoc.fields);
 assert(
-    dirEntryA === '[charlib|name:角色A|alias:小A,XiaoA|on:gender,hair,eyes,eyewear,uc|off:back_detail,outfit_upper,outfit_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower]',
+    dirEntryA === '[charlib|name:角色A|alias:小A,XiaoA|on:gender,hair,eyes,eyewear,uc|off:back_detail,accessories,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower]',
     'buildCharLibEntry 生成极简 [charlib|...] 目录（仅非空字段且反映 defaultOverrides）',
 );
 
 const dirText = buildCharLibDirectory(activeFromCard.characters, storeDoc.fields);
-assert(dirText.split('\n').length === 2 && dirText.includes('[charlib|name:角色B|alias:阿B|on:canon,gender,hair,eyes|off:outfit_upper]'), 'buildCharLibDirectory 汇总全部激活角色');
+assert(dirText.split('\n').length === 2 && dirText.includes('[charlib|name:角色B|alias:阿B|on:canon,gender,hair,eyes|off:accessories]'), 'buildCharLibDirectory 汇总全部激活角色');
 
 const defaultWithoutCharLib = buildDefaultImagePlanPrompt({ maxSlots: 3, defaultSize: '832x1216' });
 assert(!defaultWithoutCharLib.includes('{{ccore_image_charlib}}'), '无激活角色时默认规划提示词不附加角色库占位符（向后兼容 M2）');
@@ -410,7 +409,7 @@ assert(
 const parsedWithCharLib = parseImagePlanText(`
 <image>
 [scene|pos:她推开木门|at:after|size:832x1216|tags:1boy, 1girl, ruins, sunlight]
-[char|ref:XiaoA|view:front|upper:sfw|lower:sfw|add:outfit_upper|drop:eyes|at:B3|tags:smiling|uc:extra fingers]
+[char|ref:XiaoA|view:front|upper:sfw|lower:sfw|add:accessories|drop:eyes|at:B3|tags:smiling|uc:extra fingers]
 [char|ref:未知路人|at:D3|tags:1boy, cloak]
 </image>
 `, {
@@ -434,7 +433,7 @@ const assembled = assembleSlotPromptCore(normalizeSlot(parsedWithCharLib.slots[0
     characterResolverFn: (ch) => resolveCharacterEntryCore(ch, storeDoc),
 });
 assert(
-    assembled.request.characters[0].prompt === '1girl, short silver hair, red-framed glasses, white shirt, smiling'
+    assembled.request.characters[0].prompt === '1girl, short silver hair, red-framed glasses, silver necklace, smiling'
     && assembled.request.characters[0].uc === 'long hair, extra fingers'
     && assembled.preview.characters[1].missing === true
     && assembled.preview.characters[1].warning.includes('未知路人'),
@@ -453,7 +452,7 @@ assert(
 );
 
 const roundTrip = serializeImagePlanToTags({ slots: parsedWithCharLib.slots });
-assert(roundTrip.includes('[char|ref:角色A|add:outfit_upper|drop:eyes|at:B3|tags:smiling|uc:extra fingers]'), 'serializeImagePlanToTags 保留规范名称与 add/drop');
+assert(roundTrip.includes('[char|ref:角色A|add:accessories|drop:eyes|at:B3|tags:smiling|uc:extra fingers]'), 'serializeImagePlanToTags 保留规范名称与 add/drop');
 
 // ============================================================
 // 6. 角色卡改名悬空检测与绑定重映射 / 清理
@@ -618,11 +617,11 @@ const variantChar = {
     fields: {
         hair: 'long silver hair',
         body_marks: 'pointed ears',
-        outfit_upper: 'mage robe',
+        accessories: 'magic amulet',
     },
     defaultOverrides: {
         eyewear: 'off',
-        outfit_upper: 'on',
+        accessories: 'on',
     },
 };
 
@@ -696,10 +695,10 @@ assert(
     && !resVariantFront.prompt.includes('long black hair')
     && !resVariantFront.prompt.includes('round glasses')
     && resVariantFront.prompt.includes('pointed ears')
-    && resVariantFront.prompt.includes('mage robe')
+    && resVariantFront.prompt.includes('magic amulet')
     && resVariantFront.prompt.includes('small breasts, narrow shoulders')
     && resVariantFront.uc === 'large breasts',
-    'resolveCharacterEntryCore 变体端到端装配：继承 gender/sfw_upper/uc、覆盖 hair、屏蔽 eyewear 并启用 outfit_upper',
+    'resolveCharacterEntryCore 变体端到端装配：继承 gender/sfw_upper/uc、覆盖 hair、屏蔽 eyewear 并启用 accessories',
 );
 
 // 基底未在当前聊天激活时，激活变体仍能在 [charlib|...] 中输出完整继承字段
@@ -707,7 +706,7 @@ const activeVariantDir = buildCharLibDirectory([extStore.characters[1]], extStor
 assert(
     activeVariantDir.includes('[charlib|name:身形角色（奇幻）|alias:角色奇幻版|on:')
     && activeVariantDir.includes('gender')
-    && activeVariantDir.includes('outfit_upper')
+    && activeVariantDir.includes('accessories')
     && activeVariantDir.includes('sfw_upper')
     && activeVariantDir.includes('off:eyewear'),
     'buildCharLibDirectory 传入完整角色池后，未激活基底时变体仍输出继承后的 on/off 目录',
@@ -903,7 +902,7 @@ assert(
     && overwrittenAlice.fields.face_marks === 'mole under left eye'
     && overwrittenAlice.fields.head_back === 'braided hair back, black ribbon'
     && overwrittenAlice.fields.eyes === 'emerald eyes'
-    && overwrittenAlice.fields.outfit_upper === 'school uniform'
+    && overwrittenAlice.fields.outfit_upper === undefined
     && overwrittenAlice.fields.uc === 'lowres, bad hands'
     && overwrittenAlice.avatarPath === 'user/images/ccore_images/alice_new_2.png'
     && overwrittenAlice.avatarPaths.includes('user/images/ccore_images/torso_base.jpg')

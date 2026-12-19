@@ -231,6 +231,44 @@ export function collectCharacterAvatarAssets(characterStore) {
 }
 
 /**
+ * 收集服装库中的全部服装预览图资产
+ * @param {Object} outfitStore
+ * @returns {Array<Object>}
+ */
+export function collectOutfitPreviewAssets(outfitStore) {
+    const outfits = Array.isArray(outfitStore?.outfits) ? outfitStore.outfits : [];
+    const results = [];
+
+    for (const o of outfits) {
+        if (!o || typeof o !== 'object') continue;
+        const rawList = [];
+        if (o.previewPath) rawList.push(o.previewPath);
+        if (Array.isArray(o.previewPaths)) rawList.push(...o.previewPaths);
+
+        const seen = new Set();
+        const activeClean = normalizeMediaPath(o.previewPath);
+        for (const raw of rawList) {
+            const clean = normalizeMediaPath(raw);
+            if (!clean || seen.has(clean)) continue;
+            seen.add(clean);
+            results.push({
+                key: makeCcoreFavKey(clean),
+                source: 'ccore',
+                cat: 'ccore_outfit',
+                outfitId: o.id || '',
+                outfitName: o.name || '未命名服装',
+                group: o.group || '未分组',
+                path: clean,
+                isCurrentPreview: clean === activeClean,
+                createdAt: Number(o.updatedAt) || 0,
+            });
+        }
+    }
+
+    return results;
+}
+
+/**
  * 收集提示词库 `type: 'image'` 画风预设的独立预览图资产
  * @param {Object} promptLibrary
  * @returns {Array<Object>}
@@ -357,7 +395,7 @@ export function toggleFavoriteInStoreData(favData, entry) {
     }
 
     const now = Date.now();
-    const cat = ['ccore_chat', 'ccore_char', 'ccore_preset'].includes(entry?.cat)
+    const cat = ['ccore_chat', 'ccore_char', 'ccore_outfit', 'ccore_preset'].includes(entry?.cat)
         ? entry.cat
         : 'ccore_chat';
 

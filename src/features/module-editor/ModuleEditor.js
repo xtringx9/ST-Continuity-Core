@@ -6,7 +6,6 @@
 import { translate } from '../../../../../../i18n.js';
 import configManager from '../../singleton/configManager.js';
 import { debugLog, infoLog, errorLog } from '../../utils/logger.js';
-import { renderGlobalSettings } from './GlobalSettings.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { addAiButtonsToAllMessages } from '../../ui/messageAiButton.js';
 import { refreshOnModuleConfigChange } from '../../core/contextBottomUI.js';
@@ -30,12 +29,8 @@ import { initTextareaExpander } from '../../shared/textareaExpander.js';
 // === 状态管理 ===
 let originalModules = []; // 保存时用于比较的原始模块列表
 let currentModules = []; // 当前编辑的模块列表副本
-let originalGlobalSettings = {}; // 保存时用于比较的原始全局设置
-let currentGlobalSettings = {}; // 当前编辑的全局设置副本
 let originalGlobalAsyncConfig = {}; // 保存时用于比较的全局异步配置（async_config）
 let currentGlobalAsyncConfig = {}; // 当前编辑的全局异步配置
-let originalInject = {}; // 保存时用于比较的宏注入配置（module_config.inject）
-let currentInject = {}; // 当前编辑的宏注入配置草稿
 let selectedModuleId = null; // 记录当前选中的模块 ID
 let activeDetailTab = 'module-detail-settings'; // 记录当前详情页的活动Tab
 let activeViewSectionId = 'view-modules'; // 当前主视图的活动ID
@@ -126,8 +121,9 @@ export function initModuleEditor(iframeDocument) {
     // 顶栏版本号（以 manifest.json 为准，异步补写；失败时保持常量兜底）
     syncHeaderVersion(doc);
 
-    // 从 localStorage 加载上次打开的页面
-    activeViewSectionId = localStorage.getItem('continuity_editor_last_tab') || 'view-modules';
+    // 从 localStorage 加载上次打开的页面（旧 view-settings 已并入「生成任务 → 模块」）
+    const savedTab = localStorage.getItem('continuity_editor_last_tab') || 'view-modules';
+    activeViewSectionId = savedTab === 'view-settings' ? 'view-generators' : savedTab;
 
     // 加载真实数据 (深拷贝以避免直接修改引用，直到保存)
     const modules = configManager.getModules(true); // true 表示获取所有模块(包括禁用的)
@@ -135,17 +131,9 @@ export function initModuleEditor(iframeDocument) {
     resyncModuleOrders(); // 让 order 与数组 index 保持一致，避免宏输出顺序与编辑器显示顺序脱节
     originalModules = JSON.parse(JSON.stringify(currentModules));
 
-    // 加载全局设置
-    originalGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings()));
-    currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
-
-    // 全局异步（顶层 async_config）加载；模块/配图/番外的任务级异步已统一迁至 GeneratorSettings
+    // 全局异步（顶层 async_config）加载；模块设置与任务级异步已统一迁至 GeneratorSettings
     originalGlobalAsyncConfig = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig()));
     currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
-
-    // 宏注入配置（module_config.inject）同样按「草稿 → 保存」处理
-    originalInject = configManager.getMacroInjectConfig();
-    currentInject = JSON.parse(JSON.stringify(originalInject));
 
     // 初始化视图
     renderModuleList();
@@ -165,7 +153,6 @@ export function initModuleEditor(iframeDocument) {
     }
 
     renderToolbox(doc, currentModules);
-    renderGlobalSettings(doc, currentGlobalSettings, checkForChanges, currentInject);
     renderAsyncSettings(doc, {
         containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
         config: currentGlobalAsyncConfig, onChange: checkForChanges,
@@ -515,7 +502,7 @@ function bindNavigationEvents() {
 
 /** 模块三键（导入/导出/保存）仅在这些视图显示 */
 // 模块分组内的页面（导入/导出只适用于这些页面）
-const MODULE_GROUP_VIEWS = new Set(['view-modules', 'view-settings']);
+const MODULE_GROUP_VIEWS = new Set(['view-modules']);
 // 顶栏「保存」适用的页面（全局异步也走模块保存流程，但不带导入导出）
 const MODULE_HEADER_VIEWS = new Set([...MODULE_GROUP_VIEWS, 'view-global-async']);
 
@@ -966,10 +953,8 @@ function deleteModule(index) {
 
 function checkForChanges() {
     const modulesChanged = JSON.stringify(originalModules) !== JSON.stringify(currentModules);
-    const settingsChanged = JSON.stringify(originalGlobalSettings) !== JSON.stringify(currentGlobalSettings);
     const asyncChanged = JSON.stringify(originalGlobalAsyncConfig) !== JSON.stringify(currentGlobalAsyncConfig);
-    const injectChanged = JSON.stringify(originalInject) !== JSON.stringify(currentInject);
-    const hasChanges = modulesChanged || settingsChanged || asyncChanged || injectChanged;
+    const hasChanges = modulesChanged || asyncChanged;
 
     const saveBtn = doc.getElementById('header-save-btn');
     if (saveBtn) {
@@ -992,10 +977,9 @@ async function onImportClick() {
 
     let changesMade = false;
 
-    // 1. 导入全局设置
+    // 1. 导入全局设置（转发给「生成任务 → 模块 → 设置」）
     if (importData.globalSettings) {
-        currentGlobalSettings = { ...currentGlobalSettings, ...importData.globalSettings }; // 合并导入的设置
-        renderGlobalSettings(doc, currentGlobalSettings, checkForChanges, currentInject); // 重新渲染全局设置视图
+        window.dispatchEvent(new CustomEvent('ccore-module-settings-imported', { detail: importData.globalSettings }));
         changesMade = true;
     }
 
@@ -1077,8 +1061,8 @@ function clearAllModules() {
 }
 
 function confirmAndSave() {
-    // 仅传全局异步配置 diff（模块异步已迁入「生成任务」独立保存）
-    const summary = generateChangesSummary(originalModules, currentModules, originalGlobalSettings, currentGlobalSettings, null, null, null, null, originalGlobalAsyncConfig, currentGlobalAsyncConfig, originalInject, currentInject);
+    // 仅传模块配置与全局异步配置 diff（模块设置与宏注入已迁入「生成任务 → 模块」独立保存）
+    const summary = generateChangesSummary(originalModules, currentModules, {}, {}, null, null, null, null, originalGlobalAsyncConfig, currentGlobalAsyncConfig, {}, {});
     const { html, hasChanges } = summary;
 
     const dialog = new IframeDialog(doc);
@@ -1189,18 +1173,10 @@ function saveAll() {
     // 只有模块定义 / 全局设置会改变模块数据与正文样式，才需要清缓存 + 全量重刷；
     // 仅改异步配置（全局异步 / 模块异步，含独立 API 配置）不影响渲染，跳过重刷，
     // 避免 resetModuleStylePool 后已渲染楼层不再注入 CSS 导致正文丢样式。
-    const renderAffectingChanges =
-        JSON.stringify(originalModules) !== JSON.stringify(currentModules) ||
-        JSON.stringify(originalGlobalSettings) !== JSON.stringify(currentGlobalSettings);
+    const renderAffectingChanges = JSON.stringify(originalModules) !== JSON.stringify(currentModules);
 
     configManager.setModules(currentModules);
-    configManager.setGlobalSettings(currentGlobalSettings);
     configManager.setGlobalAsyncConfig(currentGlobalAsyncConfig);
-    // 宏注入配置：只有真的改了才写内存并广播 ccore-macro-inject-changed
-    //（promptInjector 据此重建注入点 + 世界书摘除），避免无关保存去动全局世界书
-    if (JSON.stringify(originalInject) !== JSON.stringify(currentInject)) {
-        configManager.setMacroInjectConfig(currentInject);
-    }
 
     // 取消 setModules/setGlobalSettings/setAsyncConfig 触发的延迟自动保存，直接立即保存
     if (configManager.autoSaveTimeout) {
@@ -1233,9 +1209,7 @@ function saveAll() {
 
     // 保存后，将当前状态设为新的"原始"状态
     originalModules = JSON.parse(JSON.stringify(currentModules));
-    originalGlobalSettings = JSON.parse(JSON.stringify(currentGlobalSettings));
     originalGlobalAsyncConfig = JSON.parse(JSON.stringify(currentGlobalAsyncConfig));
-    originalInject = JSON.parse(JSON.stringify(currentInject));
 
     checkForChanges(); // 更新按钮状态（应变为禁用）
     showSavedFeedback();
@@ -1243,11 +1217,8 @@ function saveAll() {
 
 function restoreAll() {
     currentModules = JSON.parse(JSON.stringify(originalModules));
-    currentGlobalSettings = JSON.parse(JSON.stringify(originalGlobalSettings));
     currentGlobalAsyncConfig = JSON.parse(JSON.stringify(originalGlobalAsyncConfig));
-    currentInject = JSON.parse(JSON.stringify(originalInject));
     renderModuleList();
-    renderGlobalSettings(doc, currentGlobalSettings, checkForChanges, currentInject);
     renderAsyncSettings(doc, {
         containerId: 'view-global-async', prefix: 'gasync', mode: 'global',
         config: currentGlobalAsyncConfig, onChange: checkForChanges,

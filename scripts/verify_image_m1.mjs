@@ -95,7 +95,7 @@ const norm = normalizeImageConfig({
         ],
     },
     prompt: { recentFloors: 99 },
-    display: { maxWidth: 50 },
+    display: { sizeMode: 'percent', maxHeight: 50, widthPercent: 150 },
 });
 assert(norm.nai.mode === 'direct', 'normalizeImageConfig 非法 mode 回退 direct');
 assert(norm.nai.endpoint === DEFAULT_IMAGE_CONFIG.nai.endpoint, 'normalizeImageConfig 空 endpoint 回退默认');
@@ -103,7 +103,7 @@ assert(norm.nai.apiKey === 'pst-abc', 'normalizeImageConfig trim apiKey');
 assert(norm.nai.defaultSize === '896x1152', 'normalizeImageConfig defaultSize 64 对齐');
 assert(norm.nai.steps === 50 && norm.nai.scale === 0, 'normalizeImageConfig 夹紧 steps/scale');
 assert(norm.nai.profiles.length === 1 && norm.nai.profiles[0].id === 'p1', 'normalizeImageConfig 过滤空名并按 id 去重 profiles');
-assert(norm.prompt.recentFloors === 20 && norm.display.maxWidth === 120, 'normalizeImageConfig 夹紧 recentFloors/maxWidth');
+assert(norm.prompt.recentFloors === 20 && norm.display.sizeMode === 'percent' && norm.display.maxHeight === 120 && norm.display.widthPercent === 100, 'normalizeImageConfig 夹紧 recentFloors/maxHeight/widthPercent');
 
 assert(validateImageConfig(createDefaultImageConfig()).isValid === true, '默认配置通过 validateImageConfig');
 assert(validateImageConfig({ nai: { mode: 'direct', endpoint: 'ftp://bad.local', steps: 28, scale: 5 } }).isValid === false, '拒绝 ftp 协议 endpoint');
@@ -358,7 +358,7 @@ nextDiffCfg.nai.apiKey = 'pst-super-secret-999';
 nextDiffCfg.nai.steps = 32;
 nextDiffCfg.nai.defaultPresetId = 'np_1';
 nextDiffCfg.prompt.promptGroupIds = ['pg_100'];
-nextDiffCfg.display.maxWidth = 500;
+nextDiffCfg.display.maxHeight = 640;
 nextDiffCfg.nai.profiles = [
     { id: 'pf1', name: '官网', mode: 'direct', endpoint: 'https://image.novelai.net', apiKey: 'pst-new-secret-333' },
     { id: 'pf3', name: '新增反代', mode: 'proxy', endpoint: 'https://new.proxy.test', apiKey: 'pst-add-secret-444' },

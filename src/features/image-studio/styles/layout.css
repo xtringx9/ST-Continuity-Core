@@ -2614,14 +2614,16 @@
 
 /* ============ 角色库 tab (#view-characters) ============ */
 /* 仅在 .active 时设 display: flex，避免覆盖 .view-section { display: none } 破坏 tab 切换 */
-#view-characters.active {
+#view-characters.active,
+#view-outfits.active {
     display: flex;
     flex-direction: column;
     overflow: hidden;
     height: 100%;
 }
 
-#view-characters .md-split {
+#view-characters .md-split,
+#view-outfits .md-split {
     flex: 1;
     min-height: 0;
 }
@@ -2689,9 +2691,20 @@
     padding: 8px 10px;
 }
 
-#view-characters .md-sub-aside {
+#view-characters .md-sub-aside,
+#view-outfits .md-sub-aside {
     flex: 0 0 190px;
     width: 190px;
+}
+
+#np-outfit-aside-toggle.active {
+    filter: brightness(0.9);
+}
+
+.np-when-chip.is-inherited-outfit {
+    border-style: dashed;
+    border-color: var(--accent-color, #2563eb);
+    color: var(--accent-color, #2563eb);
 }
 
 .np-char-list-panel {
@@ -3307,17 +3320,20 @@ dialog.np-charlib-dialog::backdrop {
 }
 
 @media (max-width: 768px) {
-    #view-characters .md-sub-body {
+    #view-characters .md-sub-body,
+    #view-outfits .md-sub-body {
         position: relative;
     }
 
-    #view-characters .md-sub-aside:not([hidden]) {
+    #view-characters .md-sub-aside:not([hidden]),
+    #view-outfits .md-sub-aside:not([hidden]) {
         flex: 1 1 auto;
         width: 100%;
         border-right: none;
     }
 
-    #view-characters .md-sub-aside:not([hidden]) + .np-char-detail-panel {
+    #view-characters .md-sub-aside:not([hidden]) + .np-char-detail-panel,
+    #view-outfits .md-sub-aside:not([hidden]) + .np-char-detail-panel {
         display: none;
     }
 

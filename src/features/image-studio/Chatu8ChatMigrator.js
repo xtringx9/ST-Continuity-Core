@@ -161,7 +161,7 @@ async function computeBlobSha256(blob) {
     return `fnv:${bytes.length}:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
-async function fetchHistoryChatWithMeta(charObj, chatFile) {
+export async function fetchHistoryChatWithMeta(charObj, chatFile) {
     const ctx = getStContextSafe();
     const headers = ctx?.getRequestHeaders?.() || {};
     const resp = await fetch('/api/chats/get', {
@@ -178,7 +178,7 @@ async function fetchHistoryChatWithMeta(charObj, chatFile) {
     return { meta, messages };
 }
 
-async function saveHistoryChatWithMeta(charObj, chatFile, meta, messages) {
+export async function saveHistoryChatWithMeta(charObj, chatFile, meta, messages) {
     const ctx = getStContextSafe();
     const headers = ctx?.getRequestHeaders?.() || {};
     const resp = await fetch('/api/chats/save', {

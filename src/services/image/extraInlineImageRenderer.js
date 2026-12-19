@@ -38,10 +38,15 @@ function escapeHtml(text) {
         .replace(/'/g, '&#39;');
 }
 
-function syncDisplayMaxWidth(doc) {
+function syncDisplaySize(doc) {
     if (!doc?.documentElement) return;
-    const width = Number(configManager.getImageConfig()?.display?.maxWidth) || 420;
-    doc.documentElement.style.setProperty('--ccore-img-max-width', `${width}px`);
+    const disp = configManager.getImageConfig()?.display || {};
+    const sizeMode = disp.sizeMode === 'percent' ? 'percent' : 'maxHeight';
+    const maxHeight = Math.max(120, Math.min(2000, Math.round(Number(disp.maxHeight) || 520)));
+    const widthPercent = Math.max(15, Math.min(100, Math.round(Number(disp.widthPercent) || 60)));
+    doc.documentElement.setAttribute('data-ccore-img-size-mode', sizeMode);
+    doc.documentElement.style.setProperty('--ccore-img-max-height', `${maxHeight}px`);
+    doc.documentElement.style.setProperty('--ccore-img-width-percent', `${widthPercent}%`);
 }
 
 const EXTRA_FA_STYLE_ID = 'ccore-extra-fa-style';
@@ -154,7 +159,7 @@ function ensureExtraInlineAssets(doc) {
     if (!doc?.head) return;
     ensureInlineImageCss(doc);
     ensureFontAwesomeInDoc(doc);
-    syncDisplayMaxWidth(doc);
+    syncDisplaySize(doc);
 }
 
 function openExtraLightbox(doc, slot, startImageId) {

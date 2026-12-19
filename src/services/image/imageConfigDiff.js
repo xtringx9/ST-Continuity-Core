@@ -121,12 +121,13 @@ function formatModuleFilterMode(mode, selectedModules = []) {
  * @param {Object} [options]
  * @param {Map<string,string>|Object} [options.presetNameById]
  * @param {Map<string,string>|Object} [options.promptGroupNameById]
+ * @param {Map<string,string>|Object} [options.promptNameById]
  * @returns {{ html: string, hasChanges: boolean, count: number }}
  */
 export function generateImageConfigChangesSummary(originalConfig, draftConfig, options = {}) {
     const orig = normalizeImageConfig(originalConfig);
     const next = normalizeImageConfig(draftConfig);
-    const { presetNameById, promptGroupNameById } = options;
+    const { presetNameById, promptGroupNameById, promptNameById } = options;
 
     const sections = [];
     let count = 0;
@@ -187,6 +188,11 @@ export function generateImageConfigChangesSummary(originalConfig, draftConfig, o
         count++;
         dispItems.push(`<li><strong>规划提示词组:</strong> <span class="change-old">${escapeHtml(formatPromptGroupIds(orig.prompt.promptGroupIds, promptGroupNameById))}</span> → <span class="change-new">${escapeHtml(formatPromptGroupIds(next.prompt.promptGroupIds, promptGroupNameById))}</span></li>`);
     }
+    const formatPromptChoice = (id) => (id ? resolveLookupName(id, promptNameById) : '自动匹配');
+    pushField(dispItems, '配图规划默认提示词', orig.prompt.planDefaultPromptId, next.prompt.planDefaultPromptId, v => escapeHtml(formatPromptChoice(v)));
+    pushField(dispItems, '角色库默认提示词', orig.prompt.charAiPromptId, next.prompt.charAiPromptId, v => escapeHtml(formatPromptChoice(v)));
+    pushField(dispItems, '服装库默认提示词', orig.prompt.outfitAiPromptId, next.prompt.outfitAiPromptId, v => escapeHtml(formatPromptChoice(v)));
+    pushField(dispItems, '槽位修改默认提示词', orig.prompt.slotEditDefaultPromptId, next.prompt.slotEditDefaultPromptId, v => escapeHtml(formatPromptChoice(v)));
     pushField(
         dispItems,
         '注入正文楼层数',
@@ -207,7 +213,10 @@ export function generateImageConfigChangesSummary(originalConfig, draftConfig, o
     pushField(dispItems, '生成前弹窗选择提示词', orig.async.askPromptBeforeGenerate, next.async.askPromptBeforeGenerate, v => escapeHtml(formatBool(v)));
     pushField(dispItems, '显示生成调试面板', orig.async.showDebug, next.async.showDebug, v => escapeHtml(formatBool(v)));
     pushField(dispItems, '行内自动渲染卡片', orig.display.autoRender, next.display.autoRender, v => escapeHtml(formatBool(v)));
-    pushField(dispItems, '图片最大显示宽度 (px)', orig.display.maxWidth, next.display.maxWidth, v => escapeHtml(String(v)));
+    const fmtSizeMode = (m) => (m === 'percent' ? '按宽度百分比 (%)' : '按最大高度限制 (px)');
+    pushField(dispItems, '图片尺寸限制方式', orig.display.sizeMode, next.display.sizeMode, v => escapeHtml(fmtSizeMode(v)));
+    pushField(dispItems, '图片最大高度 (px)', orig.display.maxHeight, next.display.maxHeight, v => escapeHtml(String(v)));
+    pushField(dispItems, '图片宽度百分比 (%)', orig.display.widthPercent, next.display.widthPercent, v => escapeHtml(String(v)));
     if (dispItems.length > 0) sections.push({ title: '规划提示词与显示', items: dispItems });
 
     if (sections.length === 0) {

@@ -1,12 +1,12 @@
 // src/services/image/imageCharacterModel.js
 // M3 角色库、自定义字段与角色卡/聊天激活绑定数据模型与归一化（零 ST 依赖）。
 
-export const IMAGE_CHARACTER_SCHEMA_VERSION = 5;
+export const IMAGE_CHARACTER_SCHEMA_VERSION = 6;
 
 export const FIELD_GROUPS = Object.freeze(['base', 'accessory', 'torso', 'negative']);
 export const FIELD_GROUP_LABELS = Object.freeze({
     base: '基础外貌',
-    accessory: '服饰与配饰',
+    accessory: '随身配饰',
     torso: '躯干 / 上下身',
     negative: '角色负面',
 });
@@ -140,29 +140,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         default: 'off',
         when: { view: [], head: [], upper: [], lower: [] },
         order: 11,
-        llmHint: '耳环、项链、帽子、发饰等',
-    },
-    {
-        id: 'outfit_upper',
-        key: 'outfit_upper',
-        label: '默认上装',
-        group: 'accessory',
-        role: 'positive',
-        default: 'off',
-        when: { view: [], head: [], upper: ['sfw'], lower: [] },
-        order: 12,
-        llmHint: '正文未另写服装时按需 add',
-    },
-    {
-        id: 'outfit_lower',
-        key: 'outfit_lower',
-        label: '默认下装',
-        group: 'accessory',
-        role: 'positive',
-        default: 'off',
-        when: { view: [], head: [], upper: [], lower: ['sfw'] },
-        order: 13,
-        llmHint: '正文未另写服装时按需 add',
+        llmHint: '耳环、项链、纹身饰品等角色常备配饰',
     },
     {
         id: 'sfw_upper',
@@ -172,7 +150,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: ['sfw'], lower: [] },
-        order: 14,
+        order: 12,
         llmHint: '穿衣/日常态正面与侧面上身身形控制（如 small breasts, narrow shoulders）',
     },
     {
@@ -183,7 +161,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: ['sfw'], lower: [] },
-        order: 15,
+        order: 13,
         llmHint: '穿衣/日常态背面上身身形与肩背线条',
     },
     {
@@ -194,7 +172,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: [], lower: ['sfw'] },
-        order: 16,
+        order: 14,
         llmHint: '穿衣/日常态正面与侧面下身身形（如 slender legs, narrow hips）',
     },
     {
@@ -205,7 +183,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: [], lower: ['sfw'] },
-        order: 17,
+        order: 15,
         llmHint: '穿衣/日常态背面臀腿身形线条',
     },
     {
@@ -216,7 +194,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: ['nsfw'], lower: [] },
-        order: 18,
+        order: 16,
         llmHint: '正面/侧面上身隐私场景自动命中',
     },
     {
@@ -227,7 +205,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: ['nsfw'], lower: [] },
-        order: 19,
+        order: 17,
         llmHint: '背面上身隐私场景自动命中（如裸背、肩胛骨、背脊等）',
     },
     {
@@ -238,7 +216,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front'], head: [], upper: [], lower: ['nsfw'] },
-        order: 20,
+        order: 18,
         llmHint: '仅正面：避免在侧面图强带正面下身词导致腰胯拧正',
     },
     {
@@ -249,7 +227,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: [], lower: ['nsfw'] },
-        order: 21,
+        order: 19,
         llmHint: '背面下身隐私场景自动命中',
     },
     {
@@ -260,7 +238,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'negative',
         default: 'on',
         when: { view: [], head: [], upper: [], lower: [] },
-        order: 22,
+        order: 20,
         llmHint: '自动并入 Character UC（如短发角色填 long hair）',
     },
 ]);
@@ -306,7 +284,7 @@ export function createFieldId(preferredKey = '') {
 }
 
 /**
- * 返回 22 个默认字段的深拷贝
+ * 返回 20 个默认字段的深拷贝
  * @returns {Array<Object>}
  */
 export function createDefaultFields() {
@@ -322,7 +300,7 @@ export function createDefaultFields() {
 }
 
 /**
- * 创建空白角色库存储文档（含默认 22 个字段）
+ * 创建空白角色库存储文档（含默认 20 个字段）
  * @returns {Object}
  */
 export function createEmptyImageCharacterStore() {
@@ -527,6 +505,21 @@ export function normalizeCharacterEntry(rawChar) {
         }
     }
 
+    const outfitIds = [];
+    const seenOutfit = new Set();
+    if (Array.isArray(src.outfitIds)) {
+        for (const rawOid of src.outfitIds) {
+            const oid = String(rawOid ?? '').trim();
+            if (!oid || seenOutfit.has(oid)) continue;
+            seenOutfit.add(oid);
+            outfitIds.push(oid);
+        }
+    }
+    const defaultOutfitId = typeof src.defaultOutfitId === 'string' ? src.defaultOutfitId.trim() : '';
+    if (defaultOutfitId && !seenOutfit.has(defaultOutfitId)) {
+        outfitIds.unshift(defaultOutfitId);
+    }
+
     return {
         id,
         name,
@@ -535,6 +528,8 @@ export function normalizeCharacterEntry(rawChar) {
         aliases,
         avatarPath,
         avatarPaths,
+        outfitIds,
+        defaultOutfitId,
         fields,
         defaultOverrides,
     };
@@ -685,11 +680,41 @@ export function resolveEffectiveCharacter(character, characters = [], { maxDepth
         }
     }
 
+    const ownOutfitIds = Array.isArray(character.outfitIds)
+        ? character.outfitIds.map(x => String(x || '').trim()).filter(Boolean)
+        : [];
+    const ownDefaultOutfitId = typeof character.defaultOutfitId === 'string' ? character.defaultOutfitId.trim() : '';
+    let mergedOutfitIds = [...new Set(ownOutfitIds)];
+    let mergedDefaultOutfitId = ownDefaultOutfitId;
+    if (mergedDefaultOutfitId && !mergedOutfitIds.includes(mergedDefaultOutfitId)) {
+        mergedOutfitIds.unshift(mergedDefaultOutfitId);
+    }
+    let inheritedOutfits = false;
+    if (mergedOutfitIds.length === 0 && !mergedDefaultOutfitId) {
+        for (const ancestor of chain) {
+            const ancIds = Array.isArray(ancestor?.outfitIds)
+                ? ancestor.outfitIds.map(x => String(x || '').trim()).filter(Boolean)
+                : [];
+            const ancDef = typeof ancestor?.defaultOutfitId === 'string' ? ancestor.defaultOutfitId.trim() : '';
+            if (ancIds.length > 0 || ancDef) {
+                mergedOutfitIds = [...new Set(ancIds)];
+                mergedDefaultOutfitId = ancDef;
+                if (mergedDefaultOutfitId && !mergedOutfitIds.includes(mergedDefaultOutfitId)) {
+                    mergedOutfitIds.unshift(mergedDefaultOutfitId);
+                }
+                inheritedOutfits = true;
+                break;
+            }
+        }
+    }
+
     return {
         character: {
             ...character,
             avatarPath: mergedAvatar,
             avatarPaths: mergedAvatarPaths,
+            outfitIds: mergedOutfitIds,
+            defaultOutfitId: mergedDefaultOutfitId,
             fields: mergedFields,
             defaultOverrides: mergedOverrides,
         },
@@ -699,6 +724,7 @@ export function resolveEffectiveCharacter(character, characters = [], { maxDepth
         inheritedFieldIds,
         overriddenFieldIds,
         inheritedAvatar,
+        inheritedOutfits,
     };
 }
 
@@ -906,6 +932,16 @@ export function normalizeImageCharacterStore(raw) {
         });
     }
 
+    if (rawVersion < 6 && Array.isArray(rawFields)) {
+        rawFields = rawFields.filter(f => {
+            if (!f || typeof f !== 'object') return false;
+            const fid = String(f.id || '').trim().toLowerCase();
+            const fkey = String(f.key || '').trim().toLowerCase();
+            return fid !== 'outfit_upper' && fid !== 'outfit_lower'
+                && fkey !== 'outfit_upper' && fkey !== 'outfit_lower';
+        });
+    }
+
     const fields = normalizeFieldsList(rawFields);
 
     const rawChars = Array.isArray(raw.characters) ? raw.characters : [];
@@ -913,6 +949,12 @@ export function normalizeImageCharacterStore(raw) {
     const usedCharIds = new Set();
     for (const rc of rawChars) {
         const norm = normalizeCharacterEntry(rc);
+        if (rawVersion < 6) {
+            delete norm.fields.outfit_upper;
+            delete norm.fields.outfit_lower;
+            delete norm.defaultOverrides.outfit_upper;
+            delete norm.defaultOverrides.outfit_lower;
+        }
         let id = norm.id;
         if (usedCharIds.has(id)) {
             id = createCharacterId();
@@ -934,7 +976,7 @@ export function normalizeImageCharacterStore(raw) {
 }
 
 /**
- * 恢复默认 22 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
+ * 恢复默认 20 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
  * @param {Array<Object>} existingFields
  * @returns {Array<Object>}
  */
@@ -1198,4 +1240,32 @@ export function findOrphanAvatarPaths(candidatePaths = [], remainingCharacters =
         }
     }
     return orphans;
+}
+
+/**
+ * 纯函数：从角色列表中移除指定服装 ID 的关联与默认引用
+ * @param {Array<Object>} characters
+ * @param {string} outfitId
+ * @returns {{ characters: Array<Object>, changedCount: number }}
+ */
+export function removeOutfitReferencesFromCharacters(characters = [], outfitId = '') {
+    const targetId = String(outfitId || '').trim();
+    const list = Array.isArray(characters) ? characters : [];
+    if (!targetId) return { characters: list, changedCount: 0 };
+
+    let changedCount = 0;
+    const next = list.map((ch) => {
+        if (!ch || typeof ch !== 'object') return ch;
+        const ids = Array.isArray(ch.outfitIds) ? ch.outfitIds : [];
+        const hasInIds = ids.includes(targetId);
+        const isDefault = ch.defaultOutfitId === targetId;
+        if (!hasInIds && !isDefault) return ch;
+        changedCount += 1;
+        return {
+            ...ch,
+            outfitIds: ids.filter(id => id !== targetId),
+            defaultOutfitId: isDefault ? '' : ch.defaultOutfitId,
+        };
+    });
+    return { characters: next, changedCount };
 }

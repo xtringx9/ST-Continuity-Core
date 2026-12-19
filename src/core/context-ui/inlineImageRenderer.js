@@ -89,10 +89,16 @@ function supportsHoverFine() {
         && window.matchMedia(FINE_HOVER_QUERY).matches;
 }
 
-function syncDisplayMaxWidth() {
-    if (typeof document === 'undefined') return;
-    const width = Number(configManager.getImageConfig()?.display?.maxWidth) || 420;
-    document.documentElement.style.setProperty('--ccore-img-max-width', `${width}px`);
+function syncDisplaySize(doc = null) {
+    const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+    if (!targetDoc?.documentElement) return;
+    const disp = configManager.getImageConfig()?.display || {};
+    const sizeMode = disp.sizeMode === 'percent' ? 'percent' : 'maxHeight';
+    const maxHeight = Math.max(120, Math.min(2000, Math.round(Number(disp.maxHeight) || 520)));
+    const widthPercent = Math.max(15, Math.min(100, Math.round(Number(disp.widthPercent) || 60)));
+    targetDoc.documentElement.setAttribute('data-ccore-img-size-mode', sizeMode);
+    targetDoc.documentElement.style.setProperty('--ccore-img-max-height', `${maxHeight}px`);
+    targetDoc.documentElement.style.setProperty('--ccore-img-width-percent', `${widthPercent}%`);
 }
 
 function shouldRenderInlineImages() {
@@ -629,7 +635,7 @@ export function renderInlineImagesForMessage(mesId) {
 
     ensureHostUiCss();
     ensureInlineImageCss();
-    syncDisplayMaxWidth();
+    syncDisplaySize();
 
     const active = getActiveImagePlan(idx, getOuterSwipeId(idx));
     if (!active || !Array.isArray(active.plan?.slots) || active.plan.slots.length === 0) {
@@ -794,7 +800,7 @@ export function initInlineImageRenderer() {
 
     ensureHostUiCss();
     ensureInlineImageCss();
-    syncDisplayMaxWidth();
+    syncDisplaySize();
     setupInlineImageObserver();
 
     // 触屏点图片外部自动收起底部操作栏
@@ -821,7 +827,7 @@ export function initInlineImageRenderer() {
     });
 
     window.addEventListener('ccore-image-config-changed', () => {
-        syncDisplayMaxWidth();
+        syncDisplaySize();
         scheduleInlineImagesRender(null);
     });
 

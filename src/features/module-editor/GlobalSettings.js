@@ -144,15 +144,11 @@ function renderTristatePromptEditor(idPrefix, title, value, macroName = '') {
  * @param {Function} onChange 设置变更时的回调函数
  * @param {Object} inject 宏注入配置草稿（module_config.inject 的编辑副本，引用）
  */
-export function renderGlobalSettings(doc, settings, onChange, inject) {
-    const container = doc.getElementById('view-settings');
+export function renderGlobalSettings(doc, settings, onChange, inject, targetContainer = null) {
+    const container = targetContainer || doc.getElementById('view-settings');
     if (!container) return;
 
-    container.innerHTML = `
-        <div class="detail-content">
-            <div class="settings-container module-detail-view">
-                    <div class="sticky-title-group" style="margin-bottom:10px;"><span class="sticky-module-name">${translate('ccore_nav_settings')}</span></div>
-                <div id="settings-tab-general" class="detail-tab-panel active">
+    const innerSectionsHtml = `
                 <div class="cc-form-section">
                     <div class="form-section-title">${translate('ccore_title_tag_settings')}</div>
                     <div class="form-grid">
@@ -231,7 +227,15 @@ export function renderGlobalSettings(doc, settings, onChange, inject) {
                 </div>
 
                 <div class="spacer-bottom"></div>
-                </div>
+                `;
+
+    container.innerHTML = targetContainer
+        ? innerSectionsHtml
+        : `
+        <div class="detail-content">
+            <div class="settings-container module-detail-view">
+                <div class="sticky-title-group" style="margin-bottom:10px;"><span class="sticky-module-name">${translate('ccore_nav_settings')}</span></div>
+                <div id="settings-tab-general" class="detail-tab-panel active">${innerSectionsHtml}</div>
             </div>
         </div>
     `;

@@ -21,7 +21,7 @@ import {
 import { parseImagePlanText, mergeImagePlansCore, preserveImagesOnEditedSlots } from '../../services/image/imagePlanParser.js';
 import { splitPlainTextToParagraphs } from '../../services/image/paragraphAnchor.js';
 import { resolvePreset } from '../../services/image/presetResolver.js';
-import { resolveCharacterRefForParser } from '../../services/image/characterResolver.js';
+import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../../services/image/characterResolver.js';
 import { deletePlanDiskImages, IMAGE_SLOT_STATE_EVENT } from '../../services/image/slotImageService.js';
 import { ensureInlineImageCss, openImageSlotEditor } from '../../ui/imageSlotEditorModal.js';
 import { getActiveExtraImagePlanFromVersion } from '../../services/image/extraImageBucketCore.js';
@@ -1595,12 +1595,14 @@ function renderReader(entry) {
     }
     const planIds = Array.isArray(activePlan?.planIds) ? activePlan.planIds : [];
     if (imgVerRowEl) {
-        const showVerRow = isCurrentChat && planIds.length > 1;
+        const showVerRow = isCurrentChat && planIds.length > 0;
         imgVerRowEl.hidden = !showVerRow;
         if (showVerRow && imgVerLabelEl) {
             const curIdx = Math.max(0, planIds.indexOf(activePlan.planSwipeId));
             imgVerLabelEl.textContent = `${curIdx + 1}/${planIds.length}`;
         }
+        if (imgVerPrevBtn) imgVerPrevBtn.disabled = !isCurrentChat || planIds.length <= 1;
+        if (imgVerNextBtn) imgVerNextBtn.disabled = !isCurrentChat || planIds.length <= 1;
     }
     setModifyBtn(imgPlanBtn, '使用「生图」提示词组为当前番外 AI 规划配图');
     setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
@@ -2661,6 +2663,7 @@ function openExtraImageManageDialog() {
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
             resolveCharacterRef: resolveCharacterRefForParser,
+            resolveOutfitRef: resolveOutfitRefForParser,
         });
         if (!Array.isArray(parsed?.slots) || parsed.slots.length === 0) {
             return { ok: false, count: 0, text: `解析失败：${parsed?.errors?.[0] || '未识别到有效的 <ccore_image> / [scene] 标签'}` };

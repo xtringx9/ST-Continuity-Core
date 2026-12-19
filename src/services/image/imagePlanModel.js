@@ -70,6 +70,7 @@ export function normalizeCharRef(rawRef) {
         return {
             charId: '',
             name,
+            outfit: '',
             view: 'front',
             head: 'on',
             upper: 'sfw',
@@ -84,9 +85,13 @@ export function normalizeCharRef(rawRef) {
     const name = typeof rawRef.name === 'string' ? rawRef.name.trim() : '';
     if (!charId && !name) return null;
 
+    const rawOutfit = typeof rawRef.outfit === 'string' ? rawRef.outfit.trim() : '';
+    const outfit = rawOutfit.toLowerCase() === 'none' ? 'none' : rawOutfit;
+
     return {
         charId,
         name,
+        outfit,
         view: CHAR_VIEWS.includes(rawRef.view) ? rawRef.view : 'front',
         head: CHAR_HEAD_STATES.includes(rawRef.head) ? rawRef.head : 'on',
         upper: CHAR_STATES.includes(rawRef.upper) ? rawRef.upper : 'sfw',
@@ -203,12 +208,14 @@ export function normalizeSlot(rawSlot, { index = 0, defaultSize = '832x1216' } =
     }
 
     const rawMig = src.migratedFrom && typeof src.migratedFrom === 'object' ? src.migratedFrom : null;
+    const remappedAtNum = Number(rawMig?.remappedAt);
     const migratedFrom = rawMig && rawMig.source
         ? {
             source: String(rawMig.source).trim(),
             md5: String(rawMig.md5 || '').trim(),
             rawPrompt: String(rawMig.rawPrompt || '').trim(),
             originalTag: String(rawMig.originalTag || '').trim(),
+            ...(Number.isFinite(remappedAtNum) && remappedAtNum > 0 ? { remappedAt: remappedAtNum } : {}),
         }
         : null;
 

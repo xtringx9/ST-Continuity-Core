@@ -3,8 +3,23 @@
 
 import configManager from '../singleton/configManager.js';
 import * as store from '../singleton/promptLibraryStore.js';
-import { buildDefaultImagePlanPrompt } from './image/imagePlanPromptCore.js';
-import { DEFAULT_CHAR_AI_PROMPT_LABEL, buildDefaultCharacterAiPrompt } from './image/characterAiPromptCore.js';
+import {
+    buildDefaultImagePlanPrompt,
+    DEFAULT_SUPPLEMENT_IMAGE_PROMPT_LABEL,
+    buildDefaultSupplementImagePrompt,
+    DEFAULT_SLOT_EDIT_PROMPT_LABEL,
+    buildDefaultSlotEditPrompt,
+} from './image/imagePlanPromptCore.js';
+import {
+    DEFAULT_CHAR_AI_PROMPT_LABEL,
+    LEGACY_CHAR_AI_PROMPT_LABELS,
+    buildDefaultCharacterAiPrompt,
+} from './image/characterAiPromptCore.js';
+import {
+    DEFAULT_OUTFIT_AI_PROMPT_LABEL,
+    LEGACY_OUTFIT_AI_PROMPT_LABELS,
+    buildDefaultOutfitAiPrompt,
+} from './image/outfitAiPromptCore.js';
 import { IMAGE_GROUP_TYPE, DEFAULT_IMAGE_PRESET_GROUP_NAME } from './image/imagePresetCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
@@ -12,6 +27,12 @@ const MIGRATION_VERSION = 3;
 const LEGACY_SIMPLE_GROUP_NAME = '通用提示词组';
 export const DEFAULT_IMAGE_PROMPT_GROUP_NAME = '生图';
 export const DEFAULT_IMAGE_PROMPT_LABEL = '默认配图规划';
+export const IMAGE_PROMPT_PURPOSE_TAGS = Object.freeze({
+    plan: '配图规划',
+    character: '角色库',
+    outfit: '服装库',
+    slotEdit: '槽位修改',
+});
 
 /** 旧 generator.prompts 条目 → 统一候选结构（只读回退用） */
 function legacyGeneratorPromptCandidate(p, gen) {
@@ -253,44 +274,172 @@ function resolveGroupDefaultCandidate(group) {
     return def ? libraryPromptToCandidate(def, group) : null;
 }
 
-/** 弹窗候选组（正文配图）：仅按 image_config.prompt.promptGroupIds 过滤文本提示词组 */
+function hasPurposeTag(prompt, tag) {
+    return Array.isArray(prompt?.tags) && prompt.tags.includes(tag);
+}
+
+function isHelperOnlyPrompt(prompt) {
+    const tags = Array.isArray(prompt?.tags) ? prompt.tags : [];
+    if (tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.plan)) return false;
+    return tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.character)
+        || tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.outfit)
+        || tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.slotEdit)
+        || prompt?.label === DEFAULT_CHAR_AI_PROMPT_LABEL
+        || LEGACY_CHAR_AI_PROMPT_LABELS.includes(prompt?.label)
+        || prompt?.label === DEFAULT_OUTFIT_AI_PROMPT_LABEL
+        || LEGACY_OUTFIT_AI_PROMPT_LABELS.includes(prompt?.label)
+        || prompt?.label === DEFAULT_SLOT_EDIT_PROMPT_LABEL;
+}
+
+/** 弹窗候选组（正文配图）：仅按 image_config.prompt.promptGroupIds 过滤文本提示词组，排除建卡/槽位修改专用条目，并按方案 A 排序 */
 export function getImagePopupGroups() {
     const imgCfg = configManager.getImageConfig();
-    const groupIds = Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : [];
+    const promptCfg = imgCfg?.prompt || {};
+    const groupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    const pinnedId = String(promptCfg.planDefaultPromptId || '').trim();
     const out = [];
     for (const gid of groupIds) {
         const group = store.getPromptGroupById(gid);
         if (!group || !store.isTextGroupType(group.type)) continue;
+        const allPrompts = (group.prompts || []).map(p => libraryPromptToCandidate(p, group));
+        const nonHelpers = allPrompts.filter(p => !isHelperOnlyPrompt(p));
+        const prompts = nonHelpers.length > 0 ? nonHelpers : allPrompts;
+        prompts.sort((a, b) => {
+            const rank = (item) => {
+                if (pinnedId && item.promptId === pinnedId) return 0;
+                if (hasPurposeTag(item, IMAGE_PROMPT_PURPOSE_TAGS.plan)) return 1;
+                return 2;
+            };
+            return rank(a) - rank(b);
+        });
         out.push({
             id: group.id,
             name: group.name,
             role: group.role || 'user',
             type: group.type,
-            prompts: (group.prompts || []).map(p => libraryPromptToCandidate(p, group)),
+            prompts,
         });
     }
     return out;
 }
 
 /**
- * 正文配图默认提示词候选（启用组顺序中首个有内容组的「组默认提示词」）。
+ * 正文配图默认提示词候选（方案 A：独立 planDefaultPromptId 优先 → 带「配图规划」标签 → 排除仅建卡条目后回退组默认）。
  * @returns {Object|null}
  */
 export function resolveDefaultImagePrompt() {
     const imgCfg = configManager.getImageConfig();
-    const groupIds = Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : [];
-    for (const gid of groupIds) {
-        const cand = resolveGroupDefaultCandidate(store.getPromptGroupById(gid));
+    const promptCfg = imgCfg?.prompt || {};
+    const groupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    const boundGroups = groupIds.map(gid => store.getPromptGroupById(gid)).filter(g => g && store.isTextGroupType(g.type));
+    const pinnedId = String(promptCfg.planDefaultPromptId || '').trim();
+
+    if (pinnedId) {
+        for (const group of boundGroups) {
+            const hit = (group.prompts || []).find(p => p && p.id === pinnedId);
+            if (hit) return libraryPromptToCandidate(hit, group);
+        }
+    }
+
+    for (const group of boundGroups) {
+        const prompts = Array.isArray(group.prompts) ? group.prompts : [];
+        const planPrompts = prompts.filter(p => p && hasPurposeTag(p, IMAGE_PROMPT_PURPOSE_TAGS.plan));
+        if (planPrompts.length > 0) {
+            const def = (group.defaultPromptId && planPrompts.find(p => p.id === group.defaultPromptId)) || planPrompts[0];
+            if (def) return libraryPromptToCandidate(def, group);
+        }
+    }
+
+    for (const group of boundGroups) {
+        const prompts = Array.isArray(group.prompts) ? group.prompts : [];
+        const nonHelper = prompts.filter(p => p && !isHelperOnlyPrompt(p));
+        if (nonHelper.length > 0) {
+            const def = (group.defaultPromptId && nonHelper.find(p => p.id === group.defaultPromptId)) || nonHelper[0];
+            if (def) return libraryPromptToCandidate(def, group);
+        }
+    }
+
+    for (const group of boundGroups) {
+        const cand = resolveGroupDefaultCandidate(group);
         if (cand) return cand;
     }
     return null;
+}
+
+/**
+ * 方案 A：收集「生图」提示词组候选，按指定用途的独立默认 ID 与用途标签排序置顶。
+ * @param {{ purposeTag?: string, pinnedPromptId?: string, defaultLabel?: string }} [options]
+ * @returns {Array<{ id: string, groupId: string, groupName: string, label: string, content: string, tags: string[], isPinnedDefault: boolean, isPurposeMatch: boolean }>}
+ */
+export function collectImageGroupPromptCandidates({ purposeTag = '', pinnedPromptId = '', defaultLabel = '' } = {}) {
+    const imgCfg = configManager.getImageConfig();
+    const boundIds = new Set(Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : []);
+    const textGroups = store.getTextPromptGroups();
+    const preferredGroups = [];
+
+    for (const g of textGroups) {
+        if (boundIds.has(g.id) || g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME) {
+            preferredGroups.push(g);
+        }
+    }
+
+    const pinned = String(pinnedPromptId || '').trim();
+    const candidates = [];
+    for (const g of preferredGroups) {
+        for (const p of (g.prompts || [])) {
+            if (!p || !String(p.content || '').trim()) continue;
+            const tags = Array.isArray(p.tags) ? [...p.tags] : [];
+            const isPinnedDefault = Boolean(pinned && p.id === pinned);
+            const isPurposeMatch = Boolean(purposeTag && tags.includes(purposeTag));
+            candidates.push({
+                id: p.id,
+                groupId: g.id,
+                groupName: g.name || '未命名组',
+                label: p.label || '(未命名条目)',
+                content: p.content,
+                tags,
+                isPinnedDefault,
+                isPurposeMatch,
+            });
+        }
+    }
+
+    candidates.sort((a, b) => {
+        const rank = (item) => {
+            if (item.isPinnedDefault) return 0;
+            if (item.isPurposeMatch) return 1;
+            if (defaultLabel && item.label === defaultLabel) return 2;
+            return 3;
+        };
+        return rank(a) - rank(b);
+    });
+
+    return candidates;
+}
+
+/**
+ * 方案 A：更新某个生图子入口绑定的独立默认提示词 ID
+ * @param {'planDefaultPromptId'|'charAiPromptId'|'outfitAiPromptId'|'slotEditDefaultPromptId'} slotKey
+ * @param {string} promptId
+ */
+export function setImageFeatureDefaultPromptId(slotKey, promptId) {
+    if (!['planDefaultPromptId', 'charAiPromptId', 'outfitAiPromptId', 'slotEditDefaultPromptId'].includes(slotKey)) return;
+    const imgCfg = configManager.getImageConfig();
+    const promptCfg = imgCfg?.prompt || {};
+    configManager.setImageConfig({
+        ...imgCfg,
+        prompt: {
+            ...promptCfg,
+            [slotKey]: String(promptId || '').trim(),
+        },
+    });
 }
 
 let seedImagePromptPromise = null;
 
 /**
  * 首次自动在提示词库创建默认「生图」提示词组并写入默认配图规划提示词，同时绑定到 image_config.prompt.promptGroupIds。
- * 使用 image_config.prompt.defaultGroupSeeded 标记避免用户删除或修改后反复重建。
+ * 幂等维护方案 A 用途标签与 planDefaultPromptId。
  */
 export async function ensureDefaultImagePromptGroup() {
     if (seedImagePromptPromise) return seedImagePromptPromise;
@@ -301,39 +450,84 @@ export async function ensureDefaultImagePromptGroup() {
             const imgCfg = configManager.getImageConfig();
             const promptCfg = imgCfg?.prompt || {};
             const existingGroupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+
+            const libGroups = store.getTextPromptGroups();
+            let targetGroup = existingGroupIds.map(id => libGroups.find(g => g.id === id)).find(Boolean)
+                || libGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+                || null;
+
+            // 若已有配置，幂等回填用途标签与 planDefaultPromptId
             if (promptCfg.defaultGroupSeeded === true || existingGroupIds.length > 0) {
+                if (targetGroup) {
+                    let libChanged = false;
+                    let foundPlanPromptId = '';
+                    store.mutatePromptLibrary((doc) => {
+                        const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                        if (!grp || !Array.isArray(grp.prompts)) return;
+                        const planEntry = grp.prompts.find(p => p && p.label === DEFAULT_IMAGE_PROMPT_LABEL);
+                        if (planEntry) {
+                            foundPlanPromptId = planEntry.id;
+                            if (!Array.isArray(planEntry.tags) || planEntry.tags.length === 0) {
+                                planEntry.tags = [IMAGE_PROMPT_PURPOSE_TAGS.plan];
+                                libChanged = true;
+                            }
+                        }
+                    });
+                    if (libChanged) {
+                        await store.savePromptLibraryNow();
+                    }
+                    if (!promptCfg.planDefaultPromptId && foundPlanPromptId) {
+                        setImageFeatureDefaultPromptId('planDefaultPromptId', foundPlanPromptId);
+                    }
+                }
                 return { seeded: false, reason: 'already_configured' };
             }
 
-            const libGroups = store.getTextPromptGroups();
-            let targetGroup = libGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME && (g.prompts || []).length > 0) || null;
-            if (!targetGroup) {
+            let seededPromptId = '';
+            if (!targetGroup || (targetGroup.prompts || []).length === 0) {
                 const defaultContent = buildDefaultImagePlanPrompt({
                     defaultSize: imgCfg?.nai?.defaultSize || '832x1216',
                     includeCharLibGuide: true,
                 });
                 const promptId = store.createLibraryPromptId();
-                const groupId = store.createPromptGroupId();
+                seededPromptId = promptId;
+                const groupId = targetGroup?.id || store.createPromptGroupId();
                 store.mutatePromptLibrary((doc) => {
-                    doc.groups.push({
-                        id: groupId,
-                        name: DEFAULT_IMAGE_PROMPT_GROUP_NAME,
-                        type: 'simple',
-                        role: 'user',
-                        defaultPromptId: promptId,
-                        quickReplyMode: 'none',
-                        quickReplyClickAction: 'insert',
-                        prompts: [{
+                    const existing = (doc.groups || []).find(g => g.id === groupId);
+                    if (existing) {
+                        if (!Array.isArray(existing.prompts)) existing.prompts = [];
+                        existing.defaultPromptId = promptId;
+                        existing.prompts.push({
                             id: promptId,
                             label: DEFAULT_IMAGE_PROMPT_LABEL,
                             content: defaultContent,
-                            tags: [],
+                            tags: [IMAGE_PROMPT_PURPOSE_TAGS.plan],
                             role: '',
-                        }],
-                    });
+                        });
+                    } else {
+                        doc.groups.push({
+                            id: groupId,
+                            name: DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+                            type: 'simple',
+                            role: 'user',
+                            defaultPromptId: promptId,
+                            quickReplyMode: 'none',
+                            quickReplyClickAction: 'insert',
+                            prompts: [{
+                                id: promptId,
+                                label: DEFAULT_IMAGE_PROMPT_LABEL,
+                                content: defaultContent,
+                                tags: [IMAGE_PROMPT_PURPOSE_TAGS.plan],
+                                role: '',
+                            }],
+                        });
+                    }
                 });
                 await store.savePromptLibraryNow();
                 targetGroup = store.getPromptGroupById(groupId);
+            } else {
+                const existingPlan = targetGroup.prompts.find(p => p && p.label === DEFAULT_IMAGE_PROMPT_LABEL);
+                seededPromptId = existingPlan?.id || targetGroup.defaultPromptId || targetGroup.prompts[0]?.id || '';
             }
 
             if (targetGroup) {
@@ -343,6 +537,7 @@ export async function ensureDefaultImagePromptGroup() {
                         ...promptCfg,
                         promptGroupIds: [targetGroup.id],
                         defaultGroupSeeded: true,
+                        planDefaultPromptId: promptCfg.planDefaultPromptId || seededPromptId,
                     },
                 });
                 infoLog('[PromptLibrary] 已自动创建并绑定默认「生图」提示词组', { groupId: targetGroup.id });
@@ -364,7 +559,7 @@ export async function ensureDefaultImagePromptGroup() {
 let seedCharAiPromptPromise = null;
 
 /**
- * 首次自动将「角色库AI建卡与改字段」提示词写入「生图」文本提示词组（不重复生成）
+ * 首次自动将「角色库AI建卡与改字段」提示词写入「生图」文本提示词组，并幂等维护用途标签与 charAiPromptId
  */
 export async function ensureDefaultCharacterAiPromptInImageGroup() {
     if (seedCharAiPromptPromise) return seedCharAiPromptPromise;
@@ -375,15 +570,43 @@ export async function ensureDefaultCharacterAiPromptInImageGroup() {
             if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
             const imgCfg = configManager.getImageConfig();
             const promptCfg = imgCfg?.prompt || {};
-            if (promptCfg.charAiPromptSeeded === true) {
-                return { seeded: false, reason: 'already_seeded' };
-            }
 
             const textGroups = store.getTextPromptGroups();
             const firstBoundId = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds[0] : '';
             let targetGroup = (firstBoundId && textGroups.find(g => g.id === firstBoundId))
                 || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
                 || null;
+
+            if (promptCfg.charAiPromptSeeded === true) {
+                if (targetGroup) {
+                    let libChanged = false;
+                    let charEntryId = '';
+                    store.mutatePromptLibrary((doc) => {
+                        const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                        if (!grp || !Array.isArray(grp.prompts)) return;
+                        const entry = grp.prompts.find(p => p && (
+                            p.label === DEFAULT_CHAR_AI_PROMPT_LABEL
+                            || LEGACY_CHAR_AI_PROMPT_LABELS.includes(p.label)
+                        ));
+                        if (entry) {
+                            charEntryId = entry.id;
+                            if (entry.label !== DEFAULT_CHAR_AI_PROMPT_LABEL) {
+                                entry.label = DEFAULT_CHAR_AI_PROMPT_LABEL;
+                                libChanged = true;
+                            }
+                            if (!Array.isArray(entry.tags) || entry.tags.length === 0) {
+                                entry.tags = [IMAGE_PROMPT_PURPOSE_TAGS.character];
+                                libChanged = true;
+                            }
+                        }
+                    });
+                    if (libChanged) await store.savePromptLibraryNow();
+                    if (!promptCfg.charAiPromptId && charEntryId) {
+                        setImageFeatureDefaultPromptId('charAiPromptId', charEntryId);
+                    }
+                }
+                return { seeded: false, reason: 'already_seeded' };
+            }
 
             if (!targetGroup) {
                 const groupId = store.createPromptGroupId();
@@ -403,33 +626,44 @@ export async function ensureDefaultCharacterAiPromptInImageGroup() {
 
             if (!targetGroup) return { seeded: false, reason: 'no_group' };
 
-            const exists = (targetGroup.prompts || []).some(p => p && p.label === DEFAULT_CHAR_AI_PROMPT_LABEL);
-            if (!exists) {
-                const promptId = store.createLibraryPromptId();
+            const existingEntry = (targetGroup.prompts || []).find(p => p && p.label === DEFAULT_CHAR_AI_PROMPT_LABEL);
+            let charPromptId = existingEntry?.id || '';
+            if (!existingEntry) {
+                charPromptId = store.createLibraryPromptId();
                 store.mutatePromptLibrary((doc) => {
                     const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
                     if (!grp) return;
                     if (!Array.isArray(grp.prompts)) grp.prompts = [];
                     grp.prompts.push({
-                        id: promptId,
+                        id: charPromptId,
                         label: DEFAULT_CHAR_AI_PROMPT_LABEL,
                         content: buildDefaultCharacterAiPrompt(),
-                        tags: [],
+                        tags: [IMAGE_PROMPT_PURPOSE_TAGS.character],
                         role: '',
                     });
                 });
                 await store.savePromptLibraryNow();
+            } else if (!Array.isArray(existingEntry.tags) || existingEntry.tags.length === 0) {
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    const entry = grp?.prompts?.find(p => p && p.id === existingEntry.id);
+                    if (entry) entry.tags = [IMAGE_PROMPT_PURPOSE_TAGS.character];
+                });
+                await store.savePromptLibraryNow();
             }
 
+            const latestCfg = configManager.getImageConfig();
+            const latestPromptCfg = latestCfg?.prompt || {};
             configManager.setImageConfig({
-                ...imgCfg,
+                ...latestCfg,
                 prompt: {
-                    ...promptCfg,
+                    ...latestPromptCfg,
                     charAiPromptSeeded: true,
+                    charAiPromptId: latestPromptCfg.charAiPromptId || charPromptId,
                 },
             });
             infoLog('[PromptLibrary] 已写入默认角色库 AI 辅助提示词到「生图」组', { groupId: targetGroup.id });
-            return { seeded: !exists, groupId: targetGroup.id };
+            return { seeded: !existingEntry, groupId: targetGroup.id };
         } catch (err) {
             errorLog('[PromptLibrary] 初始化角色库 AI 提示词失败:', err);
             return { seeded: false, reason: 'error' };
@@ -439,6 +673,260 @@ export async function ensureDefaultCharacterAiPromptInImageGroup() {
         return await seedCharAiPromptPromise;
     } finally {
         seedCharAiPromptPromise = null;
+    }
+}
+
+let seedOutfitAiPromptPromise = null;
+
+/**
+ * 首次自动将「服装库AI建卡与改字段」提示词写入「生图」文本提示词组，并幂等维护用途标签与 outfitAiPromptId
+ */
+export async function ensureDefaultOutfitAiPromptInImageGroup() {
+    if (seedOutfitAiPromptPromise) return seedOutfitAiPromptPromise;
+    seedOutfitAiPromptPromise = (async () => {
+        try {
+            await ensureDefaultImagePromptGroup();
+            await store.ready();
+            if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
+            const imgCfg = configManager.getImageConfig();
+            const promptCfg = imgCfg?.prompt || {};
+
+            const textGroups = store.getTextPromptGroups();
+            const firstBoundId = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds[0] : '';
+            let targetGroup = (firstBoundId && textGroups.find(g => g.id === firstBoundId))
+                || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+                || null;
+
+            if (promptCfg.outfitAiPromptSeeded === true) {
+                if (targetGroup) {
+                    let libChanged = false;
+                    let outfitEntryId = '';
+                    store.mutatePromptLibrary((doc) => {
+                        const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                        if (!grp || !Array.isArray(grp.prompts)) return;
+                        const entry = grp.prompts.find(p => p && (
+                            p.label === DEFAULT_OUTFIT_AI_PROMPT_LABEL
+                            || LEGACY_OUTFIT_AI_PROMPT_LABELS.includes(p.label)
+                        ));
+                        if (entry) {
+                            outfitEntryId = entry.id;
+                            if (entry.label !== DEFAULT_OUTFIT_AI_PROMPT_LABEL) {
+                                entry.label = DEFAULT_OUTFIT_AI_PROMPT_LABEL;
+                                libChanged = true;
+                            }
+                            if (!Array.isArray(entry.tags) || entry.tags.length === 0) {
+                                entry.tags = [IMAGE_PROMPT_PURPOSE_TAGS.outfit];
+                                libChanged = true;
+                            }
+                        }
+                    });
+                    if (libChanged) await store.savePromptLibraryNow();
+                    if (!promptCfg.outfitAiPromptId && outfitEntryId) {
+                        setImageFeatureDefaultPromptId('outfitAiPromptId', outfitEntryId);
+                    }
+                }
+                return { seeded: false, reason: 'already_seeded' };
+            }
+
+            if (!targetGroup) {
+                const groupId = store.createPromptGroupId();
+                store.mutatePromptLibrary((doc) => {
+                    doc.groups.push({
+                        id: groupId,
+                        name: DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+                        type: 'simple',
+                        role: 'user',
+                        quickReplyMode: 'none',
+                        quickReplyClickAction: 'insert',
+                        prompts: [],
+                    });
+                });
+                targetGroup = store.getPromptGroupById(groupId);
+            }
+
+            if (!targetGroup) return { seeded: false, reason: 'no_group' };
+
+            const existingEntry = (targetGroup.prompts || []).find(p => p && p.label === DEFAULT_OUTFIT_AI_PROMPT_LABEL);
+            let outfitPromptId = existingEntry?.id || '';
+            if (!existingEntry) {
+                outfitPromptId = store.createLibraryPromptId();
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    if (!grp) return;
+                    if (!Array.isArray(grp.prompts)) grp.prompts = [];
+                    grp.prompts.push({
+                        id: outfitPromptId,
+                        label: DEFAULT_OUTFIT_AI_PROMPT_LABEL,
+                        content: buildDefaultOutfitAiPrompt(),
+                        tags: [IMAGE_PROMPT_PURPOSE_TAGS.outfit],
+                        role: '',
+                    });
+                });
+                await store.savePromptLibraryNow();
+            } else if (!Array.isArray(existingEntry.tags) || existingEntry.tags.length === 0) {
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    const entry = grp?.prompts?.find(p => p && p.id === existingEntry.id);
+                    if (entry) entry.tags = [IMAGE_PROMPT_PURPOSE_TAGS.outfit];
+                });
+                await store.savePromptLibraryNow();
+            }
+
+            const latestCfg = configManager.getImageConfig();
+            const latestPromptCfg = latestCfg?.prompt || {};
+            configManager.setImageConfig({
+                ...latestCfg,
+                prompt: {
+                    ...latestPromptCfg,
+                    outfitAiPromptSeeded: true,
+                    outfitAiPromptId: latestPromptCfg.outfitAiPromptId || outfitPromptId,
+                },
+            });
+            infoLog('[PromptLibrary] 已写入默认服装库 AI 辅助提示词到「生图」组', { groupId: targetGroup.id });
+            return { seeded: !existingEntry, groupId: targetGroup.id };
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化服装库 AI 提示词失败:', err);
+            return { seeded: false, reason: 'error' };
+        }
+    })();
+    try {
+        return await seedOutfitAiPromptPromise;
+    } finally {
+        seedOutfitAiPromptPromise = null;
+    }
+}
+
+let seedSupplementPromptPromise = null;
+
+/**
+ * 首次自动将「补充配图」提示词写入「生图」文本提示词组（带「配图规划」标签，可直接走小 Cc 弹窗）
+ */
+export async function ensureDefaultSupplementImagePromptInImageGroup() {
+    if (seedSupplementPromptPromise) return seedSupplementPromptPromise;
+    seedSupplementPromptPromise = (async () => {
+        try {
+            await ensureDefaultImagePromptGroup();
+            await store.ready();
+            if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
+            const imgCfg = configManager.getImageConfig();
+            const promptCfg = imgCfg?.prompt || {};
+            if (promptCfg.supplementPromptSeeded === true) return { seeded: false, reason: 'already_seeded' };
+
+            const textGroups = store.getTextPromptGroups();
+            const firstBoundId = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds[0] : '';
+            const targetGroup = (firstBoundId && textGroups.find(g => g.id === firstBoundId))
+                || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+                || null;
+            if (!targetGroup) return { seeded: false, reason: 'no_group' };
+
+            const existingEntry = (targetGroup.prompts || []).find(p => p && p.label === DEFAULT_SUPPLEMENT_IMAGE_PROMPT_LABEL);
+            if (!existingEntry) {
+                const newId = store.createLibraryPromptId();
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    if (!grp) return;
+                    if (!Array.isArray(grp.prompts)) grp.prompts = [];
+                    grp.prompts.push({
+                        id: newId,
+                        label: DEFAULT_SUPPLEMENT_IMAGE_PROMPT_LABEL,
+                        content: buildDefaultSupplementImagePrompt(),
+                        tags: [IMAGE_PROMPT_PURPOSE_TAGS.plan],
+                        role: '',
+                    });
+                });
+                await store.savePromptLibraryNow();
+            }
+
+            const latestCfg = configManager.getImageConfig();
+            configManager.setImageConfig({
+                ...latestCfg,
+                prompt: {
+                    ...(latestCfg?.prompt || {}),
+                    supplementPromptSeeded: true,
+                },
+            });
+            return { seeded: !existingEntry, groupId: targetGroup.id };
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化补充配图提示词失败:', err);
+            return { seeded: false, reason: 'error' };
+        }
+    })();
+    try {
+        return await seedSupplementPromptPromise;
+    } finally {
+        seedSupplementPromptPromise = null;
+    }
+}
+
+let seedSlotEditPromptPromise = null;
+
+/**
+ * 首次自动将「槽位修改默认提示词」写入「生图」文本提示词组（带「槽位修改」标签）并绑定 slotEditDefaultPromptId
+ */
+export async function ensureDefaultSlotEditPromptInImageGroup() {
+    if (seedSlotEditPromptPromise) return seedSlotEditPromptPromise;
+    seedSlotEditPromptPromise = (async () => {
+        try {
+            await ensureDefaultImagePromptGroup();
+            await store.ready();
+            if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
+            const imgCfg = configManager.getImageConfig();
+            const promptCfg = imgCfg?.prompt || {};
+
+            const textGroups = store.getTextPromptGroups();
+            const firstBoundId = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds[0] : '';
+            const targetGroup = (firstBoundId && textGroups.find(g => g.id === firstBoundId))
+                || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+                || null;
+
+            if (promptCfg.slotEditPromptSeeded === true) {
+                if (targetGroup && !promptCfg.slotEditDefaultPromptId) {
+                    const hit = (targetGroup.prompts || []).find(p => p && p.label === DEFAULT_SLOT_EDIT_PROMPT_LABEL);
+                    if (hit) setImageFeatureDefaultPromptId('slotEditDefaultPromptId', hit.id);
+                }
+                return { seeded: false, reason: 'already_seeded' };
+            }
+            if (!targetGroup) return { seeded: false, reason: 'no_group' };
+
+            const existingEntry = (targetGroup.prompts || []).find(p => p && p.label === DEFAULT_SLOT_EDIT_PROMPT_LABEL);
+            let slotEditId = existingEntry?.id || '';
+            if (!existingEntry) {
+                slotEditId = store.createLibraryPromptId();
+                store.mutatePromptLibrary((doc) => {
+                    const grp = (doc.groups || []).find(g => g.id === targetGroup.id);
+                    if (!grp) return;
+                    if (!Array.isArray(grp.prompts)) grp.prompts = [];
+                    grp.prompts.push({
+                        id: slotEditId,
+                        label: DEFAULT_SLOT_EDIT_PROMPT_LABEL,
+                        content: buildDefaultSlotEditPrompt(),
+                        tags: [IMAGE_PROMPT_PURPOSE_TAGS.slotEdit],
+                        role: '',
+                    });
+                });
+                await store.savePromptLibraryNow();
+            }
+
+            const latestCfg = configManager.getImageConfig();
+            const latestPromptCfg = latestCfg?.prompt || {};
+            configManager.setImageConfig({
+                ...latestCfg,
+                prompt: {
+                    ...latestPromptCfg,
+                    slotEditPromptSeeded: true,
+                    slotEditDefaultPromptId: latestPromptCfg.slotEditDefaultPromptId || slotEditId,
+                },
+            });
+            return { seeded: !existingEntry, groupId: targetGroup.id };
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化槽位修改默认提示词失败:', err);
+            return { seeded: false, reason: 'error' };
+        }
+    })();
+    try {
+        return await seedSlotEditPromptPromise;
+    } finally {
+        seedSlotEditPromptPromise = null;
     }
 }
 
@@ -568,10 +1056,15 @@ export function collectPromptReferences({ groupIds = [], promptIds = [] } = {}) 
     if ((moduleAsync.promptGroupIds || []).some(id => gidSet.has(id))) moduleHits.push('组');
     if (pidSet.has(moduleAsync.defaultPromptId)) moduleHits.push('默认提示词');
     const imgConfig = configManager.getImageConfig();
-    const imgPromptGroupIds = imgConfig?.prompt?.promptGroupIds || [];
+    const imgPromptCfg = imgConfig?.prompt || {};
+    const imgPromptGroupIds = imgPromptCfg.promptGroupIds || [];
     const defaultImagePresetId = imgConfig?.nai?.defaultPresetId || '';
     const imageConfigAffected = imgPromptGroupIds.some(id => gidSet.has(id))
-        || (Boolean(defaultImagePresetId) && pidSet.has(defaultImagePresetId));
+        || (Boolean(defaultImagePresetId) && pidSet.has(defaultImagePresetId))
+        || (Boolean(imgPromptCfg.planDefaultPromptId) && pidSet.has(imgPromptCfg.planDefaultPromptId))
+        || (Boolean(imgPromptCfg.charAiPromptId) && pidSet.has(imgPromptCfg.charAiPromptId))
+        || (Boolean(imgPromptCfg.outfitAiPromptId) && pidSet.has(imgPromptCfg.outfitAiPromptId))
+        || (Boolean(imgPromptCfg.slotEditDefaultPromptId) && pidSet.has(imgPromptCfg.slotEditDefaultPromptId));
     return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, imageConfigAffected, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
 }
 
@@ -624,18 +1117,26 @@ export function cleanupPromptReferences({ groupIds = [], promptIds = [] } = {}) 
         configManager.saveModuleConfigNow();
     }
     const imageConfig = configManager.getImageConfig();
-    const imgGroupIds = Array.isArray(imageConfig?.prompt?.promptGroupIds) ? imageConfig.prompt.promptGroupIds : [];
+    const imgPromptCfg = imageConfig?.prompt || {};
+    const imgGroupIds = Array.isArray(imgPromptCfg.promptGroupIds) ? imgPromptCfg.promptGroupIds : [];
     const hasDeletedImgGroup = imgGroupIds.some(id => gidSet.has(id));
+    const hasDeletedPlanDef = Boolean(imgPromptCfg.planDefaultPromptId) && pidSet.has(imgPromptCfg.planDefaultPromptId);
+    const hasDeletedCharDef = Boolean(imgPromptCfg.charAiPromptId) && pidSet.has(imgPromptCfg.charAiPromptId);
+    const hasDeletedOutfitDef = Boolean(imgPromptCfg.outfitAiPromptId) && pidSet.has(imgPromptCfg.outfitAiPromptId);
+    const hasDeletedSlotEditDef = Boolean(imgPromptCfg.slotEditDefaultPromptId) && pidSet.has(imgPromptCfg.slotEditDefaultPromptId);
     const defaultPresetId = imageConfig?.nai?.defaultPresetId || '';
     const hasDeletedImgPreset = Boolean(defaultPresetId) && pidSet.has(defaultPresetId);
-    if (hasDeletedImgGroup || hasDeletedImgPreset) {
+    if (hasDeletedImgGroup || hasDeletedPlanDef || hasDeletedCharDef || hasDeletedOutfitDef || hasDeletedSlotEditDef || hasDeletedImgPreset) {
+        const nextPromptPatch = { ...imgPromptCfg };
+        if (hasDeletedImgGroup) nextPromptPatch.promptGroupIds = imgGroupIds.filter(id => !gidSet.has(id));
+        if (hasDeletedPlanDef) nextPromptPatch.planDefaultPromptId = '';
+        if (hasDeletedCharDef) nextPromptPatch.charAiPromptId = '';
+        if (hasDeletedOutfitDef) nextPromptPatch.outfitAiPromptId = '';
+        if (hasDeletedSlotEditDef) nextPromptPatch.slotEditDefaultPromptId = '';
         configManager.setImageConfig({
             ...imageConfig,
-            ...(hasDeletedImgGroup ? {
-                prompt: {
-                    ...imageConfig.prompt,
-                    promptGroupIds: imgGroupIds.filter(id => !gidSet.has(id)),
-                },
+            ...(hasDeletedImgGroup || hasDeletedPlanDef || hasDeletedCharDef || hasDeletedOutfitDef || hasDeletedSlotEditDef ? {
+                prompt: nextPromptPatch,
             } : {}),
             ...(hasDeletedImgPreset ? {
                 nai: {
@@ -1169,7 +1670,11 @@ export default {
     getImagePopupGroups,
     resolveDefaultModulePrompt,
     resolveDefaultImagePrompt,
+    collectImageGroupPromptCandidates,
+    setImageFeatureDefaultPromptId,
     ensureDefaultImagePromptGroup,
+    ensureDefaultCharacterAiPromptInImageGroup,
+    ensureDefaultOutfitAiPromptInImageGroup,
     resolveDefaultPromptGroup,
     getScopePromptGroupIds,
     collectPromptReferences,

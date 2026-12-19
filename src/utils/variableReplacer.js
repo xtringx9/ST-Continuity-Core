@@ -335,13 +335,13 @@ export function expandPrompts(text, mesId, options = {}) {
             debugLog("变量替换器: {{ccore_msg_gen}} 展开失败", e);
         }
     }
-    // 命名空间宏：{{ccore_module::...}} / {{ccore_generator::...}}
+    // 命名空间宏：{{ccore_module::...}} / {{ccore_generator::...}} / {{ccore_image::...}}
     // 老宏引擎不支持带参宏，故这里统一预展开（新引擎也有同名宏处理器，先到先得）。
-    // ⚠️ 捕获组只取 `module` / `generator`（前缀 ccore_ 写在正则字面里），
-    //    resolveNamespaceMacro 认的是这一层名字，别再传成 ccore_generator。
-    if (out.includes('{{ccore_module::') || out.includes('{{ccore_generator::')) {
+    // ⚠️ 捕获组只取 `module` / `generator` / `image`（前缀 ccore_ 写在正则字面里），
+    //    resolveNamespaceMacro 认的是这一层名字。
+    if (out.includes('{{ccore_module::') || out.includes('{{ccore_generator::') || out.includes('{{ccore_image::')) {
         try {
-            out = out.replace(/\{\{ccore_(module|generator)::([^}]*)\}\}/g, (_match, ns, rawArgs) => {
+            out = out.replace(/\{\{ccore_(module|generator|image)::([^}]*)\}\}/g, (_match, ns, rawArgs) => {
                 if (!namespaceMacroResolver) {
                     debugLog('变量替换器: 命名空间宏解析器未注入，清空该宏');
                     return '';
@@ -357,12 +357,14 @@ export function expandPrompts(text, mesId, options = {}) {
                     // 引用包裹文本（本次生效的提示词条目）
                     refsPrefix: options.refsPrefix,
                     refsSuffix: options.refsSuffix,
+                    // 文生图/槽位编辑期上下文（可选）
+                    imageMacroCtx: options.imageMacroCtx,
                 }) || '';
                 debugLog(`变量替换器: {{ccore_${ns}::${args.join('::')}}} → ${value.length} 字符`);
                 return value;
             });
             // 兜底：写法不合法时不要把宏原文喂给模型
-            out = out.replace(/\{\{(?:ccore_module|ccore_generator)::[^}]*\}\}/g, () => '');
+            out = out.replace(/\{\{(?:ccore_module|ccore_generator|ccore_image)::[^}]*\}\}/g, () => '');
         } catch (e) {
             debugLog("变量替换器: 命名空间宏展开失败", e);
         }

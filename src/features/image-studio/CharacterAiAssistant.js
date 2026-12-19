@@ -14,10 +14,11 @@ import {
 } from '../../services/moduleAiGenerator.js';
 import {
     ready as promptLibraryReady,
-    getTextPromptGroups,
 } from '../../singleton/promptLibraryStore.js';
 import {
-    DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+    IMAGE_PROMPT_PURPOSE_TAGS,
+    collectImageGroupPromptCandidates,
+    setImageFeatureDefaultPromptId,
     ensureDefaultCharacterAiPromptInImageGroup,
 } from '../../services/promptLibraryService.js';
 import {
@@ -34,7 +35,21 @@ import {
     expandCharacterAiPrompt,
     parseCharacterAiOutput,
     planCharacterAiApply,
+    buildOutfitCompanionPromptAddon,
+    parseCharacterAndOutfitAiOutput,
 } from '../../services/image/characterAiPromptCore.js';
+import {
+    createOutfitId,
+    normalizeOutfitEntry,
+} from '../../services/image/imageOutfitModel.js';
+import {
+    ready as outfitStoreReady,
+    getImageOutfitStoreError,
+    upsertOutfit,
+    saveImageOutfitStoreNow,
+    getOutfitBindings,
+    setOutfitCardDefaultBinding,
+} from '../../singleton/imageOutfitStore.js';
 import {
     getImageCharacterStore,
     getImageCharacterStoreError,
@@ -55,34 +70,12 @@ function escapeHtml(text) {
 }
 
 function collectCharAiPromptCandidates() {
-    const imgCfg = configManager.getImageConfig();
-    const boundIds = new Set(Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : []);
-    const textGroups = getTextPromptGroups();
-    const preferredGroups = [];
-
-    for (const g of textGroups) {
-        if (boundIds.has(g.id) || g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME) {
-            preferredGroups.push(g);
-        }
-    }
-    const candidates = [];
-    for (const g of preferredGroups) {
-        for (const p of (g.prompts || [])) {
-            if (!p || !String(p.content || '').trim()) continue;
-            candidates.push({
-                id: p.id,
-                groupName: g.name || '未命名组',
-                label: p.label || '(未命名条目)',
-                content: p.content,
-            });
-        }
-    }
-    candidates.sort((a, b) => {
-        const aMatch = a.label === DEFAULT_CHAR_AI_PROMPT_LABEL ? 0 : 1;
-        const bMatch = b.label === DEFAULT_CHAR_AI_PROMPT_LABEL ? 0 : 1;
-        return aMatch - bMatch;
+    const pinnedId = String(configManager.getImageConfig()?.prompt?.charAiPromptId || '').trim();
+    return collectImageGroupPromptCandidates({
+        purposeTag: IMAGE_PROMPT_PURPOSE_TAGS.character,
+        pinnedPromptId: pinnedId,
+        defaultLabel: DEFAULT_CHAR_AI_PROMPT_LABEL,
     });
-    return candidates;
 }
 
 /**
@@ -98,6 +91,7 @@ export async function openCharacterAiAssistant(doc, {
     mode = 'create',
     character = null,
     defaultGroup = '',
+    activeCardKey = '',
     onApplied,
 } = {}) {
     if (!doc || !doc.body) return;
@@ -122,6 +116,7 @@ export async function openCharacterAiAssistant(doc, {
     let parsedResult = null;
     let selectionState = {};
     let applyMetaState = { name: !hasTargetChar || currentMode === 'create', aliases: true, group: currentMode === 'create' };
+    let companionOutfitState = { enabled: true, name: '' };
     let generating = false;
 
     const dialog = doc.createElement('dialog');
@@ -129,9 +124,9 @@ export async function openCharacterAiAssistant(doc, {
 
     const templateOpts = [
         ...promptCandidates.map((p, idx) => (
-            `<option value="${escapeHtml(p.id)}"${idx === 0 ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}</option>`
+            `<option value="${escapeHtml(p.id)}"${idx === 0 ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}${p.isPinnedDefault ? ' (默认)' : (p.isPurposeMatch ? ' ★' : '')}</option>`
         )),
-        `<option value="__BUILTIN__"${promptCandidates.length === 0 ? ' selected' : ''}>内置默认（角色库AI建卡与改字段）</option>`,
+        `<option value="__BUILTIN__"${promptCandidates.length === 0 ? ' selected' : ''}>内置默认（角色库默认提示词）</option>`,
     ].join('');
 
     const groupOpts = [
@@ -163,8 +158,11 @@ export async function openCharacterAiAssistant(doc, {
                     <button type="button" class="btn-secondary" data-mode="edit" ${hasTargetChar ? '' : 'disabled title="当前未选中角色"'}>修改当前角色${hasTargetChar ? `（${escapeHtml(character.name || '')}）` : ''}</button>
                 </div>
                 <div class="form-group form-stacked" style="flex:1 1 220px;min-width:0;">
-                    <label>提示词模板（默认来自「生图」提示词组）</label>
-                    <select data-el="template">${templateOpts}</select>
+                    <label>提示词模板（来自「生图」组 · 可单独设默认）</label>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <select data-el="template" style="flex:1;min-width:0;">${templateOpts}</select>
+                        <button type="button" class="btn-secondary" data-act="pin-template" title="将所选条目设为角色库 AI 建卡的默认提示词" style="white-space:nowrap;padding:4px 8px;font-size:11px;">设为默认</button>
+                    </div>
                 </div>
             </div>
 
@@ -178,10 +176,14 @@ export async function openCharacterAiAssistant(doc, {
                     <label>继承基底角色（可选）</label>
                     <select data-opt="extends-select">${baseOpts}</select>
                 </div>
-                <div class="form-group form-stacked" style="justify-content:flex-end;">
+                <div class="form-group form-stacked" style="justify-content:flex-end;gap:4px;">
                     <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
                         <input type="checkbox" data-opt="only-empty" />
                         <span>仅补全当前空字段（保留已有值）</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+                        <input type="checkbox" data-opt="with-outfit"${currentMode === 'create' ? ' checked' : ''} />
+                        <span>同时生成一套默认服装</span>
                     </label>
                 </div>
             </div>
@@ -232,11 +234,24 @@ export async function openCharacterAiAssistant(doc, {
 
     const requestEl = dialog.querySelector('[data-el="request"]');
     const templateSel = dialog.querySelector('[data-el="template"]');
+    const pinTemplateBtn = dialog.querySelector('[data-act="pin-template"]');
+    pinTemplateBtn?.addEventListener('click', () => {
+        const val = templateSel?.value || '';
+        if (!val || val === '__BUILTIN__') {
+            setImageFeatureDefaultPromptId('charAiPromptId', '');
+            showToast(doc, '已恢复使用角色库内置/标签默认提示词', 'info');
+            return;
+        }
+        setImageFeatureDefaultPromptId('charAiPromptId', val);
+        const picked = promptCandidates.find(p => p.id === val);
+        showToast(doc, `已设为角色库默认提示词：${picked?.label || val}`, 'success');
+    });
     const createOptsEl = dialog.querySelector('[data-el="create-opts"]');
     const groupSel = dialog.querySelector('[data-opt="group-select"]');
     const groupCustom = dialog.querySelector('[data-opt="group-custom"]');
     const extendsSel = dialog.querySelector('[data-opt="extends-select"]');
     const onlyEmptyCb = dialog.querySelector('[data-opt="only-empty"]');
+    const withOutfitCb = dialog.querySelector('[data-opt="with-outfit"]');
     const genBtn = dialog.querySelector('[data-act="generate"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
     const diffWrap = dialog.querySelector('[data-el="diff-wrap"]');
@@ -258,6 +273,7 @@ export async function openCharacterAiAssistant(doc, {
         }
         applyMetaState.name = currentMode === 'create';
         applyMetaState.group = currentMode === 'create';
+        if (withOutfitCb) withOutfitCb.checked = currentMode === 'create';
     };
 
     const getWorkingBaseChar = () => {
@@ -339,13 +355,41 @@ export async function openCharacterAiAssistant(doc, {
             ? `<div class="np-imgcfg-warn">未识别字段（已跳过，可手动复制）：${unmapped.map(u => `${escapeHtml(u.rawId)}: ${escapeHtml(u.tags)}`).join('；')}</div>`
             : '';
 
+        const outfitDraft = parsedResult.outfitDraft || null;
+        let companionOutfitHtml = '';
+        if (outfitDraft) {
+            const fieldEntries = Object.entries(outfitDraft.fields || {}).filter(([, v]) => Boolean(v));
+            const previewSummary = fieldEntries.map(([k, v]) => `${k}: ${v}`).join('\n');
+            companionOutfitHtml = `
+                <div class="np-char-ai-companion-outfit" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(128,128,128,0.28);border-radius:6px;display:flex;flex-direction:column;gap:6px;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;font-weight:600;">
+                            <input type="checkbox" data-outfit-opt="enable"${companionOutfitState.enabled ? ' checked' : ''} />
+                            <span>同步新建并设为默认服装</span>
+                        </label>
+                        <input type="text" class="np-char-field-input" data-outfit-opt="name" value="${escapeHtml(companionOutfitState.name || outfitDraft.name || '')}" placeholder="服装名称…" style="flex:1 1 160px;min-width:120px;font-size:12px;height:26px;" />
+                        <span class="np-bind-badge">${fieldEntries.length} 个服装字段</span>
+                    </div>
+                    <pre style="margin:0;padding:6px 8px;font-size:11px;white-space:pre-wrap;word-break:break-word;opacity:0.85;border-radius:4px;background:rgba(128,128,128,0.08);max-height:110px;overflow:auto;">${escapeHtml(previewSummary || '（无有效字段）')}</pre>
+                </div>
+            `;
+        }
+
         diffWrap.style.display = '';
         diffWrap.innerHTML = `
             ${meta.notes ? `<div class="np-char-ai-note"><b>AI 说明：</b>${escapeHtml(meta.notes)}</div>` : ''}
             ${metaParts.length ? `<div class="np-char-ai-meta-bar">${metaParts.join('')}</div>` : ''}
             ${unmappedHtml}
             <div class="np-chatu8-import-list">${rowsHtml}</div>
+            ${companionOutfitHtml}
         `;
+
+        diffWrap.querySelector('[data-outfit-opt="enable"]')?.addEventListener('change', (e) => {
+            companionOutfitState.enabled = Boolean(e.target.checked);
+        });
+        diffWrap.querySelector('[data-outfit-opt="name"]')?.addEventListener('input', (e) => {
+            companionOutfitState.name = String(e.target.value || '');
+        });
 
         diffWrap.querySelectorAll('[data-meta]').forEach(cb => {
             cb.addEventListener('change', () => {
@@ -590,7 +634,9 @@ export async function openCharacterAiAssistant(doc, {
 
         const schemaText = buildCharacterFieldSchemaText(fields);
         const currentText = buildCharacterCurrentContextText(effectiveBaseForCreate, fields, allChars);
-        const finalPrompt = expandCharacterAiPrompt(chosenTpl, { schemaText, currentText, requestText: requestWithConstraint });
+        const wantsOutfit = Boolean(withOutfitCb?.checked);
+        const basePrompt = expandCharacterAiPrompt(chosenTpl, { schemaText, currentText, requestText: requestWithConstraint });
+        const finalPrompt = wantsOutfit ? `${basePrompt}\n${buildOutfitCompanionPromptAddon()}` : basePrompt;
 
         generating = true;
         genBtn.disabled = true;
@@ -622,7 +668,13 @@ export async function openCharacterAiAssistant(doc, {
                 rawTextEl.textContent = rawReply;
             }
 
-            parsedResult = parseCharacterAiOutput(rawReply, fields);
+            parsedResult = wantsOutfit
+                ? parseCharacterAndOutfitAiOutput(rawReply, fields)
+                : { ...parseCharacterAiOutput(rawReply, fields), outfitDraft: null };
+            companionOutfitState = {
+                enabled: Boolean(parsedResult.outfitDraft),
+                name: parsedResult.outfitDraft?.name || '',
+            };
             selectionState = {};
             const baseFields = baseChar?.fields || {};
             for (const sug of parsedResult.fieldSuggestions) {
@@ -673,9 +725,40 @@ export async function openCharacterAiAssistant(doc, {
             return;
         }
         try {
+            let createdOutfitMsg = '';
+            if (parsedResult.outfitDraft && companionOutfitState.enabled) {
+                await outfitStoreReady().catch(() => {});
+                if (!getImageOutfitStoreError()) {
+                    const outfitName = String(companionOutfitState.name || parsedResult.outfitDraft.name || `${toSave.name}默认服装`).trim();
+                    const newOutfit = normalizeOutfitEntry({
+                        id: createOutfitId(),
+                        name: outfitName,
+                        aliases: parsedResult.outfitDraft.aliases || [],
+                        group: parsedResult.outfitDraft.group || toSave.group || '',
+                        fields: parsedResult.outfitDraft.fields || {},
+                    });
+                    const savedOutfit = upsertOutfit(newOutfit);
+                    await saveImageOutfitStoreNow();
+                    if (activeCardKey) {
+                        const binds = getOutfitBindings();
+                        const prevIds = Array.isArray(binds?.cardDefaults?.[activeCardKey])
+                            ? binds.cardDefaults[activeCardKey]
+                            : [];
+                        if (!prevIds.includes(savedOutfit.id)) {
+                            setOutfitCardDefaultBinding(activeCardKey, [...prevIds, savedOutfit.id]);
+                            await saveImageOutfitStoreNow();
+                        }
+                    }
+                    const nextOutfitIds = new Set(Array.isArray(toSave.outfitIds) ? toSave.outfitIds : []);
+                    nextOutfitIds.add(savedOutfit.id);
+                    toSave.outfitIds = [...nextOutfitIds];
+                    toSave.defaultOutfitId = savedOutfit.id;
+                    createdOutfitMsg = `，并新建默认服装「${savedOutfit.name}」`;
+                }
+            }
             const saved = upsertCharacter(toSave);
             await saveImageCharacterStoreNow();
-            showToast(doc, `已写入角色「${saved.name}」（变更 ${plan.appliedCount} 个字段）`, 'success');
+            showToast(doc, `已写入角色「${saved.name}」（变更 ${plan.appliedCount} 个字段${createdOutfitMsg}）`, 'success');
             onApplied?.(saved);
             close();
         } catch (err) {

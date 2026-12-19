@@ -4,7 +4,7 @@
 .ccore-inline-image-pill {
     display: flex;
     width: fit-content;
-    max-width: min(100%, var(--ccore-img-max-width, 420px));
+    max-width: 100%;
     margin: 6px 0;
     padding: 2px 4px;
     gap: 2px;
@@ -16,7 +16,7 @@
     position: relative;
     display: block;
     width: fit-content;
-    max-width: min(100%, var(--ccore-img-max-width, 420px));
+    max-width: 100%;
     margin: 6px 0;
     line-height: 0;
     border-radius: 8px;
@@ -29,10 +29,22 @@
     display: block;
     width: auto;
     max-width: 100%;
-    max-height: 70vh;
+    max-height: var(--ccore-img-max-height, 520px);
     object-fit: contain;
     border-radius: 8px;
     cursor: default;
+}
+
+:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-wrap {
+    width: var(--ccore-img-width-percent, 60%);
+    max-width: 100%;
+}
+
+:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-img {
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    max-height: none;
 }
 
 /* 底部悬浮操作栏（默认隐藏；桌面 hover / 触屏展开时带渐变黑影显示） */

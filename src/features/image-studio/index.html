@@ -28,6 +28,8 @@
             <button id="np-char-sub-aside-toggle" class="btn-secondary" data-nav="characters" title="展开/收起生图角色列表">角色列表</button>
             <button id="np-char-fields-btn" class="btn-secondary" data-nav="characters">字段管理</button>
             <button id="np-char-save" class="btn-secondary" data-nav="characters" disabled>保存</button>
+            <button id="np-outfit-aside-toggle" class="btn-secondary" data-nav="outfits" title="展开/收起服装列表">服装列表</button>
+            <button id="np-outfit-save" class="btn-secondary" data-nav="outfits" disabled>保存</button>
             <button id="close-btn" class="header-close-btn">✕</button>
         </div>
     </header>
@@ -52,6 +54,9 @@
             </div>
             <div class="nav-item" data-target="view-characters">
                 <span class="nav-text" data-i18n="ccore_nai_tab_characters">角色库</span>
+            </div>
+            <div class="nav-item" data-target="view-outfits">
+                <span class="nav-text">服装库</span>
             </div>
             <div class="nav-item" data-target="view-tools">
                 <span class="nav-text" data-i18n="ccore_nai_tab_tools">工具箱</span>
@@ -252,6 +257,51 @@
                 </div>
             </div>
 
+            <!-- 视图：服装库（三栏可折叠：ST 角色卡树 + 服装列表 + 详情编辑，与角色库一致） -->
+            <div id="view-outfits" class="view-section">
+                <div class="np-char-error-banner" id="np-outfit-error-banner" style="display:none;"></div>
+                <div class="md-split" id="np-outfit-split">
+                    <!-- 左：ST 角色卡树（顶部固定「全局」） -->
+                    <aside class="md-aside" id="np-outfit-card-aside">
+                        <div class="md-toolbar">
+                            <input type="search" class="reader-char-search" id="np-outfit-host-search" placeholder="搜索角色卡…" />
+                        </div>
+                        <div class="md-list" id="np-outfit-host-list"></div>
+                        <div class="np-char-host-foot">
+                            <button type="button" class="btn-secondary np-char-host-bind-btn" id="np-outfit-bindings-btn" title="查看、清理与重映射悬空的角色卡/聊天服装绑定">绑定管理</button>
+                        </div>
+                    </aside>
+                    <!-- 右：作用域头栏 + [中：服装列表 / 右：服装详情] -->
+                    <section class="md-main">
+                        <div class="md-sub-head" id="np-outfit-sub-head">
+                            <button type="button" class="btn-back-icon mobile-only" id="np-outfit-mobile-back" title="返回角色卡列表">❮</button>
+                            <button type="button" class="btn-back-icon md-aside-toggle" id="np-outfit-card-aside-toggle" title="收起/展开角色卡栏">❮</button>
+                            <span class="md-sub-label" id="np-outfit-scope-label">全局服装库</span>
+                            <select class="manage-chat-select" id="np-outfit-chat-select" hidden></select>
+                            <button type="button" class="btn-secondary np-char-head-btn" id="np-outfit-clear-chat-override" hidden title="清除当前聊天独立覆盖，恢复继承角色卡默认激活">恢复默认</button>
+                            <span class="np-char-bind-pill" id="np-outfit-active-pill"></span>
+                            <button type="button" class="btn-secondary np-char-head-btn" id="np-outfit-preview-lib" title="预览当前激活服装的 [outfitlib] 注入目录">预览目录</button>
+                        </div>
+                        <div class="md-sub-body">
+                            <!-- 中：服装列表（可展开收起） -->
+                            <aside class="md-sub-aside np-char-list-panel" id="np-outfit-sub-aside">
+                                <div class="list-toolbar np-char-sub-toolbar">
+                                    <input type="text" id="np-outfit-search" placeholder="搜索服装名或别称…" />
+                                    <button type="button" id="np-outfit-new" title="新建服装">+</button>
+                                </div>
+                                <div class="np-char-filter-bar" id="np-outfit-filter-bar"></div>
+                                <div class="list-content np-char-list-scroll" id="np-outfit-list"></div>
+                                <div class="np-char-host-foot">
+                                    <button type="button" class="btn-secondary np-char-host-bind-btn" id="np-outfit-ai-btn" title="使用 LLM 辅助新建或修改服装字段">生成服装</button>
+                                </div>
+                            </aside>
+                            <!-- 右：服装详情编辑 -->
+                            <div class="detail-content np-char-detail-panel" id="np-outfit-detail"></div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+
             <!-- 视图：工具箱 -->
             <div id="view-tools" class="view-section">
                 <div class="detail-content">
@@ -269,8 +319,10 @@
                         <div class="form-section-title" style="margin-top:18px;">智绘姬迁移与兼容</div>
                         <div class="toolbox-actions">
                             <button id="np-import-chatu8-chars" class="btn-secondary">从智绘姬导入角色</button>
+                            <button id="np-import-chatu8-outfits" class="btn-secondary">从智绘姬导入服装</button>
                             <button id="np-import-chatu8-presets" class="btn-secondary">从智绘姬导入预设</button>
                             <button id="np-migrate-chatu8-chat" class="btn-secondary">迁移聊天智绘姬图片</button>
+                            <button id="np-remap-chatu8-prompts" class="btn-secondary">重映射迁移提示词（角色/服装）</button>
                             <button id="np-sync-images" class="btn-secondary" data-i18n="ccore_nai_sync_images">同步旧配置图片到智绘姬</button>
                             <button id="np-print-chatu8" class="btn-secondary">打印智绘姬预设</button>
                         </div>

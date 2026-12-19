@@ -8,7 +8,7 @@
 | 层 | 长什么样 | 谁注册/展开 | 典型用在哪 |
 |---|---|---|---|
 | **扁平兼容层** | `{{ccore_module_data}}`、`{{ccore_module_data_diff_recent_1}}` | `registry.js` 注册（双引擎） | 世界书条目、提示词预设 |
-| **命名空间层** | `{{ccore_module::data::recent::3}}`、`{{ccore_generator::current::refs}}` | 新引擎：`namespace.js` 注册；老引擎：`variableReplacer` 预展开 | 生成内容提示词、追加指令 |
+| **命名空间层** | `{{ccore_module::data::recent::3}}`、`{{ccore_generator::current::refs}}`、`{{ccore_image::charlib}}` | 新引擎：`namespace.js` 注册；老引擎：`variableReplacer` 预展开 | 生成内容提示词、配图提示词、世界书/预设 |
 | **生成期宏** | `{{ccore_msg_module}}`、`{{ccore_gen_refs}}` | 不注册，只在预展开里处理 | 生成内容提示词、追加指令 |
 
 命名空间层是**带参**写法，老宏引擎只认 `{{名字}}` 精确匹配，所以带参形式必须在我们的预展开里处理。
@@ -119,6 +119,32 @@
 {{ccore_generator::extra::content::7::index::1}}    同上，用内部 id（界面第 2 版 = id 1）
 {{ccore_generator::extra::content::7::swipe::1::version::1}}
 ```
+
+---
+
+## 3.1 命名空间层：`ccore_image::`
+
+统一提供文生图配置、角色/服装库目录、当前或指定楼层配图方案、单槽方案与 Schema；新宏引擎下以 `list: true` 注册，老宏引擎下由 `variableReplacer.expandPrompts` 预展开（同时保留原有扁平别名兼容）。
+
+| 新命名空间写法（推荐） | 兼容旧名 | 含义 |
+|---|---|---|
+| `{{ccore_image::size}}` | `{{ccore_image_default_size}}` | 当前默认出图画幅（如 `832x1216`） |
+| `{{ccore_image::charlib}}` | `{{ccore_image_charlib}}` | 当前激活的角色库 `[charlib]` + 共享服装库 `[outfitlib]` 合并目录 |
+| `{{ccore_image::chars}}` | — | 仅当前激活的角色库 `[charlib]` 目录 |
+| `{{ccore_image::outfits}}` | — | 仅当前激活的共享服装库 `[outfitlib]` 目录 |
+| `{{ccore_image::plan}}` / `::plan::current` | `{{ccore_image_current_plan}}` | 当前目标楼层（或当前番外）的激活配图方案 `<ccore_image>` 文本 |
+| `{{ccore_image::plan::latest}}` | — | 当前聊天末层的激活配图方案 |
+| `{{ccore_image::plan::<楼层>}}` | — | 指定楼层的激活配图方案 |
+| `{{ccore_image::plan::<楼层>::version::<N>}}` | — | 指定楼层的第 N 版配图方案（`version` 从 1 起，与 `ccore_generator::` 对齐） |
+| `{{ccore_image::slot}}` | `{{ccore_image_current_slot}}` | 槽位编辑期当前槽位的 `<ccore_image>` 文本 |
+| `{{ccore_image::slot::<slotId>}}` | — | 当前目标楼层（或末层）指定 `slotId` 的单槽 `<ccore_image>` 文本（如 `s2`） |
+| `{{ccore_image::slot::<slotId>::<楼层>}}` | — | 指定楼层指定 `slotId` 的单槽 `<ccore_image>` 文本 |
+| `{{ccore_image::edit_request}}` | `{{ccore_image_edit_request}}` | 槽位 AI 修改弹窗中的用户修改要求 |
+| `{{ccore_image::slot_context}}` | `{{ccore_image_slot_context}}` | 槽位 AI 修改弹窗附带的正文参考 |
+| `{{ccore_image::char_schema}}` | `{{ccore_char_schema}}` | 角色库字段 Schema（动态包含自定义字段） |
+| `{{ccore_image::outfit_schema}}` | `{{ccore_outfit_schema}}` | 服装库 8 字段 Schema（含 `canon`） |
+
+> 默认的配图规划、补充配图、槽位修改、角色库默认提示词、服装库默认提示词模板均已优先采用 `{{ccore_image::...}}`；通过本插件生成器发送请求时，无论用户是否启用 ST 新宏引擎，都会在发出前预展开。
 
 ---
 
@@ -233,7 +259,9 @@ ctx.registerMacro(name, fn)   // 0 参，正则是 {{name}} 精确匹配
 | 文件 | 职责 |
 |---|---|
 | `src/core/macro/registry.js` | 扁平宏取值 + 双轨注册 |
-| `src/core/macro/namespace.js` | 带参宏语法解析与分派 |
+| `src/core/macro/namespace.js` | 带参宏语法解析与分派（`ccore_module` / `ccore_generator` / `ccore_image`） |
+| `src/services/image/imagePlanPromptCore.js` | 文生图规划与槽位修改提示词宏展开及默认模板 |
+| `src/services/image/characterResolver.js` | 角色库/服装库 `[charlib]` / `[outfitlib]` 目录文本构建 |
 | `src/core/macro/resolvers.js` | 取数解析器（模块数据 / 正文 / refs），注入给 variableReplacer |
 | `src/core/macro/references.js` | `{{ccore_gen_refs}}` 占位替换 + `wrapRefTexts` |
 | `src/utils/variableReplacer.js` | `expandPrompts`：自家宏预展开 → ST 全套宏 |

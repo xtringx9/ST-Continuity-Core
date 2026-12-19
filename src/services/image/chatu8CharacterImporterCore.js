@@ -52,8 +52,6 @@ const DIRECT_STRUCTURED_KEYS = [
     'back_detail',
     'eyewear',
     'accessories',
-    'outfit_upper',
-    'outfit_lower',
     'sfw_upper',
     'sfw_back_upper',
     'sfw_lower',
@@ -278,8 +276,11 @@ export function extractChatu8Characters(source) {
         if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
         totalRaw += 1;
 
+        const rawNameCnParts = splitAliases([rawEntry.nameCN, rawEntry.name_cn, rawEntry.cnName], '');
+        const primaryNameCn = rawNameCnParts[0] || '';
         const name = String(
             rawEntry.chineseName
+            || primaryNameCn
             || rawEntry.charName
             || rawEntry.characterName
             || rawEntry.name
@@ -291,6 +292,10 @@ export function extractChatu8Characters(source) {
         if (!name) continue;
 
         const aliases = splitAliases([
+            rawNameCnParts.slice(1),
+            rawEntry.nameEN,
+            rawEntry.name_en,
+            rawEntry.enName,
             rawEntry.englishName,
             rawEntry.triggers,
             rawEntry.triggerWords,
@@ -450,11 +455,7 @@ export function planChatu8CharacterImport(selectedItems = [], existingCharacters
                 ? joinPromptParts([existingTargetVal, item.positiveTags])
                 : item.positiveTags;
         }
-        if (importOutfit && item.outfitTags) {
-            newFields.outfit_upper = newFields.outfit_upper
-                ? joinPromptParts([newFields.outfit_upper, item.outfitTags])
-                : item.outfitTags;
-        }
+        // 已移除角色库 outfit_upper / outfit_lower 字段，服装迁移改由服装库导入器负责
         if (importNegative && item.negativeTags) {
             newFields.uc = newFields.uc
                 ? joinPromptParts([newFields.uc, item.negativeTags])

@@ -476,7 +476,7 @@ function bindControls() {
 // 分类显示 emoji（与图片管理副本角标一致：角色👤 服装👗 文生图💬）
 function catLabel(cat) {
     if (cat === 'character' || cat === 'ccore_char') return '👤';
-    if (cat === 'outfit') return '👗';
+    if (cat === 'outfit' || cat === 'ccore_outfit') return '👗';
     if (cat === 'ccore_preset') return '🎨';
     return '💬';
 }
@@ -485,6 +485,7 @@ function catLabel(cat) {
 function catName(cat) {
     if (cat === 'character') return '角色';
     if (cat === 'outfit') return '服装';
+    if (cat === 'ccore_outfit') return '服装预览';
     if (cat === 'ccore_char') return '角色头像';
     if (cat === 'ccore_preset') return '画风预览';
     if (cat === 'ccore_chat') return '文内插图';

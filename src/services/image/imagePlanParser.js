@@ -21,7 +21,7 @@ const SCENE_KNOWN_KEYS = new Set([
     'id', 'slot', 'slotid', 'pos', 'quote', 'at', 'occ', 'occurrence', 'size', 'preset', 'tags', 'scene', 'prompt', 'neg', 'uc', 'negative', 'nl',
 ]);
 const CHAR_KNOWN_KEYS = new Set([
-    'ref', 'char', 'name', 'view', 'head', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
+    'ref', 'char', 'name', 'outfit', 'clothes', 'costume', 'view', 'head', 'upper', 'lower', 'add', 'drop', 'at', 'pos', 'tags', 'prompt', 'uc', 'neg', 'negative',
 ]);
 
 /**
@@ -117,7 +117,7 @@ function splitTagTokens(str) {
     return [...new Set(str.split(',').map(s => s.trim()).filter(Boolean))];
 }
 
-function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef) {
+function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef, resolveOutfitRef) {
     const refName = (kv.ref || kv.char || kv.name || '').trim();
     const tags = (kv.tags || kv.prompt || '').trim();
     const uc = (kv.uc || kv.neg || kv.negative || '').trim();
@@ -153,9 +153,32 @@ function parseCharEntry(kv, warnings, blockIndex, resolveCharacterRef) {
                 }
             }
         }
+        let outfitVal = '';
+        const rawOutfit = (kv.outfit || kv.clothes || kv.costume || '').trim();
+        if (rawOutfit) {
+            const lowerOutfit = rawOutfit.toLowerCase();
+            if (lowerOutfit === 'none' || rawOutfit === '无' || rawOutfit === '不穿') {
+                outfitVal = 'none';
+            } else if (typeof resolveOutfitRef === 'function') {
+                const resolvedOutfit = resolveOutfitRef(rawOutfit);
+                if (resolvedOutfit && typeof resolvedOutfit === 'object') {
+                    if (resolvedOutfit.missing) {
+                        warnings.push(`第 ${blockIndex} 张图引用的服装「${rawOutfit}」未在服装库中找到，已保留原名`);
+                        outfitVal = rawOutfit;
+                    } else {
+                        outfitVal = String(resolvedOutfit.name || rawOutfit).trim();
+                    }
+                } else {
+                    outfitVal = rawOutfit;
+                }
+            } else {
+                outfitVal = rawOutfit;
+            }
+        }
         ref = {
             charId: resolvedCharId,
             name: resolvedName,
+            outfit: outfitVal,
             view: CHAR_VIEWS.includes(viewRaw) ? viewRaw : 'front',
             head: headVal,
             upper: CHAR_STATES.includes(upperRaw) ? upperRaw : 'sfw',
@@ -314,7 +337,7 @@ export function parseImagePlanText(rawText, options = {}) {
         const { blockNo, tags, sceneKv, reservedId } = block;
         const charTags = tags.filter(t => t.tagName === 'char');
         const characters = charTags
-            .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo, options.resolveCharacterRef))
+            .map(ct => parseCharEntry(parsePipeKeyValues(ct.inner, CHAR_KNOWN_KEYS), warnings, blockNo, options.resolveCharacterRef, options.resolveOutfitRef))
             .filter(Boolean);
 
         const sceneTags = (sceneKv.tags || sceneKv.scene || sceneKv.prompt || '').trim();
@@ -413,7 +436,7 @@ export function formatImagePlanSummary(plan) {
         if (prompt.scene) lines.push(`  场景: ${prompt.scene}`);
         if (prompt.neg) lines.push(`  负面: ${prompt.neg}`);
         chars.forEach((ch, ci) => {
-            const refTag = ch.ref ? ` [ref:${ch.ref.name || ch.ref.charId}]` : '';
+            const refTag = ch.ref ? ` [ref:${ch.ref.name || ch.ref.charId}${ch.ref.outfit ? `|outfit:${ch.ref.outfit}` : ''}]` : '';
             lines.push(`  角色${ci + 1}${refTag}${ch.pos ? ` (${ch.pos})` : ''}: ${ch.tags || '(空)'}${ch.uc ? ` | uc: ${ch.uc}` : ''}`);
         });
         return lines.join('\n');
@@ -463,6 +486,7 @@ export function serializeImagePlanToTags(plan) {
             const cParts = ['char'];
             if (ch.ref && (ch.ref.name || ch.ref.charId)) {
                 cParts.push(`ref:${san(ch.ref.name || ch.ref.charId)}`);
+                if (san(ch.ref.outfit)) cParts.push(`outfit:${san(ch.ref.outfit)}`);
                 if (ch.ref.view && ch.ref.view !== 'front') cParts.push(`view:${ch.ref.view}`);
                 if (ch.ref.head && ch.ref.head !== 'on') cParts.push(`head:${ch.ref.head}`);
                 if (ch.ref.upper && ch.ref.upper !== 'sfw') cParts.push(`upper:${ch.ref.upper}`);

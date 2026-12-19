@@ -129,8 +129,19 @@ export function buildImageTaskEngineHtml() {
         <div class="form-grid cc-form-section">
             <div class="form-section-title">文内显示设置</div>
             <div class="form-group">
-                <label for="gen-img-max-width">图片最大显示宽度 (px)</label>
-                <input type="number" id="gen-img-max-width" min="120" max="1200" step="10" />
+                <label for="gen-img-size-mode">图片尺寸限制方式</label>
+                <select id="gen-img-size-mode">
+                    <option value="maxHeight">按最大高度限制 (px)</option>
+                    <option value="percent">按宽度百分比 (%)</option>
+                </select>
+            </div>
+            <div class="form-group" id="gen-img-max-height-wrap">
+                <label for="gen-img-max-height">图片最大高度 (px)</label>
+                <input type="number" id="gen-img-max-height" min="120" max="2000" step="10" />
+            </div>
+            <div class="form-group" id="gen-img-width-percent-wrap" style="display:none;">
+                <label for="gen-img-width-percent">图片宽度百分比 (%)</label>
+                <input type="number" id="gen-img-width-percent" min="15" max="100" step="5" />
             </div>
             <div class="form-group gen-imgcfg-switch-row">
                 <label for="gen-img-auto-render">行内自动渲染图片卡片</label>
@@ -284,8 +295,14 @@ export function collectImageTaskEngineFields(doc, draftConfig) {
     const noiseEl = doc.getElementById('gen-img-noise');
     if (noiseEl) draftConfig.nai.noiseSchedule = noiseEl.value || 'karras';
 
-    const maxWidthEl = doc.getElementById('gen-img-max-width');
-    if (maxWidthEl) draftConfig.display.maxWidth = Number(maxWidthEl.value);
+    const sizeModeEl = doc.getElementById('gen-img-size-mode');
+    if (sizeModeEl) draftConfig.display.sizeMode = sizeModeEl.value === 'percent' ? 'percent' : 'maxHeight';
+
+    const maxHeightEl = doc.getElementById('gen-img-max-height');
+    if (maxHeightEl) draftConfig.display.maxHeight = Number(maxHeightEl.value);
+
+    const widthPercentEl = doc.getElementById('gen-img-width-percent');
+    if (widthPercentEl) draftConfig.display.widthPercent = Number(widthPercentEl.value);
 
     const autoRenderEl = doc.getElementById('gen-img-auto-render');
     if (autoRenderEl) draftConfig.display.autoRender = Boolean(autoRenderEl.checked);
@@ -409,8 +426,17 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
         ensureSelectOption(doc, noiseSel, c.nai.noiseSchedule);
         noiseSel.value = c.nai.noiseSchedule;
     }
-    if ($('gen-img-max-width')) $('gen-img-max-width').value = String(c.display.maxWidth);
+    const sizeModeSel = $('gen-img-size-mode');
+    if (sizeModeSel) sizeModeSel.value = c.display.sizeMode === 'percent' ? 'percent' : 'maxHeight';
+    if ($('gen-img-max-height')) $('gen-img-max-height').value = String(c.display.maxHeight);
+    if ($('gen-img-width-percent')) $('gen-img-width-percent').value = String(c.display.widthPercent);
     if ($('gen-img-auto-render')) $('gen-img-auto-render').checked = c.display.autoRender !== false;
+
+    const updateSizeModeUi = () => {
+        const isPercent = sizeModeSel?.value === 'percent';
+        if ($('gen-img-max-height-wrap')) $('gen-img-max-height-wrap').style.display = isPercent ? 'none' : '';
+        if ($('gen-img-width-percent-wrap')) $('gen-img-width-percent-wrap').style.display = isPercent ? '' : 'none';
+    };
 
     const updateModeUi = () => {
         const mode = $('gen-img-mode')?.value || 'direct';
@@ -430,10 +456,12 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
     refreshImageTaskTestPresets(doc, c.nai.defaultPresetId);
     updateModeUi();
     updateCustomFieldsVisibility();
+    updateSizeModeUi();
 
     $('gen-img-mode')?.addEventListener('change', updateModeUi);
     modelSel?.addEventListener('change', updateCustomFieldsVisibility);
     sizeSel?.addEventListener('change', updateCustomFieldsVisibility);
+    sizeModeSel?.addEventListener('change', updateSizeModeUi);
 
     $('gen-img-apikey-toggle')?.addEventListener('click', () => {
         const input = $('gen-img-apikey');
@@ -542,7 +570,15 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
             const imgEl = $('gen-img-test-img');
             if (imgEl) {
                 imgEl.src = fetched.url;
-                imgEl.style.maxWidth = `${normalizedCfg.display.maxWidth}px`;
+                if (normalizedCfg.display.sizeMode === 'percent') {
+                    imgEl.style.width = `${normalizedCfg.display.widthPercent}%`;
+                    imgEl.style.maxWidth = '100%';
+                    imgEl.style.maxHeight = 'none';
+                } else {
+                    imgEl.style.width = 'auto';
+                    imgEl.style.maxWidth = '100%';
+                    imgEl.style.maxHeight = `${normalizedCfg.display.maxHeight}px`;
+                }
             }
             const metaEl = $('gen-img-test-meta');
             if (metaEl) {

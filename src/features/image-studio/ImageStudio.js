@@ -24,9 +24,12 @@ import { initImageManager, renderImageManagerOnDemand } from './ImageManager.js'
 import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
 import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
+import { initImageOutfits, refreshImageOutfits } from './ImageOutfits.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
+import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
+import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
 import { scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
 import {
@@ -136,6 +139,7 @@ export function initImageStudio(iframeDocument) {
     initImageFavorites(doc);
     initReadMode(doc);
     initImageCharacters(doc);
+    initImageOutfits(doc);
     // 跨 tab 联动：图片管理红心切换 → 刷新收藏 tab；收藏 tab 取消 → 刷新图片管理红心
     window.__refreshImageFavTab = () => refreshImageFavorites(doc);
     window.__refreshImageManagerFavs = () => {
@@ -182,6 +186,7 @@ export function syncNaiPresetData(iframeDocument) {
     applyNavVisibility();
     promptLibraryReady().then(() => { if (presetSource === 'library') renderAll(); });
     try { refreshImageCharacters(doc); } catch (e) { /* 忽略 */ }
+    try { refreshImageOutfits(doc); } catch (e) { /* 忽略 */ }
     // 若抽屉上次停在「图片管理」tab（keepAlive 保持激活状态），打开抽屉时也要刷新一次，
     // 否则用户需手动再点一次 tab 才看到新图。refreshImageManagerIfActive 内部会判定
     // 当前激活 tab 不是 view-vibe 就直接跳过——非图片 tab 仍不渲染，不影响其他功能。
@@ -269,6 +274,12 @@ function bindNavTabs() {
             if (target === 'view-characters') {
                 try { refreshImageCharacters(doc); } catch (e) {
                     errorLog('[智绘姬NAI预设切换] 角色库刷新失败:', e);
+                }
+            }
+            // 切到「服装库」tab 时刷新服装列表与详情
+            if (target === 'view-outfits') {
+                try { refreshImageOutfits(doc); } catch (e) {
+                    errorLog('[智绘姬NAI预设切换] 服装库刷新失败:', e);
                 }
             }
         });
@@ -382,6 +393,34 @@ function bindToolbox() {
                 onImported: () => {
                     try { refreshImageCharacters(doc); } catch { /* 忽略 */ }
                 },
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
+
+    const importChatu8OutfitsBtn = doc.getElementById('np-import-chatu8-outfits');
+    if (importChatu8OutfitsBtn) {
+        importChatu8OutfitsBtn.addEventListener('click', () => {
+            openChatu8OutfitImporter(doc, {
+                onImported: () => {
+                    try { refreshImageOutfits(doc); } catch { /* 忽略 */ }
+                    try { refreshImageCharacters(doc); } catch { /* 忽略 */ }
+                },
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
+
+    const remapChatu8Btn = doc.getElementById('np-remap-chatu8-prompts');
+    if (remapChatu8Btn) {
+        remapChatu8Btn.addEventListener('click', () => {
+            openChatu8PromptRemapper(doc, {
                 onSummary: (msg, isErr) => {
                     const resultEl = doc.getElementById('np-tools-result');
                     if (resultEl) showToolsResult(resultEl, msg, isErr);

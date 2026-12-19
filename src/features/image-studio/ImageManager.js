@@ -22,6 +22,7 @@ import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
 import {
     collectChatCcoreImages,
     collectCharacterAvatarAssets,
+    collectOutfitPreviewAssets,
     collectPresetPreviewAssets,
 } from '../../services/image/ccoreMediaCore.js';
 import {
@@ -37,6 +38,7 @@ import { deleteSlotSingleImage } from '../../services/image/slotImageService.js'
 import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
 import { deleteExtraSlotSingleImage } from '../../services/image/extraImageService.js';
 import { ready as charStoreReady, getImageCharacterStore } from '../../singleton/imageCharacterStore.js';
+import { ready as outfitStoreReady, getImageOutfitStore } from '../../singleton/imageOutfitStore.js';
 import { ready as promptLibReady, getPromptLibrary } from '../../singleton/promptLibraryStore.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
@@ -1855,6 +1857,7 @@ function bindControls() {
         { cat: 'chat', label: '文生图' },
         { cat: 'character', label: '角色图' },
         { cat: 'outfit', label: '服装图' },
+        { cat: 'preset', label: '画风预览', ccoreOnly: true },
         { cat: 'orphan', label: '孤立图片', ccoreOnly: true },
     ];
     const catBtn = doc.getElementById('np-img-cat-btn');
@@ -2206,17 +2209,19 @@ let ccoreChatViewMode = (() => {
 let ccoreSelectedCharName = '';   // '' = 全部角色（文内插图）
 let ccoreSelectedChatName = '';   // '' = 全部聊天（文内插图）
 let ccoreSelectedLibCharId = '';  // '' = 全部角色库角色（角色头像）
+let ccoreSelectedOutfitId = '';   // '' = 全部服装（服装预览）
 let ccoreAsideSearch = '';
 
 function getCcoreCatLabel(cat) {
     if (cat === 'character') return '角色头像';
-    if (cat === 'outfit') return '画风预览';
+    if (cat === 'outfit') return '服装预览';
+    if (cat === 'preset') return '画风预览';
     if (cat === 'orphan') return '孤立图片';
     return '文内插图';
 }
 
 function shouldShowCcoreAside() {
-    return getMediaSource() === 'ccore' && (currentCat === 'chat' || currentCat === 'character');
+    return getMediaSource() === 'ccore' && (currentCat === 'chat' || currentCat === 'character' || currentCat === 'outfit');
 }
 
 function syncImgAsideLayout() {
@@ -2488,15 +2493,87 @@ function renderCcoreCharLibAside(avatarAssets) {
     }
 }
 
+function renderCcoreOutfitLibAside(outfitAssets) {
+    const listEl = doc.getElementById('np-img-aside-list');
+    const chatSel = doc.getElementById('np-img-chat-select');
+    if (chatSel) chatSel.style.display = 'none';
+    if (!listEl) return;
+
+    const store = getImageOutfitStore();
+    const outfits = Array.isArray(store?.outfits) ? store.outfits : [];
+    const countsById = new Map();
+    const thumbById = new Map();
+    for (const a of outfitAssets) {
+        const id = a.outfitId || a.outfitName;
+        countsById.set(id, (countsById.get(id) || 0) + 1);
+        if (!thumbById.has(id) || a.isCurrentPreview) {
+            thumbById.set(id, a.path ? toFetchUrl(a.path) : '');
+        }
+    }
+
+    if (ccoreSelectedOutfitId && !outfits.some(o => o.id === ccoreSelectedOutfitId)) {
+        ccoreSelectedOutfitId = '';
+    }
+
+    const totalCount = outfitAssets.length;
+    const kw = ccoreAsideSearch.trim().toLowerCase();
+
+    listEl.innerHTML = '';
+    const allItem = renderAsideItemRow({
+        active: !ccoreSelectedOutfitId,
+        isEmpty: false,
+        hasMedia: totalCount > 0,
+        avatarUrl: '',
+        fallbackChar: '全',
+        title: '全部服装',
+        count: totalCount,
+    });
+    allItem.row.addEventListener('click', () => {
+        ccoreSelectedOutfitId = '';
+        doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+        reloadFirstPage();
+    });
+    listEl.appendChild(allItem.wrap);
+
+    const sortedOutfits = outfits
+        .filter(o => !kw || String(o.name || '').toLowerCase().includes(kw) || String(o.group || '').toLowerCase().includes(kw))
+        .map(o => ({ o, count: countsById.get(o.id) || 0, thumb: thumbById.get(o.id) || '' }))
+        .sort((a, b) => {
+            if ((a.count > 0) !== (b.count > 0)) return a.count > 0 ? -1 : 1;
+            if (b.count !== a.count) return b.count - a.count;
+            return String(a.o.name || '').localeCompare(String(b.o.name || ''), 'zh-CN');
+        });
+
+    for (const { o, count, thumb } of sortedOutfits) {
+        const item = renderAsideItemRow({
+            active: ccoreSelectedOutfitId === o.id,
+            isEmpty: count === 0,
+            hasMedia: count > 0,
+            avatarUrl: thumb,
+            fallbackChar: '服',
+            title: o.name || o.id,
+            subText: o.group || '',
+            count,
+        });
+        item.row.addEventListener('click', () => {
+            ccoreSelectedOutfitId = o.id;
+            doc.getElementById('np-img-split')?.classList.remove('mobile-show-list');
+            reloadFirstPage();
+        });
+        listEl.appendChild(item.wrap);
+    }
+}
+
 function ensureOrphanScanLoaded() {
     if (_orphanScanCache !== null || _orphanScanLoading) return;
     _orphanScanLoading = true;
-    Promise.all([imageIndexReady().catch(() => {}), charStoreReady().catch(() => {}), promptLibReady().catch(() => {}), listImages({ folder: IMAGE_FOLDERS.images })])
-        .then(([, , , diskItems]) => {
+    Promise.all([imageIndexReady().catch(() => {}), charStoreReady().catch(() => {}), outfitStoreReady().catch(() => {}), promptLibReady().catch(() => {}), listImages({ folder: IMAGE_FOLDERS.images })])
+        .then(([, , , , diskItems]) => {
             const diskPaths = (Array.isArray(diskItems) ? diskItems : []).map(it => typeof it === 'string' ? it : (it?.path || '')).filter(Boolean);
             _orphanScanCache = computeOrphanDiskImages(diskPaths, {
                 index: getImageIndex(),
                 characterStore: getImageCharacterStore(),
+                outfitStore: getImageOutfitStore(),
                 promptLibrary: getPromptLibrary(),
             });
         })
@@ -2624,6 +2701,41 @@ function buildCcoreGroups() {
     }
 
     if (currentCat === 'outfit') {
+        const outfitStore = getImageOutfitStore();
+        const assets = collectOutfitPreviewAssets(outfitStore);
+        renderCcoreOutfitLibAside(assets);
+        const filteredAssets = ccoreSelectedOutfitId
+            ? assets.filter(a => a.outfitId === ccoreSelectedOutfitId)
+            : assets;
+        const byOutfit = new Map();
+        for (const a of filteredAssets) {
+            const gKey = a.outfitId || a.outfitName;
+            if (!byOutfit.has(gKey)) {
+                byOutfit.set(gKey, {
+                    key: gKey,
+                    label: a.group && a.group !== '未分组' ? `[${a.group}] ${a.outfitName}` : a.outfitName,
+                    date: a.createdAt || 0,
+                    images: [],
+                });
+            }
+            const grp = byOutfit.get(gKey);
+            grp.date = Math.max(grp.date, a.createdAt || 0);
+            grp.images.push({
+                source: 'ccore',
+                ccoreCat: 'ccore_outfit',
+                ccoreItem: a,
+                key: a.key,
+                title: `${a.outfitName} 预览`,
+                path: a.path,
+                date: a.createdAt || 0,
+                isCurrent: a.isCurrentPreview,
+                meta: null,
+            });
+        }
+        return [...byOutfit.values()];
+    }
+
+    if (currentCat === 'preset') {
         const lib = getPromptLibrary();
         const assets = collectPresetPreviewAssets(lib);
         const byGroup = new Map();
@@ -2777,7 +2889,13 @@ function renderCcoreManager() {
             if (empty) {
                 empty.textContent = currentCat === 'chat'
                     ? '当前聊天暂无本插件生成的正文插图'
-                    : (currentCat === 'character' ? '角色库暂无头像图片' : (currentCat === 'orphan' ? (_orphanScanLoading ? '正在扫描磁盘孤立图片…' : '未发现孤立图片（磁盘图片均已关联）') : '提示词库画风预设暂无预览图'));
+                    : (currentCat === 'character'
+                        ? '角色库暂无头像图片'
+                        : (currentCat === 'outfit'
+                            ? '服装库暂无预览图片'
+                            : (currentCat === 'orphan'
+                                ? (_orphanScanLoading ? '正在扫描磁盘孤立图片…' : '未发现孤立图片（磁盘图片均已关联）')
+                                : '提示词库画风预设暂无预览图')));
                 empty.style.display = 'block';
             }
             updateCcoreBatchBar();
@@ -2909,7 +3027,7 @@ async function deleteCcoreImagesList(items) {
     }
     const chatItems = items.filter(im => im?.ccoreItem?.cat === 'ccore_chat');
     if (chatItems.length === 0) {
-        showToast(doc, '仅支持在此删除正文插图或孤立图片，头像或画风图请至对应管理页移除', 'warning');
+        showToast(doc, '仅支持在此删除正文插图或孤立图片，头像/服装/画风图请至对应管理页移除', 'warning');
         return false;
     }
     const ok = await confirmWithDialog(doc, {
@@ -2983,7 +3101,7 @@ function bindMediaSourceManagerEvents() {
         selectedSet.clear();
         setManageMode(false);
         _currentPage = 1;
-        if (getMediaSource() !== 'ccore' && currentCat === 'orphan') currentCat = 'chat';
+        if (getMediaSource() !== 'ccore' && (currentCat === 'orphan' || currentCat === 'preset')) currentCat = 'chat';
         syncCcoreManagerToolbarUi();
         const active = doc.querySelector('.content-area .view-section.active');
         if (active?.id === 'view-vibe') render();
@@ -2999,10 +3117,10 @@ function bindMediaSourceManagerEvents() {
         const active = doc.querySelector('.content-area .view-section.active');
         if (active?.id === 'view-vibe') render();
     });
-    Promise.all([charStoreReady().catch(() => {}), promptLibReady().catch(() => {})]).then(() => {
+    Promise.all([charStoreReady().catch(() => {}), outfitStoreReady().catch(() => {}), promptLibReady().catch(() => {})]).then(() => {
         if (!doc || getMediaSource() !== 'ccore') return;
         const active = doc.querySelector('.content-area .view-section.active');
-        if (active?.id === 'view-vibe' && (currentCat === 'character' || currentCat === 'outfit')) {
+        if (active?.id === 'view-vibe' && (currentCat === 'character' || currentCat === 'outfit' || currentCat === 'preset')) {
             render();
         }
     });

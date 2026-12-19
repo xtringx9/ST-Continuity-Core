@@ -2589,6 +2589,10 @@ body.reader-immersive .reader-footer {
     border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
 }
 
+.extras-img-ver-row[hidden] {
+    display: none;
+}
+
 .extras-img-ver-row .btn-secondary {
     width: 24px;
     height: 22px;

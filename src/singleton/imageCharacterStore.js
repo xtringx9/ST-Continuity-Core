@@ -17,6 +17,7 @@ import {
     getActiveCharactersFromStore,
     remapCardBindingInBindings,
     deleteCardBindingInBindings,
+    removeOutfitReferencesFromCharacters,
 } from '../services/image/imageCharacterModel.js';
 
 export const IMAGE_CHARACTERS_SCOPE = 'image-characters';
@@ -455,6 +456,22 @@ export function deleteCardBinding(cardKey) {
     });
 }
 
+/**
+ * 从全部角色中移除指定服装 ID 的关联与默认引用
+ * @param {string} outfitId
+ * @returns {number} 变更的角色数量
+ */
+export function removeOutfitFromAllCharacters(outfitId) {
+    if (!outfitId) return 0;
+    return mutateImageCharacterStore((doc) => {
+        const res = removeOutfitReferencesFromCharacters(doc.characters, outfitId);
+        if (res.changedCount > 0) {
+            doc.characters = res.characters;
+        }
+        return res.changedCount;
+    });
+}
+
 // 模块加载即预取（不阻塞调用方；失败由 getImageCharacterStoreError 暴露）
 ready().catch(() => { /* 忽略 */ });
 
@@ -483,4 +500,5 @@ export default {
     listKnownHostCards,
     remapCardBinding,
     deleteCardBinding,
+    removeOutfitFromAllCharacters,
 };

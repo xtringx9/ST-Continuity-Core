@@ -9,7 +9,14 @@ import { aiCaller } from './aiCaller.js';
 import configManager from '../singleton/configManager.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
 import { resolveAsyncConfig } from './asyncConfigResolver.js';
-import { resolveGeneratorPromptCandidates, resolveDefaultModulePrompt, resolveDefaultImagePrompt, ensureDefaultImagePromptGroup, findPromptCandidateById } from './promptLibraryService.js';
+import {
+    resolveGeneratorPromptCandidates,
+    resolveDefaultModulePrompt,
+    resolveDefaultImagePrompt,
+    ensureDefaultImagePromptGroup,
+    ensureDefaultSupplementImagePromptInImageGroup,
+    findPromptCandidateById,
+} from './promptLibraryService.js';
 import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
@@ -17,11 +24,19 @@ import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
 import promptLibraryStore from '../singleton/promptLibraryStore.js';
 import { resolvePreset } from './image/presetResolver.js';
-import { saveExtraImagePlan } from './image/extraImageStore.js';
+import { saveExtraImagePlan, getExtraActiveImagePlan } from './image/extraImageStore.js';
+import { getActiveImagePlan } from './image/imagePlanStore.js';
 import imageCharacterStore from '../singleton/imageCharacterStore.js';
-import { buildActiveCharLibText, resolveCharacterRefForParser } from './image/characterResolver.js';
+import imageOutfitStore from '../singleton/imageOutfitStore.js';
+import {
+    buildActiveCharLibText,
+    buildActiveCharsOnlyText,
+    buildActiveOutfitsOnlyText,
+    resolveCharacterRefForParser,
+    resolveOutfitRefForParser,
+} from './image/characterResolver.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from './image/paragraphAnchor.js';
-import { parseImagePlanText, formatImagePlanSummary } from './image/imagePlanParser.js';
+import { parseImagePlanText, formatImagePlanSummary, serializeImagePlanToTags } from './image/imagePlanParser.js';
 import { resolveImagePlanningPromptCore, expandImagePlanPlaceholders } from './image/imagePlanPromptCore.js';
 import { normalizeImagePlan } from './image/imagePlanModel.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, setGenerationContextSuppressFormalPrompt, setGenerationContextModuleFilterNames, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
@@ -509,6 +524,7 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null, extraImageTar
         defaultSize,
         resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
         resolveCharacterRef: resolveCharacterRefForParser,
+        resolveOutfitRef: resolveOutfitRefForParser,
     });
 
     const plan = normalizeImagePlan({
@@ -1159,12 +1175,26 @@ export const moduleAiGenerator = {
             debugLog(LOG_TAG, `生成内容 ${generatorName}(${generator.displayName}) 选中 ${selectedItems.length} 条提示词`);
         } else if (isImage) {
             // 正文配图规划：统一从提示词库启用组取默认条目，按配置裁剪楼层与模块快照
-            await Promise.all([promptLibraryStore.ready(), imageCharacterStore.ready()]);
+            await Promise.all([promptLibraryStore.ready(), imageCharacterStore.ready(), imageOutfitStore.ready()]);
             await ensureDefaultImagePromptGroup();
+            await ensureDefaultSupplementImagePromptInImageGroup();
             const imgCfg = configManager.getImageConfig();
             const promptCfg = imgCfg?.prompt || {};
             const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
-            const charLibText = buildActiveCharLibText();
+            const charsOnlyText = buildActiveCharsOnlyText();
+            const outfitsOnlyText = buildActiveOutfitsOnlyText();
+            const charLibText = [charsOnlyText, outfitsOnlyText].filter(Boolean).join('\n');
+            const activePlanHit = extraImageTarget
+                ? getExtraActiveImagePlan(
+                    extraImageTarget.mesId ?? truncateToMesId,
+                    extraImageTarget.genName,
+                    extraImageTarget.outerSwipeId,
+                    extraImageTarget.extraVersionId,
+                )
+                : getActiveImagePlan(truncateToMesId, chat?.[truncateToMesId]?.swipe_id ?? 0);
+            const currentPlanText = activePlanHit?.plan?.slots?.length
+                ? serializeImagePlanToTags(activePlanHit.plan)
+                : '';
 
             imageRecentFloors = Number.isFinite(Number(promptCfg.recentFloors)) ? Math.max(0, Math.trunc(Number(promptCfg.recentFloors))) : 1;
             imageSuppressFormalPrompt = promptCfg.suppressModulePrompt !== false;
@@ -1200,10 +1230,10 @@ export const moduleAiGenerator = {
 
             if (mode === 'raw') {
                 const rawSrc = effectiveRawSystemPrompt || resolvedPlanPrompt.prompt;
-                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { defaultSize, charLibText });
+                effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { defaultSize, charLibText, charsOnlyText, outfitsOnlyText, currentPlanText });
             } else {
                 const pipeSrc = effectivePipelineModifier || resolvedPlanPrompt.prompt;
-                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { defaultSize, charLibText });
+                effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { defaultSize, charLibText, charsOnlyText, outfitsOnlyText, currentPlanText });
             }
             if (!fallbackPromptRole) {
                 effectivePromptRole = resolvedPlanPrompt.role || 'user';

@@ -3,6 +3,7 @@
 
 import { joinPromptParts } from './presetResolverCore.js';
 import { DIM_OPTIONS, resolveEffectiveCharacter } from './imageCharacterModel.js';
+import { findOutfitInStore, computeOutfitFieldStates } from './imageOutfitModel.js';
 
 function normalizeDims(rawRef) {
     const viewRaw = String(rawRef?.view || 'front').trim().toLowerCase();
@@ -233,14 +234,15 @@ function sanitizePipeValue(text) {
 }
 
 /**
- * 生成单个角色给规划 AI 看的极简目录项（[charlib|name:...|alias:...|on:...|off:...]）
+ * 生成单个角色给规划 AI 看的极简目录项（[charlib|name:...|alias:...|on:...|off:...|outfits:...]）
  * 仅列非空字段 key，按默认维度 front/sfw/sfw 与单角色 defaultOverrides 区分 on 与 off。
  * @param {Object} character
  * @param {Array<Object>} fields
  * @param {Array<Object>|null} [allCharacters=null]
+ * @param {Object|Array<Object>|null} [outfitStore=null]
  * @returns {string}
  */
-export function buildCharLibEntry(character, fields = [], allCharacters = null) {
+export function buildCharLibEntry(character, fields = [], allCharacters = null, outfitStore = null) {
     if (!character || typeof character !== 'object') return '';
     const safeName = sanitizePipeValue(character.name || '');
     if (!safeName) return '';
@@ -277,6 +279,29 @@ export function buildCharLibEntry(character, fields = [], allCharacters = null) 
         parts.push(`off:${offKeys.join(',')}`);
     }
 
+    if (outfitStore) {
+        const pool = Array.isArray(allCharacters) ? allCharacters : [character];
+        const eff = resolveEffectiveCharacter(character, pool);
+        const effOutfitIds = Array.isArray(eff.character?.outfitIds) ? eff.character.outfitIds : [];
+        const effDefaultId = String(eff.character?.defaultOutfitId || '').trim();
+        const orderedIds = [];
+        if (effDefaultId) orderedIds.push(effDefaultId);
+        for (const oid of effOutfitIds) {
+            if (oid && !orderedIds.includes(oid)) orderedIds.push(oid);
+        }
+        const outfitLabels = [];
+        for (const oid of orderedIds) {
+            const hit = findOutfitInStore(outfitStore, oid);
+            if (!hit) continue;
+            const oName = sanitizePipeValue(hit.name || '');
+            if (!oName) continue;
+            outfitLabels.push(hit.id === effDefaultId ? `${oName}(默认)` : oName);
+        }
+        if (outfitLabels.length > 0) {
+            parts.push(`outfits:${outfitLabels.join(', ')}`);
+        }
+    }
+
     return `[${parts.join('|')}]`;
 }
 
@@ -285,13 +310,46 @@ export function buildCharLibEntry(character, fields = [], allCharacters = null) 
  * @param {Array<Object>} characters
  * @param {Array<Object>} fields
  * @param {Array<Object>|null} [allCharacters=null] 完整角色库（用于解析跨激活范围的基底继承）
+ * @param {Object|Array<Object>|null} [outfitStore=null]
  * @returns {string}
  */
-export function buildCharLibDirectory(characters = [], fields = [], allCharacters = null) {
+export function buildCharLibDirectory(characters = [], fields = [], allCharacters = null, outfitStore = null) {
     if (!Array.isArray(characters) || characters.length === 0) return '';
     const pool = Array.isArray(allCharacters) ? allCharacters : characters;
     return characters
-        .map(ch => buildCharLibEntry(ch, fields, pool))
+        .map(ch => buildCharLibEntry(ch, fields, pool, outfitStore))
+        .filter(Boolean)
+        .join('\n');
+}
+
+/**
+ * 生成单套服装给规划 AI 看的极简目录项（[outfitlib|name:...|alias:...]）
+ * @param {Object} outfit
+ * @returns {string}
+ */
+export function buildOutfitLibEntry(outfit) {
+    if (!outfit || typeof outfit !== 'object') return '';
+    const safeName = sanitizePipeValue(outfit.name || '');
+    if (!safeName) return '';
+    const parts = ['outfitlib', `name:${safeName}`];
+    const cleanAliases = (Array.isArray(outfit.aliases) ? outfit.aliases : [])
+        .map(sanitizePipeValue)
+        .filter(Boolean);
+    if (cleanAliases.length > 0) {
+        parts.push(`alias:${cleanAliases.join(',')}`);
+    }
+    return `[${parts.join('|')}]`;
+}
+
+/**
+ * 生成当前激活共享服装的极简 [outfitlib|...] 目录（无激活服装返回 ''）
+ * @param {Array<Object>} outfits
+ * @returns {string}
+ */
+export function buildOutfitLibDirectory(outfits = []) {
+    if (!Array.isArray(outfits) || outfits.length === 0) return '';
+    return outfits
+        .map(buildOutfitLibEntry)
         .filter(Boolean)
         .join('\n');
 }
@@ -300,9 +358,10 @@ export function buildCharLibDirectory(characters = [], fields = [], allCharacter
  * 展开槽位中的单个角色条目（接入 promptAssemblerCore.characterResolverFn）
  * @param {Object} charEntry
  * @param {Object} store
- * @returns {{ prompt: string, uc: string, pos: string, missing: boolean, warning: string, matchedCharId: string, matchedCharName: string, fieldStates: Array }}
+ * @param {Object|Array<Object>|null} [outfitStore=null]
+ * @returns {{ prompt: string, uc: string, pos: string, missing: boolean, warning: string, matchedCharId: string, matchedCharName: string, fieldStates: Array, matchedOutfitId: string, matchedOutfitName: string, outfitMode: 'none'|'default'|'explicit'|'missing', outfitFieldStates: Array }}
  */
-export function resolveCharacterEntryCore(charEntry, store) {
+export function resolveCharacterEntryCore(charEntry, store, outfitStore = null) {
     const sceneTags = String(charEntry?.tags ?? '').trim();
     const sceneUc = String(charEntry?.uc ?? '').trim();
     const pos = String(charEntry?.pos ?? '').trim();
@@ -317,6 +376,10 @@ export function resolveCharacterEntryCore(charEntry, store) {
             matchedCharId: '',
             matchedCharName: '',
             fieldStates: [],
+            matchedOutfitId: '',
+            matchedOutfitName: '',
+            outfitMode: 'none',
+            outfitFieldStates: [],
         };
     }
 
@@ -332,6 +395,10 @@ export function resolveCharacterEntryCore(charEntry, store) {
             matchedCharId: '',
             matchedCharName: '',
             fieldStates: [],
+            matchedOutfitId: '',
+            matchedOutfitName: '',
+            outfitMode: 'none',
+            outfitFieldStates: [],
         };
     }
 
@@ -348,20 +415,64 @@ export function resolveCharacterEntryCore(charEntry, store) {
         else posParts.push(st.value);
     }
 
+    // 服装库装配优先级：outfit:none → 不装配；显式 outfit:名称 → 查服装库；未指定且未 drop:outfit → 角色默认服装
+    const warnings = [];
+    if (eff.missingBase) {
+        warnings.push(`角色「${character.name}」继承的基底角色已缺失，当前仅展开本角色自有词条`);
+    }
+
+    const rawOutfitRef = String(charEntry.ref.outfit ?? '').trim();
+    const dropWholeOutfit = Array.isArray(charEntry.ref.drop)
+        && charEntry.ref.drop.some(t => String(t ?? '').trim().toLowerCase() === 'outfit');
+
+    let matchedOutfit = null;
+    let outfitMode = 'none';
+    let outfitFieldStates = [];
+
+    if (rawOutfitRef.toLowerCase() === 'none') {
+        outfitMode = 'none';
+    } else if (rawOutfitRef) {
+        matchedOutfit = outfitStore ? findOutfitInStore(outfitStore, rawOutfitRef) : null;
+        if (matchedOutfit) {
+            outfitMode = 'explicit';
+        } else {
+            outfitMode = 'missing';
+            warnings.push(`服装库中未找到服装「${rawOutfitRef}」，本次仅使用角色外貌与本幕手写词条`);
+        }
+    } else if (!dropWholeOutfit) {
+        const effDefOutfitId = String(eff.character?.defaultOutfitId || '').trim();
+        if (effDefOutfitId && outfitStore) {
+            matchedOutfit = findOutfitInStore(outfitStore, effDefOutfitId);
+            if (matchedOutfit) {
+                outfitMode = 'default';
+            }
+        }
+    }
+
+    if (matchedOutfit) {
+        outfitFieldStates = computeOutfitFieldStates(matchedOutfit, charEntry.ref, charEntry.ref);
+        for (const st of outfitFieldStates) {
+            if (!st.active) continue;
+            if (st.field.role === 'negative') negParts.push(st.value);
+            else posParts.push(st.value);
+        }
+    }
+
     const prompt = joinPromptParts([...posParts, sceneTags]);
     const uc = joinPromptParts([...negParts, sceneUc]);
-    const warning = eff.missingBase
-        ? `角色「${character.name}」继承的基底角色已缺失，当前仅展开本角色自有词条`
-        : '';
 
     return {
         prompt,
         uc,
         pos,
         missing: false,
-        warning,
+        warning: warnings.join('；'),
         matchedCharId: character.id,
         matchedCharName: character.name,
         fieldStates,
+        matchedOutfitId: matchedOutfit?.id || '',
+        matchedOutfitName: matchedOutfit?.name || '',
+        outfitMode,
+        outfitFieldStates,
     };
 }

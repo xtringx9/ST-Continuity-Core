@@ -5,10 +5,16 @@ import imageCharacterStore, {
     getImageCharacterStore,
     getActiveCharacters,
 } from '../../singleton/imageCharacterStore.js';
+import imageOutfitStore, {
+    getImageOutfitStore,
+    getActiveOutfits,
+} from '../../singleton/imageOutfitStore.js';
+import { findOutfitInStore } from './imageOutfitModel.js';
 import { setSlotCharacterResolver } from './slotImageService.js';
 import {
     findCharacterInStore,
     buildCharLibDirectory,
+    buildOutfitLibDirectory,
     resolveCharacterEntryCore,
 } from './characterResolverCore.js';
 
@@ -20,18 +26,40 @@ let initialized = false;
  * @returns {Object}
  */
 export function resolveSlotCharacter(charEntry) {
-    return resolveCharacterEntryCore(charEntry, getImageCharacterStore());
+    return resolveCharacterEntryCore(charEntry, getImageCharacterStore(), getImageOutfitStore());
 }
 
 /**
- * 生成当前激活角色的极简 [charlib|...] 目录文本（供规划 AI 提示词 {{ccore_image_charlib}} 使用）
+ * 生成仅包含激活角色的极简 [charlib|...] 目录文本
+ * @param {{ cardKey?: string, chatId?: string }} [contextOverride]
+ * @returns {string}
+ */
+export function buildActiveCharsOnlyText(contextOverride = null) {
+    const store = getImageCharacterStore();
+    const outfitStore = getImageOutfitStore();
+    const { characters } = getActiveCharacters(contextOverride);
+    return buildCharLibDirectory(characters, store.fields, store.characters, outfitStore);
+}
+
+/**
+ * 生成仅包含激活共享服装的极简 [outfitlib|...] 目录文本
+ * @param {{ cardKey?: string, chatId?: string }} [contextOverride]
+ * @returns {string}
+ */
+export function buildActiveOutfitsOnlyText(contextOverride = null) {
+    const { outfits } = getActiveOutfits(contextOverride);
+    return buildOutfitLibDirectory(outfits);
+}
+
+/**
+ * 生成当前激活角色与共享服装的合并目录文本（供规划 AI 提示词 {{ccore_image::charlib}} / {{ccore_image_charlib}} 使用）
  * @param {{ cardKey?: string, chatId?: string }} [contextOverride]
  * @returns {string}
  */
 export function buildActiveCharLibText(contextOverride = null) {
-    const store = getImageCharacterStore();
-    const { characters } = getActiveCharacters(contextOverride);
-    return buildCharLibDirectory(characters, store.fields, store.characters);
+    const charDir = buildActiveCharsOnlyText(contextOverride);
+    const outfitDir = buildActiveOutfitsOnlyText(contextOverride);
+    return [charDir, outfitDir].filter(Boolean).join('\n');
 }
 
 /**
@@ -58,12 +86,34 @@ export function resolveCharacterRefForParser(refNameOrObj) {
 }
 
 /**
- * 初始化 M3 角色解析钩子并预热角色库存储（幂等）
+ * 供 imagePlanParser 解析 [char|outfit:...] 时校验服装库并返回规范名称
+ * @param {string} rawOutfitName
+ * @returns {{ id: string, name: string, missing: boolean }}
+ */
+export function resolveOutfitRefForParser(rawOutfitName) {
+    const raw = String(rawOutfitName || '').trim();
+    if (!raw || raw.toLowerCase() === 'none') {
+        return { id: '', name: raw.toLowerCase() === 'none' ? 'none' : '', missing: false };
+    }
+    const hit = findOutfitInStore(getImageOutfitStore(), raw);
+    if (!hit) {
+        return { id: '', name: raw, missing: true };
+    }
+    return {
+        id: hit.id,
+        name: hit.name,
+        missing: false,
+    };
+}
+
+/**
+ * 初始化 M3 角色/服装解析钩子并预热存储（幂等）
  */
 export function initImageCharacterResolver() {
     setSlotCharacterResolver(resolveSlotCharacter);
     if (!initialized) {
         initialized = true;
         imageCharacterStore.ready().catch(() => { /* 失败由 store 状态暴露 */ });
+        imageOutfitStore.ready().catch(() => { /* 失败由 store 状态暴露 */ });
     }
 }

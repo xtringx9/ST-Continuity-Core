@@ -200,6 +200,7 @@ assert(parsedMulti.slots[0].prompt.characters.length === 2, 'parseImagePlanText 
 assertDeepEqual(parsedMulti.slots[0].prompt.characters[1].ref, {
     charId: '',
     name: '角色A',
+    outfit: '',
     view: 'side',
     head: 'on',
     upper: 'nsfw',
@@ -252,10 +253,10 @@ const unexpandedDefaultRes = resolveImagePlanningPromptCore({
 });
 assert(
     unexpandedDefaultRes.usedDefault === true
-    && unexpandedDefaultRes.prompt.includes('{{ccore_image_default_size}}')
-    && unexpandedDefaultRes.prompt.includes('{{ccore_image_charlib}}')
+    && unexpandedDefaultRes.prompt.includes('{{ccore_image::size}}')
+    && unexpandedDefaultRes.prompt.includes('{{ccore_image::charlib}}')
     && !unexpandedDefaultRes.prompt.includes('768x1344'),
-    'resolveImagePlanningPromptCore 在 expand=false 时保留 {{ccore_image_default_size}} 与 {{ccore_image_charlib}} 宏',
+    'resolveImagePlanningPromptCore 在 expand=false 时保留 {{ccore_image::size}} 与 {{ccore_image::charlib}} 宏',
 );
 
 const unexpandedEntryRes = resolveImagePlanningPromptCore({

@@ -21,6 +21,22 @@ import {
     saveImageCharacterStoreNow,
 } from '../../singleton/imageCharacterStore.js';
 import {
+    IMAGE_OUTFITS_EVENT,
+    ready as outfitStoreReady,
+    isImageOutfitStoreLoaded,
+    getImageOutfitStore,
+    getImageOutfitStoreError,
+    upsertOutfit,
+    saveImageOutfitStoreNow,
+    getOutfitBindings,
+    setOutfitCardDefaultBinding,
+} from '../../singleton/imageOutfitStore.js';
+import {
+    createOutfitId,
+    normalizeOutfitEntry,
+    listOutfitGroups,
+} from '../../services/image/imageOutfitModel.js';
+import {
     FIELD_GROUPS,
     FIELD_GROUP_LABELS,
     DIM_OPTIONS,
@@ -95,6 +111,7 @@ const chatListLoading = new Set();
 let draftChar = null;
 let originalDraftJson = '';
 let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
+let previewOutfitOverride = ''; // '' = 跟随默认 | 'none' | outfitId
 let listenersBound = false;
 const draftUploadedAvatarPaths = new Set();
 
@@ -906,6 +923,7 @@ function renderCharacterDetailPreview(container) {
     if (!previewPre || !draftChar) return;
 
     const store = getImageCharacterStore();
+    const outfitStore = getImageOutfitStore();
     const normChar = normalizeCharacterEntry(draftChar);
     const allCharsWithDraft = store.characters.some(c => c && c.id === normChar.id)
         ? store.characters.map(c => (c && c.id === normChar.id ? normChar : c))
@@ -915,6 +933,7 @@ function renderCharacterDetailPreview(container) {
             ref: {
                 charId: normChar.id,
                 name: normChar.name,
+                outfit: previewOutfitOverride,
                 view: previewDims.view,
                 head: previewDims.head,
                 upper: previewDims.upper,
@@ -927,18 +946,22 @@ function renderCharacterDetailPreview(container) {
             uc: '',
         },
         { fields: store.fields, characters: allCharsWithDraft },
+        outfitStore,
     );
 
     const activeCount = (resolved.fieldStates || []).filter(s => s.active).length;
+    const outfitLine = resolved.matchedOutfitName
+        ? `当前服装: ${resolved.matchedOutfitName} (${resolved.outfitMode === 'default' ? '默认' : '试穿'})`
+        : (resolved.outfitMode === 'none' ? '当前服装: 无' : `当前服装: 未找到`);
     previewPre.textContent = [
-        `命中字段: ${activeCount} / ${(resolved.fieldStates || []).length} 个非空字段`,
+        `命中字段: ${activeCount} / ${(resolved.fieldStates || []).length} 个非空字段 · ${outfitLine}`,
         ...(resolved.warning ? [`提示: ${resolved.warning}`] : []),
         `正向词 (Character Prompt): ${resolved.prompt || '(空)'}`,
         `角色负面 (Character UC): ${resolved.uc || '(空)'}`,
     ].join('\n');
 
     if (libPre) {
-        libPre.textContent = buildCharLibEntry(normChar, store.fields, allCharsWithDraft) || '(空)';
+        libPre.textContent = buildCharLibEntry(normChar, store.fields, allCharsWithDraft, outfitStore) || '(空)';
     }
 }
 
@@ -1006,7 +1029,36 @@ function renderCharacterDetail() {
     if (!detailEl) return;
 
     if (!draftChar) {
-        detailEl.innerHTML = `
+        const allOutfits = getImageOutfitStore().outfits || [];
+    const ownOutfitIds = Array.isArray(normDraftForEff.outfitIds) ? normDraftForEff.outfitIds : [];
+    const ownDefaultOutfitId = normDraftForEff.defaultOutfitId || '';
+    const effDefaultOutfitId = effInfo.character?.defaultOutfitId || '';
+    const effDefaultOutfitObj = allOutfits.find(o => o.id === effDefaultOutfitId) || null;
+    const outfitInheritHint = effInfo.inheritedOutfits && effInfo.directBase
+        ? `<span class="np-char-inherit-badge is-inherited">继承自「${escapeHtml(effInfo.directBase.name)}」</span>`
+        : '';
+    const defaultOutfitOptions = [
+        `<option value=""${ownDefaultOutfitId === '' ? ' selected' : ''}>${effInfo.inheritedOutfits && effDefaultOutfitObj ? `跟随基底（${escapeHtml(effDefaultOutfitObj.name)}）` : '不设默认服装'}</option>`,
+        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${ownDefaultOutfitId === o.id ? ' selected' : ''}>${escapeHtml(o.group ? `[${o.group}] ` : '')}${escapeHtml(o.name)}</option>`),
+    ].join('');
+    const previewOutfitOptions = [
+        `<option value=""${previewOutfitOverride === '' ? ' selected' : ''}>${effDefaultOutfitObj ? `跟随默认（${escapeHtml(effDefaultOutfitObj.name)}）` : '跟随默认（无）'}</option>`,
+        `<option value="none"${previewOutfitOverride === 'none' ? ' selected' : ''}>不穿服装</option>`,
+        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${previewOutfitOverride === o.id ? ' selected' : ''}>${escapeHtml(o.name)}</option>`),
+    ].join('');
+    const linkedOutfitsHtml = allOutfits.length > 0
+        ? allOutfits.map(o => {
+            const checked = ownOutfitIds.includes(o.id) || ownDefaultOutfitId === o.id;
+            const isInheritedChecked = effInfo.inheritedOutfits && (effInfo.character?.outfitIds || []).includes(o.id);
+            return `
+                <button type="button" class="np-when-chip${checked ? ' active' : (isInheritedChecked ? ' is-inherited-outfit' : '')}" data-toggle-outfit="${escapeHtml(o.id)}" title="${escapeHtml(o.group || '未分组')}${isInheritedChecked ? '（继承自基底，点击可设为自有）' : ''}">
+                    ${o.id === ownDefaultOutfitId ? '★ ' : ''}${escapeHtml(o.name)}
+                </button>
+            `;
+        }).join('')
+        : '<span style="font-size:12px;opacity:0.7;">暂无服装</span>';
+
+    detailEl.innerHTML = `
             <div class="np-char-empty-detail">
                 <p>请在左侧选择或新建一个角色。</p>
                 <p style="font-size:12px;opacity:0.75;">角色资产全局存储，可通过「分组」整理不同世界观/作品，并按角色卡或当前聊天独立勾选激活。</p>
@@ -1148,6 +1200,35 @@ function renderCharacterDetail() {
         }),
     ].join('');
 
+    const allOutfits = getImageOutfitStore().outfits || [];
+    const ownOutfitIds = Array.isArray(normDraftForEff.outfitIds) ? normDraftForEff.outfitIds : [];
+    const ownDefaultOutfitId = normDraftForEff.defaultOutfitId || '';
+    const effDefaultOutfitId = effInfo.character?.defaultOutfitId || '';
+    const effDefaultOutfitObj = allOutfits.find(o => o.id === effDefaultOutfitId) || null;
+    const outfitInheritHint = effInfo.inheritedOutfits && effInfo.directBase
+        ? `<span class="np-char-inherit-badge is-inherited">继承自「${escapeHtml(effInfo.directBase.name)}」</span>`
+        : '';
+    const defaultOutfitOptions = [
+        `<option value=""${ownDefaultOutfitId === '' ? ' selected' : ''}>${effInfo.inheritedOutfits && effDefaultOutfitObj ? `跟随基底（${escapeHtml(effDefaultOutfitObj.name)}）` : '不设默认服装'}</option>`,
+        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${ownDefaultOutfitId === o.id ? ' selected' : ''}>${escapeHtml(o.group ? `[${o.group}] ` : '')}${escapeHtml(o.name)}</option>`),
+    ].join('');
+    const previewOutfitOptions = [
+        `<option value=""${previewOutfitOverride === '' ? ' selected' : ''}>${effDefaultOutfitObj ? `跟随默认（${escapeHtml(effDefaultOutfitObj.name)}）` : '跟随默认（无）'}</option>`,
+        `<option value="none"${previewOutfitOverride === 'none' ? ' selected' : ''}>不穿服装</option>`,
+        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${previewOutfitOverride === o.id ? ' selected' : ''}>${escapeHtml(o.name)}</option>`),
+    ].join('');
+    const linkedOutfitsHtml = allOutfits.length > 0
+        ? allOutfits.map(o => {
+            const checked = ownOutfitIds.includes(o.id) || ownDefaultOutfitId === o.id;
+            const isInheritedChecked = effInfo.inheritedOutfits && (effInfo.character?.outfitIds || []).includes(o.id);
+            return `
+                <button type="button" class="np-when-chip${checked ? ' active' : (isInheritedChecked ? ' is-inherited-outfit' : '')}" data-toggle-outfit="${escapeHtml(o.id)}" title="${escapeHtml(o.group || '未分组')}${isInheritedChecked ? '（继承自基底，点击可设为自有）' : ''}">
+                    ${o.id === ownDefaultOutfitId ? '★ ' : ''}${escapeHtml(o.name)}
+                </button>
+            `;
+        }).join('')
+        : '<span style="font-size:12px;opacity:0.7;">暂无服装</span>';
+
     detailEl.innerHTML = `
         <div class="np-char-detail-inner">
             <div class="cc-form-section">
@@ -1217,9 +1298,27 @@ function renderCharacterDetail() {
 
             ${FIELD_GROUPS.map(renderGroupSection).join('')}
 
+            <div class="cc-form-section">
+                <div class="form-section-title cc-section-head">
+                    <span>关联服装 ${outfitInheritHint}</span>
+                    <div class="cc-section-head-actions">
+                        <label style="font-size:12px;font-weight:400;opacity:0.85;">默认服装：</label>
+                        <select data-base="default-outfit" style="font-size:12px;max-width:220px;">${defaultOutfitOptions}</select>
+                        <button type="button" class="btn-secondary" data-act="quick-new-outfit" style="font-size:11px;padding:2px 8px;white-space:nowrap;">+ 新建并关联</button>
+                    </div>
+                </div>
+                <div class="np-when-chips" style="flex-wrap:wrap;gap:6px;">${linkedOutfitsHtml}</div>
+            </div>
+
             <details class="cc-form-section np-char-preview-card" open>
                 <summary class="form-section-title" style="cursor:pointer;">四维度展开 & 目录预览</summary>
-                <div class="np-char-preview-dims">${dimControlsHtml}</div>
+                <div class="np-char-preview-dims">
+                    ${dimControlsHtml}
+                    <div class="np-char-preview-dim">
+                        <span>服装</span>
+                        <select data-el="preview-outfit" style="font-size:12px;">${previewOutfitOptions}</select>
+                    </div>
+                </div>
                 <pre class="np-char-preview-pre" data-el="char-preview-pre"></pre>
                 <div class="np-char-lib-row">
                     <span>规划 AI 极简目录：</span>
@@ -1265,6 +1364,41 @@ function renderCharacterDetail() {
     detailEl.querySelector('[data-base="extends"]')?.addEventListener('change', (e) => {
         draftChar.extendsCharId = e.target.value || '';
         renderCharacterDetail();
+    });
+    detailEl.querySelector('[data-act="quick-new-outfit"]')?.addEventListener('click', () => {
+        openQuickNewOutfitDialog();
+    });
+    detailEl.querySelector('[data-base="default-outfit"]')?.addEventListener('change', (e) => {
+        const oid = e.target.value || '';
+        draftChar.defaultOutfitId = oid;
+        if (oid) {
+            const set = new Set(Array.isArray(draftChar.outfitIds) ? draftChar.outfitIds : []);
+            set.add(oid);
+            draftChar.outfitIds = [...set];
+        }
+        renderCharacterDetail();
+        updateSaveButtonState();
+    });
+    detailEl.querySelectorAll('[data-toggle-outfit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const oid = btn.getAttribute('data-toggle-outfit');
+            if (!oid) return;
+            const list = Array.isArray(draftChar.outfitIds) ? [...draftChar.outfitIds] : [];
+            const idx = list.indexOf(oid);
+            if (idx >= 0) {
+                list.splice(idx, 1);
+                if (draftChar.defaultOutfitId === oid) draftChar.defaultOutfitId = '';
+            } else {
+                list.push(oid);
+            }
+            draftChar.outfitIds = list;
+            renderCharacterDetail();
+            updateSaveButtonState();
+        });
+    });
+    detailEl.querySelector('[data-el="preview-outfit"]')?.addEventListener('change', (e) => {
+        previewOutfitOverride = e.target.value || '';
+        renderCharacterDetailPreview(detailEl);
     });
 
     // 头像库上传 / 拖拽 / 切换 / 生成 / 移除
@@ -1858,13 +1992,162 @@ function openBindingsManagerDialog() {
     dialog.showModal();
 }
 
+function openQuickNewOutfitDialog() {
+    if (!doc?.body || !draftChar) return;
+    if (getImageOutfitStoreError()) {
+        showToast(doc, '服装库读取失败，当前处于防误覆盖保护态。', 'error');
+        return;
+    }
+
+    doc.querySelector('dialog.np-quick-outfit-dialog')?.remove();
+
+    const existingGroups = listOutfitGroups(getImageOutfitStore().outfits || []);
+    const defaultGroup = String(draftChar.group || '').trim();
+    const groupOpts = [
+        `<option value=""${!defaultGroup ? ' selected' : ''}>未分组</option>`,
+        ...existingGroups.map(g => `<option value="${escapeHtml(g)}"${g === defaultGroup ? ' selected' : ''}>${escapeHtml(g)}</option>`),
+        ...(defaultGroup && !existingGroups.includes(defaultGroup) ? [`<option value="${escapeHtml(defaultGroup)}" selected>${escapeHtml(defaultGroup)}</option>`] : []),
+        '<option value="__NEW__">+ 新建分组…</option>',
+    ].join('');
+
+    const dlg = doc.createElement('dialog');
+    dlg.className = 'np-field-dialog np-quick-outfit-dialog';
+    dlg.style.width = 'min(520px, 92vw)';
+    dlg.innerHTML = `
+        <div class="np-field-dialog-head">
+            <div>
+                <h3>新建并关联服装</h3>
+                <div class="np-field-dialog-sub">快速创建服装条目并自动关联到当前角色「${escapeHtml(draftChar.name || '未命名')}」。</div>
+            </div>
+            <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
+        </div>
+        <div class="np-field-dialog-body" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="form-group form-stacked">
+                <label>服装名称 *</label>
+                <input type="text" data-q="name" placeholder="例如：学院制服 / 休闲卫衣" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>分组</label>
+                <select data-q="group-sel">${groupOpts}</select>
+                <input type="text" data-q="group-custom" placeholder="输入新分组名…" style="display:none;margin-top:4px;" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>原作/同人服装 Tag (canon，可选)</label>
+                <input type="text" data-q="canon" placeholder="知名作品制服/专属服装专有 Tag，日常留空" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>上装 (upper，可选)</label>
+                <input type="text" data-q="upper" placeholder="white shirt, blazer, ribbon" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>下装 (lower，可选)</label>
+                <input type="text" data-q="lower" placeholder="pleated skirt, knee highs, loafers" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>头饰 (headwear，可选)</label>
+                <input type="text" data-q="headwear" placeholder="hair ribbon, beret" />
+            </div>
+            <div class="form-group form-stacked">
+                <label>配饰 (accessories，可选)</label>
+                <input type="text" data-q="accessories" placeholder="scarf, bag" />
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-top:4px;">
+                <input type="checkbox" data-q="set-default" checked />
+                <span>设为该角色默认服装</span>
+            </label>
+        </div>
+        <div class="np-field-dialog-foot">
+            <div class="np-field-dialog-foot-left"></div>
+            <div class="np-field-dialog-foot-right">
+                <button type="button" class="btn-secondary" data-act="cancel">取消</button>
+                <button type="button" class="btn-primary" data-act="create">创建并关联</button>
+            </div>
+        </div>
+    `;
+
+    const groupSel = dlg.querySelector('[data-q="group-sel"]');
+    const groupCustom = dlg.querySelector('[data-q="group-custom"]');
+    groupSel?.addEventListener('change', () => {
+        const isNew = groupSel.value === '__NEW__';
+        if (groupCustom) groupCustom.style.display = isNew ? '' : 'none';
+        if (isNew) groupCustom?.focus();
+    });
+
+    const close = () => {
+        try { if (dlg.open) dlg.close(); } catch { /* 忽略 */ }
+        dlg.remove();
+    };
+
+    dlg.querySelector('[data-act="create"]')?.addEventListener('click', async () => {
+        const name = String(dlg.querySelector('[data-q="name"]')?.value || '').trim();
+        if (!name) {
+            showToast(doc, '请输入服装名称', 'warning');
+            dlg.querySelector('[data-q="name"]')?.focus();
+            return;
+        }
+        const group = groupSel?.value === '__NEW__'
+            ? String(groupCustom?.value || '').trim()
+            : String(groupSel?.value || '').trim();
+        const fields = {};
+        for (const fid of ['canon', 'upper', 'lower', 'headwear', 'accessories']) {
+            const val = String(dlg.querySelector(`[data-q="${fid}"]`)?.value || '').trim();
+            if (val) fields[fid] = val;
+        }
+        const setDefault = Boolean(dlg.querySelector('[data-q="set-default"]')?.checked);
+
+        try {
+            await outfitStoreReady().catch(() => {});
+            const savedOutfit = upsertOutfit(normalizeOutfitEntry({
+                id: createOutfitId(),
+                name,
+                group,
+                fields,
+            }));
+            await saveImageOutfitStoreNow();
+
+            const activeCardKey = (selectedHostScope && selectedHostScope !== GLOBAL_SCOPE_KEY) ? selectedHostScope : '';
+            if (activeCardKey) {
+                const binds = getOutfitBindings();
+                const prevIds = Array.isArray(binds?.cardDefaults?.[activeCardKey])
+                    ? binds.cardDefaults[activeCardKey]
+                    : [];
+                if (!prevIds.includes(savedOutfit.id)) {
+                    setOutfitCardDefaultBinding(activeCardKey, [...prevIds, savedOutfit.id]);
+                    await saveImageOutfitStoreNow();
+                }
+            }
+
+            const ids = Array.isArray(draftChar.outfitIds) ? [...draftChar.outfitIds] : [];
+            if (!ids.includes(savedOutfit.id)) ids.push(savedOutfit.id);
+            draftChar.outfitIds = ids;
+            if (setDefault) draftChar.defaultOutfitId = savedOutfit.id;
+
+            renderCharacterDetail();
+            updateSaveButtonState();
+            showToast(doc, `已创建并关联服装「${savedOutfit.name}」`, 'success');
+            close();
+        } catch (err) {
+            showToast(doc, `创建服装失败：${err?.message || err}`, 'error');
+        }
+    });
+
+    dlg.querySelectorAll('[data-act="close"], [data-act="cancel"]').forEach(b => b.addEventListener('click', close));
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+
+    doc.body.appendChild(dlg);
+    dlg.showModal();
+    dlg.querySelector('[data-q="name"]')?.focus();
+}
+
 function openAiAssistantForCharacters(preferredMode = 'create') {
     if (getImageCharacterStoreError()) return;
     const defaultGroup = (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '';
+    const activeCardKey = (selectedHostScope && selectedHostScope !== GLOBAL_SCOPE_KEY) ? selectedHostScope : '';
     openCharacterAiAssistant(doc, {
         mode: preferredMode === 'edit' && draftChar ? 'edit' : 'create',
         character: draftChar ? normalizeCharacterEntry(draftChar) : null,
         defaultGroup,
+        activeCardKey,
         onApplied: (savedChar) => {
             if (!savedChar?.id) return;
             selectedCharId = savedChar.id;
@@ -1959,6 +2242,14 @@ function bindEventsOnce() {
         });
     });
 
+    window.addEventListener(IMAGE_OUTFITS_EVENT, () => {
+        if (!doc) return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-characters' && draftChar) {
+            renderCharacterDetail();
+        }
+    });
+
     window.addEventListener(IMAGE_CHARACTERS_EVENT, () => {
         if (!doc) return;
         renderStoreErrorBanner();
@@ -1988,6 +2279,9 @@ export async function refreshImageCharacters(iframeDocument) {
 
     if (!isImageCharacterStoreLoaded()) {
         await storeReady();
+    }
+    if (!isImageOutfitStoreLoaded()) {
+        await outfitStoreReady().catch(() => {});
     }
 
     renderStoreErrorBanner();

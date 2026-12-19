@@ -27,13 +27,25 @@ import {
     getImageCharacterStore,
     getActiveCharacters,
 } from '../singleton/imageCharacterStore.js';
-import { DIM_OPTIONS } from '../services/image/imageCharacterModel.js';
+import {
+    ready as outfitStoreReady,
+    isImageOutfitStoreLoaded,
+    getImageOutfitStore,
+    getActiveOutfits,
+} from '../singleton/imageOutfitStore.js';
+import { DIM_OPTIONS, resolveEffectiveCharacter } from '../services/image/imageCharacterModel.js';
+import {
+    findOutfitInStore,
+    computeOutfitFieldStates,
+    toggleOutfitFieldInCharRef,
+} from '../services/image/imageOutfitModel.js';
 import {
     findCharacterInStore,
     computeCharacterFieldStates,
     toggleFieldInCharRef,
 } from '../services/image/characterResolverCore.js';
-import { resolveCharacterRefForParser } from '../services/image/characterResolver.js';
+import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../services/image/characterResolver.js';
+import { openSlotAiEditDialog } from './slotAiEditDialog.js';
 
 const INLINE_IMAGE_CSS_ID = 'ccore-inline-image-css';
 const GRID_COLS = ['A', 'B', 'C', 'D', 'E'];
@@ -116,6 +128,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         : getParagraphsForMessage(mesId);
     let presets = listAvailablePresets();
     let storeLoadTriggered = false;
+    let outfitLoadTriggered = false;
     let promptLibLoadTriggered = false;
 
     const root = d.createElement('div');
@@ -127,6 +140,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         <div class="ccore-slot-popup-head">
             <h3>${isExtra ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}` : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`}</h3>
             <div class="ccore-slot-popup-quick">
+                <button type="button" class="${btnCls}" data-act="ai-edit-slot" title="使用 LLM 根据要求修改当前槽位提示词">✨ AI 修改</button>
                 <button type="button" class="${btnCls}" data-act="save-generate" title="保存设置并立即重新生图">🎨 保存并重绘</button>
                 <button type="button" class="${btnCls} ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
             </div>
@@ -383,6 +397,18 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         }
     };
 
+    const formatRefPillHtml = (ch) => {
+        if (!ch?.ref) return '';
+        const headSuffix = ch.ref.head === 'off' ? '/无头' : '';
+        let outfitSuffix = '';
+        if (ch.ref.outfit === 'none') {
+            outfitSuffix = ' · 👗无默认服';
+        } else if (ch.ref.outfit) {
+            outfitSuffix = ` · 👗${escapeHtml(ch.ref.outfit)}`;
+        }
+        return `🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)}${outfitSuffix} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)}${headSuffix} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button>`;
+    };
+
     const syncCardRefHeader = (card, ch) => {
         const headLeft = card.querySelector('[data-el="char-head-left"]');
         if (headLeft) {
@@ -391,8 +417,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                 const pill = d.createElement('span');
                 pill.className = 'ccore-slot-ref-pill';
                 pill.setAttribute('data-el', 'ref-pill');
-                const headSuffix = ch.ref.head === 'off' ? '/无头' : '';
-                pill.innerHTML = `🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)}${headSuffix} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button>`;
+                pill.innerHTML = formatRefPillHtml(ch);
                 pill.querySelector('[data-char-act="unlink-ref"]')?.addEventListener('click', () => {
                     ch.ref = null;
                     renderCharList();
@@ -418,8 +443,14 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             storeLoadTriggered = true;
             charStoreReady().then(() => renderCharList()).catch(() => {});
         }
+        if (!isImageOutfitStoreLoaded() && !outfitLoadTriggered) {
+            outfitLoadTriggered = true;
+            outfitStoreReady().then(() => renderCharList()).catch(() => {});
+        }
 
         const store = getImageCharacterStore();
+        const outfitStore = getImageOutfitStore();
+        const allOutfits = Array.isArray(outfitStore.outfits) ? outfitStore.outfits : [];
         const allChars = Array.isArray(store.characters) ? store.characters : [];
         const activeInfo = getActiveCharacters();
         const activeIds = new Set(activeInfo.charIds || []);
@@ -499,6 +530,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                     ch.ref = {
                         charId: target.id,
                         name: target.name,
+                        outfit: '',
                         view: DIM_OPTIONS.view.includes(prevView) ? prevView : 'front',
                         head: DIM_OPTIONS.head.includes(prevHead) ? prevHead : 'on',
                         upper: DIM_OPTIONS.upper.includes(prevUpper) ? prevUpper : 'sfw',
@@ -515,6 +547,124 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
 
         selectRow.append(selLabel, charSel);
         box.appendChild(selectRow);
+
+        // 1.5. 服装库选择下拉
+        let resolvedOutfitEntry = null;
+        if (ch.ref) {
+            const effCharInfo = matchedChar ? resolveEffectiveCharacter(matchedChar, allChars) : null;
+            const effDefaultOutfitId = String(effCharInfo?.character?.defaultOutfitId || '').trim();
+            const effDefaultOutfit = effDefaultOutfitId ? findOutfitInStore(outfitStore, effDefaultOutfitId) : null;
+            const linkedIds = new Set(Array.isArray(effCharInfo?.character?.outfitIds) ? effCharInfo.character.outfitIds : []);
+            if (effDefaultOutfitId) linkedIds.add(effDefaultOutfitId);
+
+            const outfitRow = d.createElement('div');
+            outfitRow.className = 'ccore-m3-select-row';
+            const outLabel = d.createElement('label');
+            outLabel.textContent = '套用服装';
+            const outfitSel = d.createElement('select');
+            outfitSel.setAttribute('data-char-m3', 'outfit-select');
+
+            const followOpt = d.createElement('option');
+            followOpt.value = '';
+            followOpt.textContent = effDefaultOutfit
+                ? `跟随默认服装（${effDefaultOutfit.name}）`
+                : '跟随默认服装（未设置）';
+            outfitSel.appendChild(followOpt);
+
+            const noneOutOpt = d.createElement('option');
+            noneOutOpt.value = 'none';
+            noneOutOpt.textContent = '不套用服装（仅用本幕手写 tags）';
+            outfitSel.appendChild(noneOutOpt);
+
+            const activeOutfitInfo = getActiveOutfits();
+            const activeOutfitIds = new Set(activeOutfitInfo.outfitIds || []);
+            const linkedOutfits = allOutfits.filter(o => linkedIds.has(o.id));
+            const activeExtraOutfits = allOutfits.filter(o => !linkedIds.has(o.id) && activeOutfitIds.has(o.id));
+            const otherOutfits = allOutfits.filter(o => !linkedIds.has(o.id) && !activeOutfitIds.has(o.id));
+
+            if (linkedOutfits.length > 0) {
+                const grp = d.createElement('optgroup');
+                grp.label = '角色关联服装';
+                for (const o of linkedOutfits) {
+                    const opt = d.createElement('option');
+                    opt.value = o.name;
+                    const suffix = o.id === effDefaultOutfitId ? ' (默认)' : '';
+                    opt.textContent = `${o.name}${suffix}`;
+                    grp.appendChild(opt);
+                }
+                outfitSel.appendChild(grp);
+            }
+
+            if (activeExtraOutfits.length > 0) {
+                const grp = d.createElement('optgroup');
+                grp.label = '当前激活服装';
+                for (const o of activeExtraOutfits) {
+                    const opt = d.createElement('option');
+                    opt.value = o.name;
+                    opt.textContent = o.group ? `[${o.group}] ${o.name}` : o.name;
+                    grp.appendChild(opt);
+                }
+                outfitSel.appendChild(grp);
+            }
+
+            if (otherOutfits.length > 0) {
+                const grp = d.createElement('optgroup');
+                grp.label = (linkedOutfits.length > 0 || activeExtraOutfits.length > 0) ? '其他服装库' : '服装库';
+                for (const o of otherOutfits) {
+                    const opt = d.createElement('option');
+                    opt.value = o.name;
+                    opt.textContent = o.group ? `[${o.group}] ${o.name}` : o.name;
+                    grp.appendChild(opt);
+                }
+                outfitSel.appendChild(grp);
+            }
+
+            const curOutfitRef = String(ch.ref.outfit || '').trim();
+            if (curOutfitRef.toLowerCase() === 'none') {
+                outfitSel.value = 'none';
+                resolvedOutfitEntry = null;
+            } else if (curOutfitRef) {
+                const matchedOutfit = findOutfitInStore(outfitStore, curOutfitRef);
+                if (matchedOutfit) {
+                    outfitSel.value = matchedOutfit.name;
+                    resolvedOutfitEntry = matchedOutfit;
+                } else {
+                    const ghostVal = `__MISSING_OUTFIT__:${curOutfitRef}`;
+                    const ghostOpt = d.createElement('option');
+                    ghostOpt.value = ghostVal;
+                    ghostOpt.textContent = `${curOutfitRef}（服装库未找到）`;
+                    outfitSel.appendChild(ghostOpt);
+                    outfitSel.value = ghostVal;
+                    resolvedOutfitEntry = null;
+                }
+            } else {
+                outfitSel.value = '';
+                const dropAll = Array.isArray(ch.ref.drop) && ch.ref.drop.some(t => String(t).trim().toLowerCase() === 'outfit');
+                resolvedOutfitEntry = dropAll ? null : effDefaultOutfit;
+            }
+
+            outfitSel.addEventListener('change', () => {
+                const val = outfitSel.value;
+                if (val.startsWith('__MISSING_OUTFIT__:')) return;
+                ch.ref.outfit = val;
+                if (Array.isArray(ch.ref.drop)) {
+                    ch.ref.drop = ch.ref.drop.filter(t => String(t).trim().toLowerCase() !== 'outfit');
+                }
+                syncCardRefHeader(card, ch);
+                renderCharM3Controls(mountEl, ch, card);
+                refreshPreview();
+            });
+
+            outfitRow.append(outLabel, outfitSel);
+            box.appendChild(outfitRow);
+
+            if (curOutfitRef && curOutfitRef.toLowerCase() !== 'none' && !resolvedOutfitEntry) {
+                const oWarn = d.createElement('div');
+                oWarn.className = 'ccore-slot-warn';
+                oWarn.textContent = `⚠ 服装库中未找到「${curOutfitRef}」，请重新选择或切为「不套用服装」。`;
+                box.appendChild(oWarn);
+            }
+        }
 
         if (ch.ref && !matchedChar) {
             const warn = d.createElement('div');
@@ -625,6 +775,46 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             }
         }
 
+        // 4. 服装字段勾选芯片（联动 ref.add / ref.drop 的 outfit_<fieldId>）
+        if (ch.ref && resolvedOutfitEntry) {
+            const oStates = computeOutfitFieldStates(resolvedOutfitEntry, ch.ref, ch.ref);
+            if (oStates.length > 0) {
+                const oHead = d.createElement('div');
+                oHead.className = 'ccore-m3-chips-head';
+                const activeCnt = oStates.filter(s => s.active).length;
+                const oSpan = d.createElement('span');
+                oSpan.textContent = `服装字段「${resolvedOutfitEntry.name}」 (${activeCnt}/${oStates.length} 启用)`;
+                oHead.appendChild(oSpan);
+                box.appendChild(oHead);
+
+                const oWrap = d.createElement('div');
+                oWrap.className = 'ccore-m3-chips';
+                for (const st of oStates) {
+                    const chip = d.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'ccore-m3-chip';
+                    if (st.active) chip.classList.add('is-on');
+                    else chip.classList.add('is-off');
+                    if (st.reason === 'added') chip.classList.add('is-added');
+                    if (st.reason === 'dropped') chip.classList.add('is-dropped');
+
+                    const prefix = st.reason === 'added' ? '+ ' : (st.reason === 'dropped' ? '− ' : '');
+                    const ucBadge = st.field.role === 'negative' ? '<span class="ccore-m3-chip-uc">UC</span>' : '';
+                    const fbBadge = st.fallbackFromFront ? ' (回退正面)' : '';
+                    chip.innerHTML = `${escapeHtml(prefix + st.field.label)}${ucBadge}`;
+                    chip.title = `[${st.token}]${fbBadge}\n${st.value}`;
+
+                    chip.addEventListener('click', () => {
+                        ch.ref = toggleOutfitFieldInCharRef(ch.ref, st.field.id, resolvedOutfitEntry, !st.active);
+                        renderCharM3Controls(mountEl, ch, card);
+                        refreshPreview();
+                    });
+                    oWrap.appendChild(chip);
+                }
+                box.appendChild(oWrap);
+            }
+        }
+
         mountEl.appendChild(box);
     };
 
@@ -654,7 +844,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             card.className = 'ccore-slot-char-card';
 
             const refInfo = ch.ref
-                ? `<span class="ccore-slot-ref-pill" data-el="ref-pill">🔗 ${escapeHtml(ch.ref.name || ch.ref.charId)} · ${escapeHtml(ch.ref.view)}/${escapeHtml(ch.ref.upper)}/${escapeHtml(ch.ref.lower)}${ch.ref.head === 'off' ? '/无头' : ''} <button type="button" data-char-act="unlink-ref" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;" title="解除引用保留普通标签">×</button></span>`
+                ? `<span class="ccore-slot-ref-pill" data-el="ref-pill">${formatRefPillHtml(ch)}</span>`
                 : '';
 
             let gridHtml = '';
@@ -808,6 +998,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                     ref: c.ref ? {
                         charId: String(c.ref.charId || ''),
                         name: String(c.ref.name || ''),
+                        outfit: String(c.ref.outfit || ''),
                         view: c.ref.view || 'front',
                         head: c.ref.head || 'on',
                         upper: c.ref.upper || 'sfw',
@@ -894,6 +1085,61 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
     }
 
     const actionScope = isIframeMode ? (iframeDlg?.dialogElement || root) : root;
+
+    const applyAiEditedSlot = (nextSlot, { keepAnchor = true } = {}) => {
+        if (!nextSlot?.prompt) return;
+        const nextPrompt = nextSlot.prompt;
+        draft.prompt.size = nextPrompt.size || draft.prompt.size;
+        draft.prompt.scene = nextPrompt.scene ?? draft.prompt.scene;
+        draft.prompt.neg = nextPrompt.neg ?? draft.prompt.neg;
+        if (nextPrompt.presetId !== undefined) draft.prompt.presetId = nextPrompt.presetId;
+        draft.prompt.characters = Array.isArray(nextPrompt.characters)
+            ? JSON.parse(JSON.stringify(nextPrompt.characters))
+            : [];
+        if (!keepAnchor && nextSlot.anchor) {
+            draft.anchor = { ...draft.anchor, ...nextSlot.anchor };
+            const atSel = $q('[data-field="at"]');
+            const quoteInp = $q('[data-field="quote"]');
+            const occInp = $q('[data-field="occurrence"]');
+            if (atSel) atSel.value = draft.anchor.at === 'before' ? 'before' : 'after';
+            if (quoteInp) quoteInp.value = draft.anchor.quote || '';
+            if (occInp) occInp.value = String(draft.anchor.occurrence ?? 0);
+            if (paraSel) paraSel.value = String(Math.max(0, Math.min(draft.anchor.para || 0, Math.max(0, paragraphs.length - 1))));
+        }
+
+        const isKnownSz = NAI_SIZE_PRESETS.some(s => s.value === draft.prompt.size);
+        sizeSel.value = isKnownSz ? draft.prompt.size : '__CUSTOM__';
+        const customWrap = $q('[data-wrap="size-custom"]');
+        const customInp = $q('[data-field="size-custom"]');
+        if (customWrap) customWrap.style.display = isKnownSz ? 'none' : '';
+        if (customInp) customInp.value = isKnownSz ? '' : draft.prompt.size;
+        presetSel.closest('.ccore-slot-field')?.classList.toggle('full', isKnownSz);
+        if (draft.prompt.presetId) presetSel.value = draft.prompt.presetId;
+        const sceneTa = $q('[data-field="scene"]');
+        const negTa = $q('[data-field="neg"]');
+        if (sceneTa) sceneTa.value = draft.prompt.scene || '';
+        if (negTa) negTa.value = draft.prompt.neg || '';
+
+        renderCharList();
+        refreshPreview();
+        notify('已将 AI 修改应用到草稿，点击「保存」或「保存并重绘」生效', 'success');
+    };
+
+    actionScope.querySelector('[data-act="ai-edit-slot"]')?.addEventListener('click', () => {
+        syncDraftFromTopFields();
+        const contextText = (isExtra && typeof extraTarget?.sourceText === 'string')
+            ? extraTarget.sourceText
+            : String(chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '');
+        openSlotAiEditDialog({
+            doc: d,
+            isIframeMode,
+            slot: JSON.parse(JSON.stringify(draft)),
+            paragraphs,
+            contextText,
+            defaultSize,
+            onApply: applyAiEditedSlot,
+        });
+    });
 
     actionScope.querySelector('[data-act="save-generate"]')?.addEventListener('click', () => {
         if (!persistDraft()) return;
@@ -1069,6 +1315,7 @@ export function openImagePlanImportModal(mesId) {
             defaultSize,
             resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
             resolveCharacterRef: resolveCharacterRefForParser,
+            resolveOutfitRef: resolveOutfitRefForParser,
         });
 
         const msgs = [...(parsed.errors || []), ...(parsed.warnings || [])];
