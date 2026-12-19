@@ -30,6 +30,7 @@ import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
 import { openChatu8DuplicateCleaner } from './Chatu8DuplicateCleaner.js';
+import { openChatu8RemainingArchiver } from './Chatu8RemainingArchiver.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
 import { openMediaIndexRebuilder } from './MediaIndexRebuilder.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
@@ -435,6 +436,21 @@ function bindToolbox() {
         dedupChatu8Btn.addEventListener('click', () => {
             openChatu8DuplicateCleaner(doc, {
                 onCleaned: () => {
+                    try { syncImageManager(doc); } catch { /* 忽略 */ }
+                },
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
+
+    const archiveChatu8Btn = doc.getElementById('np-archive-chatu8-remaining');
+    if (archiveChatu8Btn) {
+        archiveChatu8Btn.addEventListener('click', () => {
+            openChatu8RemainingArchiver(doc, {
+                onArchived: () => {
                     try { syncImageManager(doc); } catch { /* 忽略 */ }
                 },
                 onSummary: (msg, isErr) => {

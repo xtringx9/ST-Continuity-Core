@@ -123,6 +123,14 @@ export class EntryButton {
             if (!configManager.isModulesEnabled()) closeContextBottomModal();
         };
         window.addEventListener('ccore-modules-enabled-changed', this._modulesEnabledListener);
+        if (this._imageConfigListener) {
+            window.removeEventListener('ccore-image-config-changed', this._imageConfigListener);
+        }
+        this._imageConfigListener = () => {
+            this._updateMenuVisibility?.();
+            if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
+        };
+        window.addEventListener('ccore-image-config-changed', this._imageConfigListener);
 
         // 整插件总开关关闭时，一律不显示任何入口或独立按钮。
         if (!config.enabled) {
@@ -189,6 +197,10 @@ export class EntryButton {
         if (this._modulesEnabledListener) {
             window.removeEventListener('ccore-modules-enabled-changed', this._modulesEnabledListener);
             this._modulesEnabledListener = null;
+        }
+        if (this._imageConfigListener) {
+            window.removeEventListener('ccore-image-config-changed', this._imageConfigListener);
+            this._imageConfigListener = null;
         }
         if (this._fabLayoutListener) {
             window.removeEventListener('resize', this._fabLayoutListener);
@@ -568,7 +580,7 @@ export class EntryButton {
 
         items.forEach(item => {
             // 各功能未开启则不注入菜单项（门控在源头，与 nai-preset 同构）
-            if (item.action === 'nai-preset' && !configManager.isNaiPresetSwitcherEnabled()) {
+            if (item.action === 'nai-preset' && !configManager.isImageStudioAvailable()) {
                 return;
             }
             if (item.action === 'reader' && !configManager.isChatReaderEnabled()) {
@@ -766,6 +778,7 @@ export class EntryButton {
     }
 
     refreshMenu() {
+        if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
         this._updateMenuVisibility();
     }
 

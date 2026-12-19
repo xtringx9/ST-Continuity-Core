@@ -7,7 +7,7 @@
 1. **整插件总开关**：`extension_config.enabled` — 关闭时停用整个插件（入口按钮、模块系统、配图、自定义任务及全部界面增强）。
 2. **领域/任务总开关**：
    - `module_config.enabled` — 控制模块系统（宏、注入、正则、汇总、小 `Cc` 模块菜单）。
-   - `image_config.enabled` — 控制正文与番外配图（行内图渲染、小 `Cc` 配图入口）。
+   - `image_config.enabled` — 控制正文与番外配图（行内图渲染、小 `Cc` 配图入口，以及大 `Cc` 菜单「文生图工作台」入口）。
    - `phone_config.enabled` — 控制大 `Cc` 菜单「手机模式」入口。
    - `generator_config.generators[].enabled` — 控制各个自定义生成任务。
 3. **子开关**：仅在对应上级开关开启时生效。
@@ -27,7 +27,7 @@
 | **内置任务**（生成任务 → 模块 → 常规） | 接管正文其它折叠块 | `extension_config.stFeatureEnhance.smartFold.includeOtherDetails` | 是否同时接管主文档未标记 `<details>` |
 | **内置任务**（生成任务 → 模块 → 常规） | 页签运行时 | `extension_config.stFeatureEnhance.tabGroup.enabled` | `data-cc-tabs` 页签切换运行时 |
 | **内置任务**（生成任务 → 模块 → 注入） | 宏注入方式（自动注入/世界书宏） | `module_config.inject.injectMode` | `'extension'` / `'macro'` |
-| **内置任务**（生成任务 → 左侧列表） | 配图 | `image_config.enabled` | 正文/番外配图总开关（控制行内图渲染与小 Cc 配图入口） |
+| **内置任务**（生成任务 → 左侧列表） | 配图 | `image_config.enabled` | 正文/番外配图总开关（控制行内图渲染、小 Cc 配图入口，开启时也显示大 `Cc` 菜单「文生图工作台」入口） |
 | **内置任务**（生成任务 → 配图） | 结尾自动规划 | `image_config.prompt.autoGenerateOnMessageEnd` | 正文结束后自动规划配图 |
 | **内置任务**（生成任务 → 左侧列表） | 小手机 | `phone_config.enabled` | 控制大 `Cc` 菜单「手机模式」入口 |
 | **自定义任务**（生成任务 → 左侧列表） | 各自定义任务开关 | `generator_config.generators[].enabled` | 每个自定义生成任务的启停 |
@@ -39,7 +39,7 @@
 | **功能增强**（ST 扩展设置） | 提示词条目扩展操作 | `extension_config.stFeatureEnhance.promptEntryActions.enabled` | 复制 / 插入空白 / 移除 |
 | **功能增强**（ST 扩展设置） | 提示词条目搜索定位 | `extension_config.stFeatureEnhance.promptEntrySearch.enabled` | 列表顶部搜索栏 |
 | **功能增强**（ST 扩展设置） | 保存差异提示 | `extension_config.stFeatureEnhance.presetSaveDiff.enabled` | 预设保存变动条数提示 |
-| **功能增强**（ST 扩展设置） | 文生图工作台入口 | `nai_preset_config.enabled` | 控制大 `Cc` 菜单「文生图工作台」入口 |
+| **功能增强**（ST 扩展设置） | 文生图工作台入口 | `nai_preset_config.enabled` | 智绘姬文生图工作台增强开关（需存在智绘姬扩展才显示大 `Cc` 菜单入口；与 `image_config.enabled` 为「或」关系，均受总开关控制） |
 | **功能增强**（ST 扩展设置） | 智绘姬工作台入口 | `nai_preset_config.chatu8Launcher.enabled` | 发送栏智绘姬启动器按钮 |
 | **功能增强**（ST 扩展设置） | 查看/隐藏范围内消息 | `extension_config.stFeatureEnhance.messageRangeView` | 魔杖菜单区间显隐入口 |
 | **功能增强**（ST 扩展设置） | 消息导航条 | `extension_config.stFeatureEnhance.scrollToTop.enabled` | 配合 `.smoothScroll` / `.showPerMessageButtons` |

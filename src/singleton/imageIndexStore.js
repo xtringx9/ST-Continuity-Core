@@ -22,6 +22,9 @@ import {
     pruneMissingChatsInIndex,
     findPathByContentHash,
     setContentHashMapping,
+    upsertArchivedImageRecord,
+    removeArchivedImageRecords,
+    listArchivedImages,
 } from '../services/image/imageIndexCore.js';
 import { debugLog, warnLog, errorLog } from '../utils/logger.js';
 
@@ -402,6 +405,33 @@ export function registerImageContentHash(hash, path) {
     return ok;
 }
 
+export function getArchivedImages() {
+    return listArchivedImages(_cache);
+}
+
+export function recordArchivedImage(record) {
+    if (_loadError) {
+        warnLog('[ImageIndexStore] 处于读取失败保护态，跳过归档写入');
+        return false;
+    }
+    const ok = upsertArchivedImageRecord(_cache, record);
+    if (ok) {
+        scheduleSave();
+        emitUpdated({ reason: 'archive-upsert' });
+    }
+    return ok;
+}
+
+export function removeArchivedImages(paths = []) {
+    if (!Array.isArray(paths) || paths.length === 0) return 0;
+    const n = removeArchivedImageRecords(_cache, paths);
+    if (n > 0) {
+        scheduleSave();
+        emitUpdated({ reason: 'archive-remove' });
+    }
+    return n;
+}
+
 export default {
     ready,
     isImageIndexLoaded,
@@ -415,6 +445,9 @@ export default {
     removeIndexedImageRef,
     findIndexedPathByHash,
     registerImageContentHash,
+    getArchivedImages,
+    recordArchivedImage,
+    removeArchivedImages,
     syncChatToImageIndex,
     syncCurrentOpenChatToImageIndex,
     scanChatsToImageIndex,

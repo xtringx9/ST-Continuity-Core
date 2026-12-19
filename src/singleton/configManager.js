@@ -801,6 +801,36 @@ class ConfigManager {
     }
 
     /**
+     * 判断当前页面是否已加载智绘姬（st-chatu8）扩展
+     * @returns {boolean}
+     */
+    isChatu8Present() {
+        try {
+            if (typeof document !== 'undefined') {
+                if (document.getElementById('st-chatu8-settings') || document.getElementById('st-chatu8-fab')) {
+                    return true;
+                }
+            }
+            return false;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * 判断大 Cc 菜单「文生图工作台」入口是否应显示：
+     * 需插件总开关开启，且满足以下任一条件：
+     * 1. 开启「智绘姬 → 文生图工作台」增强开关且当前存在智绘姬扩展；
+     * 2. 开启「生成任务 → 配图」（image_config.enabled）。
+     * @returns {boolean}
+     */
+    isImageStudioAvailable() {
+        if (!this.isExtensionEnabled()) return false;
+        if (this.isImageGenerationEnabled()) return true;
+        return this.isNaiPresetSwitcherEnabled() && this.isChatu8Present();
+    }
+
+    /**
      * 判断「智绘姬文生图工作台启动器」是否开启
      * （读 nai_preset_config.chatu8Launcher.enabled；仅门控发送栏按钮注入）
      * @returns {boolean}

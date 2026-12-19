@@ -710,7 +710,7 @@
     "ccore_nai_sync_images": "Sync Legacy Images to ZhiHuiJi",
     "ccore_nai_print_config": "Print Config",
     "ccore_settings_nai_preset_switcher": "Image Studio",
-    "ccore_settings_nai_preset_switcher_hint": "Built-in image generation settings, presets, gallery, and favorites workbench. Entry in the Cc menu.",
+    "ccore_settings_nai_preset_switcher_hint": "Provides workbench entry and compatibility enhancements when Chatu8 is installed; enabling Images in Generation Tasks also shows the Image Studio independently.",
     "ccore_settings_chatu8_launcher": "Workbench Entry",
     "ccore_settings_chatu8_launcher_hint": "Embedded send-bar button (between wand & Cc) opens the ZhiHuiJi workbench; shows a spinner during LLM requests.",
     "ccore_settings_phone_mode": "Enable Mini Phone (WIP)",

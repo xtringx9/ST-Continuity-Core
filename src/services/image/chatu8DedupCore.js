@@ -157,7 +157,8 @@ export function extractChatu8ImageCandidates(chatu8Config, {
 
         for (const [md5Key, entry] of Object.entries(storage)) {
             if (!entry || !Array.isArray(entry.images)) continue;
-            const promptPreview = String(entry.change || '').trim().slice(0, 80);
+            const fullPrompt = String(entry.change || '').trim();
+            const promptPreview = fullPrompt.slice(0, 80);
 
             for (const im of entry.images) {
                 if (!im || typeof im !== 'object') continue;
@@ -167,6 +168,9 @@ export function extractChatu8ImageCandidates(chatu8Config, {
                     skippedCcorePath += 1;
                     continue;
                 }
+
+                const imgDate = Number(im.date) || 0;
+                const imgYushe = String(im?.genParams?.yushe || '').trim();
 
                 let rec = byPath.get(cleanPath);
                 if (!rec) {
@@ -178,6 +182,9 @@ export function extractChatu8ImageCandidates(chatu8Config, {
                         uuids: [],
                         md5Keys: [],
                         promptPreview,
+                        prompt: fullPrompt,
+                        date: imgDate,
+                        yushe: imgYushe,
                     };
                     byPath.set(cleanPath, rec);
                 }
@@ -195,6 +202,15 @@ export function extractChatu8ImageCandidates(chatu8Config, {
                 }
                 if (!rec.promptPreview && promptPreview) {
                     rec.promptPreview = promptPreview;
+                }
+                if (!rec.prompt && fullPrompt) {
+                    rec.prompt = fullPrompt;
+                }
+                if (imgDate > rec.date) {
+                    rec.date = imgDate;
+                }
+                if (!rec.yushe && imgYushe) {
+                    rec.yushe = imgYushe;
                 }
             }
         }
@@ -261,6 +277,7 @@ export function extractChatu8ImageCandidates(chatu8Config, {
                 configId,
                 path: cleanPath,
                 refLabels: refsByConfigId.get(configId) || [],
+                date: Number(entry?.date) || 0,
             });
             configCount += 1;
         }

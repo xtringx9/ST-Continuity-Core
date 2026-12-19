@@ -20,6 +20,9 @@ import {
     computeOrphanDiskImages,
     findPathByContentHash,
     setContentHashMapping,
+    upsertArchivedImageRecord,
+    removeArchivedImageRecords,
+    listArchivedImages,
     IMAGE_INDEX_VERSION,
 } from '../src/services/image/imageIndexCore.js';
 import {
@@ -587,6 +590,72 @@ test('countOtherChatSlotRefs detects shared image paths across slots, plan versi
         countOtherChatSlotRefs(chatMessages, soloPath, { mesId: 0, outerSwipeId: 0, planSwipeId: 0, slotId: 's3', extraGenName: '' }),
         0,
     );
+});
+
+test('archived image records persist through normalize, exclude orphans, and clean contentHashes safely', () => {
+    const idx = createEmptyImageIndex();
+    assert.ok(upsertArchivedImageRecord(idx, {
+        path: '/user/images/ccore_images/arch_old.png',
+        label: '旧图',
+        prompt: '1girl, night sky',
+        source: 'chatu8',
+        category: 'chat',
+        yushe: 'Warm',
+        createdAt: 1000,
+        sizeBytes: 2048,
+        originalPath: 'user/images/chatu8/old.png',
+    }));
+    assert.ok(upsertArchivedImageRecord(idx, {
+        path: 'user/images/ccore_images/arch_new.png',
+        label: '新图',
+        prompt: '1boy, cafe',
+        createdAt: 2000,
+    }));
+    assert.ok(upsertArchivedImageRecord(idx, {
+        path: 'user/images/ccore_images/shared_with_chat.png',
+        label: '共享图',
+        createdAt: 1500,
+    }));
+    upsertImageIndexRecord(idx, {
+        path: 'user/images/ccore_images/shared_with_chat.png',
+        charName: 'Alice',
+        chatName: 'c1',
+        mesId: 0,
+        slotId: 's1',
+    });
+    setContentHashMapping(idx, 'h_old', 'user/images/ccore_images/arch_old.png');
+    setContentHashMapping(idx, 'h_shared', 'user/images/ccore_images/shared_with_chat.png');
+
+    const norm = normalizeImageIndex(idx);
+    const list = listArchivedImages(norm);
+    assert.deepEqual(
+        list.map(x => x.path),
+        [
+            'user/images/ccore_images/arch_new.png',
+            'user/images/ccore_images/shared_with_chat.png',
+            'user/images/ccore_images/arch_old.png',
+        ],
+    );
+    assert.equal(list[2].prompt, '1girl, night sky');
+    assert.equal(list[2].yushe, 'Warm');
+
+    // 孤立图检测不应误报归档图片
+    const orphans = computeOrphanDiskImages(
+        [
+            'user/images/ccore_images/arch_old.png',
+            'user/images/ccore_images/arch_new.png',
+            'user/images/ccore_images/truly_orphan.png',
+        ],
+        { index: norm },
+    );
+    assert.deepEqual(orphans, ['user/images/ccore_images/truly_orphan.png']);
+
+    // 删除未共享的归档图 -> 同步清理 contentHashes；删除共享的归档图 -> 保留 contentHashes
+    assert.equal(removeArchivedImageRecords(norm, ['user/images/ccore_images/arch_old.png']), 1);
+    assert.equal(findPathByContentHash(norm, 'h_old'), '');
+    assert.equal(removeArchivedImageRecords(norm, ['user/images/ccore_images/shared_with_chat.png']), 1);
+    assert.equal(findPathByContentHash(norm, 'h_shared'), 'user/images/ccore_images/shared_with_chat.png');
+    assert.equal(listArchivedImages(norm).length, 1);
 });
 
 console.log(`\nAll ${passed} image-index & merge checks passed.`);

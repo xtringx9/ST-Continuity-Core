@@ -63,7 +63,7 @@ test('extractChatu8ImageCandidates groups duplicate chat paths, labels config re
                 change: '1girl, forest, sunlight',
                 index: 0,
                 images: [
-                    { path: '/user/images/chatu8/c1.png', thumbnail_path: 'user/images/chatu8/c1_t.jpg', uuid: 'u1' },
+                    { path: '/user/images/chatu8/c1.png', thumbnail_path: 'user/images/chatu8/c1_t.jpg', uuid: 'u1', date: 1000, genParams: { yushe: 'StyleA' } },
                     { path: 'user/images/ccore_images/protected.png', uuid: 'u_prot' },
                 ],
             },
@@ -71,12 +71,12 @@ test('extractChatu8ImageCandidates groups duplicate chat paths, labels config re
                 change: 'another prompt',
                 index: 0,
                 images: [
-                    { path: 'user/images/chatu8/c1.png', thumbnail_path: 'user/images/chatu8/c1_t.jpg', uuid: 'u2' },
+                    { path: 'user/images/chatu8/c1.png', thumbnail_path: 'user/images/chatu8/c1_t.jpg', uuid: 'u2', date: 2500 },
                 ],
             },
         },
         configImageStorage: {
-            cfg_1: { path: 'user/images/chatu8_cfg/char1.png' },
+            cfg_1: { path: 'user/images/chatu8_cfg/char1.png', date: 3000 },
             cfg_prot: { path: 'user/images/ccore_images/char_prot.png' },
         },
         characterPresets: {
@@ -97,10 +97,14 @@ test('extractChatu8ImageCandidates groups duplicate chat paths, labels config re
     assert.deepEqual(chatCand.thumbnailPaths, ['user/images/chatu8/c1_t.jpg']);
     assert.deepEqual(chatCand.md5Keys, ['m1', 'm2']);
     assert.deepEqual(chatCand.uuids, ['u1', 'u2']);
+    assert.equal(chatCand.prompt, '1girl, forest, sunlight');
+    assert.equal(chatCand.date, 2500);
+    assert.equal(chatCand.yushe, 'StyleA');
 
     const cfgCand = candidates.find(c => c.kind === 'config');
     assert.equal(cfgCand.configId, 'cfg_1');
     assert.deepEqual(cfgCand.refLabels, ['角色:Alice', '服装:Uniform', '画风:WarmStyle']);
+    assert.equal(cfgCand.date, 3000);
 });
 
 test('removeChatu8CandidateFromConfig cleans chat & config refs cleanly and never returns ccore_images paths', () => {

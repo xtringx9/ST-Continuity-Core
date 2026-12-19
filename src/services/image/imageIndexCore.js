@@ -17,7 +17,30 @@ export function createEmptyImageIndex() {
         version: IMAGE_INDEX_VERSION,
         updatedAt: 0,
         items: {},
+        archived: {},
         contentHashes: {},
+    };
+}
+
+/**
+ * 规范化单条归档图片记录（未关联聊天的独立图，如从智绘姬批量转入的剩余图）
+ * @param {Object} raw
+ * @returns {Object|null}
+ */
+export function normalizeArchivedImageRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const path = normalizeMediaPath(raw.path);
+    if (!path) return null;
+    return {
+        path,
+        label: String(raw.label || '').trim(),
+        prompt: String(raw.prompt || '').trim(),
+        source: String(raw.source || 'chatu8').trim(),
+        category: String(raw.category || 'chat').trim(),
+        yushe: String(raw.yushe || '').trim(),
+        createdAt: Number(raw.createdAt) || 0,
+        sizeBytes: Math.max(0, Math.round(Number(raw.sizeBytes) || 0)),
+        originalPath: normalizeMediaPath(raw.originalPath || ''),
     };
 }
 
@@ -161,6 +184,11 @@ export function normalizeImageIndex(raw) {
     for (const [k, v] of Object.entries(srcItems)) {
         const rec = normalizeImageIndexRecord(v && typeof v === 'object' ? { ...v, path: v.path || k } : null);
         if (rec) out.items[rec.path] = rec;
+    }
+    const srcArchived = (raw.archived && typeof raw.archived === 'object') ? raw.archived : {};
+    for (const [k, v] of Object.entries(srcArchived)) {
+        const rec = normalizeArchivedImageRecord(v && typeof v === 'object' ? { ...v, path: v.path || k } : null);
+        if (rec) out.archived[rec.path] = rec;
     }
     const srcHashes = (raw.contentHashes && typeof raw.contentHashes === 'object') ? raw.contentHashes : {};
     for (const [rawHash, rawPath] of Object.entries(srcHashes)) {
@@ -558,7 +586,71 @@ export function getIndexedImagesForChat(index, charName, chatName) {
 }
 
 /**
- * 对比磁盘图片目录与全部已知引用（聊天媒体索引 + 角色头像 + 服装预览图 + 预设预览图），返回孤立图片路径列表
+ * 写入/更新单条归档图片记录
+ * @param {Object} index
+ * @param {Object} rawRecord
+ * @returns {boolean}
+ */
+export function upsertArchivedImageRecord(index, rawRecord) {
+    if (!index || typeof index !== 'object') return false;
+    if (!index.archived || typeof index.archived !== 'object') index.archived = {};
+    const rec = normalizeArchivedImageRecord(rawRecord);
+    if (!rec) return false;
+    index.archived[rec.path] = rec;
+    index.updatedAt = Date.now();
+    return true;
+}
+
+/**
+ * 移除指定路径的归档图片记录（若该路径未同时被聊天索引 items 引用，则一并清理对应 contentHashes）
+ * @param {Object} index
+ * @param {string[]} paths
+ * @returns {number}
+ */
+export function removeArchivedImageRecords(index, paths = []) {
+    if (!index?.archived || typeof index.archived !== 'object' || !Array.isArray(paths) || paths.length === 0) {
+        return 0;
+    }
+    const removedSet = new Set();
+    for (const raw of paths) {
+        const clean = normalizeMediaPath(raw);
+        if (!clean) continue;
+        if (Object.prototype.hasOwnProperty.call(index.archived, clean)) {
+            delete index.archived[clean];
+            removedSet.add(clean);
+        }
+    }
+    if (removedSet.size > 0) {
+        if (index.contentHashes && typeof index.contentHashes === 'object') {
+            for (const [h, p] of Object.entries(index.contentHashes)) {
+                const normP = normalizeMediaPath(p);
+                if (removedSet.has(normP) && !Object.prototype.hasOwnProperty.call(index.items || {}, normP)) {
+                    delete index.contentHashes[h];
+                }
+            }
+        }
+        index.updatedAt = Date.now();
+    }
+    return removedSet.size;
+}
+
+/**
+ * 列出全部归档图片记录（按 createdAt 倒序，时间相同按 path 排序）
+ * @param {Object} index
+ * @returns {Array<Object>}
+ */
+export function listArchivedImages(index) {
+    const src = index?.archived && typeof index.archived === 'object' ? Object.values(index.archived) : [];
+    const list = [];
+    for (const raw of src) {
+        const rec = normalizeArchivedImageRecord(raw);
+        if (rec) list.push(rec);
+    }
+    return list.sort((a, b) => (b.createdAt - a.createdAt) || a.path.localeCompare(b.path));
+}
+
+/**
+ * 对比磁盘图片目录与全部已知引用（聊天媒体索引 + 归档图片 + 角色头像 + 服装预览图 + 预设预览图），返回孤立图片路径列表
  * @param {string[]} diskPaths
  * @param {{ index?: Object|null, characterStore?: Object|null, outfitStore?: Object|null, promptLibrary?: Object|null }} [refs]
  * @returns {string[]}
@@ -574,6 +666,12 @@ export function computeOrphanDiskImages(diskPaths = [], {
     const idxItems = index?.items && typeof index.items === 'object' ? Object.values(index.items) : [];
     for (const rec of idxItems) {
         if (rec?.path) referenced.add(normalizeMediaPath(rec.path));
+    }
+
+    const idxArchived = index?.archived && typeof index.archived === 'object' ? Object.keys(index.archived) : [];
+    for (const p of idxArchived) {
+        const clean = normalizeMediaPath(p);
+        if (clean) referenced.add(clean);
     }
 
     if (characterStore) {

@@ -25,6 +25,7 @@ const STEGO_FILENAME = '图片缓存列表';
 let doc = null;
 let _dupMap = null;       // 文内图 path -> {source,name}|null
 let _reverseMap = null;   // hash -> [{cat,name,path,configId?}]（预设+文内对称）
+let _dupReady = false;    // 索引构建完成标志（允许预设图为空时正常删除）
 let _onChanged = null;    // 删除完成后回调（ImageManager 负责重渲）
 let _onAfterDelete = null; // 删除成功后回调（清理收藏等）
 
@@ -33,6 +34,7 @@ export function setDupContext(ctx) {
     if (!ctx) return;
     if (ctx.dupMap instanceof Map) _dupMap = ctx.dupMap;
     if (ctx.reverseMap instanceof Map) _reverseMap = ctx.reverseMap;
+    if (typeof ctx.ready === 'boolean') _dupReady = ctx.ready;
     if (typeof ctx.onChanged === 'function') _onChanged = ctx.onChanged;
     if (typeof ctx.onAfterDelete === 'function') _onAfterDelete = ctx.onAfterDelete;
 }
@@ -41,7 +43,7 @@ export function setDeleteDoc(d) { doc = d; }
 
 /** 反向索引是否就绪（删除的前提：未跑完命中时禁用删除） */
 export function isDeleteReady() {
-    return !!(_reverseMap && _reverseMap.size > 0);
+    return Boolean(_dupReady && _reverseMap instanceof Map);
 }
 
 /* ============ 底层：物理删除 / IndexedDB / stego ============ */
