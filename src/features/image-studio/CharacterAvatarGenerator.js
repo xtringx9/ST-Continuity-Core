@@ -17,6 +17,23 @@ import { errorLog } from '../../utils/logger.js';
 
 const FOLLOW_DEFAULT_PRESET = '__DEFAULT__';
 const NO_PRESET = '__NONE__';
+const AVATAR_GEN_PREFS_KEY = 'ccore_avatar_gen_prefs_v1';
+
+function loadAvatarGenPrefs() {
+    try {
+        const raw = localStorage.getItem(AVATAR_GEN_PREFS_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveAvatarGenPrefs(prefs) {
+    try {
+        localStorage.setItem(AVATAR_GEN_PREFS_KEY, JSON.stringify(prefs || {}));
+    } catch { /* 忽略 */ }
+}
 
 const FRAMING_PRESETS = [
     {
@@ -65,8 +82,19 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
         ? pool.map(c => (c && c.id === normChar.id ? normChar : c))
         : [...pool, normChar];
 
-    const dims = { view: 'front', head: 'on', upper: 'none', lower: 'none' };
-    let selectedFramingId = 'closeup';
+    const saved = loadAvatarGenPrefs();
+    const defaultDims = { view: 'front', head: 'on', upper: 'none', lower: 'none' };
+    const dims = {};
+    for (const k of ['view', 'head', 'upper', 'lower']) {
+        const candidateVal = saved?.dims?.[k];
+        dims[k] = DIM_OPTIONS[k].includes(candidateVal) ? candidateVal : defaultDims[k];
+    }
+    let selectedFramingId = FRAMING_PRESETS.some(f => f.id === saved?.framingId)
+        ? saved.framingId
+        : 'closeup';
+    const savedPresetVal = (typeof saved?.presetVal === 'string' && saved.presetVal)
+        ? saved.presetVal
+        : FOLLOW_DEFAULT_PRESET;
     let activeController = null;
     const candidates = [];
     let activeCandIdx = -1;
@@ -102,17 +130,23 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
     const presets = listAvailablePresets();
     const hasSquare = NAI_SIZE_PRESETS.some(s => s.value === '1024x1024');
     const defaultSizeVal = hasSquare ? '1024x1024' : (NAI_SIZE_PRESETS[0]?.value || '832x1216');
+    const initialSizeVal = NAI_SIZE_PRESETS.some(s => s.value === saved?.sizeVal)
+        ? saved.sizeVal
+        : defaultSizeVal;
+
+    const validPresetIds = new Set([FOLLOW_DEFAULT_PRESET, NO_PRESET, ...presets.map(p => p.id)]);
+    const initialPresetVal = validPresetIds.has(savedPresetVal) ? savedPresetVal : FOLLOW_DEFAULT_PRESET;
 
     const presetOpts = [
-        `<option value="${FOLLOW_DEFAULT_PRESET}" selected>跟随全局默认预设</option>`,
-        `<option value="${NO_PRESET}">不使用画风预设</option>`,
+        `<option value="${FOLLOW_DEFAULT_PRESET}"${initialPresetVal === FOLLOW_DEFAULT_PRESET ? ' selected' : ''}>跟随全局默认预设</option>`,
+        `<option value="${NO_PRESET}"${initialPresetVal === NO_PRESET ? ' selected' : ''}>不使用画风预设</option>`,
         ...presets.map(p => (
-            `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.available === false ? ' (不可用)' : ''}</option>`
+            `<option value="${escapeHtml(p.id)}"${initialPresetVal === p.id ? ' selected' : ''}>${escapeHtml(p.name)}${p.available === false ? ' (不可用)' : ''}</option>`
         )),
     ].join('');
 
     const sizeOpts = NAI_SIZE_PRESETS.map(s => (
-        `<option value="${escapeHtml(s.value)}"${s.value === defaultSizeVal ? ' selected' : ''}>${escapeHtml(s.label)}</option>`
+        `<option value="${escapeHtml(s.value)}"${s.value === initialSizeVal ? ' selected' : ''}>${escapeHtml(s.label)}</option>`
     )).join('');
 
     const dimHtml = ['view', 'head', 'upper', 'lower'].map((dim) => {
@@ -216,7 +250,8 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
     const presetEl = dialog.querySelector('[data-el="preset"]');
     if (!isPromptLibraryLoaded() && presetEl) {
         promptLibraryReady().then(() => {
-            const prev = presetEl.value || FOLLOW_DEFAULT_PRESET;
+            const curVal = presetEl.value || FOLLOW_DEFAULT_PRESET;
+            const prev = curVal !== FOLLOW_DEFAULT_PRESET ? curVal : savedPresetVal;
             const list = listAvailablePresets();
             presetEl.innerHTML = [
                 `<option value="${FOLLOW_DEFAULT_PRESET}">跟随全局默认预设</option>`,
@@ -425,6 +460,15 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
         }
     };
 
+    const persistPrefs = () => {
+        saveAvatarGenPrefs({
+            dims: { ...dims },
+            framingId: selectedFramingId,
+            presetVal: presetEl?.value || savedPresetVal,
+            sizeVal: sizeEl?.value || initialSizeVal,
+        });
+    };
+
     dialog.querySelectorAll('[data-dim]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const dim = btn.getAttribute('data-dim');
@@ -434,6 +478,7 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             dialog.querySelectorAll(`[data-dim="${dim}"]`).forEach((b) => {
                 b.classList.toggle('active', b.getAttribute('data-val') === val);
             });
+            persistPrefs();
             syncPromptsFromDims();
         });
     });
@@ -446,9 +491,13 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             dialog.querySelectorAll('[data-framing]').forEach((b) => {
                 b.classList.toggle('active', b.getAttribute('data-framing') === fid);
             });
+            persistPrefs();
             syncPromptsFromDims();
         });
     });
+
+    presetEl?.addEventListener('change', persistPrefs);
+    sizeEl?.addEventListener('change', persistPrefs);
 
     dialog.querySelector('[data-act="refill"]')?.addEventListener('click', syncPromptsFromDims);
 

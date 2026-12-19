@@ -24,6 +24,23 @@ import { errorLog } from '../../utils/logger.js';
 
 const FOLLOW_DEFAULT_PRESET = '__DEFAULT__';
 const NO_PRESET = '__NONE__';
+const OUTFIT_GEN_PREFS_KEY = 'ccore_outfit_gen_prefs_v1';
+
+function loadOutfitGenPrefs() {
+    try {
+        const raw = localStorage.getItem(OUTFIT_GEN_PREFS_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveOutfitGenPrefs(prefs) {
+    try {
+        localStorage.setItem(OUTFIT_GEN_PREFS_KEY, JSON.stringify(prefs || {}));
+    } catch { /* 忽略 */ }
+}
 
 const FLAT_STYLE_PRESETS = [
     {
@@ -81,11 +98,26 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
     const charStore = getImageCharacterStore();
     const allChars = Array.isArray(charStore.characters) ? charStore.characters : [];
 
-    let genMode = 'flat'; // 'flat' | 'tryon'
-    let selectedCharId = allChars[0]?.id || '';
-    let selectedFlatId = 'flat_lay';
-    let selectedFramingId = 'full_body';
-    const dims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
+    const saved = loadOutfitGenPrefs();
+    let genMode = (saved?.genMode === 'tryon' && allChars.length > 0) ? 'tryon' : 'flat'; // 'flat' | 'tryon'
+    let selectedCharId = allChars.some(c => c && c.id === saved?.charId)
+        ? saved.charId
+        : (allChars[0]?.id || '');
+    let selectedFlatId = FLAT_STYLE_PRESETS.some(p => p.id === saved?.flatId)
+        ? saved.flatId
+        : 'flat_lay';
+    let selectedFramingId = TRYON_FRAMING_PRESETS.some(f => f.id === saved?.framingId)
+        ? saved.framingId
+        : 'full_body';
+    const defaultDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
+    const dims = {};
+    for (const k of ['view', 'head', 'upper', 'lower']) {
+        const candidateVal = saved?.dims?.[k];
+        dims[k] = DIM_OPTIONS[k].includes(candidateVal) ? candidateVal : defaultDims[k];
+    }
+    const savedPresetVal = (typeof saved?.presetVal === 'string' && saved.presetVal)
+        ? saved.presetVal
+        : FOLLOW_DEFAULT_PRESET;
     let activeController = null;
     const candidates = [];
     let activeCandIdx = -1;
@@ -140,17 +172,23 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
     const initialPrompts = buildPrompts();
     const presets = listAvailablePresets();
     const defaultSizeVal = NAI_SIZE_PRESETS.some(s => s.value === '832x1216') ? '832x1216' : (NAI_SIZE_PRESETS[0]?.value || '832x1216');
+    const initialSizeVal = NAI_SIZE_PRESETS.some(s => s.value === saved?.sizeVal)
+        ? saved.sizeVal
+        : defaultSizeVal;
+
+    const validPresetIds = new Set([FOLLOW_DEFAULT_PRESET, NO_PRESET, ...presets.map(p => p.id)]);
+    const initialPresetVal = validPresetIds.has(savedPresetVal) ? savedPresetVal : FOLLOW_DEFAULT_PRESET;
 
     const presetOpts = [
-        `<option value="${FOLLOW_DEFAULT_PRESET}" selected>跟随全局默认预设</option>`,
-        `<option value="${NO_PRESET}">不使用画风预设</option>`,
+        `<option value="${FOLLOW_DEFAULT_PRESET}"${initialPresetVal === FOLLOW_DEFAULT_PRESET ? ' selected' : ''}>跟随全局默认预设</option>`,
+        `<option value="${NO_PRESET}"${initialPresetVal === NO_PRESET ? ' selected' : ''}>不使用画风预设</option>`,
         ...presets.map(p => (
-            `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.available === false ? ' (不可用)' : ''}</option>`
+            `<option value="${escapeHtml(p.id)}"${initialPresetVal === p.id ? ' selected' : ''}>${escapeHtml(p.name)}${p.available === false ? ' (不可用)' : ''}</option>`
         )),
     ].join('');
 
     const sizeOpts = NAI_SIZE_PRESETS.map(s => (
-        `<option value="${escapeHtml(s.value)}"${s.value === defaultSizeVal ? ' selected' : ''}>${escapeHtml(s.label)}</option>`
+        `<option value="${escapeHtml(s.value)}"${s.value === initialSizeVal ? ' selected' : ''}>${escapeHtml(s.label)}</option>`
     )).join('');
 
     const charOpts = allChars.length > 0
@@ -191,18 +229,18 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
                     <div class="np-avatar-gen-dim">
                         <span>模式</span>
                         <div class="np-when-chips">
-                            <button type="button" class="np-when-chip active" data-gen-mode="flat">无模特图</button>
-                            <button type="button" class="np-when-chip" data-gen-mode="tryon" ${allChars.length === 0 ? 'disabled title="角色库暂无角色"' : ''}>角色试穿</button>
+                            <button type="button" class="np-when-chip${genMode === 'flat' ? ' active' : ''}" data-gen-mode="flat">无模特图</button>
+                            <button type="button" class="np-when-chip${genMode === 'tryon' ? ' active' : ''}" data-gen-mode="tryon" ${allChars.length === 0 ? 'disabled title="角色库暂无角色"' : ''}>角色试穿</button>
                         </div>
                         <button type="button" class="btn-secondary" data-act="refill" style="margin-left:auto;padding:2px 8px;font-size:11px;">↺ 重填提示词</button>
                     </div>
-                    <div class="np-avatar-gen-dim" data-el="flat-opts">
+                    <div class="np-avatar-gen-dim" data-el="flat-opts" style="display:${genMode === 'flat' ? '' : 'none'};">
                         <span>展示</span>
                         <div class="np-when-chips">
                             ${FLAT_STYLE_PRESETS.map(p => `<button type="button" class="np-when-chip${p.id === selectedFlatId ? ' active' : ''}" data-flat="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`).join('')}
                         </div>
                     </div>
-                    <div data-el="tryon-opts" style="display:none;flex-direction:column;gap:6px;">
+                    <div data-el="tryon-opts" style="display:${genMode === 'tryon' ? 'flex' : 'none'};flex-direction:column;gap:6px;">
                         <div class="np-avatar-gen-dim">
                             <span>模特</span>
                             <select data-el="model-char" style="flex:1;min-width:0;">${charOpts}</select>
@@ -292,7 +330,8 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
 
     if (!isPromptLibraryLoaded() && presetEl) {
         promptLibraryReady().then(() => {
-            const prev = presetEl.value || FOLLOW_DEFAULT_PRESET;
+            const curVal = presetEl.value || FOLLOW_DEFAULT_PRESET;
+            const prev = curVal !== FOLLOW_DEFAULT_PRESET ? curVal : savedPresetVal;
             const list = listAvailablePresets();
             presetEl.innerHTML = [
                 `<option value="${FOLLOW_DEFAULT_PRESET}">跟随全局默认预设</option>`,
@@ -490,11 +529,24 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
         if (ok) forceCloseDialog();
     };
 
+    const persistPrefs = () => {
+        saveOutfitGenPrefs({
+            genMode,
+            charId: selectedCharId,
+            flatId: selectedFlatId,
+            framingId: selectedFramingId,
+            dims: { ...dims },
+            presetVal: presetEl?.value || savedPresetVal,
+            sizeVal: sizeEl?.value || initialSizeVal,
+        });
+    };
+
     dialog.querySelectorAll('[data-gen-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
             const next = btn.getAttribute('data-gen-mode');
             if (next === 'tryon' && allChars.length === 0) return;
             genMode = next;
+            persistPrefs();
             syncModeUi();
         });
     });
@@ -502,6 +554,7 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
         btn.addEventListener('click', () => {
             selectedFlatId = btn.getAttribute('data-flat');
             dialog.querySelectorAll('[data-flat]').forEach(b => b.classList.toggle('active', b === btn));
+            persistPrefs();
             syncPrompts();
         });
     });
@@ -509,11 +562,13 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
         btn.addEventListener('click', () => {
             selectedFramingId = btn.getAttribute('data-framing');
             dialog.querySelectorAll('[data-framing]').forEach(b => b.classList.toggle('active', b === btn));
+            persistPrefs();
             syncPrompts();
         });
     });
     modelCharSel?.addEventListener('change', () => {
         selectedCharId = modelCharSel.value || '';
+        persistPrefs();
         syncPrompts();
     });
     dialog.querySelectorAll('[data-dim]').forEach(btn => {
@@ -523,9 +578,12 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
             if (!dim || !val) return;
             dims[dim] = val;
             dialog.querySelectorAll(`[data-dim="${dim}"]`).forEach(b => b.classList.toggle('active', b.getAttribute('data-val') === val));
+            persistPrefs();
             syncPrompts();
         });
     });
+    presetEl?.addEventListener('change', persistPrefs);
+    sizeEl?.addEventListener('change', persistPrefs);
     dialog.querySelector('[data-act="refill"]')?.addEventListener('click', syncPrompts);
     abortBtn?.addEventListener('click', () => { if (activeController) activeController.abort(); });
 
