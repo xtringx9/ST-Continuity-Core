@@ -1,7 +1,7 @@
 // src/services/image/imageCharacterModel.js
 // M3 角色库、自定义字段与角色卡/聊天激活绑定数据模型与归一化（零 ST 依赖）。
 
-export const IMAGE_CHARACTER_SCHEMA_VERSION = 6;
+export const IMAGE_CHARACTER_SCHEMA_VERSION = 7;
 
 export const FIELD_GROUPS = Object.freeze(['base', 'accessory', 'torso', 'negative']);
 export const FIELD_GROUP_LABELS = Object.freeze({
@@ -52,7 +52,18 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         default: 'on',
         when: { view: [], head: ['on'], upper: [], lower: [] },
         order: 3,
-        llmHint: '主发色与基础发型；无头局部特写 (head:off) 自动跳过',
+        llmHint: '主发色与整体发型（长度、扎法，不含刘海）；无头局部特写 (head:off) 自动跳过',
+    },
+    {
+        id: 'bangs',
+        key: 'bangs',
+        label: '刘海/前发',
+        group: 'base',
+        role: 'positive',
+        default: 'on',
+        when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
+        order: 4,
+        llmHint: '刘海与前发/鬓发（如 blunt bangs, side-swept bangs, sidelocks）；仅正面/侧面且头部入镜命中，背面自动跳过',
     },
     {
         id: 'body',
@@ -62,7 +73,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: [], head: [], upper: [], lower: [] },
-        order: 4,
+        order: 5,
         llmHint: '肤色、身高、身材',
     },
     {
@@ -73,7 +84,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
-        order: 5,
+        order: 6,
         llmHint: '背面或无头特写自动跳过；闭眼/纯侧挡眼可 drop:eyes',
     },
     {
@@ -84,7 +95,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
-        order: 6,
+        order: 7,
         llmHint: '泪痣/脸疤；单侧特征在纯侧面时可 drop',
     },
     {
@@ -95,7 +106,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: ['on'], upper: [], lower: [] },
-        order: 7,
+        order: 8,
         llmHint: '后脑勺、后发形态、后颈、背面发饰等；背面有头时自动命中',
     },
     {
@@ -106,7 +117,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: [], head: [], upper: [], lower: [] },
-        order: 8,
+        order: 9,
         llmHint: '兽耳、义肢、四肢纹身等',
     },
     {
@@ -117,7 +128,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: [], lower: [] },
-        order: 9,
+        order: 10,
         llmHint: '背纹、翅膀、尾巴等背面特征；若需侧面也带可在设置多选 side',
     },
     {
@@ -128,7 +139,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'off',
         when: { view: ['front', 'side'], head: ['on'], upper: [], lower: [] },
-        order: 10,
+        order: 11,
         llmHint: '会摘戴的眼镜/眼罩；常戴角色可在角色卡设默认覆写 on',
     },
     {
@@ -139,7 +150,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'off',
         when: { view: [], head: [], upper: [], lower: [] },
-        order: 11,
+        order: 12,
         llmHint: '耳环、项链、纹身饰品等角色常备配饰',
     },
     {
@@ -150,7 +161,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: ['sfw'], lower: [] },
-        order: 12,
+        order: 13,
         llmHint: '穿衣/日常态正面与侧面上身身形控制（如 small breasts, narrow shoulders）',
     },
     {
@@ -161,7 +172,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: ['sfw'], lower: [] },
-        order: 13,
+        order: 14,
         llmHint: '穿衣/日常态背面上身身形与肩背线条',
     },
     {
@@ -172,7 +183,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: [], lower: ['sfw'] },
-        order: 14,
+        order: 15,
         llmHint: '穿衣/日常态正面与侧面下身身形（如 slender legs, narrow hips）',
     },
     {
@@ -183,7 +194,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: [], lower: ['sfw'] },
-        order: 15,
+        order: 16,
         llmHint: '穿衣/日常态背面臀腿身形线条',
     },
     {
@@ -194,7 +205,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front', 'side'], head: [], upper: ['nsfw'], lower: [] },
-        order: 16,
+        order: 17,
         llmHint: '正面/侧面上身隐私场景自动命中',
     },
     {
@@ -205,7 +216,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: ['nsfw'], lower: [] },
-        order: 17,
+        order: 18,
         llmHint: '背面上身隐私场景自动命中（如裸背、肩胛骨、背脊等）',
     },
     {
@@ -216,7 +227,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['front'], head: [], upper: [], lower: ['nsfw'] },
-        order: 18,
+        order: 19,
         llmHint: '仅正面：避免在侧面图强带正面下身词导致腰胯拧正',
     },
     {
@@ -227,7 +238,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'positive',
         default: 'on',
         when: { view: ['back'], head: [], upper: [], lower: ['nsfw'] },
-        order: 19,
+        order: 20,
         llmHint: '背面下身隐私场景自动命中',
     },
     {
@@ -238,7 +249,7 @@ export const DEFAULT_CHARACTER_FIELDS = Object.freeze([
         role: 'negative',
         default: 'on',
         when: { view: [], head: [], upper: [], lower: [] },
-        order: 20,
+        order: 21,
         llmHint: '自动并入 Character UC（如短发角色填 long hair）',
     },
 ]);
@@ -284,7 +295,7 @@ export function createFieldId(preferredKey = '') {
 }
 
 /**
- * 返回 20 个默认字段的深拷贝
+ * 返回 21 个默认字段的深拷贝
  * @returns {Array<Object>}
  */
 export function createDefaultFields() {
@@ -300,7 +311,7 @@ export function createDefaultFields() {
 }
 
 /**
- * 创建空白角色库存储文档（含默认 20 个字段）
+ * 创建空白角色库存储文档（含默认 21 个字段）
  * @returns {Object}
  */
 export function createEmptyImageCharacterStore() {
@@ -942,6 +953,46 @@ export function normalizeImageCharacterStore(raw) {
         });
     }
 
+    if (rawVersion < 7 && Array.isArray(rawFields)) {
+        const hasBangs = rawFields.some(f => (
+            f && (f.id === 'bangs' || String(f.key || '').trim().toLowerCase() === 'bangs')
+        ));
+        if (!hasBangs) {
+            const bangsDef = DEFAULT_CHARACTER_FIELDS.find(f => f.id === 'bangs');
+            if (bangsDef) {
+                const cloned = {
+                    ...bangsDef,
+                    when: {
+                        view: [...bangsDef.when.view],
+                        head: [...(bangsDef.when.head || [])],
+                        upper: [...bangsDef.when.upper],
+                        lower: [...bangsDef.when.lower],
+                    },
+                };
+                const nextRawFields = [...rawFields];
+                const hairIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'hair' || String(f.key || '').trim().toLowerCase() === 'hair')
+                ));
+                const eyesIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'eyes' || String(f.key || '').trim().toLowerCase() === 'eyes')
+                ));
+                const faceMarksIdx = nextRawFields.findIndex(f => (
+                    f && (f.id === 'face_marks' || String(f.key || '').trim().toLowerCase() === 'face_marks')
+                ));
+                if (hairIdx >= 0) {
+                    nextRawFields.splice(hairIdx + 1, 0, cloned);
+                } else if (eyesIdx >= 0) {
+                    nextRawFields.splice(eyesIdx, 0, cloned);
+                } else if (faceMarksIdx >= 0) {
+                    nextRawFields.splice(faceMarksIdx, 0, cloned);
+                } else {
+                    nextRawFields.push(cloned);
+                }
+                rawFields = nextRawFields.map((f, idx) => (f && typeof f === 'object' ? { ...f, order: idx + 1 } : f));
+            }
+        }
+    }
+
     const fields = normalizeFieldsList(rawFields);
 
     const rawChars = Array.isArray(raw.characters) ? raw.characters : [];
@@ -976,7 +1027,7 @@ export function normalizeImageCharacterStore(raw) {
 }
 
 /**
- * 恢复默认 20 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
+ * 恢复默认 21 项字段定义，同时保留用户新增的自定义字段（不删除角色已有值）
  * @param {Array<Object>} existingFields
  * @returns {Array<Object>}
  */

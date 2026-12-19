@@ -167,8 +167,8 @@ assert(!ref.drop.includes('outfit_headwear'), '再次开启自动清理冗余 dr
 const dropWholeStates = computeOutfitFieldStates(sailorOutfit, ref, { ...ref, drop: ['outfit'] });
 assert(dropWholeStates.every(s => !s.active), 'drop:outfit 正确屏蔽整套服装');
 
-// 4. 角色库 v6 移除 outfit_upper / outfit_lower + outfitIds/defaultOutfitId 继承
-assert(IMAGE_CHARACTER_SCHEMA_VERSION === 6 && DEFAULT_CHARACTER_FIELDS.length === 20, '角色库默认字段为 20 项 (v6)');
+// 4. 角色库 v6 移除 outfit_upper / outfit_lower、v7 新增 bangs + outfitIds/defaultOutfitId 继承
+assert(IMAGE_CHARACTER_SCHEMA_VERSION === 7 && DEFAULT_CHARACTER_FIELDS.length === 21, '角色库默认字段为 21 项 (v7)');
 assert(
     !DEFAULT_CHARACTER_FIELDS.some(f => f.id === 'outfit_upper' || f.id === 'outfit_lower'),
     'DEFAULT_CHARACTER_FIELDS 已移除 outfit_upper / outfit_lower',
@@ -198,12 +198,13 @@ const upgradedCharStore = normalizeImageCharacterStore({
     ],
 });
 assert(
-    upgradedCharStore.fields.length === 1
+    upgradedCharStore.fields.length === 2
+    && upgradedCharStore.fields.some(f => f.id === 'bangs')
     && upgradedCharStore.characters[0].fields.outfit_upper === undefined
     && upgradedCharStore.characters[0].defaultOverrides.outfit_upper === undefined
     && upgradedCharStore.characters[0].outfitIds.includes('outfit_sailor')
     && upgradedCharStore.characters[0].outfitIds.includes('outfit_casual'),
-    'v5→v6 迁移自动清除 outfit_upper/outfit_lower，并把 defaultOutfitId 自动并入 outfitIds',
+    'v5→v7 迁移自动清除 outfit_upper/outfit_lower，补齐 bangs，并把 defaultOutfitId 自动并入 outfitIds',
 );
 
 const varEff = resolveEffectiveCharacter(upgradedCharStore.characters[1], upgradedCharStore.characters);

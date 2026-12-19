@@ -70,16 +70,20 @@ function assertDeepEqual(actual, expected, msg) {
 }
 
 // ============================================================
-// 1. 20 个默认字段与数据模型归一化（v6 移除 outfit_upper/outfit_lower，改由服装库管理）
+// 1. 21 个默认字段与数据模型归一化（v6 移除 outfit_upper/outfit_lower，v7 新增 bangs）
 // ============================================================
 const defaultFields = createDefaultFields();
-assert(defaultFields.length === 20, 'DEFAULT_CHARACTER_FIELDS 包含全部 20 个默认字段');
+assert(defaultFields.length === 21, 'DEFAULT_CHARACTER_FIELDS 包含全部 21 个默认字段');
 assert(
-    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,body,eyes,face_marks,head_back,body_marks,back_detail,eyewear,accessories,sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
-    '20 个默认字段 key 与顺序已包含 canon、head_back、sfw_* 与 nsfw_*',
+    defaultFields.map(f => f.key).join(',') === 'canon,gender,hair,bangs,body,eyes,face_marks,head_back,body_marks,back_detail,eyewear,accessories,sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower,nsfw_upper,nsfw_back_upper,nsfw_lower,nsfw_back_lower,uc',
+    '21 个默认字段 key 与顺序已包含 canon、bangs、head_back、sfw_* 与 nsfw_*',
 );
 assert(
     defaultFields.find(f => f.id === 'uc')?.role === 'negative'
+    && defaultFields.find(f => f.id === 'bangs')?.group === 'base'
+    && defaultFields.find(f => f.id === 'bangs')?.default === 'on'
+    && defaultFields.find(f => f.id === 'bangs')?.when?.view?.join(',') === 'front,side'
+    && defaultFields.find(f => f.id === 'bangs')?.when?.head?.join(',') === 'on'
     && defaultFields.find(f => f.id === 'head_back')?.group === 'base'
     && defaultFields.find(f => f.id === 'head_back')?.default === 'on'
     && defaultFields.find(f => f.id === 'hair')?.when?.head?.join(',') === 'on'
@@ -121,13 +125,13 @@ const customPreserved = mergeDefaultFieldsInto([
     { id: 'wing_style', key: 'wings', label: '翅膀', group: 'detail', role: 'positive', default: 'on', when: { view: ['back'] } },
 ]);
 assert(
-    customPreserved.length === 21
+    customPreserved.length === 22
     && customPreserved.find(f => f.id === 'eyewear')?.default === 'off'
     && customPreserved.some(f => f.id === 'wing_style' && f.key === 'wings' && f.group === 'torso'),
-    'mergeDefaultFieldsInto 恢复默认 20 项同时将旧 detail 字段无损归入 torso',
+    'mergeDefaultFieldsInto 恢复默认 21 项同时将旧 detail 字段无损归入 torso',
 );
 
-// 旧 schemaVersion=1 / schemaVersion=3 自动补齐 head_back、nsfw_back_upper 与 4 个日常 sfw_* 字段（保留自定义字段）
+// 旧 schemaVersion=1 / 2 / 3 / 4 / 6 自动补齐 bangs、head_back、nsfw_back_upper 与 4 个日常 sfw_* 字段（保留自定义字段）
 const legacyV1Upgraded = normalizeImageCharacterStore({
     schemaVersion: 1,
     fields: [
@@ -138,16 +142,19 @@ const legacyV1Upgraded = normalizeImageCharacterStore({
     characters: [{ id: 'c1', name: '测试角色', group: '  现代组  ', fields: { custom_wing: 'white wings' } }],
 });
 assert(
-    legacyV1Upgraded.schemaVersion === 6
-    && legacyV1Upgraded.fields.length === 9
+    legacyV1Upgraded.schemaVersion === 7
+    && legacyV1Upgraded.fields.length === 10
     && legacyV1Upgraded.fields.slice(0, 4).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
     && legacyV1Upgraded.fields[5].id === 'nsfw_back_upper'
     && legacyV1Upgraded.fields[7].id === 'custom_wing'
     && legacyV1Upgraded.fields[8].id === 'head_back'
     && legacyV1Upgraded.fields[8].when.head.join(',') === 'on'
+    && legacyV1Upgraded.fields[9].id === 'bangs'
+    && legacyV1Upgraded.fields[9].when.view.join(',') === 'front,side'
+    && legacyV1Upgraded.fields[9].when.head.join(',') === 'on'
     && legacyV1Upgraded.characters[0].group === '现代组'
     && legacyV1Upgraded.characters[0].fields.custom_wing === 'white wings',
-    '旧 schemaVersion=1 文档自动无损升级至 v6（补齐 nsfw_back_upper、4 项日常身形、head_back 与 head 维度并保留自定义字段）',
+    '旧 schemaVersion=1 文档自动无损升级至 v7（补齐 nsfw_back_upper、4 项日常身形、head_back、bangs 与 head 维度并保留自定义字段）',
 );
 
 const legacyV3Upgraded = normalizeImageCharacterStore({
@@ -160,11 +167,12 @@ const legacyV3Upgraded = normalizeImageCharacterStore({
     characters: [],
 });
 assert(
-    legacyV3Upgraded.schemaVersion === 6
-    && legacyV3Upgraded.fields.map(f => f.id).join(',') === 'face_marks,head_back,body_marks,custom_aura'
+    legacyV3Upgraded.schemaVersion === 7
+    && legacyV3Upgraded.fields.map(f => f.id).join(',') === 'bangs,face_marks,head_back,body_marks,custom_aura'
     && legacyV3Upgraded.fields[0].when.head.join(',') === 'on'
-    && legacyV3Upgraded.fields[1].when.head.join(',') === 'on',
-    'schemaVersion=3 无损升级至 v6：插入 head_back 并自动为头部字段补齐 head:[on]',
+    && legacyV3Upgraded.fields[1].when.head.join(',') === 'on'
+    && legacyV3Upgraded.fields[2].when.head.join(',') === 'on',
+    'schemaVersion=3 无损升级至 v7：插入 bangs/head_back 并自动为头部字段补齐 head:[on]',
 );
 
 const legacyV4Upgraded = normalizeImageCharacterStore({
@@ -176,10 +184,12 @@ const legacyV4Upgraded = normalizeImageCharacterStore({
     characters: [],
 });
 assert(
-    legacyV4Upgraded.schemaVersion === 6
+    legacyV4Upgraded.schemaVersion === 7
+    && legacyV4Upgraded.fields.map(f => f.id).join(',') === 'hair,bangs,sfw_upper'
     && legacyV4Upgraded.fields[0].when.head.join(',') === 'on'
-    && legacyV4Upgraded.fields[1].when.head.length === 0,
-    'schemaVersion=4 无损升级至 v6：仅头部相关字段自动写入 head:[on]，躯干字段保持不限',
+    && legacyV4Upgraded.fields[1].when.head.join(',') === 'on'
+    && legacyV4Upgraded.fields[2].when.head.length === 0,
+    'schemaVersion=4 无损升级至 v7：仅头部相关字段自动写入 head:[on]，并在 hair 后插入 bangs，躯干字段保持不限',
 );
 
 const legacyV2Upgraded = normalizeImageCharacterStore({
@@ -190,12 +200,30 @@ const legacyV2Upgraded = normalizeImageCharacterStore({
     ],
 });
 assert(
-    legacyV2Upgraded.schemaVersion === 6
-    && legacyV2Upgraded.fields.length === 6
+    legacyV2Upgraded.schemaVersion === 7
+    && legacyV2Upgraded.fields.length === 7
     && legacyV2Upgraded.fields.slice(0, 4).map(f => f.id).join(',') === 'sfw_upper,sfw_back_upper,sfw_lower,sfw_back_lower'
     && legacyV2Upgraded.fields[4].group === 'torso'
-    && legacyV2Upgraded.fields[5].id === 'head_back',
-    '旧 schemaVersion=2 文档自动无损升级至 v6（detail→torso，移除 outfit_lower，补齐日常 4 字段与 head_back）',
+    && legacyV2Upgraded.fields[5].id === 'head_back'
+    && legacyV2Upgraded.fields[6].id === 'bangs',
+    '旧 schemaVersion=2 文档自动无损升级至 v7（detail→torso，移除 outfit_lower，补齐日常 4 字段、head_back 与 bangs）',
+);
+
+const legacyV6Upgraded = normalizeImageCharacterStore({
+    schemaVersion: 6,
+    fields: [
+        { id: 'hair', key: 'hair', label: '发型发色', group: 'base', role: 'positive', default: 'on', when: { view: [], head: ['on'], upper: [], lower: [] }, order: 1 },
+        { id: 'body', key: 'body', label: '肤色体型', group: 'base', role: 'positive', default: 'on', when: { view: [], head: [], upper: [], lower: [] }, order: 2 },
+        { id: 'custom_aura', key: 'aura', label: '光环', group: 'base', role: 'positive', default: 'on', when: { view: [] }, order: 3 },
+    ],
+    characters: [],
+});
+assert(
+    legacyV6Upgraded.schemaVersion === 7
+    && legacyV6Upgraded.fields.map(f => f.id).join(',') === 'hair,bangs,body,custom_aura'
+    && legacyV6Upgraded.fields[1].when.view.join(',') === 'front,side'
+    && legacyV6Upgraded.fields[1].when.head.join(',') === 'on',
+    'schemaVersion=6 无损升级至 v7：在 hair 后插入 bangs 并保留自定义字段',
 );
 
 // 保留 chatOverrides 的显式空数组 []，清理悬挂 charId
@@ -731,6 +759,7 @@ const multiAvatarChar = normalizeCharacterEntry({
     avatarPaths: ['user/images/ccore_images/a1.jpg', 'user/images/ccore_images/a2.jpg', 'user/images/ccore_images/a1.jpg'],
     fields: {
         gender: '1girl',
+        bangs: 'blunt bangs, sidelocks',
         face_marks: 'beauty mark under eye',
         head_back: 'low bun, hairpin at back',
     },
@@ -773,16 +802,28 @@ const headFrontRes = resolveCharacterEntryCore({
     ref: { charId: 'c_multi', view: 'front', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
     tags: 'smiling',
 }, headBackStore);
+const headSideRes = resolveCharacterEntryCore({
+    ref: { charId: 'c_multi', view: 'side', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'looking sideways',
+}, headBackStore);
+const headOffRes = resolveCharacterEntryCore({
+    ref: { charId: 'c_multi', view: 'front', head: 'off', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
+    tags: 'hands close-up',
+}, headBackStore);
 const headBackRes = resolveCharacterEntryCore({
     ref: { charId: 'c_multi', view: 'back', upper: 'sfw', lower: 'sfw', add: [], drop: [] },
     tags: 'looking away',
 }, headBackStore);
 assert(
     headFrontRes.prompt.includes('beauty mark under eye')
+    && headFrontRes.prompt.includes('blunt bangs, sidelocks')
     && !headFrontRes.prompt.includes('low bun, hairpin at back')
+    && headSideRes.prompt.includes('blunt bangs, sidelocks')
+    && !headOffRes.prompt.includes('blunt bangs, sidelocks')
     && headBackRes.prompt.includes('low bun, hairpin at back')
+    && !headBackRes.prompt.includes('blunt bangs, sidelocks')
     && !headBackRes.prompt.includes('beauty mark under eye'),
-    'head_back 仅在 view:back 命中而 face_marks 仅在正面/侧面命中',
+    'bangs/face_marks 仅在 front/side 且 head:on 命中，head_back 仅在 view:back 命中',
 );
 
 // 6.4 智绘姬（st-chatu8）角色字段精确映射、多头像提取与冲突导入规划

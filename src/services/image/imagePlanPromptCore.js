@@ -40,7 +40,7 @@ export function buildDefaultImagePlanPrompt({
         '- 景别与视角：face close-up / portrait / upper body / cowboy shot / full body / wide shot / from above / from below / from behind / over-the-shoulder shot / pov。',
         '- 光影与氛围：cinematic lighting / rim lighting / dramatic shadows / warm sunlight / dappled sunlight / moonlight / depth of field / bokeh。',
         '- 多人互动：在各自 char 内用 source#动作（施动者）、target#动作（受动者）、mutual#互动（双方共同，如 mutual#holding hands / mutual#kissing）防串位。',
-        '- 构图一致性：背影写 view:back；特写不入镜下身写 lower:none；闭眼/侧脸遮眼写 drop:eyes；无头局部特写（只拍下身/躯干无头）写 head:off。',
+        '- 构图一致性：背影写 view:back；特写不入镜下身写 lower:none；闭眼/侧脸遮眼写 drop:eyes；刘海撩起或遮挡可写 drop:bangs；无头局部特写（只拍下身/躯干无头）写 head:off。',
     ];
 
     const hasCharLib = Boolean(String(charLibText || '').trim()) || includeCharLibGuide === true;
