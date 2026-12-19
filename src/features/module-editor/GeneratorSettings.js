@@ -6,6 +6,9 @@
 //   - 自定义任务：原 generator_config.generators[]，保持自由增删改排序。
 
 import configManager from '../../singleton/configManager.js';
+import moduleCacheManager from '../../singleton/moduleCacheManager.js';
+import { setSmartFoldEnabled, setSmartFoldAllDetails } from '../../core/context-ui/smartFold.js';
+import { setTabGroupEnabled } from '../../core/context-ui/tabGroup.js';
 import { showToast } from '../../shared/Toast.js';
 import { IframeDialog, confirmWithDialog } from '../../shared/IframeDialog.js';
 import { infoLog, errorLog } from '../../utils/logger.js';
@@ -44,20 +47,25 @@ import {
 
 const BUILTIN_MODULES_ID = '__builtin_modules__';
 const BUILTIN_IMAGES_ID = '__builtin_images__';
+const BUILTIN_PHONE_ID = '__builtin_phone__';
 
 let doc = null;
 let currentGenerators = [];
 let currentModuleAsync = {};
 let currentModuleGlobalSettings = {};
 let currentModuleInject = {};
+let currentModuleBehavior = {};
 let currentImageTask = { enabled: false, prompt: {} };
+let currentPhoneEnabled = false;
 let currentAsyncScopes = {};
 
 let savedGeneratorsJson = '[]';
 let savedModuleAsyncJson = '{}';
 let savedModuleGlobalSettingsJson = '{}';
 let savedModuleInjectJson = '{}';
+let savedModuleBehaviorJson = '{}';
 let savedImageTaskJson = '{}';
+let savedPhoneEnabled = false;
 let savedAsyncScopesJson = '{}';
 
 let selectedGenId = BUILTIN_MODULES_ID;
@@ -65,11 +73,12 @@ let genSearchTerm = '';
 const expandedFilters = new Set();
 let activeGenDetailTab = 'gen-tab-regex';
 let imageModulePicker = null;
+let customGenModulePicker = null;
 let _isSavingSelf = false;
 let _eventsBound = false;
 
 function isBuiltinId(id) {
-    return id === BUILTIN_MODULES_ID || id === BUILTIN_IMAGES_ID;
+    return id === BUILTIN_MODULES_ID || id === BUILTIN_IMAGES_ID || id === BUILTIN_PHONE_ID;
 }
 
 function getScopeKeyForCustomGen(gen) {
@@ -103,12 +112,25 @@ function loadImageTaskDraft() {
     return normalizeImageConfig(JSON.parse(JSON.stringify(configManager.getImageConfig() || {})));
 }
 
+function loadModuleBehaviorDraft() {
+    const extCfg = configManager.getExtensionConfig() || {};
+    return {
+        buttonType: extCfg.module?.buttonType === 'floating' ? 'floating' : 'embedded',
+        includeHiddenMessages: extCfg.module?.includeHiddenMessages?.enabled !== false,
+        smartFold: configManager.isSmartFoldEnabled(),
+        smartFoldAll: configManager.isSmartFoldOtherDetailsEnabled(),
+        tabGroup: configManager.isTabGroupEnabled(),
+    };
+}
+
 function updateSavedSnapshots() {
     savedGeneratorsJson = JSON.stringify(currentGenerators);
     savedModuleAsyncJson = JSON.stringify(currentModuleAsync);
     savedModuleGlobalSettingsJson = JSON.stringify(currentModuleGlobalSettings);
     savedModuleInjectJson = JSON.stringify(currentModuleInject);
+    savedModuleBehaviorJson = JSON.stringify(currentModuleBehavior);
     savedImageTaskJson = JSON.stringify(currentImageTask);
+    savedPhoneEnabled = Boolean(currentPhoneEnabled);
     savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
 }
 
@@ -117,7 +139,9 @@ function hasAnyUnsavedChanges() {
         || JSON.stringify(currentModuleAsync) !== savedModuleAsyncJson
         || JSON.stringify(currentModuleGlobalSettings) !== savedModuleGlobalSettingsJson
         || JSON.stringify(currentModuleInject) !== savedModuleInjectJson
+        || JSON.stringify(currentModuleBehavior) !== savedModuleBehaviorJson
         || JSON.stringify(currentImageTask) !== savedImageTaskJson
+        || Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled)
         || JSON.stringify(getCleanScopesForCompare()) !== savedAsyncScopesJson;
 }
 
@@ -145,7 +169,9 @@ export function initGeneratorSettings(iframeDocument) {
     currentModuleAsync = JSON.parse(JSON.stringify(configManager.getModuleAsyncConfig()));
     currentModuleGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings()));
     currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig()));
+    currentModuleBehavior = loadModuleBehaviorDraft();
     currentImageTask = loadImageTaskDraft();
+    currentPhoneEnabled = configManager.getPhoneConfig()?.enabled !== false;
     currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
     updateSavedSnapshots();
 
@@ -311,6 +337,13 @@ function renderGeneratorList() {
             codeName: IMAGE_GEN_NAME,
             enabled: currentImageTask.enabled === true,
             onToggle: (v) => { currentImageTask.enabled = v; },
+        },
+        {
+            id: BUILTIN_PHONE_ID,
+            displayName: '小手机',
+            codeName: 'phone',
+            enabled: currentPhoneEnabled === true,
+            onToggle: (v) => { currentPhoneEnabled = v; },
         },
     ];
 
@@ -535,6 +568,12 @@ function renderBuiltinModulesDetail(detailEl) {
     const { tailCheckLabel, triggerTitle } = getContentTagsHint();
     const autoOn = currentModuleAsync.autoGenerateOnMessageEnd !== false;
     const triggerVal = currentModuleAsync.autoGenerateTrigger === 'tailCheck' ? 'tailCheck' : 'always';
+    const b = currentModuleBehavior || {};
+    const btnType = b.buttonType === 'floating' ? 'floating' : 'embedded';
+    const includeHidden = b.includeHiddenMessages !== false;
+    const smartFold = Boolean(b.smartFold);
+    const smartFoldAll = Boolean(b.smartFoldAll);
+    const tabGroup = Boolean(b.tabGroup);
 
     detailEl.innerHTML = `
         <div class="settings-container module-detail-view">
@@ -565,6 +604,41 @@ function renderBuiltinModulesDetail(detailEl) {
                     </div>
                 </div>
                 <div class="form-grid cc-form-section">
+                    <div class="form-section-title">${escapeHtml(translate('ccore_settings_tab_module_behavior') || '模块行为')}</div>
+                    <div class="form-group form-full-width">
+                        <label for="gen-mod-behavior-button-type">${escapeHtml(translate('ccore_settings_button_type') || '按钮类型')}</label>
+                        <select id="gen-mod-behavior-button-type">
+                            <option value="embedded" ${btnType === 'embedded' ? 'selected' : ''}>${escapeHtml(translate('ccore_settings_button_embedded') || '嵌入按钮')}</option>
+                            <option value="floating" ${btnType === 'floating' ? 'selected' : ''}>${escapeHtml(translate('ccore_settings_button_floating') || '浮动按钮')}</option>
+                        </select>
+                    </div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-mod-behavior-include-hidden" ${includeHidden ? 'checked' : ''}>
+                            <span>${escapeHtml(translate('ccore_settings_include_hidden_messages') || '包含隐藏消息的模块')}</span>
+                        </label>
+                        <div class="prompts-hint" style="padding-left:22px;margin-top:0;">${escapeHtml(translate('ccore_settings_include_hidden_messages_hint') || '开启时，被隐藏的楼层（is_system）中的模块数据也会被提取处理；关闭则跳过隐藏楼层。')}</div>
+                    </div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-mod-behavior-smart-fold" ${smartFold ? 'checked' : ''}>
+                            <span>${escapeHtml(translate('ccore_settings_smart_fold') || '智能折叠')}</span>
+                        </label>
+                        <div class="prompts-hint" style="padding-left:22px;margin-top:0;">${escapeHtml(translate('ccore_settings_smart_fold_hint') || '点击模块卡片空白处收起卡片（消息底部、汇总抽屉、正文内联均生效）。')}</div>
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding-left:22px;margin-top:2px;">
+                            <input type="checkbox" id="gen-mod-behavior-smart-fold-all" ${smartFoldAll ? 'checked' : ''}>
+                            <span>${escapeHtml(translate('ccore_settings_smart_fold_all') || '同时接管正文内其它折叠块')}</span>
+                        </label>
+                    </div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-mod-behavior-tab-group" ${tabGroup ? 'checked' : ''}>
+                            <span>${escapeHtml(translate('ccore_settings_tab_group') || '页签运行时')}</span>
+                        </label>
+                        <div class="prompts-hint" style="padding-left:22px;margin-top:0;">${escapeHtml(translate('ccore_settings_tab_group_hint') || '多条条目折叠为页签栏（模板只需给外层容器加 data-cc-tabs）；关闭后退化为普通列表。')}</div>
+                    </div>
+                </div>
+                <div class="form-grid cc-form-section">
                     <div class="form-section-title cc-section-head">
                         <span>${escapeHtml(translate('ccore_async_prompt_groups_title'))}</span>
                         <span class="cc-section-head-actions">
@@ -586,6 +660,27 @@ function renderBuiltinModulesDetail(detailEl) {
     if (modSettingsEl) {
         renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
     }
+
+    const syncBehavior = () => {
+        const btnSel = doc.getElementById('gen-mod-behavior-button-type');
+        const hidEl = doc.getElementById('gen-mod-behavior-include-hidden');
+        const sfEl = doc.getElementById('gen-mod-behavior-smart-fold');
+        const sfaEl = doc.getElementById('gen-mod-behavior-smart-fold-all');
+        const tgEl = doc.getElementById('gen-mod-behavior-tab-group');
+        if (btnSel) currentModuleBehavior.buttonType = btnSel.value === 'floating' ? 'floating' : 'embedded';
+        if (hidEl) currentModuleBehavior.includeHiddenMessages = Boolean(hidEl.checked);
+        if (sfEl) currentModuleBehavior.smartFold = Boolean(sfEl.checked);
+        if (sfaEl) currentModuleBehavior.smartFoldAll = Boolean(sfaEl.checked);
+        if (tgEl) currentModuleBehavior.tabGroup = Boolean(tgEl.checked);
+        checkForChanges();
+    };
+    [
+        'gen-mod-behavior-button-type',
+        'gen-mod-behavior-include-hidden',
+        'gen-mod-behavior-smart-fold',
+        'gen-mod-behavior-smart-fold-all',
+        'gen-mod-behavior-tab-group',
+    ].forEach((id) => doc.getElementById(id)?.addEventListener('change', syncBehavior));
 
     const autoCb = doc.getElementById('gen-mod-auto-gen');
     const trigWrap = doc.getElementById('gen-mod-auto-trigger-wrap');
@@ -690,15 +785,9 @@ function renderBuiltinImagesDetail(detailEl) {
             <div id="gen-tab-img-engine" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-img-engine' ? 'active' : ''}">
                 ${buildImageTaskEngineHtml()}
             </div>
-            <div id="gen-tab-mod-settings" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}"></div>
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
-
-    const modSettingsEl = detailEl.querySelector('#gen-tab-mod-settings');
-    if (modSettingsEl) {
-        renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
-    }
 
     // 首次进入正文配图时确保默认「生图」提示词组与建卡默认条目存在，并在尚未保存前同步显示
     promptStore.ready()
@@ -789,6 +878,29 @@ function renderBuiltinImagesDetail(detailEl) {
     bindCommonDetailEvents(detailEl, IMAGE_GEN_NAME);
 }
 
+function renderBuiltinPhoneDetail(detailEl) {
+    detailEl.innerHTML = `
+        <div class="settings-container module-detail-view">
+            <div class="detail-tabs">
+                <div class="sticky-title-group">
+                    <button id="btn-back-to-list" class="mobile-only btn-back-icon" title="${escapeHtml(translate('ccore_title_back_to_list'))}">❮</button>
+                    <span class="sticky-module-name">小手机</span>
+                </div>
+                <div class="detail-tab-item active" data-target="gen-tab-phone">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+            </div>
+            <div id="gen-tab-phone" class="detail-tab-panel active">
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">说明</div>
+                    <div class="prompts-hint form-full-width">使用左侧任务列表中的开关启用或停用「小手机」（在 Cc 菜单中显示「手机模式」入口）。小手机依赖模块数据，目前会随插件总开关一并关闭。</div>
+                </div>
+            </div>
+        </div>
+    `;
+    detailEl.querySelector('#btn-back-to-list')?.addEventListener('click', () => {
+        doc.body.classList.remove('mobile-view-detail-module');
+    });
+}
+
 function renderGeneratorDetail() {
     const detailEl = doc.getElementById('gen-detail');
     if (!detailEl) return;
@@ -802,15 +914,24 @@ function renderGeneratorDetail() {
 
     if (selectedGenId === BUILTIN_MODULES_ID) {
         imageModulePicker = null;
+        customGenModulePicker = null;
         renderBuiltinModulesDetail(detailEl);
         return;
     }
     if (selectedGenId === BUILTIN_IMAGES_ID) {
+        customGenModulePicker = null;
         renderBuiltinImagesDetail(detailEl);
+        return;
+    }
+    if (selectedGenId === BUILTIN_PHONE_ID) {
+        imageModulePicker = null;
+        customGenModulePicker = null;
+        renderBuiltinPhoneDetail(detailEl);
         return;
     }
 
     imageModulePicker = null;
+    customGenModulePicker = null;
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) {
         detailEl.innerHTML = `<div style="text-align: center; margin-top: 50px; color: var(--text-muted);"><p>${escapeHtml(translate('ccore_gen_select_prompt'))}</p><p>${escapeHtml(translate('ccore_gen_or_create'))}</p></div>`;
@@ -829,7 +950,6 @@ function renderGeneratorDetail() {
                     <button id="btn-delete-gen" class="btn-delete-small" title="${escapeHtml(translate('ccore_gen_title_delete'))}">🗑️</button>
                 </div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
-                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}" data-target="gen-tab-mod-settings">${escapeHtml(translate('ccore_nav_settings'))}</div>
                 <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
             </div>
             <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
@@ -874,21 +994,67 @@ function renderGeneratorDetail() {
                     </div>
                 </div>
                 <div class="form-grid cc-form-section">
+                    <div class="form-section-title">模块提示词与快照注入</div>
+                    <div class="form-group">
+                        <label for="gen-mod-ctx-mode">模块注入范围</label>
+                        <select id="gen-mod-ctx-mode">
+                            <option value="all" ${(gen.moduleContext?.moduleFilterMode || 'all') === 'all' ? 'selected' : ''}>全部启用模块（默认）</option>
+                            <option value="selected" ${gen.moduleContext?.moduleFilterMode === 'selected' ? 'selected' : ''}>仅指定模块</option>
+                            <option value="none" ${gen.moduleContext?.moduleFilterMode === 'none' ? 'selected' : ''}>不注入模块</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+                            <input type="checkbox" id="gen-mod-ctx-suppress" ${gen.moduleContext?.suppressModulePrompt ? 'checked' : ''}>
+                            <span>屏蔽模块写作规则（仅保留数据快照）</span>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+                            <input type="checkbox" id="gen-mod-ctx-raw" ${gen.moduleContext?.injectInRaw ? 'checked' : ''}>
+                            <span>Raw 模式自动前置注入所选模块</span>
+                        </label>
+                    </div>
+                    <div class="form-group form-full-width" id="gen-mod-ctx-pick-wrap" style="display:${gen.moduleContext?.moduleFilterMode === 'selected' ? '' : 'none'};"></div>
+                </div>
+                <div class="form-grid cc-form-section">
                     <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_filters'))}</div>
                     <div class="prompts-hint form-full-width">${escapeHtml(translate('ccore_gen_regex_hint'))}</div>
                     <div id="gen-filters-container" class="form-full-width"></div>
                     <div class="btn-add-prompt form-full-width" id="btn-add-filter">${escapeHtml(translate('ccore_gen_btn_add_filter'))}</div>
                 </div>
             </div>
-            <div id="gen-tab-mod-settings" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-mod-settings' ? 'active' : ''}"></div>
             <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
         </div>
     `;
 
-    const modSettingsEl = detailEl.querySelector('#gen-tab-mod-settings');
-    if (modSettingsEl) {
-        renderGlobalSettings(doc, currentModuleGlobalSettings, checkForChanges, currentModuleInject, modSettingsEl);
+    const modCtxModeSel = doc.getElementById('gen-mod-ctx-mode');
+    const modCtxPickWrap = doc.getElementById('gen-mod-ctx-pick-wrap');
+    if (modCtxPickWrap) {
+        const allMods = configManager.getModules(true) || [];
+        const selSet = new Set(Array.isArray(gen.moduleContext?.selectedModules) ? gen.moduleContext.selectedModules : []);
+        const modItems = allMods.map(m => ({
+            name: m.name,
+            displayName: m.displayName || m.name,
+            enabled: m.enabled !== false,
+            checked: selSet.has(m.name),
+        }));
+        for (const n of selSet) {
+            if (!modItems.some(it => it.name === n)) modItems.push({ name: n, displayName: n, enabled: false, checked: true });
+        }
+        customGenModulePicker = mountModulePickList(doc, modCtxPickWrap, {
+            title: '选择要注入的模块',
+            items: modItems,
+            search: true,
+            showEnabledButton: true,
+            emptyText: '当前未配置任何模块',
+        });
+        modCtxPickWrap.addEventListener('change', checkForChanges);
+        modCtxPickWrap.addEventListener('click', (e) => {
+            if (e.target.closest?.('[data-act]')) setTimeout(checkForChanges, 0);
+        });
     }
+    modCtxModeSel?.addEventListener('change', () => {
+        if (modCtxPickWrap) modCtxPickWrap.style.display = modCtxModeSel.value === 'selected' ? '' : 'none';
+    });
 
     renderPromptRefs(gen);
     renderFilterList(gen);
@@ -1028,6 +1194,16 @@ function collectCurrentDetail() {
         const trigSel = doc.getElementById('gen-mod-auto-trigger');
         if (autoCb) currentModuleAsync.autoGenerateOnMessageEnd = autoCb.checked;
         if (trigSel) currentModuleAsync.autoGenerateTrigger = trigSel.value === 'tailCheck' ? 'tailCheck' : 'always';
+        const btnSel = doc.getElementById('gen-mod-behavior-button-type');
+        const hidEl = doc.getElementById('gen-mod-behavior-include-hidden');
+        const sfEl = doc.getElementById('gen-mod-behavior-smart-fold');
+        const sfaEl = doc.getElementById('gen-mod-behavior-smart-fold-all');
+        const tgEl = doc.getElementById('gen-mod-behavior-tab-group');
+        if (btnSel) currentModuleBehavior.buttonType = btnSel.value === 'floating' ? 'floating' : 'embedded';
+        if (hidEl) currentModuleBehavior.includeHiddenMessages = Boolean(hidEl.checked);
+        if (sfEl) currentModuleBehavior.smartFold = Boolean(sfEl.checked);
+        if (sfaEl) currentModuleBehavior.smartFoldAll = Boolean(sfaEl.checked);
+        if (tgEl) currentModuleBehavior.tabGroup = Boolean(tgEl.checked);
         return;
     }
 
@@ -1063,6 +1239,10 @@ function collectCurrentDetail() {
         return;
     }
 
+    if (selectedGenId === BUILTIN_PHONE_ID) {
+        return;
+    }
+
     const gen = currentGenerators.find(g => g.id === selectedGenId);
     if (!gen) return;
 
@@ -1078,6 +1258,22 @@ function collectCurrentDetail() {
     if (promptModeEl) gen.promptMode = promptModeEl.value;
     if (prefixPromptEl) gen.prefixPrompt = prefixPromptEl.value;
     if (suffixPromptEl) gen.suffixPrompt = suffixPromptEl.value;
+
+    const modCtxModeEl = doc.getElementById('gen-mod-ctx-mode');
+    const modCtxSuppressEl = doc.getElementById('gen-mod-ctx-suppress');
+    const modCtxRawEl = doc.getElementById('gen-mod-ctx-raw');
+    if (modCtxModeEl || modCtxSuppressEl || modCtxRawEl) {
+        const prevMc = gen.moduleContext && typeof gen.moduleContext === 'object' ? gen.moduleContext : {};
+        const nextMode = ['all', 'selected', 'none'].includes(modCtxModeEl?.value) ? modCtxModeEl.value : (prevMc.moduleFilterMode || 'all');
+        gen.moduleContext = {
+            moduleFilterMode: nextMode,
+            selectedModules: (nextMode === 'selected' && customGenModulePicker)
+                ? customGenModulePicker.getSelected()
+                : (Array.isArray(prevMc.selectedModules) ? [...prevMc.selectedModules] : []),
+            suppressModulePrompt: modCtxSuppressEl ? Boolean(modCtxSuppressEl.checked) : Boolean(prevMc.suppressModulePrompt),
+            injectInRaw: modCtxRawEl ? Boolean(modCtxRawEl.checked) : Boolean(prevMc.injectInRaw),
+        };
+    }
 
     const newScopeKey = getScopeKeyForCustomGen(gen);
     if (oldScopeKey && newScopeKey && oldScopeKey !== newScopeKey && currentAsyncScopes[oldScopeKey]) {
@@ -1234,6 +1430,28 @@ function buildBuiltinAndScopeSummaryHtml() {
         }
     }
 
+    let oldBehavior = {};
+    try { oldBehavior = JSON.parse(savedModuleBehaviorJson || '{}'); } catch { oldBehavior = {}; }
+    if (JSON.stringify(oldBehavior) !== JSON.stringify(currentModuleBehavior)) {
+        const items = [];
+        if (oldBehavior.buttonType !== currentModuleBehavior.buttonType) {
+            items.push(`按钮类型：${oldBehavior.buttonType === 'floating' ? '浮动按钮' : '嵌入按钮'} → ${currentModuleBehavior.buttonType === 'floating' ? '浮动按钮' : '嵌入按钮'}`);
+        }
+        if (Boolean(oldBehavior.includeHiddenMessages) !== Boolean(currentModuleBehavior.includeHiddenMessages)) {
+            items.push(`包含隐藏消息模块：${currentModuleBehavior.includeHiddenMessages ? '开启' : '关闭'}`);
+        }
+        if (Boolean(oldBehavior.smartFold) !== Boolean(currentModuleBehavior.smartFold)) {
+            items.push(`智能折叠：${currentModuleBehavior.smartFold ? '开启' : '关闭'}`);
+        }
+        if (Boolean(oldBehavior.smartFoldAll) !== Boolean(currentModuleBehavior.smartFoldAll)) {
+            items.push(`接管正文内其它折叠块：${currentModuleBehavior.smartFoldAll ? '开启' : '关闭'}`);
+        }
+        if (Boolean(oldBehavior.tabGroup) !== Boolean(currentModuleBehavior.tabGroup)) {
+            items.push(`页签运行时：${currentModuleBehavior.tabGroup ? '开启' : '关闭'}`);
+        }
+        if (items.length) sections.push(`<h4>模块行为</h4><ul>${items.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`);
+    }
+
     let oldImg = {};
     try { oldImg = normalizeImageConfig(JSON.parse(savedImageTaskJson || '{}')); } catch { oldImg = normalizeImageConfig({}); }
     const newImg = normalizeImageConfig(currentImageTask);
@@ -1252,6 +1470,10 @@ function buildBuiltinAndScopeSummaryHtml() {
         if (imgDiff.hasChanges) {
             sections.push(`<h4>内置任务：配图 (images)</h4>${imgDiff.html}`);
         }
+    }
+
+    if (Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled)) {
+        sections.push(`<h4>内置任务：小手机 (phone)</h4><ul><li>启用状态：${savedPhoneEnabled ? '开启' : '关闭'} → ${currentPhoneEnabled ? '开启' : '关闭'}</li></ul>`);
     }
 
     let oldScopes = {};
@@ -1328,7 +1550,9 @@ function revertGenerators() {
     try { currentModuleAsync = JSON.parse(savedModuleAsyncJson || '{}'); } catch { currentModuleAsync = {}; }
     try { currentModuleGlobalSettings = JSON.parse(savedModuleGlobalSettingsJson || '{}'); } catch { currentModuleGlobalSettings = JSON.parse(JSON.stringify(configManager.getGlobalSettings())); }
     try { currentModuleInject = JSON.parse(savedModuleInjectJson || '{}'); } catch { currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig())); }
+    try { currentModuleBehavior = JSON.parse(savedModuleBehaviorJson || '{}'); } catch { currentModuleBehavior = loadModuleBehaviorDraft(); }
     try { currentImageTask = JSON.parse(savedImageTaskJson || '{}'); } catch { currentImageTask = loadImageTaskDraft(); }
+    currentPhoneEnabled = Boolean(savedPhoneEnabled);
     try { currentAsyncScopes = JSON.parse(savedAsyncScopesJson || '{}'); } catch { currentAsyncScopes = {}; }
 
     if (!isBuiltinId(selectedGenId) && !currentGenerators.some(g => g.id === selectedGenId)) {
@@ -1388,6 +1612,46 @@ function doSaveGenerators() {
             try { refreshOnModuleConfigChange(); } catch (err) { errorLog('[GeneratorSettings] 模块设置变化刷新失败:', err); }
         }
 
+        // 2.5 模块行为（按钮类型 / 隐藏消息 / 智能折叠 / 页签运行时）
+        let oldBehavior = {};
+        try { oldBehavior = JSON.parse(savedModuleBehaviorJson || '{}'); } catch { oldBehavior = {}; }
+        if (JSON.stringify(oldBehavior) !== JSON.stringify(currentModuleBehavior)) {
+            const extCfg = configManager.getExtensionConfig() || {};
+            extCfg.module ||= {};
+            extCfg.module.buttonType = currentModuleBehavior.buttonType === 'floating' ? 'floating' : 'embedded';
+            extCfg.module.includeHiddenMessages = {
+                ...(extCfg.module.includeHiddenMessages || {}),
+                enabled: Boolean(currentModuleBehavior.includeHiddenMessages),
+            };
+            extCfg.stFeatureEnhance ||= {};
+            extCfg.stFeatureEnhance.smartFold = {
+                ...(extCfg.stFeatureEnhance.smartFold || {}),
+                enabled: Boolean(currentModuleBehavior.smartFold),
+                includeOtherDetails: Boolean(currentModuleBehavior.smartFoldAll),
+            };
+            extCfg.stFeatureEnhance.tabGroup = {
+                ...(extCfg.stFeatureEnhance.tabGroup || {}),
+                enabled: Boolean(currentModuleBehavior.tabGroup),
+            };
+            configManager.setExtensionConfig(extCfg);
+
+            if (oldBehavior.buttonType !== currentModuleBehavior.buttonType) {
+                try { window.dispatchEvent(new CustomEvent('ccore-button-type-changed')); } catch { /* 忽略 */ }
+            }
+            if (Boolean(oldBehavior.includeHiddenMessages) !== Boolean(currentModuleBehavior.includeHiddenMessages)) {
+                try { moduleCacheManager.updateModuleCacheForce(); } catch (err) { errorLog('[GeneratorSettings] 刷新模块缓存失败:', err); }
+            }
+            if (Boolean(oldBehavior.smartFold) !== Boolean(currentModuleBehavior.smartFold)) {
+                try { setSmartFoldEnabled(Boolean(currentModuleBehavior.smartFold)); } catch { /* 忽略 */ }
+            }
+            if (Boolean(oldBehavior.smartFoldAll) !== Boolean(currentModuleBehavior.smartFoldAll)) {
+                try { setSmartFoldAllDetails(Boolean(currentModuleBehavior.smartFoldAll)); } catch { /* 忽略 */ }
+            }
+            if (Boolean(oldBehavior.tabGroup) !== Boolean(currentModuleBehavior.tabGroup)) {
+                try { setTabGroupEnabled(Boolean(currentModuleBehavior.tabGroup)); } catch { /* 忽略 */ }
+            }
+        }
+
         // 3. 内置配图任务完整配置（保留工作台设定的 defaultPresetId 与既有 profiles）
         const latestImg = normalizeImageConfig(configManager.getImageConfig());
         const mergedImg = normalizeImageConfig({
@@ -1411,6 +1675,12 @@ function doSaveGenerators() {
         });
         configManager.setImageConfig(mergedImg);
         currentImageTask = normalizeImageConfig(configManager.getImageConfig());
+
+        // 3.5 小手机开关
+        if (Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled)) {
+            configManager.setPhoneModeEnabled(Boolean(currentPhoneEnabled));
+            try { window.dispatchEvent(new CustomEvent('ccore-phone-mode-changed')); } catch { /* 忽略 */ }
+        }
 
         // 4. 统一写入 async_config.scopes
         const latestGlobalAsync = configManager.getGlobalAsyncConfig();

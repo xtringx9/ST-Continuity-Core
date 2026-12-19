@@ -234,6 +234,25 @@ function normalizePromptMode(mode) {
 }
 
 /**
+ * 规范化自定义生成器的模块上下文注入配置（100% 兼容旧配置）
+ * @param {*} raw
+ * @returns {{ moduleFilterMode: 'all'|'selected'|'none', selectedModules: string[], suppressModulePrompt: boolean, injectInRaw: boolean }}
+ */
+export function normalizeGeneratorModuleContext(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const mode = ['all', 'selected', 'none'].includes(src.moduleFilterMode) ? src.moduleFilterMode : 'all';
+    const selectedModules = Array.isArray(src.selectedModules)
+        ? [...new Set(src.selectedModules.map(s => String(s ?? '').trim()).filter(Boolean))]
+        : [];
+    return {
+        moduleFilterMode: mode,
+        selectedModules,
+        suppressModulePrompt: Boolean(src.suppressModulePrompt),
+        injectInRaw: Boolean(src.injectInRaw),
+    };
+}
+
+/**
  * 楼层记忆的百分比归一：0–100 的整数，非法值用 fallback。
  * @param {*} value
  * @param {number} fallback
@@ -384,6 +403,8 @@ export function normalizeGeneratorConfig(config) {
                 fixedPromptId: typeof gen.fixedPromptId === 'string' ? gen.fixedPromptId : '',
                 // 异步配置块（旧版顶层 presetName 迁入 async.presetName）
                 async: normalizeGeneratorAsync(gen.async, gen.presetName || ''),
+                // 模块提示词与快照注入配置（默认 all + 不屏蔽 + 不自动前置 raw）
+                moduleContext: normalizeGeneratorModuleContext(gen.moduleContext),
                 customStyles: typeof gen.customStyles === 'string' ? gen.customStyles : '',
                 multiContainerStyles: typeof gen.multiContainerStyles === 'string' ? gen.multiContainerStyles : '',
                 filters: Array.isArray(gen.filters)

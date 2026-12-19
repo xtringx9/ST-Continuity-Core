@@ -2661,6 +2661,21 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     margin: 4px 0 0;
 }
 
+.cc-list-panel-foot {
+    flex-shrink: 0;
+    padding: 8px 10px;
+    border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.18));
+    background: var(--bg-panel, #f9fafb);
+    display: flex;
+}
+
+.cc-list-panel-foot-btn {
+    width: 100%;
+    padding: 5px 10px;
+    font-size: 12px;
+    text-align: center;
+}
+
 /* === 提示词卡片（module-editor 生成内容视图 / chat-reader 来源弹窗共用） ===
  * 从 module-editor/styles/layout.css 搬入，取值不变，见文件头「维护约定」第 2 条。
  */

@@ -6,7 +6,6 @@ import {
     onBackendUrlChange,
     onDebugLogsToggle,
     onDebugInterceptSendToggle,
-    onButtonTypeChange,
     onMessageRangeViewToggle,
     onQuickReplyOptimizeToggle,
     onScrollToTopToggle,
@@ -20,14 +19,9 @@ import {
     onPresetBindingToggle,
     onNaiPresetSwitcherToggle,
     onChatu8LauncherToggle,
-    onPhoneModeToggle,
     onChatReaderToggle,
     onMemoToggle,
-    onSmartFoldToggle,
-    onSmartFoldOtherDetailsToggle,
-    onTabGroupToggle,
     onApiManagerToggle,
-    onIncludeHiddenMessagesToggle,
     onSendHijackToggle,
     onSendHijackSetChange,
     onSendHijackLabelChange,
@@ -97,9 +91,6 @@ export class SettingsPanel {
         $('#continuity_test_backend').on('click', sendToBackend);
         $('#continuity_debug_logs').on('input', onDebugLogsToggle);
         $('#continuity_debug_intercept_send').on('input', onDebugInterceptSendToggle);
-        // 委托绑定：即使扩展面板被重复注入/重渲染，改按钮类型也能正常保存
-        $(document).off('change.ccoreButtonType', '#continuity_button_type')
-            .on('change.ccoreButtonType', '#continuity_button_type', onButtonTypeChange);
         $('#continuity_message_range_view').on('input', onMessageRangeViewToggle);
         $('#continuity_quick_reply_optimize').on('input', onQuickReplyOptimizeToggle);
         $('#continuity_scroll_to_top').on('input', onScrollToTopToggle);
@@ -113,14 +104,9 @@ export class SettingsPanel {
         $('#continuity_preset_binding').on('input', onPresetBindingToggle);
         $('#continuity_nai_preset_switcher').on('input', onNaiPresetSwitcherToggle);
         $('#continuity_chatu8_launcher').on('input', onChatu8LauncherToggle);
-        $('#continuity_phone_mode').on('input', onPhoneModeToggle);
         $('#continuity_chat_reader').on('input', onChatReaderToggle);
         $('#continuity_memo').on('input', onMemoToggle);
-        $('#continuity_smart_fold').on('input', onSmartFoldToggle);
-        $('#continuity_smart_fold_all').on('input', onSmartFoldOtherDetailsToggle);
-        $('#continuity_tab_group').on('input', onTabGroupToggle);
         $('#continuity_api_manager').on('input', onApiManagerToggle);
-        $('#continuity_include_hidden_messages').on('input', onIncludeHiddenMessagesToggle);
         $('#continuity_send_hijack').on('input', onSendHijackToggle);
         $('#continuity_send_hijack_set').on('change', onSendHijackSetChange);
         $('#continuity_send_hijack_label').on('change', onSendHijackLabelChange);

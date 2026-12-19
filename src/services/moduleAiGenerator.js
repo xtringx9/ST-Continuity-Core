@@ -4,6 +4,7 @@
 // 支持模块(generatorName='modules')和其他生成内容(generatorName=generator.name)
 
 import { aiCaller } from './aiCaller.js';
+import { executePromptPostAction } from './postActionRunner.js';
 // perMessageStorage 已停用（F 二期：统一走 floor 存储）；保留 import 注释以备将来回用
 // import perMessageStorage from './perMessageStorage.js';
 import configManager from '../singleton/configManager.js';
@@ -22,6 +23,7 @@ import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
 import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
+import { generateFormalPrompt, generateModuleDataPromptAtCurrent } from '../modules/promptGenerator.js';
 import promptLibraryStore from '../singleton/promptLibraryStore.js';
 import { resolvePreset } from './image/presetResolver.js';
 import { saveExtraImagePlan, getExtraActiveImagePlan } from './image/extraImageStore.js';
@@ -1058,6 +1060,8 @@ export const moduleAiGenerator = {
          * @type {Object|null}
          */
         let refPrompt = null;
+        /** 本次生效的提示词条目（用于检查返回后动作 postAction） */
+        let activePostActionPrompt = null;
         /** 本次生效的提示词消息角色（弹窗显式选择 > 提示词条目/组 role > user） */
         let effectivePromptRole = fallbackPromptRole || '';
 
@@ -1162,8 +1166,38 @@ export const moduleAiGenerator = {
                 ? (candidates.find(p => selectedPromptIds.includes(candId(p)) && p?.refsMode === 'custom')
                     || findPromptCandidateById(selectedPromptIds[0], generator))
                 : (selectedItems.find(p => p?.refsMode === 'custom') || null);
+            activePostActionPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
+                ? (promptLibraryStore.findPromptInLibrary(selectedPromptIds[0])?.prompt || findPromptCandidateById(selectedPromptIds[0], generator))
+                : (selectedItems.length === 1 ? selectedItems[0] : null);
+            // 自定义生成器的模块提示词与快照注入配置（moduleContext）
+            const mc = generator.moduleContext && typeof generator.moduleContext === 'object' ? generator.moduleContext : null;
+            if (mc) {
+                imageSuppressFormalPrompt = Boolean(mc.suppressModulePrompt);
+                if (mc.moduleFilterMode === 'none') {
+                    imageModuleFilterNames = [];
+                } else if (mc.moduleFilterMode === 'selected') {
+                    imageModuleFilterNames = Array.isArray(mc.selectedModules) ? [...mc.selectedModules] : [];
+                } else {
+                    imageModuleFilterNames = null;
+                }
+            }
+
             if (mode === 'raw') {
-                effectiveRawSystemPrompt = applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
+                let rawSys = applyGenRefsToText(composedPrompt, refPrompt, truncateToMesId, generatorName, options.genRefSelections, macroSourceInnerSwipeId);
+                if (mc?.injectInRaw && mc.moduleFilterMode !== 'none') {
+                    const filterObj = imageModuleFilterNames !== null ? { names: imageModuleFilterNames } : null;
+                    const parts = [];
+                    if (!imageSuppressFormalPrompt) {
+                        const formal = generateFormalPrompt();
+                        if (formal) parts.push(formal);
+                    }
+                    const modData = generateModuleDataPromptAtCurrent(truncateToMesId, filterObj);
+                    if (modData) parts.push(modData);
+                    if (parts.length > 0) {
+                        rawSys = `${parts.join('\n\n')}\n\n${rawSys}`;
+                    }
+                }
+                effectiveRawSystemPrompt = rawSys;
             } else {
                 // 弹窗编辑的提示词（pipelineModifier 已传）优先于 generator_config 预设；
                 // 它可能含占位宏，按本次选中提示词的引用开关展开
@@ -1223,6 +1257,9 @@ export const moduleAiGenerator = {
             } else if (defaultCand?.promptId) {
                 promptIds = [defaultCand.promptId];
             }
+            activePostActionPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
+                ? (promptLibraryStore.findPromptInLibrary(selectedPromptIds[0])?.prompt || null)
+                : (defaultCand || null);
 
             if (!hasExplicitModuleDataAnchor) {
                 effectiveModuleDataAnchor = 'current';
@@ -1250,10 +1287,13 @@ export const moduleAiGenerator = {
             // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
             effectivePresetName = effectivePresetName || null;
             // 模块默认提示词的 role（未显式传入时按默认提示词条目生效）
-            if (!fallbackPromptRole) {
-                const defaultCand = resolveDefaultModulePrompt();
-                if (defaultCand) effectivePromptRole = defaultCand.role || 'user';
+            const defaultModCand = resolveDefaultModulePrompt();
+            if (!fallbackPromptRole && defaultModCand) {
+                effectivePromptRole = defaultModCand.role || 'user';
             }
+            activePostActionPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
+                ? (promptLibraryStore.findPromptInLibrary(selectedPromptIds[0])?.prompt || null)
+                : (defaultModCand || null);
         }
 
         let callOptions = {};
@@ -1483,11 +1523,36 @@ export const moduleAiGenerator = {
                 };
             }
 
+            // 提示词返回后动作（postAction）：仅单条有文本且非 follow 时执行；handled=true 时跳过默认落盘逻辑
+            let postActionResult = null;
+            const rawPa = activePostActionPrompt?.postAction;
+            if (result.text && isSingle && messages[0] && rawPa && rawPa.type && rawPa.type !== 'follow') {
+                postActionResult = await executePromptPostAction(rawPa, {
+                    text: result.text,
+                    mesId: messages[0].mesId,
+                    outerSwipeId: messages[0].activeSwipeId,
+                    generatorName,
+                    prompt: activePostActionPrompt,
+                    extraImageTarget,
+                });
+                if (postActionResult?.handled) {
+                    if (postActionResult.ok) {
+                        storedCount = 1;
+                        hasModules = true;
+                    }
+                    if (extracted && typeof extracted === 'object') {
+                        extracted.postAction = postActionResult.summary || '';
+                    } else {
+                        extracted = { postAction: postActionResult.summary || '' };
+                    }
+                }
+            }
+
             // ⚠️ 2026-08-18 统一路径：是否自动落盘只由「生成完成弹出面板手动确认」（showDebug）决定：
             //   - 勾选（shouldShowDebug=true）→ 不落盘，创建 pending，弹面板等手动保存/抛弃
             //   - 不勾选（shouldShowDebug=false）→ 自动落盘，创建 pending 并自动标记 saved，不弹窗
             //   （无论手动/自动生成，行为一致；skipStorage 为历史参数，不再参与判定）
-            const autoSave = !shouldShowDebug;
+            const autoSave = !shouldShowDebug && !(postActionResult?.handled);
             if (autoSave) {
                 if (isImage) {
                     const msg = messages[0];
@@ -1601,6 +1666,7 @@ export const moduleAiGenerator = {
                 taskKey: taskKeys[0] || undefined,
                 runId,
                 endInfo: result.debug.endInfo,
+                ...(postActionResult ? { postActionResult } : {}),
             };
 
             // ⚠️ 空响应兜底：AI 调用成功但返回空文本（result.text 为空）时，
@@ -1679,7 +1745,9 @@ export const moduleAiGenerator = {
                 // 自动保存（未勾选弹面板，autoSave=!shouldShowDebug）：仅当真正落盘成功才标记 saved
                 // ⚠️ 存储依赖 hasModules / appendGeneratorContent 成功；落盘失败时保留 pending（可手动处理）
                 //   _markPendingStatus 内部会 dispatch ccore-pending-cleared 通知面板刷新
-                if (autoSave && storedCount > 0) {
+                if (postActionResult?.handled && postActionResult.ok) {
+                    _markPendingStatus(generatorName, mesId, recordId, 'saved', postActionResult.summary || '后置动作已执行');
+                } else if (autoSave && storedCount > 0) {
                     _markPendingStatus(generatorName, mesId, recordId, 'saved', '自动存储');
                 }
             }

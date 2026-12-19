@@ -142,7 +142,11 @@
 | `{{ccore_image::edit_request}}` | `{{ccore_image_edit_request}}` | 槽位 AI 修改弹窗中的用户修改要求 |
 | `{{ccore_image::slot_context}}` | `{{ccore_image_slot_context}}` | 槽位 AI 修改弹窗附带的正文参考 |
 | `{{ccore_image::char_schema}}` | `{{ccore_char_schema}}` | 角色库字段 Schema（动态包含自定义字段） |
+| `{{ccore_image::char_current}}` | `{{ccore_char_current}}` | 角色库 AI 建卡/改字段弹窗中的当前角色状态上下文 |
+| `{{ccore_image::char_request}}` | `{{ccore_char_request}}` | 角色库 AI 建卡/改字段弹窗中的用户需求/参考资料 |
 | `{{ccore_image::outfit_schema}}` | `{{ccore_outfit_schema}}` | 服装库 8 字段 Schema（含 `canon`） |
+| `{{ccore_image::outfit_current}}` | `{{ccore_outfit_current}}` | 服装库 AI 建卡/改字段弹窗中的当前服装状态上下文 |
+| `{{ccore_image::outfit_request}}` | `{{ccore_outfit_request}}` | 服装库 AI 建卡/改字段弹窗中的用户需求/参考资料 |
 
 > 默认的配图规划、补充配图、槽位修改、角色库默认提示词、服装库默认提示词模板均已优先采用 `{{ccore_image::...}}`；通过本插件生成器发送请求时，无论用户是否启用 ST 新宏引擎，都会在发出前预展开。
 

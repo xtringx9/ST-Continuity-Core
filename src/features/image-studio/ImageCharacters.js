@@ -1821,13 +1821,13 @@ function openCharLibPreviewDialog() {
     dialog.innerHTML = `
         <div class="np-field-dialog-head">
             <div>
-                <h3>规划 AI 角色目录预览 (<code>{{ccore_image_charlib}}</code>)</h3>
+                <h3>规划 AI 角色目录预览 (<code>{{ccore_image::charlib}}</code>)</h3>
                 <div class="np-field-dialog-sub">当前生效来源：${escapeHtml(sourceText)} · 激活角色 ${characters.length} 人</div>
             </div>
             <button type="button" class="header-close-btn" data-act="close">✕</button>
         </div>
         <div class="np-field-dialog-body">
-            <pre class="np-charlib-preview-pre">${escapeHtml(dirText || '（当前上下文未激活任何角色，规划提示词中 {{ccore_image_charlib}} 为空）')}</pre>
+            <pre class="np-charlib-preview-pre">${escapeHtml(dirText || '（当前上下文未激活任何角色，规划提示词中 {{ccore_image::charlib}} 为空）')}</pre>
         </div>
         <div class="np-field-dialog-foot">
             <div class="np-field-dialog-foot-left">

@@ -112,10 +112,10 @@ export function buildDefaultOutfitAiPrompt() {
         '{{ccore_image::outfit_schema}}',
         '',
         '【当前服装状态】',
-        '{{ccore_outfit_current}}',
+        '{{ccore_image::outfit_current}}',
         '',
         '【用户需求 / 参考资料】',
-        '{{ccore_outfit_request}}',
+        '{{ccore_image::outfit_request}}',
     ].join('\n');
 }
 
@@ -128,13 +128,13 @@ export function buildDefaultOutfitAiPrompt() {
 export function expandOutfitAiPrompt(template, { schemaText = '', currentText = '', requestText = '' } = {}) {
     let text = String(template ?? '').trim() || buildDefaultOutfitAiPrompt();
     const hasSchema = /\{\{\s*(?:ccore_image::outfit_schema|ccore_outfit_schema)\s*\}\}/i.test(text);
-    const hasCurrent = text.includes('{{ccore_outfit_current}}');
-    const hasRequest = text.includes('{{ccore_outfit_request}}');
+    const hasCurrent = /\{\{\s*(?:ccore_image::outfit_current|ccore_outfit_current)\s*\}\}/i.test(text);
+    const hasRequest = /\{\{\s*(?:ccore_image::outfit_request|ccore_outfit_request)\s*\}\}/i.test(text);
 
     text = text
         .replace(/\{\{\s*(?:ccore_image::outfit_schema|ccore_outfit_schema)\s*\}\}/gi, () => schemaText)
-        .replace(/\{\{ccore_outfit_current\}\}/g, () => currentText)
-        .replace(/\{\{ccore_outfit_request\}\}/g, () => requestText);
+        .replace(/\{\{\s*(?:ccore_image::outfit_current|ccore_outfit_current)\s*\}\}/gi, () => currentText)
+        .replace(/\{\{\s*(?:ccore_image::outfit_request|ccore_outfit_request)\s*\}\}/gi, () => requestText);
 
     const extras = [];
     if (!hasSchema && schemaText) extras.push(`【服装字段 Schema】\n${schemaText}`);

@@ -5,7 +5,7 @@ import { refreshCharacterBinding } from '../module-editor/CharacterBinding.js';
 import { initImageStudio, syncNaiTheme, syncNaiPresetData } from '../image-studio/ImageStudio.js';
 import { initChatReader, syncChatReaderTheme } from '../chat-reader/ChatReader.js';
 import { warnLog, infoLog } from '../../utils/logger.js';
-import { openContextBottomAsModal, isInChatPage } from '../../core/contextBottomUI.js';
+import { openContextBottomAsModal, closeContextBottomModal, isInChatPage } from '../../core/contextBottomUI.js';
 import { taskRegistry } from '../../core/taskRegistry.js';
 import { getPendingCount, getRunningCount } from '../../services/moduleAiGenerator.js';
 import { openPhoneModeModal } from '../../features/phone/phoneMode.js';
@@ -105,6 +105,16 @@ export class EntryButton {
         }
         this._openPromptLibListener = () => this._openModuleEditorAtTab('view-prompt-library');
         window.addEventListener('ccore:open-prompt-library', this._openPromptLibListener);
+        if (this._phoneModeListener) {
+            window.removeEventListener('ccore-phone-mode-changed', this._phoneModeListener);
+        }
+        this._phoneModeListener = () => this._updateMenuVisibility?.();
+        window.addEventListener('ccore-phone-mode-changed', this._phoneModeListener);
+        if (this._buttonTypeListener) {
+            window.removeEventListener('ccore-button-type-changed', this._buttonTypeListener);
+        }
+        this._buttonTypeListener = () => this.init();
+        window.addEventListener('ccore-button-type-changed', this._buttonTypeListener);
 
         // 如果插件未启用：通常完全不显示。
         // 例外：各「界面增强/独立功能」独立开启时，仍在其原位置显示独立按钮（不依赖插件总开关）。
@@ -167,6 +177,14 @@ export class EntryButton {
         if (this._openPromptLibListener) {
             window.removeEventListener('ccore:open-prompt-library', this._openPromptLibListener);
             this._openPromptLibListener = null;
+        }
+        if (this._phoneModeListener) {
+            window.removeEventListener('ccore-phone-mode-changed', this._phoneModeListener);
+            this._phoneModeListener = null;
+        }
+        if (this._buttonTypeListener) {
+            window.removeEventListener('ccore-button-type-changed', this._buttonTypeListener);
+            this._buttonTypeListener = null;
         }
         if (this._fabLayoutListener) {
             window.removeEventListener('resize', this._fabLayoutListener);
@@ -691,6 +709,7 @@ export class EntryButton {
                 window.openGenerationRecords?.({ view: 'list' });
                 break;
             case 'summary':
+                this._ensureOnlyOneModal('summary');
                 openContextBottomAsModal();
                 break;
             case 'mobile':
@@ -712,6 +731,7 @@ export class EntryButton {
         if (target !== 'generator') this.generatorModal.close();
         if (target !== 'nai-preset') this.naiPresetModal.close();
         if (target !== 'reader') this.readerModal.close();
+        if (target !== 'summary') closeContextBottomModal();
     }
 
     /**

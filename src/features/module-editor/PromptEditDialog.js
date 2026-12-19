@@ -6,6 +6,17 @@ import { mountTagEditor } from '../../shared/TagPicker.js';
 import { showToast } from '../../shared/Toast.js';
 import { translate } from '../../../../../../i18n.js';
 import { errorLog } from '../../utils/logger.js';
+import {
+    POST_ACTION_TYPES,
+    POST_ACTION_TYPE_LABELS,
+    normalizePromptPostAction,
+    isDefaultPostAction,
+} from '../../services/postActionCore.js';
+import {
+    ready as postActionStoreReady,
+    getPostActions,
+} from '../../singleton/postActionStore.js';
+import { openPostActionManagerDialog } from './PostActionManagerDialog.js';
 
 /** 当前环境能否读剪贴板（非安全上下文不渲染粘贴按钮） */
 export function canReadClipboard() {
@@ -211,6 +222,7 @@ export function openPromptEditDialog(doc, options) {
     const dlg = new IframeDialog(doc);
     const selectedTags = new Set(prompt.tags || []);
     let tagEditor = null;
+    const postAction = normalizePromptPostAction(prompt.postAction);
     const floorBaseVal = `${prompt.floorRange?.startBase === 'target' ? 'target' : 'first'}-${prompt.floorRange?.endBase === 'target' ? 'target' : 'latest'}`;
 
     const inputStyle = 'min-width:0;box-sizing:border-box;padding:8px;font-size:13px;font-family:inherit;background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;';
@@ -292,6 +304,38 @@ export function openPromptEditDialog(doc, options) {
             </div>
         </div>` : '';
 
+    const postActionGroupHtml = isText ? `
+        <div class="cc-prompt-side-group">
+            <div class="cc-prompt-inline-row">
+                <div class="cc-tag-editor-title">返回后动作</div>
+                <div class="cc-prompt-floor-row">
+                    <select id="dlg-prompt-pa-type" style="${selectSmallStyle}width:100%;">
+                        ${POST_ACTION_TYPES.map(t => `<option value="${t}" ${postAction.type === t ? 'selected' : ''}>${escapeHtml(POST_ACTION_TYPE_LABELS[t] || t)}</option>`).join('')}
+                    </select>
+                </div>
+            </div>
+            <div id="dlg-prompt-pa-target-wrap" style="display:${postAction.type === 'save_generator' ? 'flex' : 'none'};flex-direction:column;gap:4px;margin-top:6px;">
+                <input type="text" id="dlg-prompt-pa-target" value="${escapeHtml(postAction.targetGenerator)}" placeholder="目标任务内部名（留空=当前任务）" style="${inputStyle}padding:4px 6px;font-size:12px;">
+            </div>
+            <div id="dlg-prompt-pa-write-wrap" style="display:${['save_generator', 'module_update', 'image_plan_merge'].includes(postAction.type) ? 'flex' : 'none'};align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                <select id="dlg-prompt-pa-write-mode" style="${selectSmallStyle}flex:1 1 auto;">
+                    ${postAction.type === 'image_plan_merge'
+                        ? `<option value="append" ${postAction.writeMode !== 'replace_by_id' ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${postAction.writeMode === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 覆盖合并</option>`
+                        : `<option value="append" ${postAction.writeMode !== 'overwrite' ? 'selected' : ''}>追加新版本</option><option value="overwrite" ${postAction.writeMode === 'overwrite' ? 'selected' : ''}>覆盖当前版本</option>`}
+                </select>
+                <label style="display:${postAction.type === 'image_plan_merge' ? 'none' : 'inline-flex'};align-items:center;gap:4px;font-size:12px;white-space:nowrap;">
+                    <input type="checkbox" id="dlg-prompt-pa-confirm" ${postAction.confirmBeforeApply ? 'checked' : ''}>
+                    执行前确认
+                </label>
+            </div>
+            <div id="dlg-prompt-pa-script-wrap" style="display:${postAction.type === 'custom_script' ? 'flex' : 'none'};gap:6px;margin-top:6px;align-items:center;">
+                <select id="dlg-prompt-pa-action-id" style="${selectSmallStyle}flex:1 1 auto;min-width:0;">
+                    <option value="">（请选择脚本）</option>
+                </select>
+                <button type="button" class="btn-secondary" id="dlg-prompt-pa-manage" style="white-space:nowrap;font-size:12px;padding:4px 8px;">管理脚本…</button>
+            </div>
+        </div>` : '';
+
     const topRowHtml = isGenerator ? `
         <div class="cc-prompt-name-row">
             <input type="text" id="dlg-prompt-label" value="${escapeHtml(prompt.label || '')}" placeholder="${escapeHtml(translate('ccore_gen_prompt_label_placeholder'))}"
@@ -329,6 +373,7 @@ export function openPromptEditDialog(doc, options) {
                         ${moveGroupHtml}
                         ${floorGroupHtml}
                         ${refsGroupHtml}
+                        ${postActionGroupHtml}
                         <div class="cc-prompt-side-group cc-prompt-side-bottom">
                             <div class="cc-prompt-inline-row">
                                 <div class="cc-tag-editor-title">${escapeHtml(translate('ccore_gen_prompt_parse'))}</div>
@@ -378,8 +423,18 @@ export function openPromptEditDialog(doc, options) {
                         return;
                     }
                     const data = { label, content, tags };
-                    if (isText) data.role = ['user', 'assistant', 'system'].includes(role) ? role : '';
-                    if (isText) data.groupId = q('#dlg-prompt-group')?.value || groupId || '';
+                    if (isText) {
+                        data.role = ['user', 'assistant', 'system'].includes(role) ? role : '';
+                        data.groupId = q('#dlg-prompt-group')?.value || groupId || '';
+                        const pa = normalizePromptPostAction({
+                            type: q('#dlg-prompt-pa-type')?.value || 'follow',
+                            targetGenerator: q('#dlg-prompt-pa-target')?.value || '',
+                            writeMode: q('#dlg-prompt-pa-write-mode')?.value || 'append',
+                            confirmBeforeApply: Boolean(q('#dlg-prompt-pa-confirm')?.checked),
+                            actionId: q('#dlg-prompt-pa-action-id')?.value || '',
+                        });
+                        data.postAction = isDefaultPostAction(pa) ? null : pa;
+                    }
                     if (isGenerator) {
                         const readPct = (sel, fallback) => {
                             const n = Number(q(sel)?.value);
@@ -463,6 +518,53 @@ export function openPromptEditDialog(doc, options) {
     refsModeSel?.addEventListener('change', () => {
         if (refsEditorEl) refsEditorEl.style.display = refsModeSel.value === 'custom' ? 'flex' : 'none';
         scheduleTagHeightSync();
+    });
+
+    // 联动：返回后动作
+    const paTypeSel = dlg.dialogElement?.querySelector('#dlg-prompt-pa-type');
+    const paTargetWrap = dlg.dialogElement?.querySelector('#dlg-prompt-pa-target-wrap');
+    const paWriteWrap = dlg.dialogElement?.querySelector('#dlg-prompt-pa-write-wrap');
+    const paWriteModeSel = dlg.dialogElement?.querySelector('#dlg-prompt-pa-write-mode');
+    const paConfirmLabel = dlg.dialogElement?.querySelector('#dlg-prompt-pa-confirm')?.closest('label');
+    const paScriptWrap = dlg.dialogElement?.querySelector('#dlg-prompt-pa-script-wrap');
+    const paActionIdSel = dlg.dialogElement?.querySelector('#dlg-prompt-pa-action-id');
+    const paManageBtn = dlg.dialogElement?.querySelector('#dlg-prompt-pa-manage');
+
+    const refreshPaScriptOptions = async (preferredId = '') => {
+        if (!paActionIdSel) return;
+        await postActionStoreReady().catch(() => {});
+        const actions = getPostActions();
+        const keep = preferredId || paActionIdSel.value || postAction.actionId || '';
+        paActionIdSel.innerHTML = `<option value="">（请选择脚本）</option>` + actions.map((a) =>
+            `<option value="${escapeHtml(a.id)}" ${a.id === keep ? 'selected' : ''}>${escapeHtml(a.name)}${a.trusted ? '' : '（未信任）'}</option>`
+        ).join('');
+    };
+
+    const syncPaVisibility = () => {
+        const t = paTypeSel?.value || 'follow';
+        if (paTargetWrap) paTargetWrap.style.display = t === 'save_generator' ? 'flex' : 'none';
+        if (paWriteWrap) paWriteWrap.style.display = ['save_generator', 'module_update', 'image_plan_merge'].includes(t) ? 'flex' : 'none';
+        if (paConfirmLabel) paConfirmLabel.style.display = t === 'image_plan_merge' ? 'none' : 'inline-flex';
+        if (paScriptWrap) paScriptWrap.style.display = t === 'custom_script' ? 'flex' : 'none';
+        if (paWriteModeSel) {
+            const cur = paWriteModeSel.value;
+            if (t === 'image_plan_merge') {
+                paWriteModeSel.innerHTML = `<option value="append" ${cur !== 'replace_by_id' ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${cur === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 覆盖合并</option>`;
+            } else {
+                paWriteModeSel.innerHTML = `<option value="append" ${cur !== 'overwrite' ? 'selected' : ''}>追加新版本</option><option value="overwrite" ${cur === 'overwrite' ? 'selected' : ''}>覆盖当前版本</option>`;
+            }
+        }
+        if (t === 'custom_script') refreshPaScriptOptions();
+        scheduleTagHeightSync();
+    };
+    if (paTypeSel) {
+        paTypeSel.addEventListener('change', syncPaVisibility);
+        if (postAction.type === 'custom_script') refreshPaScriptOptions(postAction.actionId);
+    }
+    paManageBtn?.addEventListener('click', () => {
+        openPostActionManagerDialog(doc, {
+            onChanged: () => refreshPaScriptOptions(),
+        });
     });
 
     // 解析粘贴内容

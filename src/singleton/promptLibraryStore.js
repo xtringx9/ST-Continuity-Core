@@ -13,6 +13,10 @@ import {
     flattenLibraryImagePresets,
     collectTagsByGroupCategory,
 } from '../services/image/imagePresetCore.js';
+import {
+    normalizePromptPostAction,
+    isDefaultPostAction,
+} from '../services/postActionCore.js';
 
 export const PROMPT_LIBRARY_SCOPE = 'prompt-library';
 export const PROMPT_LIBRARY_EVENT = 'ccore:prompt-library-changed';
@@ -77,6 +81,11 @@ function normalizePrompt(p, groupType) {
         return base;
     }
     base.role = PROMPT_ROLES.includes(src.role) ? src.role : '';
+    if (src.postAction && !isDefaultPostAction(src.postAction)) {
+        base.postAction = normalizePromptPostAction(src.postAction);
+    } else {
+        delete base.postAction;
+    }
     if (groupType === 'generator') {
         base.source = typeof src.source === 'string' ? src.source : '';
         base.sourceUrl = typeof src.sourceUrl === 'string' ? src.sourceUrl : '';

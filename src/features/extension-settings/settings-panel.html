@@ -22,71 +22,12 @@
                 </div>
                 
                 <div class="continuity-tabs">
-                    <button class="continuity-tab-btn active" data-tab="module-behavior" data-i18n="ccore_settings_tab_module_behavior">模块行为</button>
-                    <button class="continuity-tab-btn" data-tab="feature-enhance" data-i18n="ccore_settings_tab_feature_enhance">功能增强</button>
+                    <button class="continuity-tab-btn active" data-tab="feature-enhance" data-i18n="ccore_settings_tab_feature_enhance">功能增强</button>
                     <button class="continuity-tab-btn" data-tab="backend" data-i18n="ccore_settings_tab_backend">后端配置</button>
                     <button class="continuity-tab-btn" data-tab="debug" data-i18n="ccore_settings_tab_debug">调试设置</button>
                 </div>
                 
-                <div class="continuity-tab-content active" id="tab-module-behavior">
-                    <div class="continuity-setting-card">
-                        <div class="setting-main setting-inline">
-                            <label for="continuity_button_type" data-i18n="ccore_settings_button_type">按钮类型</label>
-                            <select id="continuity_button_type" class="continuity-form-input">
-                                <option value="embedded" data-i18n="ccore_settings_button_embedded">嵌入按钮</option>
-                                <option value="floating" data-i18n="ccore_settings_button_floating">浮动按钮</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="continuity-setting-card">
-                        <div class="setting-main">
-                            <input id="continuity_phone_mode" type="checkbox" />
-                            <div class="setting-text">
-                                <label for="continuity_phone_mode" data-i18n="ccore_settings_phone_mode">启用小手机（未完工）</label>
-                                <span class="setting-hint" data-i18n="ccore_settings_phone_mode_hint">开启后在 Cc 菜单显示「手机模式」入口，以手机外壳形式查看模块场景。</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="continuity-setting-card">
-                        <div class="setting-main">
-                            <input id="continuity_include_hidden_messages" type="checkbox" />
-                            <div class="setting-text">
-                                <label for="continuity_include_hidden_messages" data-i18n="ccore_settings_include_hidden_messages">包含隐藏消息的模块</label>
-                                <span class="setting-hint" data-i18n="ccore_settings_include_hidden_messages_hint">开启时，被隐藏的楼层（is_system）中的模块数据也会被提取处理；关闭则跳过隐藏楼层。</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="continuity-setting-card">
-                        <div class="setting-main">
-                            <input id="continuity_smart_fold" type="checkbox" />
-                            <div class="setting-text">
-                                <label for="continuity_smart_fold" data-i18n="ccore_settings_smart_fold">智能折叠</label>
-                                <span class="setting-hint" data-i18n="ccore_settings_smart_fold_hint">点击模块卡片空白处收起卡片：由扩展统一提供（消息底部、汇总弹窗、正文内联均生效），模块样式里不必再写折叠脚本；旧脚本仍兼容，不会重复折叠。</span>
-                            </div>
-                        </div>
-                        <div class="setting-subs">
-                            <label class="sub-row" for="continuity_smart_fold_all">
-                                <input id="continuity_smart_fold_all" type="checkbox" />
-                                <span data-i18n="ccore_settings_smart_fold_all">同时接管正文内其它折叠块</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <div class="continuity-setting-card">
-                        <div class="setting-main">
-                            <input id="continuity_tab_group" type="checkbox" />
-                            <div class="setting-text">
-                                <label for="continuity_tab_group" data-i18n="ccore_settings_tab_group">页签运行时</label>
-                                <span class="setting-hint" data-i18n="ccore_settings_tab_group_hint">多条条目折叠为页签栏（模板只需给外层容器加 data-cc-tabs）；关闭后带标记的容器退化为普通列表。</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="continuity-tab-content" id="tab-feature-enhance">
+                <div class="continuity-tab-content active" id="tab-feature-enhance">
 
                     <div class="continuity-setting-card">
                         <div class="continuity-section-label" data-i18n="ccore_settings_group_quick_reply">快捷回复</div>

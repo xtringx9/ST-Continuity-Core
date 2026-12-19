@@ -391,7 +391,19 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
 
             const slotsHtml = f.slots.map((s) => {
                 const countLabel = s.images.length > 0 ? `${s.images.length} 张图` : '未出图 · 仅提示词';
-                return `<div class="np-chatu8-import-tags"><b>${escapeHtml(s.slotId)}</b> (${countLabel}): ${escapeHtml(s.promptText.slice(0, 140))}${s.promptText.length > 140 ? '…' : ''}</div>`;
+                const rawStr = String(s.raw || '');
+                const rawLen = rawStr.length;
+                const suspiciousLong = rawLen > 1500 || /\n\s*\n/.test(rawStr);
+                const warnBadge = suspiciousLong
+                    ? ' <span class="np-bind-badge is-dangling" title="正文匹配片段较长或包含分段换行，建议展开核对是否误吞正文">⚠ 命中较长/含分段，请核对</span>'
+                    : '';
+                const rawDetails = rawStr
+                    ? `<details style="margin:4px 0 6px;font-size:11px;">
+                        <summary style="cursor:pointer;opacity:0.85;">查看正文命中原文（${rawLen} 字）${warnBadge}</summary>
+                        <pre style="margin:4px 0 0;padding:6px 8px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-word;border:1px solid rgba(128,128,128,0.28);border-radius:4px;background:rgba(128,128,128,0.08);">${escapeHtml(rawStr)}</pre>
+                    </details>`
+                    : '';
+                return `<div class="np-chatu8-import-tags"><b>${escapeHtml(s.slotId)}</b> (${countLabel} · 正文命中 ${rawLen} 字): ${escapeHtml(s.promptText.slice(0, 140))}${s.promptText.length > 140 ? '…' : ''}${rawDetails}</div>`;
             }).join('');
 
             const swipeBadge = f.swipeCount > 1

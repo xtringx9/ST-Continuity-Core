@@ -399,7 +399,7 @@ function createInlineMenu(triggerButton, mesId) {
             { action: 'continue', icon: 'fa-forward', title: '继续生成模块', needAsync: true },
             { action: 'relocateAfterBody', icon: 'fa-arrow-down', title: '转移', needAsync: true },
         ];
-        menu.append(createMenuBox(moduleActions, true, triggerButton, mesId, null, 'modules'));
+        menu.append(createMenuBox(moduleActions, true, triggerButton, mesId, '模块', 'modules'));
     }
 
     // 2. 正文配图框（对齐生成任务栏顺序：模块 → 配图 → 自定义 generator）

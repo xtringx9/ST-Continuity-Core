@@ -8,6 +8,8 @@ import configManager from '../../singleton/configManager.js';
 import {
     collectPromptReferences,
     cleanupPromptReferences,
+    inspectDefaultImagePromptsStatus,
+    restoreDefaultImagePrompts,
 } from '../../services/promptLibraryService.js';
 import {
     handlePromptLibraryExport,
@@ -15,6 +17,8 @@ import {
     mergeImportedPromptGroups,
 } from './PromptLibraryImportExport.js';
 import { openPromptEditDialog, parsePromptImportText, pasteIntoTextarea, canReadClipboard } from './PromptEditDialog.js';
+import { openPostActionManagerDialog } from './PostActionManagerDialog.js';
+import { normalizePromptPostAction, isDefaultPostAction } from '../../services/postActionCore.js';
 import { openImagePresetEditDialog } from '../../shared/ImagePresetEditorDialog.js';
 import {
     IMAGE_PRESET_PROVIDERS,
@@ -323,6 +327,7 @@ function renderGroupDetail() {
                         <option value="name-desc" ${promptSortMode === 'name-desc' ? 'selected' : ''}>${escapeHtml(translate('ccore_gen_sort_name_desc'))}</option>
                     </select>
                     <button type="button" class="btn-secondary" id="promptlib-manage-tags">${escapeHtml(translate('ccore_gen_tag_manage_btn'))}</button>
+                    ${isText ? `<button type="button" class="btn-secondary" id="promptlib-manage-post-actions" title="管理可复用返回后动作脚本">后置动作</button>` : ''}
                     <div class="cc-prompt-import-bar">
                         ${isImage ? '' : `<textarea id="promptlib-import-input" rows="1" placeholder="${escapeHtml(translate('ccore_gen_prompt_import_ph'))}"></textarea>`}
                         ${(!isImage && canReadClipboard()) ? `<button type="button" class="btn-secondary cc-prompt-parse-btn" id="promptlib-import-paste" title="${escapeHtml(translate('ccore_gen_prompt_paste_btn_title'))}">${escapeHtml(translate('ccore_gen_prompt_paste'))}</button>` : ''}
@@ -446,6 +451,8 @@ function renderGroupDetail() {
 
     // 标签管理（严格按当前组大类隔离：文本组标签池 vs 图像预设标签池）
     doc.getElementById('promptlib-manage-tags')?.addEventListener('click', () => openTagManager(group));
+    // 可复用返回后动作脚本管理
+    doc.getElementById('promptlib-manage-post-actions')?.addEventListener('click', () => openPostActionManagerDialog(doc));
 
     // 导入框粘贴 + 新增提示词
     const importInput = doc.getElementById('promptlib-import-input');
@@ -759,6 +766,11 @@ function createPromptObject(groupType, data, existing = null) {
     };
     if (store.isTextGroupType(groupType)) {
         base.role = store.PROMPT_ROLES.includes(data.role) ? data.role : '';
+        if (data.postAction && !isDefaultPostAction(data.postAction)) {
+            base.postAction = normalizePromptPostAction(data.postAction);
+        } else if (data.postAction === null || isDefaultPostAction(data.postAction)) {
+            delete base.postAction;
+        }
     }
     if (groupType === 'generator') {
         base.source = data.source || '';
@@ -1439,6 +1451,72 @@ function revertPromptLibraryDraft() {
     showToast(translate('ccore_gen_msg_reverted'), 'info');
 }
 
+async function handleFillDefaultImagePrompts() {
+    if (store.getPromptLibraryError()) {
+        showToast('提示词库读取失败，无法填入默认提示词', 'error');
+        return;
+    }
+    if (draftDirty) {
+        showToast('当前有未保存修改，请先保存或撤销后再填入默认提示词', 'warning');
+        return;
+    }
+
+    const runRestore = async (overwriteExisting) => {
+        try {
+            const res = await restoreDefaultImagePrompts({ overwriteExisting });
+            if (!res?.ok) {
+                showToast('填入默认提示词失败，请查看控制台', 'error');
+                return;
+            }
+            loadDraftFromStore();
+            selectedGroupId = res.groupId || selectedGroupId;
+            renderAll();
+            const parts = [];
+            if (res.createdGroup) parts.push(`新建「${res.groupName}」组`);
+            if (res.addedCount) parts.push(`新增 ${res.addedCount} 条`);
+            if (res.updatedCount) parts.push(`更新 ${res.updatedCount} 条`);
+            if (res.skippedCount) parts.push(`保留 ${res.skippedCount} 条`);
+            showToast(parts.length ? `已填入默认提示词：${parts.join('，')}` : '默认提示词均已存在，未做改动', 'success');
+        } catch (err) {
+            showToast(`填入默认提示词失败：${err?.message || err}`, 'error');
+        }
+    };
+
+    const status = inspectDefaultImagePromptsStatus();
+    if (status.existingCount === 0) {
+        await runRestore(false);
+        return;
+    }
+
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: '填入默认生图提示词',
+        content: `<div style="line-height:1.6;">
+            <p style="margin:0 0 8px;">目标提示词组：<strong>${escapeHtml(status.groupName)}</strong></p>
+            <p style="margin:0;color:var(--text-secondary);">共 ${status.totalCount} 条内置默认提示词，当前已存在 ${status.existingCount} 条，缺失 ${status.missingCount} 条。</p>
+        </div>`,
+        buttons: [
+            { text: translate('ccore_btn_cancel') || '取消', className: 'btn-secondary', onClick: (d) => d.close() },
+            {
+                text: '仅补全缺失',
+                className: 'btn-secondary',
+                onClick: async (d) => {
+                    d.close();
+                    await runRestore(false);
+                },
+            },
+            {
+                text: '覆盖更新默认条',
+                className: 'btn-primary',
+                onClick: async (d) => {
+                    d.close();
+                    await runRestore(true);
+                },
+            },
+        ],
+    });
+}
+
 /**
  * 初始化提示词库视图（由 ModuleEditor.initModuleEditor 调用一次）
  * @param {Document} iframeDocument
@@ -1449,6 +1527,7 @@ export function initPromptLibraryView(iframeDocument) {
     initialized = true;
 
     doc.getElementById('btn-add-prompt-group')?.addEventListener('click', openAddGroupDialog);
+    doc.getElementById('btn-promptlib-fill-defaults')?.addEventListener('click', () => handleFillDefaultImagePrompts());
 
     const searchInput = doc.getElementById('promptlib-group-search');
     searchInput?.addEventListener('input', () => {

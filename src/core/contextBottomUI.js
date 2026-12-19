@@ -45,11 +45,13 @@ import { withProgress, setProgressLabel } from '../shared/progressOverlay.js';
 import { yieldToMain } from './heavyTaskQueue.js';
 import { renderMarkdownToSafeHtml } from '../shared/messageRenderer.js';
 import { splitHtmlDocument, buildDocumentFrame } from '../shared/htmlDocument.js';
+import { initModuleSummary, refreshModuleSummary, syncModuleSummaryTheme } from '../features/module-summary/ModuleSummary.js';
 // context-bottom-ui.css 路径（与原底部汇总一致，复用同一套样式）
 const contextBottomCssUrl = new URL('../../assets/css/context-bottom-ui.css', import.meta.url).href;
 
 // 汇总弹窗单例
 let summaryModal = null;
+let summaryIframe = null;
 
 // ---- Q1+Q2 调度器：合并 burst 事件 + 精准/后缀刷新 ----
 // 数据层（moduleProcessor）始终全量提取，优化只发生在样式注入：只把 iframe 重注入脏消息集合。
@@ -656,7 +658,7 @@ export async function updateUItoContextBottom() {
 }
 
 /** 单个模块的汇总 HTML（containerStyles 优先，缺省回退为数据详情块）。 */
-function buildModuleSummaryHtml(moduleData) {
+export function buildModuleSummaryHtml(moduleData) {
     const moduleConfig = moduleData?.moduleConfig;
     if (!moduleConfig) return '';
     if (moduleData.containerStyles) {
@@ -1029,7 +1031,7 @@ function waitIframeReady(iframe) {
  * insertAdjacentHTML 插入的内联脚本不会执行，而部分模块（file/msg 等）
  * 的可见内容完全由脚本从数据舱渲染，必须重建 script 节点才会运行。
  */
-function insertSummaryChunk(holderEl, html) {
+export function insertSummaryChunk(holderEl, html) {
     const doc = holderEl.ownerDocument;
     const template = doc.createElement('template');
     // 折叠标记：汇总块全部是模块样式，运行时据此接管（不标记则不会折叠）
@@ -1053,16 +1055,44 @@ function insertSummaryChunk(holderEl, html) {
     }
 }
 
+/** 关闭模块汇总抽屉并取消进行中的分片渲染。 */
+export function closeContextBottomModal() {
+    summaryRenderToken++;
+    summaryModal?.close();
+}
+
 /**
- * 以弹窗形式打开模块汇总（替代原底部固定容器）
- * 每次打开实时渲染最新数据，主题与 module-editor 同步
+ * 以抽屉式标签页 iframe 打开模块汇总（对齐编辑器/图文阅读器/文生图工作台）
+ * 支持「模块总览 / 按楼层浏览 / 原始数据」三页签，keepAlive 保留状态，重开自动刷新。
  */
 export function openContextBottomAsModal() {
     if (!configManager.isLoaded) return;
     if (!configManager.isExtensionEnabled()) return;
-    const token = ++summaryRenderToken;
-    withProgress(() => renderSummaryModal(token), translate('ccore_progress_step_msg_bottom'))
-        .catch((err) => errorLog('汇总弹窗渲染失败:', err));
+
+    if (!summaryModal) {
+        summaryModal = new IframeModal();
+    }
+    const pageUrl = new URL('../features/module-summary/index.html', import.meta.url).href;
+    summaryModal.open(pageUrl, '模块汇总', {
+        variant: 'drawer-left',
+        keepAlive: true,
+        onLoad: (iframe) => {
+            summaryIframe = iframe;
+            const doc = iframe.contentDocument;
+            if (!doc) return;
+            initModuleSummary(doc, {
+                onClose: () => summaryModal?.close(),
+                buildModuleSummaryHtml,
+                insertSummaryChunk,
+            });
+            refreshModuleSummary(doc);
+        },
+    });
+    const reopenDoc = summaryIframe?.contentDocument;
+    if (reopenDoc) {
+        syncModuleSummaryTheme(reopenDoc);
+        refreshModuleSummary(reopenDoc);
+    }
 }
 
 /**

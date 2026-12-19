@@ -158,10 +158,10 @@ export function buildDefaultCharacterAiPrompt() {
         '{{ccore_image::char_schema}}',
         '',
         '【当前角色状态】',
-        '{{ccore_char_current}}',
+        '{{ccore_image::char_current}}',
         '',
         '【用户需求 / 角色参考资料】',
-        '{{ccore_char_request}}',
+        '{{ccore_image::char_request}}',
     ].join('\n');
 }
 
@@ -174,13 +174,13 @@ export function buildDefaultCharacterAiPrompt() {
 export function expandCharacterAiPrompt(template, { schemaText = '', currentText = '', requestText = '' } = {}) {
     let text = String(template ?? '').trim() || buildDefaultCharacterAiPrompt();
     const hasSchema = /\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/i.test(text);
-    const hasCurrent = text.includes('{{ccore_char_current}}');
-    const hasRequest = text.includes('{{ccore_char_request}}');
+    const hasCurrent = /\{\{\s*(?:ccore_image::char_current|ccore_char_current)\s*\}\}/i.test(text);
+    const hasRequest = /\{\{\s*(?:ccore_image::char_request|ccore_char_request)\s*\}\}/i.test(text);
 
     text = text
         .replace(/\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/gi, () => schemaText)
-        .replace(/\{\{ccore_char_current\}\}/g, () => currentText)
-        .replace(/\{\{ccore_char_request\}\}/g, () => requestText);
+        .replace(/\{\{\s*(?:ccore_image::char_current|ccore_char_current)\s*\}\}/gi, () => currentText)
+        .replace(/\{\{\s*(?:ccore_image::char_request|ccore_char_request)\s*\}\}/gi, () => requestText);
 
     const extras = [];
     if (!hasSchema && schemaText) extras.push(`【可用字段 Schema】\n${schemaText}`);

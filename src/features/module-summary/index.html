@@ -1,0 +1,97 @@
+<!-- src/features/module-summary/index.html -->
+<!-- 模块汇总抽屉：独立 iframe 页，对齐 editor-shell.css 抽屉布局。
+     JS 由父窗口 contextBottomUI.js 通过 initModuleSummary(doc, options) 驱动。 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>模块汇总</title>
+    <link rel="stylesheet" href="../../shared/styles/themes.css">
+    <link rel="stylesheet" href="../../shared/styles/editor-shell.css">
+    <link rel="stylesheet" href="../../../assets/css/context-bottom-ui.css">
+    <link rel="stylesheet" href="styles/layout.css">
+</head>
+
+<body>
+    <header class="app-header">
+        <div class="header-title" id="ms-theme-toggle" title="点击切换主题">
+            <span>模块汇总</span>
+        </div>
+        <div class="header-actions">
+            <button type="button" id="ms-refresh-btn" class="btn-secondary" title="重新提取当前聊天模块数据">刷新</button>
+            <button type="button" id="close-btn" class="header-close-btn" title="关闭">✕</button>
+        </div>
+        <div class="app-progress" id="ms-progress">
+            <div class="app-progress-bar" id="ms-progress-bar"></div>
+        </div>
+    </header>
+
+    <div class="app-container">
+        <nav class="main-nav" id="ms-nav">
+            <div class="nav-item active" data-target="view-overview" title="模块总览">
+                <span class="nav-text">模块总览</span>
+            </div>
+            <div class="nav-item" data-target="view-floors" title="按楼层">
+                <span class="nav-text">按楼层</span>
+            </div>
+            <div class="nav-item" data-target="view-raw" title="原始数据">
+                <span class="nav-text">原始数据</span>
+            </div>
+        </nav>
+
+        <div class="content-area">
+            <!-- Tab 1: 模块总览 -->
+            <section class="view-section active" id="view-overview">
+                <div class="ms-toolbar">
+                    <input type="search" id="ms-overview-search" class="ms-search-input" placeholder="筛选模块名称或内容…" />
+                    <span class="ms-count-badge" id="ms-overview-count">0 模块</span>
+                    <div class="ms-toolbar-actions">
+                        <button type="button" id="ms-expand-all" class="btn-secondary">全部展开</button>
+                        <button type="button" id="ms-collapse-all" class="btn-secondary">全部折叠</button>
+                    </div>
+                </div>
+                <div class="ms-scroll-host" id="ms-overview-host">
+                    <div class="ms-empty">正在加载模块汇总…</div>
+                </div>
+            </section>
+
+            <!-- Tab 2: 按楼层浏览 -->
+            <section class="view-section" id="view-floors">
+                <div class="md-split" id="ms-floor-split">
+                    <aside class="md-aside">
+                        <div class="md-toolbar">
+                            <input type="search" id="ms-floor-search" class="ms-search-input" placeholder="筛选楼层号或模块…" />
+                        </div>
+                        <div class="md-list" id="ms-floor-list">
+                            <div class="ms-empty">暂无楼层数据</div>
+                        </div>
+                    </aside>
+                    <section class="md-main ms-detail-pane" id="ms-floor-detail">
+                        <div class="ms-empty">请在左侧选择一个楼层</div>
+                    </section>
+                </div>
+            </section>
+
+            <!-- Tab 3: 原始数据 -->
+            <section class="view-section" id="view-raw">
+                <div class="md-split" id="ms-raw-split">
+                    <aside class="md-aside">
+                        <div class="md-toolbar">
+                            <input type="search" id="ms-raw-search" class="ms-search-input" placeholder="筛选模块名…" />
+                        </div>
+                        <div class="md-list" id="ms-raw-module-list">
+                            <div class="ms-empty">暂无模块</div>
+                        </div>
+                    </aside>
+                    <section class="md-main ms-detail-pane" id="ms-raw-detail">
+                        <div class="ms-empty">请在左侧选择一个模块</div>
+                    </section>
+                </div>
+            </section>
+        </div>
+    </div>
+</body>
+
+</html>
