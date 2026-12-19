@@ -9,11 +9,17 @@ import {
     upsertImageIndexRecord,
     removeImageIndexByPaths,
     replaceChatImagesInIndex,
+    pruneMissingChatsInIndex,
     listIndexedCharactersAndChats,
     getIndexedImagesForChat,
+    getImageIndexRefs,
+    countOtherImageRefs,
+    removeImageIndexRefs,
+    expandAllIndexedImageRefs,
     computeOrphanDiskImages,
     findPathByContentHash,
     setContentHashMapping,
+    IMAGE_INDEX_VERSION,
 } from '../src/services/image/imageIndexCore.js';
 import {
     parseImagePlanText,
@@ -361,6 +367,105 @@ test('upgradeChatImagePlansTagCore upgrades main & extra plans without touching 
 
     // 幂等性
     assert.deepEqual(upgradeChatImagePlansTagCore(messages), { changedPlans: 0, changedFloors: 0 });
+});
+
+test('imageIndex v2 merges multi-chat refs, upgrades v1 losslessly, and protects shared contentHashes', () => {
+    // v1 -> v2 无损升级
+    const legacyV1 = {
+        version: 1,
+        updatedAt: 100,
+        items: {
+            'user/images/ccore_images/shared.png': {
+                path: 'user/images/ccore_images/shared.png',
+                charName: 'Alice',
+                chatName: 'chat_a',
+                mesId: 2,
+                outerSwipeId: 0,
+                planSwipeId: 0,
+                slotId: 's1',
+                imageId: 'img_a',
+                createdAt: 1000,
+                isActive: true,
+            },
+        },
+        contentHashes: {
+            abc123: 'user/images/ccore_images/shared.png',
+        },
+    };
+    const upgraded = normalizeImageIndex(legacyV1);
+    assert.equal(upgraded.version, IMAGE_INDEX_VERSION);
+    assert.equal(upgraded.items['user/images/ccore_images/shared.png'].refs.length, 1);
+    assert.equal(upgraded.items['user/images/ccore_images/shared.png'].charName, 'Alice');
+
+    // upsert 合并聊天 B 对同一路径的引用（不覆盖聊天 A）
+    upsertImageIndexRecord(upgraded, {
+        path: 'user/images/ccore_images/shared.png',
+        charName: 'Bob',
+        chatName: 'chat_b',
+        mesId: 5,
+        outerSwipeId: 0,
+        planSwipeId: 0,
+        slotId: 's3',
+        imageId: 'img_b',
+        createdAt: 2000,
+        isActive: true,
+    });
+    assert.equal(getImageIndexRefs(upgraded, 'user/images/ccore_images/shared.png').length, 2);
+    assert.equal(getIndexedImagesForChat(upgraded, 'Alice', 'chat_a').length, 1);
+    assert.equal(getIndexedImagesForChat(upgraded, 'Bob', 'chat_b').length, 1);
+    assert.equal(getIndexedImagesForChat(upgraded, 'Bob', 'chat_b')[0].sharedChatCount, 2);
+
+    const catalog = listIndexedCharactersAndChats(upgraded);
+    assert.equal(catalog.length, 2);
+    assert.equal(catalog.find(x => x.charName === 'Alice').chats[0].count, 1);
+    assert.equal(catalog.find(x => x.charName === 'Bob').chats[0].count, 1);
+    assert.equal(expandAllIndexedImageRefs(upgraded).length, 2);
+
+    // 同步聊天 B 移除了 shared.png，聊天 A 引用与条目必须完好保留
+    const syncB = replaceChatImagesInIndex(upgraded, { charName: 'Bob', chatName: 'chat_b', items: [] });
+    assert.deepEqual(syncB, { added: 0, updated: 1, removed: 0 });
+    assert.equal(getImageIndexRefs(upgraded, 'user/images/ccore_images/shared.png').length, 1);
+    assert.equal(getIndexedImagesForChat(upgraded, 'Alice', 'chat_a').length, 1);
+    assert.equal(findPathByContentHash(upgraded, 'abc123'), 'user/images/ccore_images/shared.png');
+
+    // 重新加回聊天 B 并通过 removeImageIndexRefs 删除聊天 A 的引用
+    upsertImageIndexRecord(upgraded, {
+        path: 'user/images/ccore_images/shared.png',
+        charName: 'Bob',
+        chatName: 'chat_b',
+        mesId: 5,
+        slotId: 's3',
+        imageId: 'img_b',
+    });
+    assert.equal(countOtherImageRefs(upgraded, 'user/images/ccore_images/shared.png', { charName: 'Alice', chatName: 'chat_a', slotId: 's1', imageId: 'img_a' }), 1);
+    const rmA = removeImageIndexRefs(upgraded, 'user/images/ccore_images/shared.png', { charName: 'Alice', chatName: 'chat_a', slotId: 's1', imageId: 'img_a' });
+    assert.deepEqual(rmA, { removed: 1, removedEntry: false, remainingRefs: 1 });
+    assert.equal(findPathByContentHash(upgraded, 'abc123'), 'user/images/ccore_images/shared.png');
+
+    // 删除最后一条引用（Bob）时条目与 contentHashes 一并清空
+    assert.equal(countOtherImageRefs(upgraded, 'user/images/ccore_images/shared.png', { charName: 'Bob', chatName: 'chat_b', slotId: 's3', imageId: 'img_b' }), 0);
+    const rmB = removeImageIndexRefs(upgraded, 'user/images/ccore_images/shared.png', { charName: 'Bob', chatName: 'chat_b', slotId: 's3', imageId: 'img_b' });
+    assert.deepEqual(rmB, { removed: 1, removedEntry: true, remainingRefs: 0 });
+    assert.equal(upgraded.items['user/images/ccore_images/shared.png'], undefined);
+    assert.equal(findPathByContentHash(upgraded, 'abc123'), '');
+});
+
+test('pruneMissingChatsInIndex removes deleted chat refs only for scanned characters and keeps shared entries', () => {
+    const idx = createEmptyImageIndex();
+    // Alice: c_keep 存活, c_gone 已删除；shared_ab 同时被 Bob 的 b1 引用
+    upsertImageIndexRecord(idx, { path: 'user/images/ccore_images/only_gone.png', charName: 'Alice', chatName: 'c_gone', mesId: 1, slotId: 's1' });
+    upsertImageIndexRecord(idx, { path: 'user/images/ccore_images/shared_ab.png', charName: 'Alice', chatName: 'c_gone', mesId: 2, slotId: 's1' });
+    upsertImageIndexRecord(idx, { path: 'user/images/ccore_images/shared_ab.png', charName: 'Bob', chatName: 'b1', mesId: 1, slotId: 's1' });
+    upsertImageIndexRecord(idx, { path: 'user/images/ccore_images/alice_ok.png', charName: 'Alice', chatName: 'c_keep.jsonl', mesId: 1, slotId: 's1' });
+    upsertImageIndexRecord(idx, { path: 'user/images/ccore_images/charlie_untouched.png', charName: 'Charlie', chatName: 'ch1', mesId: 1, slotId: 's1' });
+
+    const res = pruneMissingChatsInIndex(idx, { Alice: ['c_keep'] });
+    assert.deepEqual(res, { prunedRefs: 2, removedEntries: 1 });
+    assert.equal(idx.items['user/images/ccore_images/only_gone.png'], undefined);
+    assert.equal(getImageIndexRefs(idx, 'user/images/ccore_images/shared_ab.png').length, 1);
+    assert.equal(getImageIndexRefs(idx, 'user/images/ccore_images/shared_ab.png')[0].charName, 'Bob');
+    assert.ok(idx.items['user/images/ccore_images/alice_ok.png']);
+    assert.ok(idx.items['user/images/ccore_images/charlie_untouched.png']);
 });
 
 console.log(`\nAll ${passed} image-index & merge checks passed.`);

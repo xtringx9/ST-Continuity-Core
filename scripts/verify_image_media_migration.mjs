@@ -30,7 +30,7 @@ function test(name, fn) {
     console.log(`PASS: ${name}`);
 }
 
-test('collectChatCcoreImages reads chat[mesId].ccore and legacy extra.ccore active versions cleanly', () => {
+test('collectChatCcoreImages reads all outer swipes and plan versions while marking only current active entries', () => {
     const mockChat = [
         { name: 'User', is_user: true, mes: 'Hi' },
         {
@@ -43,7 +43,7 @@ test('collectChatCcoreImages reads chat[mesId].ccore and legacy extra.ccore acti
                         '0': {
                             swipe_id: 1,
                             swipes: {
-                                0: { slots: [{ slotId: 's1', images: [{ imageId: 'old', path: 'user/images/ccore_images/old.png' }] }] },
+                                0: { slots: [{ slotId: 's1', activeImageId: 'old', images: [{ imageId: 'old', path: 'user/images/ccore_images/old.png' }] }] },
                                 1: {
                                     slots: [
                                         {
@@ -56,6 +56,19 @@ test('collectChatCcoreImages reads chat[mesId].ccore and legacy extra.ccore acti
                                             ],
                                         },
                                     ],
+                                },
+                            },
+                        },
+                        '1': {
+                            swipe_id: 0,
+                            swipes: {
+                                0: {
+                                    slots: [{
+                                        slotId: 's1',
+                                        activeImageId: 'img_sw1',
+                                        prompt: { scene: 'alternate swipe branch' },
+                                        images: [{ imageId: 'img_sw1', path: 'user/images/ccore_images/swipe1.png', createdAt: 250 }],
+                                    }],
                                 },
                             },
                         },
@@ -92,22 +105,28 @@ test('collectChatCcoreImages reads chat[mesId].ccore and legacy extra.ccore acti
     ];
 
     const list = collectChatCcoreImages(mockChat, { chatId: 'chat1', characterName: 'Alice' });
-    assert.equal(list.length, 3);
-    assert.equal(list[0].isActive, false);
-    assert.equal(list[1].isActive, true);
-    assert.equal(list[1].path, 'user/images/ccore_images/2.png');
-    assert.equal(list[1].seed, 42);
-    assert.equal(list[2].mesId, 2);
+    assert.equal(list.length, 5);
+    const byId = new Map(list.map(it => [it.imageId, it]));
+    assert.equal(byId.get('old').isActive, false);
+    assert.equal(byId.get('img_1').isActive, false);
+    assert.equal(byId.get('img_2').isActive, true);
+    assert.equal(byId.get('img_2').path, 'user/images/ccore_images/2.png');
+    assert.equal(byId.get('img_2').seed, 42);
+    assert.equal(byId.get('img_sw1').outerSwipeId, 1);
+    assert.equal(byId.get('img_sw1').isActive, false);
+    assert.equal(byId.get('img_3').mesId, 2);
+    assert.equal(byId.get('img_3').isActive, true);
 
     const ascFloors = buildCcoreReadFloors(list, { onlyCurrent: true, floorOrder: 'asc' });
     assert.equal(ascFloors.length, 2);
     assert.equal(ascFloors[0].floor, 1);
     assert.equal(ascFloors[0].slots[0].images.length, 1);
     assert.equal(ascFloors[0].slots[0].images[0].imageId, 'img_2');
+    assert.equal(ascFloors[1].slots[0].images[0].imageId, 'img_3');
 
     const descFloors = buildCcoreReadFloors(list, { onlyCurrent: false, floorOrder: 'desc' });
     assert.equal(descFloors[0].floor, 2);
-    assert.equal(descFloors[1].slots[0].images.length, 2);
+    assert.equal(descFloors[1].slots[0].images.length, 4);
 });
 
 test('collectCharacterAvatarAssets & collectPresetPreviewAssets & toggleFavoriteInStoreData', () => {

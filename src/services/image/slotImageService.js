@@ -12,7 +12,12 @@ import {
     appendImageToSlot,
     removeImageFromSlot,
 } from './imagePlanStore.js';
-import { recordIndexedImage, removeIndexedImages } from '../../singleton/imageIndexStore.js';
+import {
+    recordIndexedImage,
+    removeIndexedImages,
+    countOtherIndexedRefs,
+    removeIndexedImageRef,
+} from '../../singleton/imageIndexStore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -276,8 +281,19 @@ export async function deleteSlotSingleImage(mesId, outerSwipeId, planSwipeId, sl
     const plan = readImagePlanVersion(mesId, outerSwipeId, planSwipeId);
     const slot = plan?.slots?.find(s => s && s.slotId === slotId);
     const targetImg = slot?.images?.find(img => img && img.imageId === imageId) || null;
+    const details = getCurrentChatDetails?.() || {};
+    const refScope = {
+        charName: details?.characterName || '',
+        chatName: details?.sessionName || '',
+        mesId,
+        outerSwipeId,
+        planSwipeId,
+        slotId,
+        imageId,
+    };
+    const otherRefs = targetImg?.path ? countOtherIndexedRefs(targetImg.path, refScope) : 0;
 
-    if (deleteDiskFile && targetImg?.path) {
+    if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
         try {
             await deleteImage(targetImg.path);
         } catch (err) {
@@ -287,17 +303,18 @@ export async function deleteSlotSingleImage(mesId, outerSwipeId, planSwipeId, sl
 
     const { updated } = removeImageFromSlot(mesId, outerSwipeId, planSwipeId, slotId, imageId);
     if (targetImg?.path) {
-        try { removeIndexedImages([targetImg.path]); } catch { /* 忽略 */ }
+        try { removeIndexedImageRef(targetImg.path, refScope); } catch { /* 忽略 */ }
     }
     return updated;
 }
 
 /**
- * 批量删除给定配图方案（或槽位列表）关联的磁盘图片文件
+ * 批量删除给定配图方案（或槽位列表）关联的磁盘图片文件（自动保留仍被其他聊天/槽位引用的共享图片）
  * @param {Object|Array} planOrSlots
- * @returns {Promise<{ deleted: number, failed: number }>}
+ * @param {Object|null} [scopeOverride=null]
+ * @returns {Promise<{ deleted: number, failed: number, keptShared: number }>}
  */
-export async function deletePlanDiskImages(planOrSlots) {
+export async function deletePlanDiskImages(planOrSlots, scopeOverride = null) {
     const slots = Array.isArray(planOrSlots)
         ? planOrSlots
         : (Array.isArray(planOrSlots?.slots) ? planOrSlots.slots : []);
@@ -309,9 +326,23 @@ export async function deletePlanDiskImages(planOrSlots) {
         }
     }
 
+    const details = getCurrentChatDetails?.() || {};
+    const refScope = {
+        charName: details?.characterName || '',
+        chatName: details?.sessionName || '',
+        ...(scopeOverride && typeof scopeOverride === 'object' ? scopeOverride : {}),
+    };
+
     let deleted = 0;
     let failed = 0;
+    let keptShared = 0;
     for (const path of paths) {
+        const otherRefs = countOtherIndexedRefs(path, refScope);
+        if (otherRefs > 0) {
+            keptShared += 1;
+            try { removeIndexedImageRef(path, refScope); } catch { /* 忽略 */ }
+            continue;
+        }
         try {
             await deleteImage(path);
             deleted += 1;
@@ -319,9 +350,7 @@ export async function deletePlanDiskImages(planOrSlots) {
             failed += 1;
             warnLog(LOG_TAG, `清理图片失败 (${path}):`, err);
         }
+        try { removeIndexedImages([path]); } catch { /* 忽略 */ }
     }
-    if (paths.size > 0) {
-        try { removeIndexedImages([...paths]); } catch { /* 忽略 */ }
-    }
-    return { deleted, failed };
+    return { deleted, failed, keptShared };
 }

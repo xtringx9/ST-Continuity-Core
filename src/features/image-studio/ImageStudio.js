@@ -30,7 +30,7 @@ import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
-import { scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
+import { openMediaIndexRebuilder } from './MediaIndexRebuilder.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
 import {
     listRealCharacters,
@@ -2438,43 +2438,20 @@ function bindPresetSourceControls() {
 function bindChatu8PresetImporterButton() {
     const rebuildIdxBtn = doc.getElementById('np-rebuild-media-index');
     if (rebuildIdxBtn) {
-        rebuildIdxBtn.addEventListener('click', async () => {
-            const ok = await confirmWithDialog(doc, {
-                title: '扫描重建媒体索引',
-                message: '将遍历全部角色卡的所有历史聊天文件并重建持久化媒体索引。',
-                hint: '聊天文件较多时可能耗时较长，确认继续？',
-                confirmText: '开始扫描',
-            });
-            if (!ok) return;
-
+        rebuildIdxBtn.addEventListener('click', () => {
             const resultEl = doc.getElementById('np-tools-result');
-            rebuildIdxBtn.disabled = true;
-            const origText = rebuildIdxBtn.textContent;
-            rebuildIdxBtn.textContent = '扫描中…';
-            try {
-                const res = await scanAllChatsToImageIndex({
-                    onProgress: ({ doneChats, totalChats, imageCount }) => {
-                        rebuildIdxBtn.textContent = `扫描 ${doneChats}/${totalChats}…`;
-                        if (resultEl) showToolsResult(resultEl, `正在扫描聊天索引：${doneChats}/${totalChats}，已发现 ${imageCount} 张图片…`, false);
-                    },
-                });
-                const summary = `媒体索引重建完成：扫描 ${res.chars} 个角色 / ${res.chats} 个聊天，共索引 ${res.images} 张图片`
-                    + (res.failedChats > 0 ? `（失败 ${res.failedChats} 个聊天）` : '');
-                if (resultEl) showToolsResult(resultEl, summary, false);
-                showToast(doc, summary, res.failedChats > 0 ? 'warning' : 'success');
-                try {
-                    const active = doc.querySelector('.content-area .view-section.active');
-                    if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
-                    if (active?.id === 'view-read') refreshReadMode();
-                } catch { /* 忽略 */ }
-            } catch (err) {
-                const errMsg = `媒体索引重建失败：${err?.message || err}`;
-                if (resultEl) showToolsResult(resultEl, errMsg, true);
-                showToast(doc, errMsg, 'error');
-            } finally {
-                rebuildIdxBtn.disabled = false;
-                rebuildIdxBtn.textContent = origText;
-            }
+            openMediaIndexRebuilder(doc, {
+                onSummary: (msg, isErr) => {
+                    if (resultEl) showToolsResult(resultEl, msg, Boolean(isErr));
+                },
+                onRebuilt: () => {
+                    try {
+                        const active = doc.querySelector('.content-area .view-section.active');
+                        if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
+                        if (active?.id === 'view-read') refreshReadMode();
+                    } catch { /* 忽略 */ }
+                },
+            });
         });
     }
 

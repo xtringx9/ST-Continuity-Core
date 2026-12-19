@@ -25,10 +25,22 @@ import {
     fetchHistoryChatWithMeta,
     saveHistoryChatWithMeta,
 } from './Chatu8ChatMigrator.js';
+import {
+    syncChatToImageIndex,
+    syncCurrentOpenChatToImageIndex,
+} from '../../singleton/imageIndexStore.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+
+const ALL_CHARS_SENTINEL = '__ALL_CHARS__';
+const ALL_CHAR_CHATS_SENTINEL = '__ALL_CHAR_CHATS__';
+const CURRENT_CHAT_SENTINEL = '__CURRENT_CHAT__';
+
+function stripJsonlExt(name) {
+    return String(name ?? '').trim().replace(/\.jsonl$/i, '');
+}
 
 function escapeHtml(text) {
     return String(text ?? '')
@@ -104,11 +116,31 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
     const chatu8Cfg = readChatu8ConfigSafe();
     const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
 
-    let currentScope = 'current';
+    const ctx = getStContextSafe();
+    const curInfo = getCurrentChatInfo();
+    const realChars = listRealCharacters();
+    const hasLiveChat = Array.isArray(ctx?.chat) && ctx.chat.length > 0;
+    const charNames = realChars.map(c => c.name).filter(Boolean);
+    if (hasLiveChat && curInfo.charName && !charNames.includes(curInfo.charName)) {
+        charNames.unshift(curInfo.charName);
+    }
+
+    let selectedCharVal = (hasLiveChat && curInfo.charName)
+        ? curInfo.charName
+        : (charNames[0] || ALL_CHARS_SENTINEL);
+    let selectedChatVal = ALL_CHAR_CHATS_SENTINEL;
+    let charHistoryFiles = [];
     let lastScan = null;
     const selectedCharMap = {};
     const selectedOutfitMap = {};
     let busy = false;
+
+    const charOptionsHtml = [
+        ...charNames.map(name => (
+            `<option value="${escapeHtml(name)}"${name === selectedCharVal ? ' selected' : ''}>${escapeHtml(name)}</option>`
+        )),
+        `<option value="${ALL_CHARS_SENTINEL}"${selectedCharVal === ALL_CHARS_SENTINEL ? ' selected' : ''}>全部角色（需二次确认）</option>`,
+    ].join('');
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-field-dialog np-chatu8-import-dialog np-chatu8-remap-dialog';
@@ -121,13 +153,14 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
             <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
         </div>
         <div class="np-field-dialog-body">
-            <div class="np-chatu8-import-controls">
+            <div class="np-chatu8-import-controls" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));">
                 <div class="form-group form-stacked">
-                    <label>扫描范围</label>
-                    <select data-opt="scope">
-                        <option value="current" selected>当前打开聊天（推荐）</option>
-                        <option value="all">全部历史聊天（需二次确认）</option>
-                    </select>
+                    <label>目标角色</label>
+                    <select data-opt="char">${charOptionsHtml}</select>
+                </div>
+                <div class="form-group form-stacked" data-wrap="chat-file">
+                    <label>目标聊天</label>
+                    <select data-opt="chat-file"></select>
                 </div>
                 <div class="form-group form-stacked" style="justify-content:flex-end;">
                     <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
@@ -164,7 +197,8 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
         </div>
     `;
 
-    const scopeSel = dialog.querySelector('[data-opt="scope"]');
+    const charSel = dialog.querySelector('[data-opt="char"]');
+    const chatSel = dialog.querySelector('[data-opt="chat-file"]');
     const includeRemappedCb = dialog.querySelector('[data-opt="include-remapped"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
     const progressEl = dialog.querySelector('[data-el="progress"]');
@@ -176,7 +210,8 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
     const setBusy = (nextBusy, text = '') => {
         busy = nextBusy;
         if (scanBtn) scanBtn.disabled = nextBusy;
-        if (scopeSel) scopeSel.disabled = nextBusy;
+        if (charSel) charSel.disabled = nextBusy;
+        if (chatSel) chatSel.disabled = nextBusy || selectedCharVal === ALL_CHARS_SENTINEL || !selectedChatVal;
         if (applyBtn) applyBtn.disabled = nextBusy || !lastScan || lastScan.slotCount === 0;
         if (progressEl) progressEl.textContent = text;
     };
@@ -258,23 +293,59 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
         if (applyBtn) applyBtn.disabled = false;
     };
 
-    const runScan = async () => {
-        if (busy) return;
-        const scope = scopeSel?.value === 'all' ? 'all' : 'current';
-        const includeRemapped = Boolean(includeRemappedCb?.checked);
+    const collectTargetJobs = async () => {
+        const jobs = [];
+        const liveCtx = getStContextSafe();
+        const liveBase = stripJsonlExt(curInfo.chatFile);
+        const isLiveChatOpen = Array.isArray(liveCtx?.chat) && liveCtx.chat.length > 0;
 
-        if (scope === 'all') {
-            const ok = await confirmWithDialog(doc, '扫描全部历史聊天会依次读取所有角色卡的聊天文件，耗时可能较长。是否继续？', {
-                title: '确认扫描全部聊天',
-                confirmText: '开始扫描',
-            });
-            if (!ok) {
-                if (scopeSel) scopeSel.value = currentScope;
-                return;
+        if (selectedCharVal === ALL_CHARS_SENTINEL) {
+            for (const chObj of realChars) {
+                const isLiveChar = Boolean(isLiveChatOpen && curInfo.charName && curInfo.charName === chObj.name);
+                const list = await fetchChatListForCharacter(chObj.name).catch(() => []);
+                const names = list.map(it => it?.name).filter(Boolean);
+                if (isLiveChar) {
+                    jobs.push({ charName: chObj.name, charObj: chObj, chatFile: liveBase || curInfo.chatFile || 'current', isCurrent: true });
+                }
+                for (const name of names) {
+                    if (isLiveChar && stripJsonlExt(name) === liveBase) continue;
+                    jobs.push({ charName: chObj.name, charObj: chObj, chatFile: name, isCurrent: false });
+                }
             }
+            return jobs;
         }
 
-        currentScope = scope;
+        const charObj = realChars.find(c => c.name === selectedCharVal) || null;
+        const isLiveChar = Boolean(isLiveChatOpen && curInfo.charName && curInfo.charName === selectedCharVal);
+        if (selectedChatVal === ALL_CHAR_CHATS_SENTINEL) {
+            if (isLiveChar) {
+                jobs.push({ charName: selectedCharVal, charObj, chatFile: liveBase || curInfo.chatFile || 'current', isCurrent: true });
+            }
+            for (const name of charHistoryFiles) {
+                if (isLiveChar && stripJsonlExt(name) === liveBase) continue;
+                jobs.push({ charName: selectedCharVal, charObj, chatFile: name, isCurrent: false });
+            }
+        } else if (selectedChatVal === CURRENT_CHAT_SENTINEL && isLiveChar) {
+            jobs.push({ charName: selectedCharVal, charObj, chatFile: liveBase || curInfo.chatFile || 'current', isCurrent: true });
+        } else if (selectedChatVal && charObj) {
+            jobs.push({ charName: selectedCharVal, charObj, chatFile: selectedChatVal, isCurrent: false });
+        }
+        return jobs;
+    };
+
+    const runScan = async ({ confirmAllChars = true } = {}) => {
+        if (busy) return;
+        const includeRemapped = Boolean(includeRemappedCb?.checked);
+
+        if (selectedCharVal === ALL_CHARS_SENTINEL && confirmAllChars) {
+            const ok = await confirmWithDialog(doc, {
+                title: '确认扫描全部角色',
+                message: '扫描全部角色会依次读取所有角色卡的历史聊天文件，耗时可能较长。是否继续？',
+                confirmText: '开始扫描',
+            });
+            if (!ok) return;
+        }
+
         setBusy(true, '正在扫描…');
         Object.keys(selectedCharMap).forEach(k => delete selectedCharMap[k]);
         Object.keys(selectedOutfitMap).forEach(k => delete selectedOutfitMap[k]);
@@ -287,38 +358,40 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
                 chatu8OutfitPresets: chatu8Cfg?.outfitPresets || null,
                 includeRemapped,
             };
-            const ctx = getStContextSafe();
-            if (scope === 'current') {
-                const messages = Array.isArray(ctx?.chat) ? ctx.chat : [];
-                lastScan = scanMigratedSlotsForRemap(messages, scanOpts);
-                if (statusEl) {
-                    statusEl.textContent = `当前聊天共扫描到 ${lastScan.slotCount} 个待重映射槽位、${lastScan.charItems.length} 个角色线索、${lastScan.outfitItems.length} 个服装线索。`;
+            const liveCtx = getStContextSafe();
+            const jobs = await collectTargetJobs();
+            const scans = [];
+            let failedChats = 0;
+
+            for (let i = 0; i < jobs.length; i++) {
+                const job = jobs[i];
+                if (progressEl && jobs.length > 1) {
+                    progressEl.textContent = `扫描 ${i + 1}/${jobs.length}：${job.charName} / ${job.chatFile}`;
                 }
-            } else {
-                const allChars = listRealCharacters();
-                const scans = [];
-                let chatTotal = 0;
-                for (let ci = 0; ci < allChars.length; ci++) {
-                    const chObj = allChars[ci];
-                    if (progressEl) progressEl.textContent = `扫描角色 ${ci + 1}/${allChars.length}：${chObj.name}`;
-                    const files = await fetchChatListForCharacter(chObj.avatar).catch(() => []);
-                    for (const f of files) {
-                        const fileName = f?.file_name || f;
-                        if (!fileName) continue;
-                        chatTotal += 1;
-                        try {
-                            const { messages } = await fetchHistoryChatWithMeta(chObj, fileName);
-                            const r = scanMigratedSlotsForRemap(messages, scanOpts);
-                            if (r.slotCount > 0) scans.push(r);
-                        } catch {
-                            // 单文件失败跳过
-                        }
+                try {
+                    if (job.isCurrent && Array.isArray(liveCtx?.chat)) {
+                        const r = scanMigratedSlotsForRemap(liveCtx.chat, scanOpts);
+                        if (r.slotCount > 0) scans.push(r);
+                    } else if (job.charObj) {
+                        const { messages } = await fetchHistoryChatWithMeta(job.charObj, job.chatFile);
+                        const r = scanMigratedSlotsForRemap(messages, scanOpts);
+                        if (r.slotCount > 0) scans.push(r);
                     }
+                } catch (err) {
+                    failedChats += 1;
+                    errorLog('[Chatu8PromptRemapper] 扫描聊天失败:', job.charName, job.chatFile, err);
                 }
-                lastScan = mergeScanResults(scans);
-                if (statusEl) {
-                    statusEl.textContent = `已扫描 ${chatTotal} 个聊天文件，共发现 ${lastScan.slotCount} 个待重映射槽位、${lastScan.charItems.length} 个角色线索、${lastScan.outfitItems.length} 个服装线索。`;
-                }
+            }
+
+            lastScan = mergeScanResults(scans);
+            if (statusEl) {
+                const scopeLabel = selectedCharVal === ALL_CHARS_SENTINEL
+                    ? `全部角色（${jobs.length} 个聊天）`
+                    : (selectedChatVal === ALL_CHAR_CHATS_SENTINEL
+                        ? `${selectedCharVal} 全部聊天（${jobs.length} 个）`
+                        : (selectedChatVal === CURRENT_CHAT_SENTINEL ? `${selectedCharVal} / 当前聊天` : `${selectedCharVal} / ${selectedChatVal || '未选择'}`));
+                statusEl.textContent = `范围「${scopeLabel}」共扫描到 ${lastScan.slotCount} 个待重映射槽位、${lastScan.charItems.length} 个角色线索、${lastScan.outfitItems.length} 个服装线索。`
+                    + (failedChats > 0 ? `（${failedChats} 个聊天读取失败已跳过）` : '');
             }
             renderTables();
         } catch (err) {
@@ -329,14 +402,82 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
         }
     };
 
+    const populateChatsForChar = async (charVal, { preferCurrent = false, autoScan = true } = {}) => {
+        selectedCharVal = charVal;
+        charHistoryFiles = [];
+
+        if (charVal === ALL_CHARS_SENTINEL) {
+            selectedChatVal = ALL_CHAR_CHATS_SENTINEL;
+            if (chatSel) {
+                chatSel.innerHTML = `<option value="${ALL_CHAR_CHATS_SENTINEL}" selected>全部历史聊天（所有角色卡）</option>`;
+                chatSel.disabled = true;
+            }
+            if (autoScan) await runScan({ confirmAllChars: true });
+            return;
+        }
+
+        const isLiveChar = Boolean(hasLiveChat && curInfo.charName && curInfo.charName === charVal);
+        const curBase = stripJsonlExt(curInfo.chatFile);
+        if (chatSel) {
+            chatSel.disabled = true;
+            chatSel.innerHTML = '<option value="">加载列表中…</option>';
+        }
+        let fetchedNames = [];
+        try {
+            const list = await fetchChatListForCharacter(charVal);
+            fetchedNames = list.map(it => it?.name).filter(Boolean);
+        } catch (err) {
+            if (!isLiveChar) {
+                if (chatSel) chatSel.innerHTML = '<option value="">（读取聊天列表失败）</option>';
+                selectedChatVal = '';
+                lastScan = mergeScanResults([]);
+                renderTables();
+                showToast(doc, `读取聊天列表失败：${err?.message || err}`, 'error');
+                return;
+            }
+        }
+
+        const otherHistory = fetchedNames.filter(n => !(isLiveChar && stripJsonlExt(n) === curBase));
+        charHistoryFiles = otherHistory;
+        const totalCount = (isLiveChar ? 1 : 0) + otherHistory.length;
+
+        if (chatSel) {
+            if (totalCount === 0) {
+                chatSel.innerHTML = '<option value="">（该角色无历史聊天）</option>';
+                chatSel.disabled = true;
+                selectedChatVal = '';
+            } else {
+                const opts = [];
+                opts.push(`<option value="${ALL_CHAR_CHATS_SENTINEL}">该角色全部聊天（共 ${totalCount} 个）</option>`);
+                if (isLiveChar) {
+                    opts.push(`<option value="${CURRENT_CHAT_SENTINEL}">当前打开的聊天（${escapeHtml(curInfo.chatFile || '实时聊天')}）</option>`);
+                }
+                for (const name of otherHistory) {
+                    opts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
+                }
+                chatSel.innerHTML = opts.join('');
+                chatSel.disabled = false;
+                selectedChatVal = (preferCurrent && isLiveChar) ? CURRENT_CHAT_SENTINEL : ALL_CHAR_CHATS_SENTINEL;
+                chatSel.value = selectedChatVal;
+            }
+        }
+        if (autoScan) await runScan({ confirmAllChars: false });
+    };
+
     const close = () => {
         try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
         dialog.remove();
     };
 
-    scanBtn?.addEventListener('click', runScan);
-    scopeSel?.addEventListener('change', runScan);
-    includeRemappedCb?.addEventListener('change', runScan);
+    scanBtn?.addEventListener('click', () => runScan({ confirmAllChars: true }));
+    charSel?.addEventListener('change', () => {
+        populateChatsForChar(charSel.value || ALL_CHARS_SENTINEL, { preferCurrent: false, autoScan: true });
+    });
+    chatSel?.addEventListener('change', () => {
+        selectedChatVal = chatSel.value || '';
+        runScan({ confirmAllChars: false });
+    });
+    includeRemappedCb?.addEventListener('change', () => runScan({ confirmAllChars: false }));
     dialog.querySelectorAll('[data-act="close"], [data-act="cancel"]').forEach(b => b.addEventListener('click', close));
     dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
 
@@ -344,9 +485,14 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
         if (busy || !lastScan || lastScan.slotCount === 0) return;
         const includeRemapped = Boolean(includeRemappedCb?.checked);
 
-        if (currentScope === 'all') {
-            const ok = await confirmWithDialog(doc, '即将批量修改全部包含待重映射迁移槽位的历史聊天文件（保留原有图片与原提示词）。是否继续？', {
+        const isMultiChat = selectedCharVal === ALL_CHARS_SENTINEL || selectedChatVal === ALL_CHAR_CHATS_SENTINEL;
+        if (isMultiChat) {
+            const targetDesc = selectedCharVal === ALL_CHARS_SENTINEL
+                ? '全部角色的包含待重映射槽位的历史聊天文件'
+                : `「${selectedCharVal}」的全部聊天文件`;
+            const ok = await confirmWithDialog(doc, {
                 title: '确认批量重映射',
+                message: `即将批量修改${targetDesc}（保留原有图片与原提示词）。是否继续？`,
                 confirmText: '确认应用',
             });
             if (!ok) return;
@@ -354,85 +500,63 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
 
         setBusy(true, '正在应用重映射…');
         try {
-            const ctx = getStContextSafe();
+            const liveCtx = getStContextSafe();
+            const jobs = await collectTargetJobs();
             let totalChangedSlots = 0;
             let totalChangedPlans = 0;
             let totalChangedChats = 0;
 
-            if (currentScope === 'current') {
-                const messages = Array.isArray(ctx?.chat) ? ctx.chat : [];
-                const res = applyChatu8RemapToMessages(messages, {
-                    charMap: selectedCharMap,
-                    outfitMap: selectedOutfitMap,
-                    characters,
-                    outfits,
-                    defaultSize,
-                    includeRemapped,
-                });
-                totalChangedSlots = res.changedSlots;
-                totalChangedPlans = res.changedPlans;
-                if (res.changedSlots > 0) {
-                    totalChangedChats = 1;
-                    await ctx?.saveChat?.();
-                    for (let i = 0; i < messages.length; i++) {
-                        try { renderInlineImagesForMessage(i); } catch { /* 忽略 */ }
-                    }
+            for (let i = 0; i < jobs.length; i++) {
+                const job = jobs[i];
+                if (progressEl && jobs.length > 1) {
+                    progressEl.textContent = `写回 ${i + 1}/${jobs.length}：${job.charName} / ${job.chatFile}`;
                 }
-            } else {
-                const curInfo = getCurrentChatInfo();
-                const allChars = listRealCharacters();
-                for (let ci = 0; ci < allChars.length; ci++) {
-                    const chObj = allChars[ci];
-                    if (progressEl) progressEl.textContent = `写回角色 ${ci + 1}/${allChars.length}：${chObj.name}`;
-                    const files = await fetchChatListForCharacter(chObj.avatar).catch(() => []);
-                    for (const f of files) {
-                        const fileName = f?.file_name || f;
-                        if (!fileName) continue;
-                        const isCurrent = Boolean(
-                            curInfo?.chatFile
-                            && (fileName === curInfo.chatFile || fileName.replace(/\.jsonl$/i, '') === curInfo.chatFile.replace(/\.jsonl$/i, ''))
-                            && chObj.avatar === curInfo.avatar,
-                        );
-                        try {
-                            if (isCurrent && Array.isArray(ctx?.chat)) {
-                                const res = applyChatu8RemapToMessages(ctx.chat, {
-                                    charMap: selectedCharMap,
-                                    outfitMap: selectedOutfitMap,
-                                    characters,
-                                    outfits,
-                                    defaultSize,
-                                    includeRemapped,
-                                });
-                                if (res.changedSlots > 0) {
-                                    totalChangedSlots += res.changedSlots;
-                                    totalChangedPlans += res.changedPlans;
-                                    totalChangedChats += 1;
-                                    await ctx?.saveChat?.();
-                                    for (let i = 0; i < ctx.chat.length; i++) {
-                                        try { renderInlineImagesForMessage(i); } catch { /* 忽略 */ }
-                                    }
-                                }
-                            } else {
-                                const { meta, messages } = await fetchHistoryChatWithMeta(chObj, fileName);
-                                const res = applyChatu8RemapToMessages(messages, {
-                                    charMap: selectedCharMap,
-                                    outfitMap: selectedOutfitMap,
-                                    characters,
-                                    outfits,
-                                    defaultSize,
-                                    includeRemapped,
-                                });
-                                if (res.changedSlots > 0) {
-                                    await saveHistoryChatWithMeta(chObj, fileName, meta, messages);
-                                    totalChangedSlots += res.changedSlots;
-                                    totalChangedPlans += res.changedPlans;
-                                    totalChangedChats += 1;
-                                }
+                try {
+                    if (job.isCurrent && Array.isArray(liveCtx?.chat)) {
+                        const res = applyChatu8RemapToMessages(liveCtx.chat, {
+                            charMap: selectedCharMap,
+                            outfitMap: selectedOutfitMap,
+                            characters,
+                            outfits,
+                            defaultSize,
+                            includeRemapped,
+                        });
+                        if (res.changedSlots > 0) {
+                            totalChangedSlots += res.changedSlots;
+                            totalChangedPlans += res.changedPlans;
+                            totalChangedChats += 1;
+                            await liveCtx?.saveChat?.();
+                            for (let m = 0; m < liveCtx.chat.length; m++) {
+                                try { renderInlineImagesForMessage(m); } catch { /* 忽略 */ }
                             }
-                        } catch (e) {
-                            errorLog('[Chatu8PromptRemapper] 写回失败:', fileName, e);
+                            try { syncCurrentOpenChatToImageIndex(); } catch { /* 忽略 */ }
+                        }
+                    } else if (job.charObj) {
+                        const { meta, messages } = await fetchHistoryChatWithMeta(job.charObj, job.chatFile);
+                        const res = applyChatu8RemapToMessages(messages, {
+                            charMap: selectedCharMap,
+                            outfitMap: selectedOutfitMap,
+                            characters,
+                            outfits,
+                            defaultSize,
+                            includeRemapped,
+                        });
+                        if (res.changedSlots > 0) {
+                            await saveHistoryChatWithMeta(job.charObj, job.chatFile, meta, messages);
+                            try {
+                                syncChatToImageIndex({
+                                    charName: job.charName,
+                                    chatName: job.chatFile,
+                                    messages,
+                                });
+                            } catch { /* 忽略 */ }
+                            totalChangedSlots += res.changedSlots;
+                            totalChangedPlans += res.changedPlans;
+                            totalChangedChats += 1;
                         }
                     }
+                } catch (e) {
+                    errorLog('[Chatu8PromptRemapper] 写回失败:', job.charName, job.chatFile, e);
                 }
             }
 
@@ -452,5 +576,8 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
 
     doc.body.appendChild(dialog);
     dialog.showModal();
-    await runScan();
+    await populateChatsForChar(selectedCharVal, {
+        preferCurrent: hasLiveChat && curInfo.charName === selectedCharVal,
+        autoScan: selectedCharVal !== ALL_CHARS_SENTINEL,
+    });
 }

@@ -156,7 +156,16 @@ function render() {
             im.className = 'np-fav-thumb-img';
             im.src = src;
             im.alt = item.key;
-            if (isItemCcore(item)) { const idxRec = getImageIndex()?.items?.[normalizeMediaPath(item.path)]; if (idxRec) el.title = [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · '); }
+            if (isItemCcore(item)) {
+                const idxRec = getImageIndex()?.items?.[normalizeMediaPath(item.path)];
+                if (idxRec) {
+                    const base = [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · ');
+                    const refs = Array.isArray(idxRec.refs) ? idxRec.refs : [];
+                    const chatCnt = refs.length > 1 ? new Set(refs.map(r => `${r.charName}\0${r.chatName}`)).size : 1;
+                    const sharedTag = refs.length > 1 ? (chatCnt > 1 ? `（共 ${chatCnt} 个聊天引用）` : `（共 ${refs.length} 处引用）`) : '';
+                    el.title = `${base}${sharedTag}`;
+                }
+            }
             im.addEventListener('click', () => {
                 // 打开共享 lightbox：合并组全部 item 作为组内列表（可左右切图）
                 const lbList = m.items.map(i => ({
@@ -164,7 +173,15 @@ function render() {
                     source: isItemCcore(i) ? 'ccore' : 'chatu8',
                     ccoreCat: i.cat,
                     cat: i.cat,
-                    title: (() => { const idxRec = isItemCcore(i) ? getImageIndex()?.items?.[normalizeMediaPath(i.path)] : null; const src = idxRec ? [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · ') : ''; return src ? `${src}${i.label ? ' | ' + i.label : ''}` : (i.label || (catName(i.cat) + ' #' + i.key)); })(),
+                    title: (() => {
+                        const idxRec = isItemCcore(i) ? getImageIndex()?.items?.[normalizeMediaPath(i.path)] : null;
+                        const base = idxRec ? [idxRec.charName, idxRec.chatName, `#${idxRec.mesId}`, idxRec.extraGenName ? `番外:${idxRec.extraGenName}` : idxRec.slotId].filter(Boolean).join(' · ') : '';
+                        const refs = Array.isArray(idxRec?.refs) ? idxRec.refs : [];
+                        const chatCnt = refs.length > 1 ? new Set(refs.map(r => `${r.charName}\0${r.chatName}`)).size : 1;
+                        const sharedTag = refs.length > 1 ? (chatCnt > 1 ? `（共 ${chatCnt} 个聊天引用）` : `（共 ${refs.length} 处引用）`) : '';
+                        const src = base ? `${base}${sharedTag}` : '';
+                        return src ? `${src}${i.label ? ' | ' + i.label : ''}` : (i.label || (catName(i.cat) + ' #' + i.key));
+                    })(),
                     path: i.path,
                     meta: null,
                 }));

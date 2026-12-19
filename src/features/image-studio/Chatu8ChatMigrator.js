@@ -38,10 +38,16 @@ import {
     buildMigratedImagePlan,
 } from '../../services/image/chatu8ChatMigratorCore.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
+import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
 
-const CURRENT_CHAT_SENTINEL = '__CURRENT__';
+const CURRENT_CHAT_SENTINEL = '__CURRENT_CHAT__';
+const ALL_CHAR_CHATS_SENTINEL = '__ALL_CHAR_CHATS__';
+
+function stripJsonlExt(name) {
+    return String(name ?? '').trim().replace(/\.jsonl$/i, '');
+}
 
 function escapeHtml(text) {
     return String(text ?? '')
@@ -251,7 +257,7 @@ function hasExistingPlanInHistoryMsg(msg, outerSwipeId) {
 }
 
 /**
- * 打开「迁移聊天智绘姬图片」弹窗（支持当前聊天与离线历史聊天、全 swipe、跨聊天去重）
+ * 打开「迁移聊天智绘姬图片」弹窗（支持当前聊天、单个历史聊天、按角色批量全部聊天，全 swipe 与跨聊天去重）
  * @param {Document} doc
  * @param {Object} [options]
  * @param {(result: Object) => void} [options.onMigrated]
@@ -276,21 +282,25 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
     doc.querySelector('dialog.np-chatu8-chat-migrate-dialog')?.remove();
 
     const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
-    let targetMode = hasLiveChat ? 'current' : 'history';
-    let targetCharName = hasLiveChat ? (curInfo.charName || '') : (realChars[0]?.name || '');
-    let targetChatFile = hasLiveChat ? (curInfo.chatFile || '') : '';
-    let loadedMeta = null;
-    let loadedMessages = hasLiveChat ? ctx.chat : [];
-    let planResult = { floors: [], summary: { matchedFloors: 0, totalBranches: 0, nonActiveBranches: 0, totalSlots: 0, totalImages: 0, missingImages: 0, conflictFloors: 0 } };
+    const charNames = realChars.map(c => c.name).filter(Boolean);
+    if (hasLiveChat && curInfo.charName && !charNames.includes(curInfo.charName)) {
+        charNames.unshift(curInfo.charName);
+    }
+    let targetCharName = (hasLiveChat && curInfo.charName) ? curInfo.charName : (charNames[0] || '');
+    let targetChatVal = '';
+    /** @type {Array<{ charName: string, chatFile: string, isCurrent: boolean, meta: Object|null, messages: Array<Object> }>} */
+    let loadedJobs = [];
+    /** @type {Array<Object>} */
+    let allBranches = [];
+    let scanSummary = { matchedFloors: 0, totalBranches: 0, nonActiveBranches: 0, totalSlots: 0, promptOnlySlots: 0, totalImages: 0, missingImages: 0, conflictFloors: 0 };
     let selectedKeys = new Set();
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-field-dialog np-chatu8-import-dialog np-chatu8-chat-migrate-dialog';
 
-    const charOptionsHtml = [
-        hasLiveChat ? `<option value="${CURRENT_CHAT_SENTINEL}" selected>当前打开的聊天（${escapeHtml(curInfo.chatFile || curInfo.charName || '实时聊天')}）</option>` : '',
-        ...realChars.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`),
-    ].join('');
+    const charOptionsHtml = charNames.map(name => (
+        `<option value="${escapeHtml(name)}"${name === targetCharName ? ' selected' : ''}>${escapeHtml(name)}</option>`
+    )).join('');
 
     dialog.innerHTML = `
         <div class="np-field-dialog-head">
@@ -303,11 +313,11 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         <div class="np-field-dialog-body">
             <div class="np-chatu8-import-controls np-chatu8-preset-controls" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
                 <div class="form-group form-stacked">
-                    <label>目标来源</label>
+                    <label>目标角色</label>
                     <select data-opt="char">${charOptionsHtml}</select>
                 </div>
-                <div class="form-group form-stacked" data-wrap="chat-file" style="display:none;">
-                    <label>历史聊天文件</label>
+                <div class="form-group form-stacked" data-wrap="chat-file">
+                    <label>目标聊天</label>
                     <select data-opt="chat-file"></select>
                 </div>
                 <div class="form-group form-stacked">
@@ -345,7 +355,6 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
 
     const headSubEl = dialog.querySelector('[data-el="head-sub"]');
     const charSel = dialog.querySelector('[data-opt="char"]');
-    const chatFileWrap = dialog.querySelector('[data-wrap="chat-file"]');
     const chatFileSel = dialog.querySelector('[data-opt="chat-file"]');
     const listEl = dialog.querySelector('[data-el="list"]');
     const footerSummaryEl = dialog.querySelector('[data-el="summary"]');
@@ -353,29 +362,51 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
     const conflictSel = dialog.querySelector('[data-opt="conflict"]');
     const stripTagsCb = dialog.querySelector('[data-opt="strip-tags"]');
 
+    const emptySummary = () => ({
+        matchedFloors: 0,
+        totalBranches: 0,
+        nonActiveBranches: 0,
+        totalSlots: 0,
+        promptOnlySlots: 0,
+        totalImages: 0,
+        missingImages: 0,
+        conflictFloors: 0,
+    });
+
+    const getScopeTitle = () => {
+        if (targetChatVal === ALL_CHAR_CHATS_SENTINEL) {
+            return `${targetCharName} / 全部聊天（${loadedJobs.length} 个）`;
+        }
+        if (targetChatVal === CURRENT_CHAT_SENTINEL) {
+            return `${targetCharName} / ${curInfo.chatFile || '当前聊天'}`;
+        }
+        return `${targetCharName} / ${targetChatVal || '未选择'}`;
+    };
+
     const updateFooter = () => {
-        const picked = planResult.floors.filter(f => selectedKeys.has(f.key));
+        const picked = allBranches.filter(f => selectedKeys.has(f.uniqueKey));
         const imgTotal = picked.reduce((sum, f) => sum + f.imageCount, 0);
+        const chatTotal = new Set(picked.map(f => f.jobIdx)).size;
         if (footerSummaryEl) {
-            footerSummaryEl.textContent = planResult.floors.length > 0
-                ? `已选 ${picked.length} / ${planResult.floors.length} 个分支（共 ${imgTotal} 张图）`
+            footerSummaryEl.textContent = allBranches.length > 0
+                ? (loadedJobs.length > 1
+                    ? `已选 ${picked.length} / ${allBranches.length} 个分支（涉及 ${chatTotal} 个聊天，共 ${imgTotal} 张图）`
+                    : `已选 ${picked.length} / ${allBranches.length} 个分支（共 ${imgTotal} 张图）`)
                 : '无可迁移分支';
         }
         if (migrateBtn) migrateBtn.disabled = picked.length === 0;
     };
 
     const renderList = () => {
-        const chatTitle = targetMode === 'current'
-            ? (curInfo.chatFile || curInfo.charName || '当前聊天')
-            : `${targetCharName} / ${targetChatFile || '未选择'}`;
+        const chatTitle = getScopeTitle();
         if (headSubEl) {
-            headSubEl.textContent = planResult.floors.length > 0
-                ? `「${chatTitle}」命中 ${planResult.summary.matchedFloors} 个楼层、${planResult.summary.totalBranches} 个分支（含 ${planResult.summary.nonActiveBranches} 个非当前 swipe）、${planResult.summary.totalSlots} 个槽位（含 ${planResult.summary.promptOnlySlots || 0} 个纯提示词未出图）、${planResult.summary.totalImages} 张图`
+            headSubEl.textContent = allBranches.length > 0
+                ? `「${chatTitle}」命中 ${scanSummary.matchedFloors} 个楼层、${scanSummary.totalBranches} 个分支（含 ${scanSummary.nonActiveBranches} 个非当前 swipe）、${scanSummary.totalSlots} 个槽位（含 ${scanSummary.promptOnlySlots || 0} 个纯提示词未出图）、${scanSummary.totalImages} 张图`
                 : `「${chatTitle}」未检测到可迁移的智绘姬图片或提示词标记`;
         }
 
         listEl.innerHTML = '';
-        if (planResult.floors.length === 0) {
+        if (allBranches.length === 0) {
             const empty = doc.createElement('div');
             empty.className = 'np-char-list-empty';
             empty.textContent = '未扫描到匹配的智绘姬图片或提示词标记（需正文含 <image> 或 image###...### 标记）。';
@@ -384,8 +415,9 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             return;
         }
 
-        for (const f of planResult.floors) {
-            const checked = selectedKeys.has(f.key);
+        const showChatBadge = loadedJobs.length > 1;
+        for (const f of allBranches) {
+            const checked = selectedKeys.has(f.uniqueKey);
             const row = doc.createElement('div');
             row.className = 'np-chatu8-import-item';
 
@@ -409,11 +441,15 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             const swipeBadge = f.swipeCount > 1
                 ? `<span class="np-bind-badge">${f.isActiveSwipe ? `Swipe ${f.outerSwipeId + 1}/${f.swipeCount}` : `非当前 Swipe ${f.outerSwipeId + 1}/${f.swipeCount}`}</span>`
                 : '';
+            const chatBadge = showChatBadge
+                ? `<span class="np-bind-badge">${escapeHtml(f.chatFile)}${f.isCurrent ? ' · 当前' : ''}</span>`
+                : '';
 
             row.innerHTML = `
-                <input type="checkbox" data-branch-check="${escapeHtml(f.key)}" ${checked ? 'checked' : ''} style="margin-top:4px;flex:0 0 auto;" />
+                <input type="checkbox" data-branch-check="${escapeHtml(f.uniqueKey)}" ${checked ? 'checked' : ''} style="margin-top:4px;flex:0 0 auto;" />
                 <div class="np-chatu8-import-main">
                     <div class="np-chatu8-import-head">
+                        ${chatBadge}
                         <strong>楼层 #${f.mesId} · ${escapeHtml(f.speaker)}</strong>
                         ${swipeBadge}
                         <span class="np-bind-badge">${f.slots.length} 槽位 / ${f.imageCount} 张图</span>
@@ -424,8 +460,8 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             `;
 
             row.querySelector('[data-branch-check]')?.addEventListener('change', (e) => {
-                if (e.target.checked) selectedKeys.add(f.key);
-                else selectedKeys.delete(f.key);
+                if (e.target.checked) selectedKeys.add(f.uniqueKey);
+                else selectedKeys.delete(f.uniqueKey);
                 updateFooter();
             });
             listEl.appendChild(row);
@@ -433,89 +469,183 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         updateFooter();
     };
 
-    const runScanForLoaded = () => {
-        planResult = planChatChatu8Migration(loadedMessages, chatu8 || {}, {
-            hasExistingPlanFn: (mesId, outerSwipeId) => (
-                targetMode === 'current'
-                    ? Boolean(getActiveImagePlan(mesId, outerSwipeId))
-                    : hasExistingPlanInHistoryMsg(loadedMessages[mesId], outerSwipeId)
-            ),
-            defaultSize,
-        });
-        selectedKeys = new Set(planResult.floors.map(f => f.key));
+    const runScanForJobs = () => {
+        const nextBranches = [];
+        const sum = emptySummary();
+        for (let jobIdx = 0; jobIdx < loadedJobs.length; jobIdx++) {
+            const job = loadedJobs[jobIdx];
+            const res = planChatChatu8Migration(job.messages, chatu8 || {}, {
+                hasExistingPlanFn: (mesId, outerSwipeId) => (
+                    job.isCurrent
+                        ? Boolean(getActiveImagePlan(mesId, outerSwipeId))
+                        : hasExistingPlanInHistoryMsg(job.messages[mesId], outerSwipeId)
+                ),
+                defaultSize,
+            });
+            sum.matchedFloors += res.summary.matchedFloors || 0;
+            sum.totalBranches += res.summary.totalBranches || 0;
+            sum.nonActiveBranches += res.summary.nonActiveBranches || 0;
+            sum.totalSlots += res.summary.totalSlots || 0;
+            sum.promptOnlySlots += res.summary.promptOnlySlots || 0;
+            sum.totalImages += res.summary.totalImages || 0;
+            sum.missingImages += res.summary.missingImages || 0;
+            sum.conflictFloors += res.summary.conflictFloors || 0;
+            for (const f of res.floors) {
+                nextBranches.push({
+                    ...f,
+                    jobIdx,
+                    charName: job.charName,
+                    chatFile: job.chatFile,
+                    isCurrent: job.isCurrent,
+                    uniqueKey: `${jobIdx}::${job.chatFile}::${f.key}`,
+                });
+            }
+        }
+        allBranches = nextBranches;
+        scanSummary = sum;
+        selectedKeys = new Set(allBranches.map(f => f.uniqueKey));
         renderList();
     };
 
-    const loadHistoryChat = async (charName, chatFile) => {
-        const charObj = realChars.find(c => c.name === charName);
-        if (!charObj || !chatFile) {
-            loadedMeta = null;
-            loadedMessages = [];
-            runScanForLoaded();
+    let charHistoryFiles = [];
+
+    const loadSelectedChats = async () => {
+        const charObj = realChars.find(c => c.name === targetCharName);
+        const isLiveChar = Boolean(hasLiveChat && curInfo.charName && curInfo.charName === targetCharName);
+        const curBase = stripJsonlExt(curInfo.chatFile);
+        loadedJobs = [];
+        allBranches = [];
+        scanSummary = emptySummary();
+        selectedKeys.clear();
+
+        if (!targetChatVal) {
+            renderList();
             return;
         }
-        if (headSubEl) headSubEl.textContent = `正在加载 ${charName} / ${chatFile}…`;
-        listEl.innerHTML = '<div class="np-char-list-empty">加载聊天中…</div>';
-        try {
-            const loaded = await fetchHistoryChatWithMeta(charObj, chatFile);
-            loadedMeta = loaded.meta;
-            loadedMessages = loaded.messages;
-            runScanForLoaded();
-        } catch (err) {
-            loadedMeta = null;
-            loadedMessages = [];
-            planResult = { floors: [], summary: { matchedFloors: 0, totalBranches: 0, nonActiveBranches: 0, totalSlots: 0, totalImages: 0, missingImages: 0, conflictFloors: 0 } };
-            selectedKeys.clear();
+
+        const jobsToLoad = [];
+        if (targetChatVal === ALL_CHAR_CHATS_SENTINEL) {
+            if (isLiveChar) {
+                jobsToLoad.push({ charName: targetCharName, chatFile: curBase || curInfo.chatFile || 'current', isCurrent: true });
+            }
+            for (const name of charHistoryFiles) {
+                if (isLiveChar && stripJsonlExt(name) === curBase) continue;
+                jobsToLoad.push({ charName: targetCharName, chatFile: name, isCurrent: false });
+            }
+        } else if (targetChatVal === CURRENT_CHAT_SENTINEL && isLiveChar) {
+            jobsToLoad.push({ charName: targetCharName, chatFile: curBase || curInfo.chatFile || 'current', isCurrent: true });
+        } else {
+            jobsToLoad.push({ charName: targetCharName, chatFile: targetChatVal, isCurrent: false });
+        }
+
+        if (jobsToLoad.length === 0) {
             renderList();
-            showToast(doc, `读取历史聊天失败：${err?.message || err}`, 'error');
+            return;
+        }
+
+        listEl.innerHTML = '<div class="np-char-list-empty">扫描聊天中…</div>';
+        let failedChats = 0;
+        for (let i = 0; i < jobsToLoad.length; i++) {
+            const spec = jobsToLoad[i];
+            if (headSubEl) {
+                headSubEl.textContent = jobsToLoad.length > 1
+                    ? `正在扫描 ${targetCharName}（${i + 1}/${jobsToLoad.length}）：${spec.chatFile}…`
+                    : `正在加载 ${targetCharName} / ${spec.chatFile}…`;
+            }
+            if (spec.isCurrent) {
+                loadedJobs.push({
+                    charName: spec.charName,
+                    chatFile: spec.chatFile,
+                    isCurrent: true,
+                    meta: null,
+                    messages: ctx.chat,
+                });
+            } else if (charObj) {
+                try {
+                    const loaded = await fetchHistoryChatWithMeta(charObj, spec.chatFile);
+                    loadedJobs.push({
+                        charName: spec.charName,
+                        chatFile: spec.chatFile,
+                        isCurrent: false,
+                        meta: loaded.meta,
+                        messages: loaded.messages,
+                    });
+                } catch (err) {
+                    failedChats += 1;
+                    errorLog('[Chatu8ChatMigrator] 读取历史聊天失败:', spec.chatFile, err);
+                }
+            }
+        }
+        runScanForJobs();
+        if (failedChats > 0) {
+            showToast(doc, `有 ${failedChats} 个历史聊天读取失败，已跳过`, 'warning');
         }
     };
 
-    const onCharTargetChange = async () => {
-        const val = charSel?.value || '';
-        if (val === CURRENT_CHAT_SENTINEL && hasLiveChat) {
-            targetMode = 'current';
-            targetCharName = curInfo.charName || '';
-            targetChatFile = curInfo.chatFile || '';
-            loadedMeta = null;
-            loadedMessages = ctx.chat;
-            if (chatFileWrap) chatFileWrap.style.display = 'none';
-            runScanForLoaded();
-            return;
+    const populateChatsForChar = async (charName, { preferCurrent = false } = {}) => {
+        targetCharName = charName;
+        const isLiveChar = Boolean(hasLiveChat && curInfo.charName && curInfo.charName === charName);
+        const curBase = stripJsonlExt(curInfo.chatFile);
+        charHistoryFiles = [];
+        if (chatFileSel) {
+            chatFileSel.disabled = true;
+            chatFileSel.innerHTML = '<option value="">加载列表中…</option>';
         }
-        targetMode = 'history';
-        targetCharName = val;
-        if (chatFileWrap) chatFileWrap.style.display = '';
-        if (chatFileSel) chatFileSel.innerHTML = '<option value="">加载列表中…</option>';
+        let fetchedNames = [];
         try {
-            const list = await fetchChatListForCharacter(val);
-            if (!list.length) {
-                if (chatFileSel) chatFileSel.innerHTML = '<option value="">（该角色无历史聊天）</option>';
-                targetChatFile = '';
-                loadedMeta = null;
-                loadedMessages = [];
-                runScanForLoaded();
+            const list = await fetchChatListForCharacter(charName);
+            fetchedNames = list.map(it => it?.name).filter(Boolean);
+        } catch (err) {
+            if (!isLiveChar) {
+                if (chatFileSel) chatFileSel.innerHTML = '<option value="">（读取聊天列表失败）</option>';
+                targetChatVal = '';
+                loadedJobs = [];
+                allBranches = [];
+                scanSummary = emptySummary();
+                selectedKeys.clear();
+                renderList();
+                showToast(doc, `读取聊天列表失败：${err?.message || err}`, 'error');
                 return;
             }
-            if (chatFileSel) {
-                chatFileSel.innerHTML = list.map(it => `<option value="${escapeHtml(it.name)}">${escapeHtml(it.name)}</option>`).join('');
-            }
-            targetChatFile = list[0].name;
-            await loadHistoryChat(targetCharName, targetChatFile);
-        } catch (err) {
-            if (chatFileSel) chatFileSel.innerHTML = '<option value="">（读取聊天列表失败）</option>';
-            showToast(doc, `读取聊天列表失败：${err?.message || err}`, 'error');
         }
+
+        const otherHistory = fetchedNames.filter(n => !(isLiveChar && stripJsonlExt(n) === curBase));
+        charHistoryFiles = otherHistory;
+        const totalCount = (isLiveChar ? 1 : 0) + otherHistory.length;
+
+        if (chatFileSel) {
+            if (totalCount === 0) {
+                chatFileSel.innerHTML = '<option value="">（该角色无历史聊天）</option>';
+                chatFileSel.disabled = true;
+                targetChatVal = '';
+            } else {
+                const opts = [];
+                opts.push(`<option value="${ALL_CHAR_CHATS_SENTINEL}">该角色全部聊天（共 ${totalCount} 个）</option>`);
+                if (isLiveChar) {
+                    opts.push(`<option value="${CURRENT_CHAT_SENTINEL}">当前打开的聊天（${escapeHtml(curInfo.chatFile || '实时聊天')}）</option>`);
+                }
+                for (const name of otherHistory) {
+                    opts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
+                }
+                chatFileSel.innerHTML = opts.join('');
+                chatFileSel.disabled = false;
+                targetChatVal = (preferCurrent && isLiveChar) ? CURRENT_CHAT_SENTINEL : ALL_CHAR_CHATS_SENTINEL;
+                chatFileSel.value = targetChatVal;
+            }
+        }
+        await loadSelectedChats();
     };
 
-    charSel?.addEventListener('change', onCharTargetChange);
+    charSel?.addEventListener('change', () => {
+        populateChatsForChar(charSel.value || '', { preferCurrent: false });
+    });
     chatFileSel?.addEventListener('change', async () => {
-        targetChatFile = chatFileSel.value || '';
-        await loadHistoryChat(targetCharName, targetChatFile);
+        targetChatVal = chatFileSel.value || '';
+        await loadSelectedChats();
     });
 
     dialog.querySelector('[data-act="select-all"]')?.addEventListener('click', () => {
-        selectedKeys = new Set(planResult.floors.map(f => f.key));
+        selectedKeys = new Set(allBranches.map(f => f.uniqueKey));
         renderList();
     });
     dialog.querySelector('[data-act="select-none"]')?.addEventListener('click', () => {
@@ -529,8 +659,24 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
     };
 
     migrateBtn?.addEventListener('click', async () => {
-        const pickedBranches = planResult.floors.filter(f => selectedKeys.has(f.key));
+        const pickedBranches = allBranches.filter(f => selectedKeys.has(f.uniqueKey));
         if (pickedBranches.length === 0) return;
+
+        const branchesByJob = new Map();
+        for (const f of pickedBranches) {
+            if (!branchesByJob.has(f.jobIdx)) branchesByJob.set(f.jobIdx, []);
+            branchesByJob.get(f.jobIdx).push(f);
+        }
+        const affectedJobIndices = [...branchesByJob.keys()].sort((a, b) => a - b);
+
+        if (affectedJobIndices.length > 1) {
+            const ok = await confirmWithDialog(doc, {
+                title: '确认按角色批量迁移',
+                message: `即将向「${targetCharName}」的 ${affectedJobIndices.length} 个聊天写入迁移配图（共 ${pickedBranches.length} 个分支），跨聊天相同图片将按 SHA-256 自动去重复用。是否继续？`,
+                confirmText: '开始迁移',
+            });
+            if (!ok) return;
+        }
 
         const conflictMode = conflictSel?.value || 'skip';
         const stripTags = Boolean(stripTagsCb?.checked);
@@ -544,8 +690,16 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         const sessionHashMap = new Map();
         const verifiedExistsCache = new Map();
 
-        // 预热当前目标聊天中已有 ccore_images 图片的 SHA-256，确保重新迁移时 100% 复用原已迁文件不产生重复图
-        const existingPaths = collectExistingCcoreImagePaths(loadedMessages);
+        // 预热全部受影响聊天中已有 ccore_images 图片的 SHA-256，确保跨聊天/重新迁移时 100% 复用已迁文件
+        const existingPathSet = new Set();
+        for (const jobIdx of affectedJobIndices) {
+            const job = loadedJobs[jobIdx];
+            if (!job) continue;
+            for (const p of collectExistingCcoreImagePaths(job.messages)) {
+                existingPathSet.add(p);
+            }
+        }
+        const existingPaths = [...existingPathSet];
         if (existingPaths.length > 0) {
             for (let i = 0; i < existingPaths.length; i++) {
                 const p = existingPaths[i];
@@ -583,6 +737,8 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             return ok;
         };
 
+        let migratedChats = 0;
+        let migratedFloorsTotal = 0;
         let migratedBranches = 0;
         let skippedBranches = 0;
         let migratedSlots = 0;
@@ -590,7 +746,6 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         let copiedImages = 0;
         let reusedImages = 0;
         let failedImages = 0;
-        const affectedMesIds = new Set();
 
         const refreshStMessageDom = (mid, mes) => {
             if (!mes || typeof document === 'undefined') return;
@@ -617,129 +772,140 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                 .reduce((sum, f) => sum + f.imageCount, 0);
             let processedImages = 0;
 
-            for (const f of pickedBranches) {
-                if (conflictMode === 'skip' && f.hasExistingPlan) {
-                    skippedBranches += 1;
-                    continue;
-                }
+            for (const jobIdx of affectedJobIndices) {
+                const job = loadedJobs[jobIdx];
+                if (!job) continue;
+                const jobBranches = branchesByJob.get(jobIdx) || [];
+                let jobMigratedBranches = 0;
+                const affectedMesIds = new Set();
 
-                const uploadedBySlotIdx = [];
-                for (let sIdx = 0; sIdx < f.slots.length; sIdx++) {
-                    const slot = f.slots[sIdx];
-                    const slotImgs = [];
-                    if (slot.images.length === 0) {
-                        uploadedBySlotIdx.push(slotImgs);
+                for (const f of jobBranches) {
+                    if (conflictMode === 'skip' && f.hasExistingPlan) {
+                        skippedBranches += 1;
                         continue;
                     }
-                    for (const im of slot.images) {
-                        processedImages += 1;
-                        migrateBtn.textContent = `处理图片 ${processedImages}/${Math.max(1, totalToProcess)}…`;
-                        try {
-                            const blob = await loadChatu8ChatImageBlob(im);
-                            if (!blob) {
-                                failedImages += 1;
-                                continue;
-                            }
-                            const hash = await computeBlobSha256(blob);
-                            const candidatePath = sessionHashMap.get(hash) || findIndexedPathByHash(hash);
-                            if (candidatePath && await verifyExistingPath(candidatePath)) {
-                                slotImgs.push({
-                                    imageId: generateImageId('img'),
-                                    path: candidatePath,
-                                    seed: null,
-                                    createdAt: im.date || Date.now(),
-                                });
-                                sessionHashMap.set(hash, candidatePath);
-                                reusedImages += 1;
-                                continue;
-                            }
 
-                            const format = inferImageFormat(blob.type, im.path);
-                            const imgId = generateImageId('img');
-                            const uploaded = await uploadImage({
-                                image: blob,
-                                format,
-                                imageId: imgId,
-                                folder: IMAGE_FOLDERS.images,
-                            });
-                            if (uploaded?.path) {
-                                slotImgs.push({
-                                    imageId: uploaded.imageId,
-                                    path: uploaded.path,
-                                    seed: null,
-                                    createdAt: im.date || uploaded.createdAt,
+                    const uploadedBySlotIdx = [];
+                    for (let sIdx = 0; sIdx < f.slots.length; sIdx++) {
+                        const slot = f.slots[sIdx];
+                        const slotImgs = [];
+                        if (slot.images.length === 0) {
+                            uploadedBySlotIdx.push(slotImgs);
+                            continue;
+                        }
+                        for (const im of slot.images) {
+                            processedImages += 1;
+                            migrateBtn.textContent = `处理图片 ${processedImages}/${Math.max(1, totalToProcess)}…`;
+                            try {
+                                const blob = await loadChatu8ChatImageBlob(im);
+                                if (!blob) {
+                                    failedImages += 1;
+                                    continue;
+                                }
+                                const hash = await computeBlobSha256(blob);
+                                const candidatePath = sessionHashMap.get(hash) || findIndexedPathByHash(hash);
+                                if (candidatePath && await verifyExistingPath(candidatePath)) {
+                                    slotImgs.push({
+                                        imageId: generateImageId('img'),
+                                        path: candidatePath,
+                                        seed: null,
+                                        createdAt: im.date || Date.now(),
+                                    });
+                                    sessionHashMap.set(hash, candidatePath);
+                                    reusedImages += 1;
+                                    continue;
+                                }
+
+                                const format = inferImageFormat(blob.type, im.path);
+                                const imgId = generateImageId('img');
+                                const uploaded = await uploadImage({
+                                    image: blob,
+                                    format,
+                                    imageId: imgId,
+                                    folder: IMAGE_FOLDERS.images,
                                 });
-                                sessionHashMap.set(hash, uploaded.path);
-                                verifiedExistsCache.set(uploaded.path, true);
-                                registerImageContentHash(hash, uploaded.path);
-                                copiedImages += 1;
-                            } else {
+                                if (uploaded?.path) {
+                                    slotImgs.push({
+                                        imageId: uploaded.imageId,
+                                        path: uploaded.path,
+                                        seed: null,
+                                        createdAt: im.date || uploaded.createdAt,
+                                    });
+                                    sessionHashMap.set(hash, uploaded.path);
+                                    verifiedExistsCache.set(uploaded.path, true);
+                                    registerImageContentHash(hash, uploaded.path);
+                                    copiedImages += 1;
+                                } else {
+                                    failedImages += 1;
+                                }
+                            } catch (err) {
                                 failedImages += 1;
+                                errorLog('[Chatu8ChatMigrator] 复制图片失败:', im.path || im.uuid, err);
                             }
-                        } catch (err) {
-                            failedImages += 1;
-                            errorLog('[Chatu8ChatMigrator] 复制图片失败:', im.path || im.uuid, err);
+                        }
+                        uploadedBySlotIdx.push(slotImgs);
+                    }
+
+                    const plan = buildMigratedImagePlan(f, uploadedBySlotIdx, { defaultSize });
+                    if (!plan.slots || plan.slots.length === 0) continue;
+
+                    const writeMode = conflictMode === 'overwrite' ? 'overwrite' : 'append';
+                    const savedSwipeId = job.isCurrent
+                        ? saveImagePlan(f.mesId, f.outerSwipeId, plan, { mode: writeMode })
+                        : writePlanToHistoryMessage(job.messages[f.mesId], f.outerSwipeId, plan, { mode: writeMode });
+
+                    if (savedSwipeId >= 0) {
+                        jobMigratedBranches += 1;
+                        migratedBranches += 1;
+                        migratedSlots += plan.slots.length;
+                        migratedPromptOnlySlots += plan.slots.filter(s => !Array.isArray(s.images) || s.images.length === 0).length;
+                        affectedMesIds.add(f.mesId);
+                        if (stripTags) {
+                            const mes = job.messages[f.mesId];
+                            if (mes) {
+                                if (Array.isArray(mes.swipes) && typeof mes.swipes[f.outerSwipeId] === 'string') {
+                                    mes.swipes[f.outerSwipeId] = stripChatu8TagsFromBody(mes.swipes[f.outerSwipeId], { startTag, endTag });
+                                }
+                                if (f.isActiveSwipe) {
+                                    if (typeof mes.mes === 'string') {
+                                        mes.mes = stripChatu8TagsFromBody(mes.mes, { startTag, endTag });
+                                    }
+                                    if (typeof mes.extra?.display_text === 'string') {
+                                        mes.extra.display_text = stripChatu8TagsFromBody(mes.extra.display_text, { startTag, endTag });
+                                    }
+                                }
+                            }
                         }
                     }
-                    uploadedBySlotIdx.push(slotImgs);
                 }
 
-                const plan = buildMigratedImagePlan(f, uploadedBySlotIdx, { defaultSize });
-                if (!plan.slots || plan.slots.length === 0) continue;
-
-                const writeMode = conflictMode === 'overwrite' ? 'overwrite' : 'append';
-                const savedSwipeId = targetMode === 'current'
-                    ? saveImagePlan(f.mesId, f.outerSwipeId, plan, { mode: writeMode })
-                    : writePlanToHistoryMessage(loadedMessages[f.mesId], f.outerSwipeId, plan, { mode: writeMode });
-
-                if (savedSwipeId >= 0) {
-                    migratedBranches += 1;
-                    migratedSlots += plan.slots.length;
-                    migratedPromptOnlySlots += plan.slots.filter(s => !Array.isArray(s.images) || s.images.length === 0).length;
-                    affectedMesIds.add(f.mesId);
-                    if (stripTags) {
-                        const mes = loadedMessages[f.mesId];
-                        if (mes) {
-                            if (Array.isArray(mes.swipes) && typeof mes.swipes[f.outerSwipeId] === 'string') {
-                                mes.swipes[f.outerSwipeId] = stripChatu8TagsFromBody(mes.swipes[f.outerSwipeId], { startTag, endTag });
-                            }
-                            if (f.isActiveSwipe) {
-                                if (typeof mes.mes === 'string') {
-                                    mes.mes = stripChatu8TagsFromBody(mes.mes, { startTag, endTag });
-                                }
-                                if (typeof mes.extra?.display_text === 'string') {
-                                    mes.extra.display_text = stripChatu8TagsFromBody(mes.extra.display_text, { startTag, endTag });
-                                }
-                            }
+                if (jobMigratedBranches > 0) {
+                    migratedChats += 1;
+                    migratedFloorsTotal += affectedMesIds.size;
+                    if (job.isCurrent) {
+                        affectedMesIds.forEach(mid => {
+                            if (stripTags) refreshStMessageDom(mid, job.messages[mid]);
+                            try { renderInlineImagesForMessage(mid); } catch { /* 忽略 */ }
+                        });
+                        try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                        try { syncCurrentOpenChatToImageIndex(); } catch { /* 忽略 */ }
+                    } else {
+                        const charObj = realChars.find(c => c.name === job.charName);
+                        if (charObj && job.chatFile) {
+                            await saveHistoryChatWithMeta(charObj, job.chatFile, job.meta, job.messages);
+                            try {
+                                syncChatToImageIndex({
+                                    charName: job.charName,
+                                    chatName: job.chatFile,
+                                    messages: job.messages,
+                                });
+                            } catch { /* 忽略 */ }
                         }
                     }
                 }
             }
 
-            if (migratedBranches > 0) {
-                if (targetMode === 'current') {
-                    affectedMesIds.forEach(mid => {
-                        if (stripTags) refreshStMessageDom(mid, loadedMessages[mid]);
-                        try { renderInlineImagesForMessage(mid); } catch { /* 忽略 */ }
-                    });
-                    try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
-                    try { syncCurrentOpenChatToImageIndex(); } catch { /* 忽略 */ }
-                } else {
-                    const charObj = realChars.find(c => c.name === targetCharName);
-                    if (charObj && targetChatFile) {
-                        await saveHistoryChatWithMeta(charObj, targetChatFile, loadedMeta, loadedMessages);
-                        try {
-                            syncChatToImageIndex({
-                                charName: targetCharName,
-                                chatName: targetChatFile,
-                                messages: loadedMessages,
-                            });
-                        } catch { /* 忽略 */ }
-                    }
-                }
-            }
-
-            const msg = `聊天图片迁移完成：迁入 ${migratedBranches} 个分支（跳过 ${skippedBranches}），共建立 ${migratedSlots} 个槽位`
+            const msg = `聊天图片迁移完成：处理 ${migratedChats} 个聊天、${migratedBranches} 个分支（跳过 ${skippedBranches}），共建立 ${migratedSlots} 个槽位`
                 + (migratedPromptOnlySlots > 0 ? `（含 ${migratedPromptOnlySlots} 个纯提示词槽位）` : '')
                 + `，新复制 ${copiedImages} 张，去重复用 ${reusedImages} 张`
                 + (failedImages > 0 ? `，失败 ${failedImages} 张` : '')
@@ -748,7 +914,8 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             showToast(doc, msg, failedImages > 0 && copiedImages === 0 && reusedImages === 0 ? 'warning' : 'success');
             onSummary?.(msg, false);
             onMigrated?.({
-                migratedFloors: affectedMesIds.size,
+                migratedChats,
+                migratedFloors: migratedFloorsTotal,
                 migratedBranches,
                 migratedSlots,
                 migratedPromptOnlySlots,
@@ -774,9 +941,7 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
     doc.body.appendChild(dialog);
     dialog.showModal();
 
-    if (hasLiveChat) {
-        runScanForLoaded();
-    } else {
-        onCharTargetChange();
+    if (targetCharName) {
+        await populateChatsForChar(targetCharName, { preferCurrent: hasLiveChat && curInfo.charName === targetCharName });
     }
 }

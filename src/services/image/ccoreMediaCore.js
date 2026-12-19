@@ -25,34 +25,23 @@ export function makeCcoreFavKey(rawPath) {
     return clean ? `ccore:${clean}` : '';
 }
 
-function readOuterSwipeNodeFromMes(mes) {
-    if (!mes || typeof mes !== 'object') return { outerSwipeId: 0, node: null };
-    const bagContainer = mes.ccore || mes.extra?.ccore || null;
-    const genBag = bagContainer?.generators?.[IMAGE_GEN_BUCKET_KEY];
-    if (!genBag || typeof genBag !== 'object') {
-        return { outerSwipeId: mes.swipe_id ?? 0, node: null };
-    }
-    const outerSwipeId = mes.swipe_id ?? 0;
-    const node = genBag[String(outerSwipeId)] ?? genBag[outerSwipeId] ?? null;
-    return { outerSwipeId, node };
+function listSortedNumericKeys(obj) {
+    if (!obj || typeof obj !== 'object') return [];
+    return Object.keys(obj)
+        .map(key => ({ key, num: Number(key) }))
+        .filter(it => Number.isFinite(it.num))
+        .sort((a, b) => a.num - b.num);
 }
 
-function pickActivePlanEntry(outerNode) {
-    if (!outerNode || typeof outerNode !== 'object') return null;
-    const swipes = outerNode.swipes;
-    if (!swipes || typeof swipes !== 'object') return null;
-
-    const ids = Object.keys(swipes)
-        .map(k => Number(k))
-        .filter(n => !Number.isNaN(n))
-        .sort((a, b) => a - b);
-    if (ids.length === 0) return null;
-
-    let activeId = Number(outerNode.swipe_id);
-    if (Number.isNaN(activeId) || swipes[activeId] === undefined) {
-        activeId = ids[ids.length - 1];
+function resolveActiveSwipeId(node, sortedEntries) {
+    if (!node || typeof node !== 'object' || !Array.isArray(sortedEntries) || sortedEntries.length === 0) {
+        return null;
     }
-    return { planSwipeId: activeId, rawPlan: swipes[activeId] };
+    const rawId = Number(node.swipe_id);
+    if (Number.isFinite(rawId) && sortedEntries.some(e => e.num === rawId)) {
+        return rawId;
+    }
+    return sortedEntries[sortedEntries.length - 1].num;
 }
 
 function pushPlanSlots(results, plan, {
@@ -64,6 +53,7 @@ function pushPlanSlots(results, plan, {
     chatName,
     extraGenName = '',
     extraVersionId = null,
+    isActiveBranch = true,
 }) {
     for (let slotIdx = 0; slotIdx < plan.slots.length; slotIdx++) {
         const slot = plan.slots[slotIdx];
@@ -98,7 +88,7 @@ function pushPlanSlots(results, plan, {
                 path: cleanPath,
                 seed: img.seed ?? null,
                 createdAt: Number(img.createdAt) || 0,
-                isActive: img.imageId === slot.activeImageId,
+                isActive: Boolean(isActiveBranch) && img.imageId === slot.activeImageId,
                 imgIndex: imgIdx,
                 totalInSlot: imgs.length,
                 promptSummary,
@@ -118,9 +108,9 @@ function pushPlanSlots(results, plan, {
 }
 
 /**
- * 收集当前聊天全部本插件楼层配图资产（含正文插图与番外内嵌配图）
+ * 收集当前聊天全部本插件楼层配图资产（默认覆盖全部外层 swipe 与全部配图方案版本，含正文插图与番外内嵌配图）
  * @param {Array<Object>} chatMessages
- * @param {{ chatId?: string, chatName?: string, characterName?: string, defaultSize?: string }} [options]
+ * @param {{ chatId?: string, chatName?: string, characterName?: string, defaultSize?: string, includeAllSwipes?: boolean, includeAllPlanVersions?: boolean }} [options]
  * @returns {Array<Object>}
  */
 export function collectChatCcoreImages(chatMessages = [], {
@@ -128,6 +118,8 @@ export function collectChatCcoreImages(chatMessages = [], {
     chatName = '',
     characterName = '',
     defaultSize = '832x1216',
+    includeAllSwipes = true,
+    includeAllPlanVersions = true,
 } = {}) {
     const messages = Array.isArray(chatMessages) ? chatMessages : [];
     const results = [];
@@ -138,53 +130,81 @@ export function collectChatCcoreImages(chatMessages = [], {
         const speaker = mes.is_user
             ? (mes.name || '用户')
             : (mes.name || characterName || '角色');
-
-        const { outerSwipeId, node } = readOuterSwipeNodeFromMes(mes);
-        const active = pickActivePlanEntry(node);
-        if (active && active.rawPlan) {
-            const plan = normalizeImagePlan(active.rawPlan, { defaultSize });
-            pushPlanSlots(results, plan, {
-                mesId,
-                outerSwipeId,
-                planSwipeId: active.planSwipeId,
-                speaker,
-                chatId,
-                chatName,
-            });
-        }
+        const currentOuterSwipeId = Number.isFinite(Number(mes.swipe_id)) ? Math.trunc(Number(mes.swipe_id)) : 0;
 
         const bagContainer = mes.ccore || mes.extra?.ccore || null;
         const gens = bagContainer?.generators;
         if (!gens || typeof gens !== 'object') continue;
 
+        // 1. 正文插图（遍历全部外层 swipe 与全部配图方案版本）
+        const imgGenBag = gens[IMAGE_GEN_BUCKET_KEY];
+        if (imgGenBag && typeof imgGenBag === 'object') {
+            const outerEntries = listSortedNumericKeys(imgGenBag)
+                .filter(e => includeAllSwipes || e.num === currentOuterSwipeId);
+            for (const { key: outerKey, num: outerSwipeId } of outerEntries) {
+                const outerNode = imgGenBag[outerKey];
+                const planEntries = listSortedNumericKeys(outerNode?.swipes);
+                if (planEntries.length === 0) continue;
+                const activePlanId = resolveActiveSwipeId(outerNode, planEntries);
+                const iterPlans = includeAllPlanVersions
+                    ? planEntries
+                    : planEntries.filter(p => p.num === activePlanId);
+                for (const { key: planKey, num: planSwipeId } of iterPlans) {
+                    const rawPlan = outerNode.swipes[planKey];
+                    if (!rawPlan) continue;
+                    const plan = normalizeImagePlan(rawPlan, { defaultSize });
+                    pushPlanSlots(results, plan, {
+                        mesId,
+                        outerSwipeId,
+                        planSwipeId,
+                        speaker,
+                        chatId,
+                        chatName,
+                        isActiveBranch: (outerSwipeId === currentOuterSwipeId) && (planSwipeId === activePlanId),
+                    });
+                }
+            }
+        }
+
+        // 2. 番外内嵌配图（遍历全部外层 swipe、全部番外版本与全部配图方案版本）
         for (const genName of Object.keys(gens)) {
             if (genName === 'modules' || genName === IMAGE_GEN_BUCKET_KEY) continue;
             const genBag = gens[genName];
-            const outerNode = genBag?.[String(outerSwipeId)] ?? genBag?.[outerSwipeId] ?? null;
-            const swipes = outerNode?.swipes;
-            if (!swipes || typeof swipes !== 'object') continue;
+            if (!genBag || typeof genBag !== 'object') continue;
+            const outerEntries = listSortedNumericKeys(genBag)
+                .filter(e => includeAllSwipes || e.num === currentOuterSwipeId);
+            for (const { key: outerKey, num: outerSwipeId } of outerEntries) {
+                const outerNode = genBag[outerKey];
+                const verEntries = listSortedNumericKeys(outerNode?.swipes);
+                if (verEntries.length === 0) continue;
 
-            const verIds = Object.keys(swipes)
-                .map(Number)
-                .filter(Number.isFinite)
-                .sort((a, b) => a - b);
-
-            for (const extraVersionId of verIds) {
-                const verEntry = swipes[String(extraVersionId)] ?? swipes[extraVersionId];
-                if (!verEntry || typeof verEntry !== 'object' || !verEntry.images) continue;
-                const extraActive = pickActivePlanEntry(verEntry.images);
-                if (!extraActive || !extraActive.rawPlan) continue;
-                const plan = normalizeImagePlan(extraActive.rawPlan, { defaultSize });
-                pushPlanSlots(results, plan, {
-                    mesId,
-                    outerSwipeId,
-                    planSwipeId: extraActive.planSwipeId,
-                    speaker: `${speaker} · 番外:${genName}`,
-                    chatId,
-                    chatName,
-                    extraGenName: genName,
-                    extraVersionId,
-                });
+                for (const { key: verKey, num: extraVersionId } of verEntries) {
+                    const verEntry = outerNode.swipes[verKey];
+                    if (!verEntry || typeof verEntry !== 'object' || !verEntry.images) continue;
+                    const extraPlanEntries = listSortedNumericKeys(verEntry.images?.swipes);
+                    if (extraPlanEntries.length === 0) continue;
+                    const activeExtraPlanId = resolveActiveSwipeId(verEntry.images, extraPlanEntries);
+                    const iterExtraPlans = includeAllPlanVersions
+                        ? extraPlanEntries
+                        : extraPlanEntries.filter(p => p.num === activeExtraPlanId);
+                    for (const { key: planKey, num: planSwipeId } of iterExtraPlans) {
+                        const rawPlan = verEntry.images.swipes[planKey];
+                        if (!rawPlan) continue;
+                        const plan = normalizeImagePlan(rawPlan, { defaultSize });
+                        pushPlanSlots(results, plan, {
+                            mesId,
+                            outerSwipeId,
+                            planSwipeId,
+                            speaker: `${speaker} · 番外:${genName}`,
+                            chatId,
+                            chatName,
+                            extraGenName: genName,
+                            extraVersionId,
+                            isActiveBranch: (outerSwipeId === currentOuterSwipeId)
+                                && (planSwipeId === activeExtraPlanId),
+                        });
+                    }
+                }
             }
         }
     }

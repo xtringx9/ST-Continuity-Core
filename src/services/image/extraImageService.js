@@ -31,7 +31,11 @@ import {
     appendImageToExtraSlot,
     removeImageFromExtraSlot,
 } from './extraImageStore.js';
-import { recordIndexedImage, removeIndexedImages } from '../../singleton/imageIndexStore.js';
+import {
+    recordIndexedImage,
+    countOtherIndexedRefs,
+    removeIndexedImageRef,
+} from '../../singleton/imageIndexStore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -212,8 +216,21 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
     const plan = readExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
     const slot = plan?.slots?.find(s => s && s.slotId === slotId);
     const targetImg = slot?.images?.find(img => img && img.imageId === imageId) || null;
+    const details = getCurrentChatDetails?.() || {};
+    const refScope = {
+        charName: details?.characterName || '',
+        chatName: details?.sessionName || '',
+        mesId,
+        outerSwipeId,
+        planSwipeId,
+        slotId,
+        imageId,
+        extraGenName: genName,
+        extraVersionId,
+    };
+    const otherRefs = targetImg?.path ? countOtherIndexedRefs(targetImg.path, refScope) : 0;
 
-    if (deleteDiskFile && targetImg?.path) {
+    if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
         try {
             await deleteImage(targetImg.path);
         } catch (err) {
@@ -223,7 +240,7 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
 
     const { updated } = removeImageFromExtraSlot(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, imageId);
     if (targetImg?.path) {
-        try { removeIndexedImages([targetImg.path]); } catch { /* 忽略 */ }
+        try { removeIndexedImageRef(targetImg.path, refScope); } catch { /* 忽略 */ }
     }
     return updated;
 }

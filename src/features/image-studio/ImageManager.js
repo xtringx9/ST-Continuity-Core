@@ -20,6 +20,7 @@ import { showToast } from '../../shared/Toast.js';
 import { scanCurrentChat, getChatScanForCurrentChat, getAllChatScans, setChatScanDoc } from './ChatScan.js';
 import { getMediaSource, MEDIA_SOURCE_EVENT } from './mediaSourceState.js';
 import {
+    normalizeMediaPath,
     collectChatCcoreImages,
     collectCharacterAvatarAssets,
     collectOutfitPreviewAssets,
@@ -31,8 +32,8 @@ import {
     toggleCcoreImageFavorite,
 } from '../../services/image/imageFavoriteBridge.js';
 import { toFetchUrl, IMAGE_FOLDERS, listImages, deleteImage } from '../../shared/imageBridge.js';
-import { computeOrphanDiskImages } from '../../services/image/imageIndexCore.js';
-import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, syncCurrentOpenChatToImageIndex, saveImageIndexNow } from '../../singleton/imageIndexStore.js';
+import { computeOrphanDiskImages, expandAllIndexedImageRefs, getImageIndexRefs } from '../../services/image/imageIndexCore.js';
+import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, countOtherIndexedRefs, syncCurrentOpenChatToImageIndex, saveImageIndexNow } from '../../singleton/imageIndexStore.js';
 import { switchSlotActiveImage } from '../../services/image/imagePlanStore.js';
 import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
 import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
@@ -2240,6 +2241,21 @@ function syncImgAsideLayout() {
     }
 }
 
+function buildCcoreRefDisplayKey(rec) {
+    return [
+        rec.path,
+        rec.charName || '',
+        rec.chatName || '',
+        rec.mesId ?? 0,
+        rec.outerSwipeId ?? 0,
+        rec.planSwipeId ?? 0,
+        rec.extraGenName || '',
+        rec.extraVersionId ?? '',
+        rec.slotId || '',
+        rec.imageId || '',
+    ].join('\0');
+}
+
 function collectMergedCcoreChatImages() {
     const ctx = getStContextForManager();
     const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
@@ -2248,18 +2264,35 @@ function collectMergedCcoreChatImages() {
     if (curChar && curChat && chatArr.length > 0) {
         try { syncCurrentOpenChatToImageIndex({ silent: true }); } catch { /* 忽略 */ }
     }
+    const idx = getImageIndex();
     const liveList = (curChar && curChat && chatArr.length > 0)
         ? collectChatCcoreImages(chatArr, { chatId: curChat, chatName: curChat, characterName: curChar })
         : [];
     const mergedMap = new Map();
     for (const a of liveList) {
-        mergedMap.set(a.path, { ...a, charName: curChar, chatName: curChat, isLive: true });
+        const refs = getImageIndexRefs(idx, a.path);
+        const distinctChats = new Set(refs.map(r => `${r.charName}\0${r.chatName}`)).size;
+        const item = {
+            ...a,
+            charName: curChar,
+            chatName: curChat,
+            isLive: true,
+            sharedRefCount: Math.max(1, refs.length),
+            sharedChatCount: Math.max(1, distinctChats),
+        };
+        mergedMap.set(buildCcoreRefDisplayKey(item), item);
     }
-    const idxItems = getImageIndex()?.items || {};
-    for (const rec of Object.values(idxItems)) {
-        if (!rec?.path || mergedMap.has(rec.path)) continue;
+    for (const rec of expandAllIndexedImageRefs(idx)) {
+        if (!rec?.path) continue;
         if (curChar && curChat && rec.charName === curChar && rec.chatName === curChat) continue;
-        mergedMap.set(rec.path, { ...rec, key: `ccore:${rec.path}`, cat: 'ccore_chat', isLive: false });
+        const refKey = buildCcoreRefDisplayKey(rec);
+        if (mergedMap.has(refKey)) continue;
+        mergedMap.set(refKey, {
+            ...rec,
+            key: `ccore:${rec.path}@${rec.charName}/${rec.chatName}#${rec.mesId}:${rec.outerSwipeId}:${rec.planSwipeId}:${rec.extraGenName || ''}:${rec.slotId}:${rec.imageId || ''}`,
+            cat: 'ccore_chat',
+            isLive: false,
+        });
     }
     return [...mergedMap.values()];
 }
@@ -2317,16 +2350,22 @@ function renderCcoreChatAsideAndSelect(allChatImages) {
     const chatSel = doc.getElementById('np-img-chat-select');
     if (!listEl) return;
 
-    const countsByChar = new Map();
-    const chatsByChar = new Map();
+    const pathsAll = new Set();
+    const pathsByChar = new Map();
+    const chatPathsByChar = new Map();
     for (const im of allChatImages) {
         if (chatOnlyCurrent && !im.isActive) continue;
         const cName = String(im.charName || '').trim() || '未关联角色';
         const sName = String(im.chatName || '').trim() || '未关联聊天';
-        countsByChar.set(cName, (countsByChar.get(cName) || 0) + 1);
-        if (!chatsByChar.has(cName)) chatsByChar.set(cName, new Map());
-        const cm = chatsByChar.get(cName);
-        cm.set(sName, (cm.get(sName) || 0) + 1);
+        const imgKey = normalizeMediaPath(im.path || '') || String(im.key || '');
+        if (!imgKey) continue;
+        pathsAll.add(imgKey);
+        if (!pathsByChar.has(cName)) pathsByChar.set(cName, new Set());
+        pathsByChar.get(cName).add(imgKey);
+        if (!chatPathsByChar.has(cName)) chatPathsByChar.set(cName, new Map());
+        const cm = chatPathsByChar.get(cName);
+        if (!cm.has(sName)) cm.set(sName, new Set());
+        cm.get(sName).add(imgKey);
     }
 
     const realChars = listRealCharacters();
@@ -2336,12 +2375,12 @@ function renderCcoreChatAsideAndSelect(allChatImages) {
         mergedChars.set(rc.name, {
             name: rc.name,
             avatarUrl: rc.avatar ? getAvatarThumbUrl(rc.avatar) : '',
-            count: countsByChar.get(rc.name) || 0,
+            count: pathsByChar.get(rc.name)?.size || 0,
         });
     }
-    for (const [cName, cnt] of countsByChar.entries()) {
+    for (const [cName, pathSet] of pathsByChar.entries()) {
         if (!mergedChars.has(cName)) {
-            mergedChars.set(cName, { name: cName, avatarUrl: '', count: cnt });
+            mergedChars.set(cName, { name: cName, avatarUrl: '', count: pathSet.size });
         }
     }
 
@@ -2351,7 +2390,7 @@ function renderCcoreChatAsideAndSelect(allChatImages) {
         ccoreSelectedChatName = '';
     }
 
-    const totalCount = [...countsByChar.values()].reduce((s, n) => s + n, 0);
+    const totalCount = pathsAll.size;
     const kw = ccoreAsideSearch.trim().toLowerCase();
 
     listEl.innerHTML = '';
@@ -2405,12 +2444,14 @@ function renderCcoreChatAsideAndSelect(allChatImages) {
             chatSel.style.display = 'none';
             chatSel.innerHTML = '<option value="">全部聊天</option>';
         } else {
-            const cm = chatsByChar.get(ccoreSelectedCharName) || new Map();
-            const entries = [...cm.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+            const cm = chatPathsByChar.get(ccoreSelectedCharName) || new Map();
+            const entries = [...cm.entries()]
+                .map(([chatName, pathSet]) => [chatName, pathSet.size])
+                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
             if (ccoreSelectedChatName && !cm.has(ccoreSelectedChatName)) {
                 ccoreSelectedChatName = '';
             }
-            const charTotal = entries.reduce((s, [, n]) => s + n, 0);
+            const charTotal = pathsByChar.get(ccoreSelectedCharName)?.size || 0;
             chatSel.innerHTML = `<option value="">全部聊天 (${charTotal})</option>`
                 + entries.map(([chatName, cnt]) => `<option value="${escapeHtmlAttr(chatName)}"${chatName === ccoreSelectedChatName ? ' selected' : ''}>${escapeHtmlAttr(chatName)} (${cnt})</option>`).join('');
             chatSel.style.display = entries.length > 0 ? '' : 'none';
@@ -2800,29 +2841,52 @@ function buildCcoreGroups() {
         return true;
     });
 
-    const toDisplayImg = (a) => ({
-        source: 'ccore',
-        ccoreCat: 'ccore_chat',
-        ccoreItem: a,
-        key: a.key,
-        title: `${a.extraGenName ? `番外:${a.extraGenName} · ` : ''}${a.slotId} · ${a.promptSummary}`,
-        path: a.path,
-        date: a.createdAt || 0,
-        isCurrent: a.isActive,
-        meta: {
-            resolvedPrompt: a.promptSummary,
-            yushe: a.presetId,
-            seed: a.seed ?? '',
-        },
-    });
+    const swipesByFloor = new Map();
+    for (const a of filtered) {
+        const fKey = `${a.charName}::${a.chatName}::${a.mesId}`;
+        if (!swipesByFloor.has(fKey)) swipesByFloor.set(fKey, new Set());
+        swipesByFloor.get(fKey).add(Number(a.outerSwipeId) || 0);
+    }
+
+    const toDisplayImg = (a) => {
+        const fKey = `${a.charName}::${a.chatName}::${a.mesId}`;
+        const outerSwipeNum = Number(a.outerSwipeId) || 0;
+        const showSwipeTag = outerSwipeNum > 0 || (swipesByFloor.get(fKey)?.size || 0) > 1;
+        const swipePrefix = showSwipeTag ? `Swipe ${outerSwipeNum + 1} · ` : '';
+        return {
+            source: 'ccore',
+            ccoreCat: 'ccore_chat',
+            ccoreItem: a,
+            key: a.key,
+            title: `${swipePrefix}${a.extraGenName ? `番外:${a.extraGenName} · ` : ''}${a.slotId} · ${a.promptSummary}`,
+            path: a.path,
+            date: a.createdAt || 0,
+            isCurrent: a.isActive,
+            meta: {
+                resolvedPrompt: a.promptSummary,
+                yushe: a.presetId,
+                seed: a.seed ?? '',
+            },
+        };
+    };
 
     if (ccoreChatViewMode === 'stream') {
         if (filtered.length === 0) return [];
-        const sorted = [...filtered].sort((a, b) => (
+        const sortedRaw = [...filtered].sort((a, b) => (
             (Number(a.mesId) - Number(b.mesId))
             || (Number(a.slotIndex || 0) - Number(b.slotIndex || 0))
             || (Number(a.createdAt || 0) - Number(b.createdAt || 0))
         ));
+        let sorted = sortedRaw;
+        if (!ccoreSelectedChatName) {
+            const seenPaths = new Set();
+            sorted = sortedRaw.filter((item) => {
+                const normPath = normalizeMediaPath(item?.path || '');
+                if (!normPath || seenPaths.has(normPath)) return false;
+                seenPaths.add(normPath);
+                return true;
+            });
+        }
         const streamLabel = ccoreSelectedCharName
             ? (ccoreSelectedChatName ? `${ccoreSelectedChatName}（连续流 · ${sorted.length}张）` : `${ccoreSelectedCharName}（连续流 · ${sorted.length}张）`)
             : `全部文内插图（连续流 · ${sorted.length}张）`;
@@ -3030,11 +3094,31 @@ async function deleteCcoreImagesList(items) {
         showToast(doc, '仅支持在此删除正文插图或孤立图片，头像/服装/画风图请至对应管理页移除', 'warning');
         return false;
     }
+    const livePreviewItems = chatItems.filter(im => im.ccoreItem?.isLive !== false);
+    const sharedCount = livePreviewItems.filter((im) => {
+        const c = im.ccoreItem;
+        if (!c?.path) return false;
+        const scope = {
+            charName: c.charName || '',
+            chatName: c.chatName || '',
+            mesId: c.mesId,
+            outerSwipeId: c.outerSwipeId,
+            planSwipeId: c.planSwipeId,
+            slotId: c.slotId,
+            imageId: c.imageId,
+            ...(c.extraGenName ? { extraGenName: c.extraGenName, extraVersionId: c.extraVersionId } : {}),
+        };
+        return countOtherIndexedRefs(c.path, scope) > 0;
+    }).length;
+    const sharedHint = sharedCount > 0
+        ? `其中 ${sharedCount} 张图同时被其他聊天/槽位引用，将仅解除当前聊天引用并保留磁盘文件。`
+        : '';
     const ok = await confirmWithDialog(doc, {
         title: '删除图片',
         message: chatItems.length === 1
-            ? '确定删除这张正文插图？（将同步删除磁盘文件）'
-            : `确定批量删除选中的 ${chatItems.length} 张正文插图？（将同步删除磁盘文件）`,
+            ? (sharedCount > 0 ? '确定移除这张正文插图引用？' : '确定删除这张正文插图？（将同步删除磁盘文件）')
+            : `确定批量处理选中的 ${chatItems.length} 张正文插图？`,
+        hint: sharedHint,
         confirmText: '确认删除',
     });
     if (!ok) return false;

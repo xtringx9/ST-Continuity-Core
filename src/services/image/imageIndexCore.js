@@ -9,7 +9,7 @@ import {
     collectPresetPreviewAssets,
 } from './ccoreMediaCore.js';
 
-export const IMAGE_INDEX_VERSION = 1;
+export const IMAGE_INDEX_VERSION = 2;
 
 export function createEmptyImageIndex() {
     return {
@@ -20,8 +20,121 @@ export function createEmptyImageIndex() {
     };
 }
 
+function normalizeImageRef(raw, fallback = null) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const fb = fallback && typeof fallback === 'object' ? fallback : {};
+    const ref = {
+        charName: String(src.charName ?? src.characterName ?? fb.charName ?? fb.characterName ?? '').trim(),
+        chatName: String(src.chatName ?? src.chatId ?? fb.chatName ?? fb.chatId ?? '').trim(),
+        mesId: Number.isFinite(Number(src.mesId ?? fb.mesId)) ? Math.trunc(Number(src.mesId ?? fb.mesId)) : 0,
+        outerSwipeId: Number.isFinite(Number(src.outerSwipeId ?? fb.outerSwipeId)) ? Math.trunc(Number(src.outerSwipeId ?? fb.outerSwipeId)) : 0,
+        planSwipeId: Number.isFinite(Number(src.planSwipeId ?? fb.planSwipeId)) ? Math.trunc(Number(src.planSwipeId ?? fb.planSwipeId)) : 0,
+        slotId: String(src.slotId ?? fb.slotId ?? '').trim(),
+        slotIndex: Number.isFinite(Number(src.slotIndex ?? fb.slotIndex)) ? Math.trunc(Number(src.slotIndex ?? fb.slotIndex)) : 0,
+        imageId: String(src.imageId ?? fb.imageId ?? '').trim(),
+        promptSummary: String(src.promptSummary ?? fb.promptSummary ?? '').trim(),
+        presetId: String(src.presetId ?? fb.presetId ?? '').trim(),
+        seed: (src.seed !== null && src.seed !== undefined && src.seed !== '')
+            ? Number(src.seed)
+            : ((fb.seed !== null && fb.seed !== undefined && fb.seed !== '') ? Number(fb.seed) : null),
+        createdAt: Number(src.createdAt ?? fb.createdAt) || 0,
+        isActive: Boolean(src.isActive ?? fb.isActive),
+        speaker: String(src.speaker ?? fb.speaker ?? '').trim(),
+    };
+    const extraGenName = String(src.extraGenName ?? fb.extraGenName ?? '').trim();
+    if (extraGenName) {
+        ref.extraGenName = extraGenName;
+        ref.extraVersionId = src.extraVersionId ?? fb.extraVersionId ?? null;
+    }
+    return ref;
+}
+
+function buildImageRefKey(ref) {
+    return [
+        ref.charName,
+        ref.chatName,
+        ref.mesId,
+        ref.outerSwipeId,
+        ref.planSwipeId,
+        ref.extraGenName || '',
+        ref.extraVersionId ?? '',
+        ref.slotId,
+        ref.imageId || '',
+    ].join('\0');
+}
+
+function compareImageRefs(a, b) {
+    return a.charName.localeCompare(b.charName, 'zh-CN')
+        || a.chatName.localeCompare(b.chatName, 'zh-CN')
+        || (a.mesId - b.mesId)
+        || (a.outerSwipeId - b.outerSwipeId)
+        || (a.planSwipeId - b.planSwipeId)
+        || String(a.extraGenName || '').localeCompare(String(b.extraGenName || ''), 'zh-CN')
+        || (a.slotIndex - b.slotIndex)
+        || a.slotId.localeCompare(b.slotId, 'zh-CN')
+        || a.imageId.localeCompare(b.imageId, 'zh-CN');
+}
+
+function dedupeAndSortRefs(refs) {
+    const byKey = new Map();
+    for (const r of refs) {
+        if (!r || typeof r !== 'object') continue;
+        byKey.set(buildImageRefKey(r), r);
+    }
+    return [...byKey.values()].sort(compareImageRefs);
+}
+
+function countDistinctChatsInRefs(refs) {
+    const chats = new Set();
+    for (const r of refs) {
+        if (!r) continue;
+        chats.add(`${r.charName}\0${r.chatName}`);
+    }
+    return chats.size;
+}
+
+function buildIndexRecordFromRefs(path, refs) {
+    const cleanRefs = dedupeAndSortRefs(refs);
+    if (cleanRefs.length === 0) return null;
+    const primary = cleanRefs[0];
+    const rec = {
+        path,
+        ...primary,
+        refs: cleanRefs,
+    };
+    return rec;
+}
+
+function extractEntryRefs(entry) {
+    if (!entry || typeof entry !== 'object') return [];
+    if (Array.isArray(entry.refs) && entry.refs.length > 0) {
+        return dedupeAndSortRefs(entry.refs.map(r => normalizeImageRef(r, entry)));
+    }
+    return [normalizeImageRef(entry)];
+}
+
+function matchesRefScope(ref, scope) {
+    if (!ref || !scope || typeof scope !== 'object') return false;
+    const strKeys = ['charName', 'chatName', 'slotId', 'imageId', 'extraGenName'];
+    for (const k of strKeys) {
+        if (scope[k] !== undefined && scope[k] !== null) {
+            if (String(ref[k] || '').trim() !== String(scope[k]).trim()) return false;
+        }
+    }
+    const numKeys = ['mesId', 'outerSwipeId', 'planSwipeId'];
+    for (const k of numKeys) {
+        if (scope[k] !== undefined && scope[k] !== null && scope[k] !== '') {
+            if (Math.trunc(Number(ref[k] || 0)) !== Math.trunc(Number(scope[k]))) return false;
+        }
+    }
+    if (scope.extraVersionId !== undefined && scope.extraVersionId !== null && scope.extraVersionId !== '') {
+        if (String(ref.extraVersionId ?? '') !== String(scope.extraVersionId)) return false;
+    }
+    return true;
+}
+
 /**
- * 规范化单条索引记录；path 为空返回 null
+ * 规范化单条索引记录（v2：以 refs 保存全部引用，顶层字段镜像 refs[0] 保持向后兼容）；path 为空返回 null
  * @param {Object} raw
  * @returns {Object|null}
  */
@@ -29,29 +142,8 @@ export function normalizeImageIndexRecord(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const path = normalizeMediaPath(raw.path);
     if (!path) return null;
-
-    const rec = {
-        path,
-        charName: String(raw.charName ?? raw.characterName ?? '').trim(),
-        chatName: String(raw.chatName ?? raw.chatId ?? '').trim(),
-        mesId: Number.isFinite(Number(raw.mesId)) ? Math.trunc(Number(raw.mesId)) : 0,
-        outerSwipeId: Number.isFinite(Number(raw.outerSwipeId)) ? Math.trunc(Number(raw.outerSwipeId)) : 0,
-        planSwipeId: Number.isFinite(Number(raw.planSwipeId)) ? Math.trunc(Number(raw.planSwipeId)) : 0,
-        slotId: String(raw.slotId || '').trim(),
-        slotIndex: Number.isFinite(Number(raw.slotIndex)) ? Math.trunc(Number(raw.slotIndex)) : 0,
-        imageId: String(raw.imageId || '').trim(),
-        promptSummary: String(raw.promptSummary || '').trim(),
-        presetId: String(raw.presetId || '').trim(),
-        seed: (raw.seed !== null && raw.seed !== undefined && raw.seed !== '') ? Number(raw.seed) : null,
-        createdAt: Number(raw.createdAt) || 0,
-        isActive: Boolean(raw.isActive),
-        speaker: String(raw.speaker || '').trim(),
-    };
-    if (raw.extraGenName) {
-        rec.extraGenName = String(raw.extraGenName).trim();
-        rec.extraVersionId = raw.extraVersionId ?? null;
-    }
-    return rec;
+    const refs = extractEntryRefs(raw);
+    return buildIndexRecordFromRefs(path, refs);
 }
 
 /**
@@ -79,7 +171,7 @@ export function normalizeImageIndex(raw) {
 }
 
 /**
- * 写入/更新单条索引记录
+ * 写入/合并单条索引记录（同一 path 来自不同聊天/槽位的引用会合并进 refs，不再相互覆盖）
  * @param {Object} index
  * @param {Object} rawRecord
  * @returns {boolean}
@@ -89,9 +181,101 @@ export function upsertImageIndexRecord(index, rawRecord) {
     if (!index.items || typeof index.items !== 'object') index.items = {};
     const rec = normalizeImageIndexRecord(rawRecord);
     if (!rec) return false;
-    index.items[rec.path] = rec;
+    const prev = index.items[rec.path];
+    if (prev) {
+        const merged = buildIndexRecordFromRefs(rec.path, [
+            ...extractEntryRefs(prev),
+            ...extractEntryRefs(rec),
+        ]);
+        index.items[rec.path] = merged;
+    } else {
+        index.items[rec.path] = rec;
+    }
     index.updatedAt = Date.now();
     return true;
+}
+
+/**
+ * 读取某图片路径的全部引用记录
+ * @param {Object} index
+ * @param {string} rawPath
+ * @returns {Array<Object>}
+ */
+export function getImageIndexRefs(index, rawPath) {
+    const clean = normalizeMediaPath(rawPath);
+    if (!clean || !index?.items || !Object.prototype.hasOwnProperty.call(index.items, clean)) {
+        return [];
+    }
+    return extractEntryRefs(index.items[clean]);
+}
+
+/**
+ * 统计除 excludeScope 之外仍有几处引用指向该图片（用于删除磁盘文件前判重）
+ * @param {Object} index
+ * @param {string} rawPath
+ * @param {Object} excludeScope
+ * @returns {number}
+ */
+export function countOtherImageRefs(index, rawPath, excludeScope) {
+    const refs = getImageIndexRefs(index, rawPath);
+    if (refs.length === 0) return 0;
+    return refs.filter(r => !matchesRefScope(r, excludeScope)).length;
+}
+
+/**
+ * 移除指定图片路径下匹配 scope 的引用；若 refs 清空则连同条目与 contentHashes 一并删除
+ * @param {Object} index
+ * @param {string} rawPath
+ * @param {Object} scope
+ * @returns {{ removed: number, removedEntry: boolean, remainingRefs: number }}
+ */
+export function removeImageIndexRefs(index, rawPath, scope) {
+    const clean = normalizeMediaPath(rawPath);
+    if (!clean || !index?.items || !Object.prototype.hasOwnProperty.call(index.items, clean)) {
+        return { removed: 0, removedEntry: false, remainingRefs: 0 };
+    }
+    const prevRefs = extractEntryRefs(index.items[clean]);
+    const remaining = prevRefs.filter(r => !matchesRefScope(r, scope));
+    const removed = prevRefs.length - remaining.length;
+    if (removed === 0) {
+        return { removed: 0, removedEntry: false, remainingRefs: prevRefs.length };
+    }
+    if (remaining.length === 0) {
+        delete index.items[clean];
+        if (index.contentHashes && typeof index.contentHashes === 'object') {
+            for (const [h, mappedPath] of Object.entries(index.contentHashes)) {
+                if (normalizeMediaPath(mappedPath) === clean) {
+                    delete index.contentHashes[h];
+                }
+            }
+        }
+        index.updatedAt = Date.now();
+        return { removed, removedEntry: true, remainingRefs: 0 };
+    }
+    index.items[clean] = buildIndexRecordFromRefs(clean, remaining);
+    index.updatedAt = Date.now();
+    return { removed, removedEntry: false, remainingRefs: remaining.length };
+}
+
+/**
+ * 展开索引中全部 (path, ref) 扁平记录（供图片管理跨聊天展示）
+ * @param {Object} index
+ * @returns {Array<Object>}
+ */
+export function expandAllIndexedImageRefs(index) {
+    const items = index?.items && typeof index.items === 'object' ? Object.values(index.items) : [];
+    const out = [];
+    for (const entry of items) {
+        const path = normalizeMediaPath(entry?.path);
+        if (!path) continue;
+        const refs = extractEntryRefs(entry);
+        const sharedRefCount = refs.length;
+        const sharedChatCount = countDistinctChatsInRefs(refs);
+        for (const r of refs) {
+            out.push({ path, ...r, sharedRefCount, sharedChatCount });
+        }
+    }
+    return out;
 }
 
 /**
@@ -155,7 +339,7 @@ export function setContentHashMapping(index, hash, rawPath) {
 }
 
 /**
- * 全量替换某个 (charName, chatName) 在索引中的记录（保留其余聊天记录不变）
+ * 增量替换某个 (charName, chatName) 在索引中的引用（完整保留其余聊天对同一图片的引用）
  * @param {Object} index
  * @param {{ charName: string, chatName: string, items: Array<Object> }} params
  * @returns {{ added: number, updated: number, removed: number }}
@@ -168,31 +352,45 @@ export function replaceChatImagesInIndex(index, { charName = '', chatName = '', 
     const sName = String(chatName || '').trim();
     if (!cName && !sName) return { added: 0, updated: 0, removed: 0 };
 
-    const nextPaths = new Set();
+    const incomingByPath = new Map();
+    for (const raw of (Array.isArray(items) ? items : [])) {
+        const path = normalizeMediaPath(raw?.path);
+        if (!path) continue;
+        const ref = normalizeImageRef({ ...raw, charName: cName, chatName: sName });
+        if (!incomingByPath.has(path)) incomingByPath.set(path, []);
+        incomingByPath.get(path).push(ref);
+    }
+
     let added = 0;
     let updated = 0;
     let removed = 0;
 
-    for (const raw of (Array.isArray(items) ? items : [])) {
-        const rec = normalizeImageIndexRecord({ ...raw, charName: cName, chatName: sName });
-        if (!rec) continue;
-        nextPaths.add(rec.path);
-        if (Object.prototype.hasOwnProperty.call(index.items, rec.path)) {
-            if (JSON.stringify(index.items[rec.path]) !== JSON.stringify(rec)) {
+    for (const [path, nextChatRefs] of incomingByPath.entries()) {
+        if (Object.prototype.hasOwnProperty.call(index.items, path)) {
+            const prevRec = index.items[path];
+            const otherRefs = extractEntryRefs(prevRec).filter(r => !(r.charName === cName && r.chatName === sName));
+            const nextRec = buildIndexRecordFromRefs(path, [...otherRefs, ...nextChatRefs]);
+            if (JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
                 updated += 1;
-                index.items[rec.path] = rec;
+                index.items[path] = nextRec;
             }
         } else {
             added += 1;
-            index.items[rec.path] = rec;
+            index.items[path] = buildIndexRecordFromRefs(path, nextChatRefs);
         }
     }
 
-    for (const [k, existing] of Object.entries(index.items)) {
-        if (!existing) continue;
-        if (existing.charName === cName && existing.chatName === sName && !nextPaths.has(k)) {
-            delete index.items[k];
+    for (const [path, prevRec] of Object.entries(index.items)) {
+        if (!prevRec || incomingByPath.has(path)) continue;
+        const prevRefs = extractEntryRefs(prevRec);
+        const remaining = prevRefs.filter(r => !(r.charName === cName && r.chatName === sName));
+        if (remaining.length === prevRefs.length) continue;
+        if (remaining.length === 0) {
+            delete index.items[path];
             removed += 1;
+        } else {
+            index.items[path] = buildIndexRecordFromRefs(path, remaining);
+            updated += 1;
         }
     }
 
@@ -202,8 +400,65 @@ export function replaceChatImagesInIndex(index, { charName = '', chatName = '', 
     return { added, updated, removed };
 }
 
+function normalizeChatFileKey(name) {
+    return String(name ?? '').trim().replace(/\.jsonl$/i, '');
+}
+
 /**
- * 按角色聚合列出索引中全部角色与聊天会话
+ * 清理指定已扫描角色下、磁盘上已不存在（已删除）的聊天引用；不触碰未纳入 validChatsByChar 的角色，
+ * 且保留仍被其他存活聊天引用的共享图片。
+ * @param {Object} index
+ * @param {Map<string, Set<string>|string[]>|Record<string, Set<string>|string[]>} validChatsByChar
+ * @returns {{ prunedRefs: number, removedEntries: number }}
+ */
+export function pruneMissingChatsInIndex(index, validChatsByChar) {
+    if (!index?.items || typeof index.items !== 'object' || !validChatsByChar) {
+        return { prunedRefs: 0, removedEntries: 0 };
+    }
+    const validMap = new Map();
+    const entries = validChatsByChar instanceof Map
+        ? validChatsByChar.entries()
+        : Object.entries(validChatsByChar);
+    for (const [charName, chats] of entries) {
+        const cleanChar = String(charName ?? '').trim();
+        if (!cleanChar) continue;
+        const set = new Set();
+        const iter = chats instanceof Set ? chats : (Array.isArray(chats) ? chats : []);
+        for (const ch of iter) {
+            const key = normalizeChatFileKey(ch);
+            if (key) set.add(key);
+        }
+        validMap.set(cleanChar, set);
+    }
+    if (validMap.size === 0) return { prunedRefs: 0, removedEntries: 0 };
+
+    let prunedRefs = 0;
+    let removedEntries = 0;
+    for (const [path, entry] of Object.entries(index.items)) {
+        if (!entry) continue;
+        const prevRefs = extractEntryRefs(entry);
+        const remaining = prevRefs.filter((r) => {
+            if (!validMap.has(r.charName)) return true;
+            return validMap.get(r.charName).has(normalizeChatFileKey(r.chatName));
+        });
+        const diff = prevRefs.length - remaining.length;
+        if (diff === 0) continue;
+        prunedRefs += diff;
+        if (remaining.length === 0) {
+            delete index.items[path];
+            removedEntries += 1;
+        } else {
+            index.items[path] = buildIndexRecordFromRefs(path, remaining);
+        }
+    }
+    if (prunedRefs > 0 || removedEntries > 0) {
+        index.updatedAt = Date.now();
+    }
+    return { prunedRefs, removedEntries };
+}
+
+/**
+ * 按角色聚合列出索引中全部角色与聊天会话（按全部引用统计，多聊天共享图在各自聊天均计入）
  * @param {Object} index
  * @returns {Array<{ charName: string, chats: Array<{ chatName: string, count: number, latestAt: number }> }>}
  */
@@ -211,18 +466,26 @@ export function listIndexedCharactersAndChats(index) {
     const items = index?.items && typeof index.items === 'object' ? Object.values(index.items) : [];
     const byChar = new Map();
 
-    for (const rec of items) {
-        if (!rec || !rec.path) continue;
-        const cName = rec.charName || '未关联角色';
-        const sName = rec.chatName || '未关联聊天';
-        if (!byChar.has(cName)) byChar.set(cName, new Map());
-        const chatMap = byChar.get(cName);
-        if (!chatMap.has(sName)) {
-            chatMap.set(sName, { chatName: sName, count: 0, latestAt: 0 });
+    for (const entry of items) {
+        const path = normalizeMediaPath(entry?.path);
+        if (!path) continue;
+        const seenChatInItem = new Set();
+        for (const rec of extractEntryRefs(entry)) {
+            const cName = rec.charName || '未关联角色';
+            const sName = rec.chatName || '未关联聊天';
+            const chatPairKey = `${cName}\0${sName}`;
+            if (!byChar.has(cName)) byChar.set(cName, new Map());
+            const chatMap = byChar.get(cName);
+            if (!chatMap.has(sName)) {
+                chatMap.set(sName, { chatName: sName, count: 0, latestAt: 0 });
+            }
+            const chatEntry = chatMap.get(sName);
+            if (!seenChatInItem.has(chatPairKey)) {
+                seenChatInItem.add(chatPairKey);
+                chatEntry.count += 1;
+            }
+            chatEntry.latestAt = Math.max(chatEntry.latestAt, Number(rec.createdAt) || 0);
         }
-        const entry = chatMap.get(sName);
-        entry.count += 1;
-        entry.latestAt = Math.max(entry.latestAt, Number(rec.createdAt) || 0);
     }
 
     const result = [];
@@ -235,7 +498,7 @@ export function listIndexedCharactersAndChats(index) {
 }
 
 /**
- * 获取指定 (charName, chatName) 在索引中的全部图片记录（按楼层 / 槽位 / 时间排序）
+ * 获取指定 (charName, chatName) 在索引中的全部图片引用记录（按楼层 / 槽位 / 时间排序）
  * @param {Object} index
  * @param {string} charName
  * @param {string} chatName
@@ -245,9 +508,20 @@ export function getIndexedImagesForChat(index, charName, chatName) {
     const cName = String(charName || '').trim();
     const sName = String(chatName || '').trim();
     const items = index?.items && typeof index.items === 'object' ? Object.values(index.items) : [];
-    return items
-        .filter(rec => rec && rec.charName === cName && rec.chatName === sName)
-        .sort((a, b) => (a.mesId - b.mesId) || (a.slotIndex - b.slotIndex) || (a.createdAt - b.createdAt));
+    const out = [];
+    for (const entry of items) {
+        const path = normalizeMediaPath(entry?.path);
+        if (!path) continue;
+        const refs = extractEntryRefs(entry);
+        const sharedRefCount = refs.length;
+        const sharedChatCount = countDistinctChatsInRefs(refs);
+        for (const r of refs) {
+            if (r.charName === cName && r.chatName === sName) {
+                out.push({ path, ...r, sharedRefCount, sharedChatCount });
+            }
+        }
+    }
+    return out.sort((a, b) => (a.mesId - b.mesId) || (a.slotIndex - b.slotIndex) || (a.createdAt - b.createdAt));
 }
 
 /**

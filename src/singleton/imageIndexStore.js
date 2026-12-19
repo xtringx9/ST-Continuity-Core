@@ -15,7 +15,11 @@ import {
     normalizeImageIndex,
     upsertImageIndexRecord,
     removeImageIndexByPaths,
+    getImageIndexRefs,
+    countOtherImageRefs,
+    removeImageIndexRefs,
     replaceChatImagesInIndex,
+    pruneMissingChatsInIndex,
     findPathByContentHash,
     setContentHashMapping,
 } from '../services/image/imageIndexCore.js';
@@ -153,6 +157,33 @@ export function removeIndexedImages(paths = []) {
     return n;
 }
 
+export function getIndexedImageRefs(path) {
+    return getImageIndexRefs(_cache, path);
+}
+
+export function countOtherIndexedRefs(path, excludeScope) {
+    return countOtherImageRefs(_cache, path, excludeScope);
+}
+
+export function removeIndexedImageRef(path, scope) {
+    if (!_loaded) {
+        ready().then(() => {
+            const res = removeImageIndexRefs(_cache, path, scope);
+            if (res.removed > 0) {
+                scheduleSave();
+                emitUpdated({ reason: 'remove-ref' });
+            }
+        }).catch(() => {});
+        return { removed: 0, removedEntry: false, remainingRefs: 0 };
+    }
+    const res = removeImageIndexRefs(_cache, path, scope);
+    if (res.removed > 0) {
+        scheduleSave();
+        emitUpdated({ reason: 'remove-ref' });
+    }
+    return res;
+}
+
 export function syncChatToImageIndex({ charName, chatName, messages, silent = false }) {
     if (!charName && !chatName) return { added: 0, updated: 0, removed: 0 };
     const items = collectChatCcoreImages(Array.isArray(messages) ? messages : [], {
@@ -186,12 +217,27 @@ export function syncCurrentOpenChatToImageIndex({ silent = false } = {}) {
     }
 }
 
+function stripJsonlExt(name) {
+    return String(name ?? '').trim().replace(/\.jsonl$/i, '');
+}
+
 /**
- * 扫描全部角色卡的历史聊天文件并全量回填媒体索引
- * @param {{ onProgress?: (info: { doneChats: number, totalChats: number, charName: string, chatName: string, imageCount: number }) => void }} [opts]
- * @returns {Promise<{ chars: number, chats: number, images: number, failedChats: number }>}
+ * 按指定范围（单个聊天 / 单角色全部聊天 / 全部角色全部聊天）扫描重建媒体索引。
+ * 读取的是消息内已落库的配图方案（msg.ccore.generators.images 与番外 versionObj.images），
+ * 即使正文里的旧 <image> 标记已被清理也可完整回填 v2 多引用 refs。
+ * @param {Object} [opts]
+ * @param {string} [opts.charName=''] 指定角色名；为空表示全部角色
+ * @param {string} [opts.chatName=''] 指定聊天名；为空表示目标角色（或全部角色）的全部聊天
+ * @param {boolean} [opts.pruneDeletedChats=false] 仅在全角色或整角色全聊天扫描且无失败时，清理已删除聊天的失效引用
+ * @param {(info: { doneChats: number, totalChats: number, charName: string, chatName: string, imageCount: number }) => void} [opts.onProgress]
+ * @returns {Promise<{ chars: number, chats: number, images: number, failedChats: number, prunedRefs: number, removedEntries: number }>}
  */
-export async function scanAllChatsToImageIndex({ onProgress } = {}) {
+export async function scanChatsToImageIndex({
+    charName = '',
+    chatName = '',
+    pruneDeletedChats = false,
+    onProgress,
+} = {}) {
     if (_scanRunning) {
         throw new Error('已有媒体索引扫描任务正在进行');
     }
@@ -202,16 +248,67 @@ export async function scanAllChatsToImageIndex({ onProgress } = {}) {
 
     _scanRunning = true;
     try {
-        const chars = listRealCharacters();
+        const cleanChar = String(charName || '').trim();
+        const cleanChat = String(chatName || '').trim();
+        const curInfo = getCurrentChatInfo();
+        const ctx = globalThis.SillyTavern?.getContext?.() || null;
+        const liveChat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+        const liveCharName = String(curInfo?.charName || '').trim();
+        const liveChatBase = stripJsonlExt(curInfo?.chatFile);
+        const hasLive = Boolean(liveChat && liveCharName && liveChatBase);
+
+        const isSameLiveChat = (cName, sName) => (
+            hasLive && cName === liveCharName && stripJsonlExt(sName) === liveChatBase
+        );
+
+        const targetChars = cleanChar
+            ? [cleanChar]
+            : [...new Set([
+                ...listRealCharacters().map(c => c.name).filter(Boolean),
+                ...(hasLive ? [liveCharName] : []),
+            ])];
+
         const chatJobs = [];
-        for (const c of chars) {
-            try {
-                const list = await fetchChatListForCharacter(c.name);
-                for (const item of list) {
-                    if (item?.name) chatJobs.push({ charName: c.name, chatName: item.name });
+        const validChatsByChar = new Map();
+        const listFailedChars = new Set();
+
+        if (cleanChar && cleanChat) {
+            chatJobs.push({
+                charName: cleanChar,
+                chatName: cleanChat,
+                isCurrent: isSameLiveChat(cleanChar, cleanChat),
+            });
+        } else {
+            for (const cName of targetChars) {
+                const seenBases = new Set();
+                const validSet = new Set();
+                const isLiveChar = hasLive && cName === liveCharName;
+                if (isLiveChar) {
+                    const liveName = stripJsonlExt(curInfo.chatFile) || curInfo.chatFile;
+                    seenBases.add(liveChatBase);
+                    validSet.add(liveChatBase);
+                    chatJobs.push({ charName: cName, chatName: liveName, isCurrent: true });
                 }
-            } catch (err) {
-                warnLog(`[ImageIndexStore] 枚举角色「${c.name}」聊天失败:`, err);
+                try {
+                    const list = await fetchChatListForCharacter(cName);
+                    for (const item of list) {
+                        const name = String(item?.name || '').trim();
+                        if (!name) continue;
+                        const base = stripJsonlExt(name);
+                        validSet.add(base);
+                        if (seenBases.has(base)) continue;
+                        seenBases.add(base);
+                        chatJobs.push({
+                            charName: cName,
+                            chatName: name,
+                            isCurrent: isSameLiveChat(cName, name),
+                        });
+                    }
+                    validChatsByChar.set(cName, validSet);
+                } catch (err) {
+                    listFailedChars.add(cName);
+                    warnLog(`[ImageIndexStore] 枚举角色「${cName}」聊天失败:`, err);
+                }
             }
         }
 
@@ -221,7 +318,9 @@ export async function scanAllChatsToImageIndex({ onProgress } = {}) {
 
         for (const job of chatJobs) {
             try {
-                const { messages } = await loadChatMessagesForChat(job.charName, job.chatName);
+                const messages = (job.isCurrent && liveChat)
+                    ? liveChat
+                    : (await loadChatMessagesForChat(job.charName, job.chatName)).messages;
                 const items = collectChatCcoreImages(messages, {
                     chatId: job.chatName,
                     chatName: job.chatName,
@@ -248,17 +347,49 @@ export async function scanAllChatsToImageIndex({ onProgress } = {}) {
             }
         }
 
+        let prunedRefs = 0;
+        let removedEntries = 0;
+        if (pruneDeletedChats && !cleanChat && failedChats === 0 && listFailedChars.size === 0 && validChatsByChar.size > 0) {
+            const pruneRes = pruneMissingChatsInIndex(_cache, validChatsByChar);
+            prunedRefs = pruneRes.prunedRefs;
+            removedEntries = pruneRes.removedEntries;
+        }
+
         await saveImageIndexNow();
-        emitUpdated({ reason: 'scan-all', totalImages, chats: chatJobs.length });
+        emitUpdated({
+            reason: cleanChat ? 'scan-chat' : (cleanChar ? 'scan-char' : 'scan-all'),
+            charName: cleanChar,
+            chatName: cleanChat,
+            totalImages,
+            chats: chatJobs.length,
+            prunedRefs,
+            removedEntries,
+        });
         return {
-            chars: chars.length,
+            chars: targetChars.length,
             chats: chatJobs.length,
             images: totalImages,
             failedChats,
+            prunedRefs,
+            removedEntries,
         };
     } finally {
         _scanRunning = false;
     }
+}
+
+/**
+ * 扫描全部角色卡的历史聊天文件并全量回填媒体索引
+ * @param {{ onProgress?: (info: { doneChats: number, totalChats: number, charName: string, chatName: string, imageCount: number }) => void }} [opts]
+ * @returns {Promise<{ chars: number, chats: number, images: number, failedChats: number, prunedRefs: number, removedEntries: number }>}
+ */
+export async function scanAllChatsToImageIndex({ onProgress } = {}) {
+    return scanChatsToImageIndex({
+        charName: '',
+        chatName: '',
+        pruneDeletedChats: true,
+        onProgress,
+    });
 }
 
 export function findIndexedPathByHash(hash) {
@@ -279,9 +410,13 @@ export default {
     saveImageIndexNow,
     recordIndexedImage,
     removeIndexedImages,
+    getIndexedImageRefs,
+    countOtherIndexedRefs,
+    removeIndexedImageRef,
     findIndexedPathByHash,
     registerImageContentHash,
     syncChatToImageIndex,
     syncCurrentOpenChatToImageIndex,
+    scanChatsToImageIndex,
     scanAllChatsToImageIndex,
 };
