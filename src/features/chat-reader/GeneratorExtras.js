@@ -23,6 +23,7 @@ import { splitPlainTextToParagraphs } from '../../services/image/paragraphAnchor
 import { resolvePreset } from '../../services/image/presetResolver.js';
 import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../../services/image/characterResolver.js';
 import { deletePlanDiskImages, IMAGE_SLOT_STATE_EVENT } from '../../services/image/slotImageService.js';
+import { syncCurrentOpenChatToImageIndex } from '../../singleton/imageIndexStore.js';
 import { ensureInlineImageCss, openImageSlotEditor } from '../../ui/imageSlotEditorModal.js';
 import { getActiveExtraImagePlanFromVersion } from '../../services/image/extraImageBucketCore.js';
 import {
@@ -2660,6 +2661,8 @@ async function openExtraImagePlanDialog() {
             // 番外在 iframe 内：弹窗跟随阅读器样式，与「生成」同一路径与弹窗
             hostDoc: doc,
             extraImageTarget: {
+                mesId: entry.mesId,
+                outerSwipeId: entry.outer,
                 genName: entry.genName,
                 extraVersionId: version.id,
                 sourceText: version.text,
@@ -2975,15 +2978,17 @@ function openExtraImageManageDialog() {
                         const sourcePlan = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
                         if (!targetPlan || !sourcePlan) { mergeDlg.close(); return; }
                         const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
-                        const { plan: merged, addedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
+                        const { plan: merged, addedCount, skippedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
                         writeExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, merged);
                         if (delSrc) {
                             deleteExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
                         }
+                        syncCurrentOpenChatToImageIndex({ silent: true });
                         mergeDlg.close();
                         refreshDialogState();
                         rerenderActiveExtraReader();
-                        showToast(doc, `已合并 ${addedCount} 个槽位`, 'success');
+                        const dupMsg = skippedCount > 0 ? `（跳过 ${skippedCount} 个重复）` : '';
+                        showToast(doc, `已合并 ${addedCount} 个槽位${dupMsg}`, 'success');
                     },
                 },
             ],
@@ -3001,7 +3006,15 @@ function openExtraImageManageDialog() {
         if (!confirmed) return;
         const targetPlan = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
         if (targetPlan) {
-            try { await deletePlanDiskImages(targetPlan); } catch { /* 忽略磁盘删除异常 */ }
+            try {
+                await deletePlanDiskImages(targetPlan, {
+                    mesId: entry.mesId,
+                    outerSwipeId: entry.outer,
+                    planSwipeId: active.planSwipeId,
+                    extraGenName: entry.genName,
+                    extraVersionId: version.id,
+                });
+            } catch { /* 忽略磁盘删除异常 */ }
         }
         deleteExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
         refreshDialogState();

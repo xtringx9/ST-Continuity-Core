@@ -4,6 +4,7 @@
 
 import {
     normalizeMediaPath,
+    collectChatCcoreImages,
     collectCharacterAvatarAssets,
     collectOutfitPreviewAssets,
     collectPresetPreviewAssets,
@@ -220,6 +221,38 @@ export function countOtherImageRefs(index, rawPath, excludeScope) {
     const refs = getImageIndexRefs(index, rawPath);
     if (refs.length === 0) return 0;
     return refs.filter(r => !matchesRefScope(r, excludeScope)).length;
+}
+
+/**
+ * 直接扫描当前聊天全部楼层/swipe/方案版本（正文 + 番外），统计除 excludeScope 以外仍在引用同一图片路径的槽位引用数
+ * @param {Array<Object>} chatMessages
+ * @param {string} rawPath
+ * @param {Object} [excludeScope={}]
+ * @returns {number}
+ */
+export function countOtherChatSlotRefs(chatMessages, rawPath, excludeScope = {}) {
+    const cleanPath = normalizeMediaPath(rawPath);
+    if (!cleanPath || !Array.isArray(chatMessages)) return 0;
+
+    const scopeKeys = ['mesId', 'outerSwipeId', 'planSwipeId', 'slotId', 'imageId', 'extraGenName', 'extraVersionId'];
+    const localScope = {};
+    for (const k of scopeKeys) {
+        if (excludeScope && excludeScope[k] !== undefined && excludeScope[k] !== null) {
+            localScope[k] = excludeScope[k];
+        }
+    }
+    if (Object.keys(localScope).length === 0) return 0;
+
+    const allItems = collectChatCcoreImages(chatMessages, {
+        includeAllSwipes: true,
+        includeAllPlanVersions: true,
+    });
+    let count = 0;
+    for (const item of allItems) {
+        if (normalizeMediaPath(item?.path) !== cleanPath) continue;
+        if (!matchesRefScope(item, localScope)) count += 1;
+    }
+    return count;
 }
 
 /**

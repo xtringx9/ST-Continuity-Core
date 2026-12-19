@@ -1,7 +1,7 @@
 // src/services/image/slotImageService.js
 // 单槽生图、重绘、运行时状态管理与磁盘图片清理服务。
 
-import { getCurrentChatDetails } from '../../../../../../../script.js';
+import { chat, getCurrentChatDetails } from '../../../../../../../script.js';
 import configManager from '../../singleton/configManager.js';
 import { generateAndSaveImage } from './imageProvider.js';
 import { IMAGE_FOLDERS, deleteImage } from '../../shared/imageBridge.js';
@@ -18,6 +18,7 @@ import {
     countOtherIndexedRefs,
     removeIndexedImageRef,
 } from '../../singleton/imageIndexStore.js';
+import { countOtherChatSlotRefs } from './imageIndexCore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -290,8 +291,11 @@ export async function deleteSlotSingleImage(mesId, outerSwipeId, planSwipeId, sl
         planSwipeId,
         slotId,
         imageId,
+        extraGenName: '',
     };
-    const otherRefs = targetImg?.path ? countOtherIndexedRefs(targetImg.path, refScope) : 0;
+    const otherRefs = targetImg?.path
+        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(chat, targetImg.path, refScope))
+        : 0;
 
     if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
         try {
@@ -337,7 +341,7 @@ export async function deletePlanDiskImages(planOrSlots, scopeOverride = null) {
     let failed = 0;
     let keptShared = 0;
     for (const path of paths) {
-        const otherRefs = countOtherIndexedRefs(path, refScope);
+        const otherRefs = countOtherIndexedRefs(path, refScope) + countOtherChatSlotRefs(chat, path, refScope);
         if (otherRefs > 0) {
             keptShared += 1;
             try { removeIndexedImageRef(path, refScope); } catch { /* 忽略 */ }

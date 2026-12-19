@@ -1229,7 +1229,14 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         if (!confirmed) return;
 
         if (deleteDisk && latestSlot) {
-            await deletePlanDiskImages([latestSlot]);
+            await deletePlanDiskImages([latestSlot], {
+                mesId,
+                outerSwipeId,
+                planSwipeId,
+                slotId,
+                extraGenName: isExtra ? extraTarget.genName : '',
+                ...(isExtra ? { extraVersionId: extraTarget.extraVersionId } : {}),
+            });
         }
         const { removed } = isExtra
             ? removeSlotFromExtraPlan(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId)

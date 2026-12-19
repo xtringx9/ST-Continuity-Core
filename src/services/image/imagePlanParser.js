@@ -579,26 +579,98 @@ export function preserveImagesOnEditedSlots(parsedSlots = [], prevSlots = [], { 
 }
 
 /**
- * 纯函数：将 sourcePlan 的全部槽位追加合并进 targetPlan（自动重编不冲突 slotId，保留全部既有图片）
+ * 纯函数：将 sourcePlan 的全部槽位追加合并进 targetPlan（自动重编不冲突 slotId，保留全部既有图片，并默认去重）
+ * - 含图槽位：跳过已存在于 targetPlan 或前面已合并槽位里的相同图片路径；若槽位内所有图片均重复则跳过整个槽位
+ * - 空槽位：跳过与已有槽位（锚点+正/反提示词+角色签名）完全相同的重复空槽位
  * @param {Object} targetPlan
  * @param {Object} sourcePlan
- * @param {{ defaultSize?: string }} [options]
- * @returns {{ plan: Object, addedCount: number }}
+ * @param {{ defaultSize?: string, dedupe?: boolean }} [options]
+ * @returns {{ plan: Object, addedCount: number, skippedCount: number }}
  */
-export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832x1216' } = {}) {
+export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832x1216', dedupe = true } = {}) {
     const normTarget = normalizeImagePlan(targetPlan || {}, { defaultSize });
     const normSource = normalizeImagePlan(sourcePlan || {}, { defaultSize });
 
+    const normImgPath = (p) => String(p ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    const makeSlotContentKey = (slot) => {
+        const quote = String(slot?.anchor?.quote || '').trim().toLowerCase();
+        const at = slot?.anchor?.at === 'before' ? 'before' : 'after';
+        const scene = String(slot?.prompt?.scene || '').trim().toLowerCase();
+        const nl = String(slot?.prompt?.nl || '').trim().toLowerCase();
+        const chars = (Array.isArray(slot?.prompt?.characters) ? slot.prompt.characters : []).map((c) => {
+            const ref = c?.ref || {};
+            const add = Array.isArray(ref.add) ? [...ref.add].map(String).sort().join(',') : '';
+            const drop = Array.isArray(ref.drop) ? [...ref.drop].map(String).sort().join(',') : '';
+            const tags = String(c?.tags || '').trim().toLowerCase();
+            return [
+                String(ref.name || '').trim().toLowerCase(),
+                String(ref.outfit || '').trim().toLowerCase(),
+                String(ref.view || '').trim().toLowerCase(),
+                String(ref.head || '').trim().toLowerCase(),
+                String(ref.upper || '').trim().toLowerCase(),
+                String(ref.lower || '').trim().toLowerCase(),
+                add.toLowerCase(),
+                drop.toLowerCase(),
+                tags,
+            ].join('~');
+        }).join('|');
+        if (!quote && !scene && !nl && !chars) return '';
+        return `${at}::${quote}::${scene}::${nl}::${chars}`;
+    };
+
     let maxNum = 0;
     const usedIds = new Set();
+    const seenImagePaths = new Set();
+    const seenContentKeys = new Set();
+
     for (const s of normTarget.slots) {
         if (s?.slotId) usedIds.add(s.slotId);
         const m = /^s(\d+)$/i.exec(String(s?.slotId || ''));
         if (m) maxNum = Math.max(maxNum, Number(m[1]));
+        for (const im of (Array.isArray(s?.images) ? s.images : [])) {
+            const np = normImgPath(im?.path);
+            if (np) seenImagePaths.add(np);
+        }
+        const ck = makeSlotContentKey(s);
+        if (ck) seenContentKeys.add(ck);
     }
 
-    const clonedAdded = normSource.slots.map((s) => {
+    const clonedAdded = [];
+    let skippedCount = 0;
+
+    for (const s of normSource.slots) {
         const copy = JSON.parse(JSON.stringify(s));
+        const hasImages = Array.isArray(copy.images) && copy.images.length > 0;
+
+        if (dedupe) {
+            if (hasImages) {
+                const keptImages = [];
+                const localSeen = new Set();
+                for (const im of copy.images) {
+                    const np = normImgPath(im?.path);
+                    if (np && (seenImagePaths.has(np) || localSeen.has(np))) {
+                        continue;
+                    }
+                    if (np) localSeen.add(np);
+                    keptImages.push(im);
+                }
+                if (keptImages.length === 0) {
+                    skippedCount += 1;
+                    continue;
+                }
+                copy.images = keptImages;
+                if (!keptImages.some(im => im?.imageId === copy.activeImageId)) {
+                    copy.activeImageId = keptImages[keptImages.length - 1]?.imageId || '';
+                }
+            } else {
+                const ck = makeSlotContentKey(copy);
+                if (ck && seenContentKeys.has(ck)) {
+                    skippedCount += 1;
+                    continue;
+                }
+            }
+        }
+
         let nextId;
         do {
             maxNum += 1;
@@ -606,8 +678,16 @@ export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832
         } while (usedIds.has(nextId));
         usedIds.add(nextId);
         copy.slotId = nextId;
-        return copy;
-    });
+
+        for (const im of (Array.isArray(copy.images) ? copy.images : [])) {
+            const np = normImgPath(im?.path);
+            if (np) seenImagePaths.add(np);
+        }
+        const ck = makeSlotContentKey(copy);
+        if (ck) seenContentKeys.add(ck);
+
+        clonedAdded.push(copy);
+    }
 
     const mergedSlots = [...normTarget.slots.map(s => JSON.parse(JSON.stringify(s))), ...clonedAdded];
     const mergedPlan = normalizeImagePlan({
@@ -619,6 +699,7 @@ export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832
     return {
         plan: mergedPlan,
         addedCount: clonedAdded.length,
+        skippedCount,
     };
 }
 

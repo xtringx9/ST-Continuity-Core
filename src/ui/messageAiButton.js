@@ -27,6 +27,7 @@ import { parseImagePlanText, serializeImagePlanToTags, mergeImagePlansCore, pres
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
 import { createEmptyImagePlanVersion, readImagePlanVersion, writeImagePlanVersion, saveImagePlan, deleteImagePlan, addSlotToPlanVersion, getOuterSwipeId } from '../services/image/imagePlanStore.js';
 import { deletePlanDiskImages } from '../services/image/slotImageService.js';
+import { syncCurrentOpenChatToImageIndex } from '../singleton/imageIndexStore.js';
 import { ensureInlineImageCss, openImageSlotEditor } from './imageSlotEditorModal.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
@@ -2952,7 +2953,12 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         if (result !== POPUP_RESULT.AFFIRMATIVE) return;
 
         if ($diskCb?.prop('checked') && delPlan) {
-            await deletePlanDiskImages(delPlan);
+            await deletePlanDiskImages(delPlan, {
+                mesId,
+                outerSwipeId,
+                planSwipeId: delSwipe,
+                extraGenName: '',
+            });
         }
         const remainingAfter = ids.length - 1;
         deleteImagePlan(mesId, outerSwipeId, delSwipe);
@@ -3034,15 +3040,17 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         if (!targetPlan || !sourcePlan) return;
 
         const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
-        const { plan: merged, addedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
+        const { plan: merged, addedCount, skippedCount } = mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize });
         writeImagePlanVersion(mesId, outerSwipeId, targetSwipe, merged);
         if ($delCb.prop('checked')) {
             deleteImagePlan(mesId, outerSwipeId, srcSwipe);
         }
+        syncCurrentOpenChatToImageIndex({ silent: true });
         refreshIds();
         const nextIdx = Math.max(0, ids.indexOf(targetSwipe));
         loadVersion(nextIdx);
-        showToast(`已合并 ${addedCount} 个槽位到版本 ${nextIdx + 1}`, 'success');
+        const dupMsg = skippedCount > 0 ? `（跳过 ${skippedCount} 个重复）` : '';
+        showToast(`已合并 ${addedCount} 个槽位${dupMsg}到版本 ${nextIdx + 1}`, 'success');
     });
 
     $editArea.find('.ccore-img-edit-sample').on('click', (e) => {

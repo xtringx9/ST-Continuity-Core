@@ -1,7 +1,7 @@
 // src/services/image/extraImageService.js
 // 番外版本单槽生图、重绘、删除与 AI 配图规划服务（数据落点在 versionObj.images）。
 
-import { getCurrentChatDetails } from '../../../../../../../script.js';
+import { chat, getCurrentChatDetails } from '../../../../../../../script.js';
 import configManager from '../../singleton/configManager.js';
 import { callImageTaskLlm } from './imageLlmCaller.js';
 import {
@@ -12,11 +12,13 @@ import { ready as promptLibraryReady } from '../../singleton/promptLibraryStore.
 import { ready as charStoreReady } from '../../singleton/imageCharacterStore.js';
 import {
     buildActiveCharLibText,
+    buildActiveCharsOnlyText,
+    buildActiveOutfitsOnlyText,
     resolveCharacterRefForParser,
 } from './characterResolver.js';
 import { splitPlainTextToParagraphs } from './paragraphAnchor.js';
 import { normalizeImagePlan } from './imagePlanModel.js';
-import { parseImagePlanText } from './imagePlanParser.js';
+import { parseImagePlanText, serializeImagePlanToTags } from './imagePlanParser.js';
 import {
     buildDefaultImagePlanPrompt,
     expandImagePlanPlaceholders,
@@ -26,6 +28,7 @@ import { assembleSlotPrompt, IMAGE_SLOT_STATE_EVENT } from './slotImageService.j
 import { generateAndSaveImage } from './imageProvider.js';
 import { IMAGE_FOLDERS, deleteImage } from '../../shared/imageBridge.js';
 import {
+    getExtraActiveImagePlan,
     readExtraImagePlanVersion,
     saveExtraImagePlan,
     appendImageToExtraSlot,
@@ -36,6 +39,7 @@ import {
     countOtherIndexedRefs,
     removeIndexedImageRef,
 } from '../../singleton/imageIndexStore.js';
+import { countOtherChatSlotRefs } from './imageIndexCore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
@@ -233,7 +237,9 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
         extraGenName: genName,
         extraVersionId,
     };
-    const otherRefs = targetImg?.path ? countOtherIndexedRefs(targetImg.path, refScope) : 0;
+    const otherRefs = targetImg?.path
+        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(chat, targetImg.path, refScope))
+        : 0;
 
     if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
         try {
@@ -414,14 +420,26 @@ export async function planExtraImagesWithAi({
 
     const imgCfg = configManager.getImageConfig();
     const defaultSize = imgCfg?.nai?.defaultSize || '832x1216';
-    const charLibText = buildActiveCharLibText();
+    const charsOnlyText = buildActiveCharsOnlyText();
+    const outfitsOnlyText = buildActiveOutfitsOnlyText();
+    const charLibText = [charsOnlyText, outfitsOnlyText].filter(Boolean).join('\n') || buildActiveCharLibText();
+    const activePlanHit = getExtraActiveImagePlan(mesId, genName, outerSwipeId, extraVersionId);
+    const currentPlanText = activePlanHit?.plan?.slots?.length
+        ? serializeImagePlanToTags(activePlanHit.plan)
+        : '';
 
     const defCand = resolveDefaultImagePrompt();
     const rawTemplate = String(promptTemplate || '').trim()
         || defCand?.content
         || buildDefaultImagePlanPrompt({ defaultSize, includeCharLibGuide: true });
 
-    const expandedGuide = expandImagePlanPlaceholders(rawTemplate, { defaultSize, charLibText });
+    const expandedGuide = expandImagePlanPlaceholders(rawTemplate, {
+        defaultSize,
+        charLibText,
+        charsOnlyText,
+        outfitsOnlyText,
+        currentPlanText,
+    });
     const res = await callImageTaskLlm({
         promptText: expandedGuide,
         sourceLabel: `番外配图规划::${genName}`,

@@ -14,6 +14,7 @@ import {
     getIndexedImagesForChat,
     getImageIndexRefs,
     countOtherImageRefs,
+    countOtherChatSlotRefs,
     removeImageIndexRefs,
     expandAllIndexedImageRefs,
     computeOrphanDiskImages,
@@ -466,6 +467,126 @@ test('pruneMissingChatsInIndex removes deleted chat refs only for scanned charac
     assert.equal(getImageIndexRefs(idx, 'user/images/ccore_images/shared_ab.png')[0].charName, 'Bob');
     assert.ok(idx.items['user/images/ccore_images/alice_ok.png']);
     assert.ok(idx.items['user/images/ccore_images/charlie_untouched.png']);
+});
+
+test('mergeImagePlansCore deduplicates duplicate image paths and identical empty slots', () => {
+    const targetPlan = {
+        source: 'ai',
+        slots: [
+            { slotId: 's1', anchor: { para: 0, at: 'after', quote: 'A' }, prompt: { scene: 'forest' }, images: [{ imageId: 'i1', path: 'user/images/ccore_images/dup.png' }], activeImageId: 'i1' },
+            { slotId: 's2', anchor: { para: 1, at: 'after', quote: 'B' }, prompt: { scene: 'empty room' }, images: [], activeImageId: '' },
+        ],
+    };
+    const sourcePlan = {
+        source: 'ai',
+        slots: [
+            // 完全重复图片 -> 跳过
+            { slotId: 's1', anchor: { para: 0, at: 'after', quote: 'A' }, prompt: { scene: 'forest' }, images: [{ imageId: 'ix', path: '/user/images/ccore_images/DUP.png' }], activeImageId: 'ix' },
+            // 部分重复图片 -> 仅保留独有图并修正 activeImageId
+            {
+                slotId: 's2',
+                anchor: { para: 2, at: 'after', quote: 'C' },
+                prompt: { scene: 'river' },
+                images: [
+                    { imageId: 'i_dup', path: 'user/images/ccore_images/dup.png' },
+                    { imageId: 'i_new', path: 'user/images/ccore_images/new_river.png' },
+                ],
+                activeImageId: 'i_dup',
+            },
+            // 空槽位完全重复 -> 跳过
+            { slotId: 's3', anchor: { para: 1, at: 'after', quote: 'B' }, prompt: { scene: 'empty room' }, images: [], activeImageId: '' },
+            // 同 scene 但有不同图片 -> 保留
+            { slotId: 's4', anchor: { para: 0, at: 'after', quote: 'A' }, prompt: { scene: 'forest' }, images: [{ imageId: 'i_alt', path: 'user/images/ccore_images/forest_alt.png' }], activeImageId: 'i_alt' },
+        ],
+    };
+
+    const { plan, addedCount, skippedCount } = mergeImagePlansCore(targetPlan, sourcePlan);
+    assert.equal(addedCount, 2);
+    assert.equal(skippedCount, 2);
+    assert.deepEqual(plan.slots.map(s => s.slotId), ['s1', 's2', 's3', 's4']);
+    assert.equal(plan.slots[2].images.length, 1);
+    assert.equal(plan.slots[2].images[0].path, 'user/images/ccore_images/new_river.png');
+    assert.equal(plan.slots[2].activeImageId, 'i_new');
+    assert.equal(plan.slots[3].images[0].path, 'user/images/ccore_images/forest_alt.png');
+});
+
+test('countOtherChatSlotRefs detects shared image paths across slots, plan versions, and extras', () => {
+    const sharedPath = 'user/images/ccore_images/shared_live.png';
+    const soloPath = 'user/images/ccore_images/solo_live.png';
+    const chatMessages = [
+        {
+            name: 'Alice',
+            is_user: false,
+            swipe_id: 0,
+            ccore: {
+                generators: {
+                    images: {
+                        0: {
+                            swipe_id: 0,
+                            swipes: {
+                                0: {
+                                    source: 'ai',
+                                    slots: [
+                                        { slotId: 's1', images: [{ imageId: 'im1', path: sharedPath }], activeImageId: 'im1' },
+                                        { slotId: 's2', images: [{ imageId: 'im2', path: sharedPath }], activeImageId: 'im2' },
+                                        { slotId: 's3', images: [{ imageId: 'im3', path: soloPath }], activeImageId: 'im3' },
+                                    ],
+                                },
+                                1: {
+                                    source: 'ai',
+                                    slots: [
+                                        { slotId: 's1', images: [{ imageId: 'im_v1', path: sharedPath }], activeImageId: 'im_v1' },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                    diary: {
+                        0: {
+                            swipe_id: 0,
+                            swipes: {
+                                0: {
+                                    text: '番外',
+                                    images: {
+                                        swipe_id: 0,
+                                        swipes: {
+                                            0: {
+                                                source: 'ai',
+                                                slots: [
+                                                    { slotId: 's1', images: [{ imageId: 'im_ex', path: sharedPath }], activeImageId: 'im_ex' },
+                                                ],
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    ];
+
+    // 排除正文 plan 0 的 s1 后，仍应检测到正文 s2、正文 plan 1 的 s1 和番外 s1 共 3 处引用
+    assert.equal(
+        countOtherChatSlotRefs(chatMessages, sharedPath, { mesId: 0, outerSwipeId: 0, planSwipeId: 0, slotId: 's1', extraGenName: '' }),
+        3,
+    );
+    // 排除正文 plan 0 整版后，仍应检测到正文 plan 1 与番外共 2 处引用
+    assert.equal(
+        countOtherChatSlotRefs(chatMessages, sharedPath, { mesId: 0, outerSwipeId: 0, planSwipeId: 0, extraGenName: '' }),
+        2,
+    );
+    // 排除番外 plan 0 后，仍应检测到正文 3 处引用
+    assert.equal(
+        countOtherChatSlotRefs(chatMessages, sharedPath, { mesId: 0, outerSwipeId: 0, planSwipeId: 0, extraGenName: 'diary', extraVersionId: 0 }),
+        3,
+    );
+    // 独有图片排除自身后应为 0
+    assert.equal(
+        countOtherChatSlotRefs(chatMessages, soloPath, { mesId: 0, outerSwipeId: 0, planSwipeId: 0, slotId: 's3', extraGenName: '' }),
+        0,
+    );
 });
 
 console.log(`\nAll ${passed} image-index & merge checks passed.`);

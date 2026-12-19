@@ -35,6 +35,7 @@ import {
     buildDefaultSlotEditPrompt,
     expandImagePlanPlaceholders,
     expandSlotEditPrompt,
+    resolveImagePlanningPromptCore,
 } from '../src/services/image/imagePlanPromptCore.js';
 import {
     DEFAULT_CHAR_AI_PROMPT_LABEL,
@@ -273,6 +274,18 @@ test('5. 提示词改名、新宏与用户要求置顶模板', () => {
     });
     assert.ok(expandedSup.includes('[scene|id:s1|tags:1girl]'));
     assert.ok(!expandedSup.includes('{{ccore_image::plan}}'));
+
+    const resolvedSup = resolveImagePlanningPromptCore({
+        entryContent: supTpl,
+        defaultSize: '832x1216',
+        charLibText: '[charlib|name:爱丽丝]',
+        charsOnlyText: '[charlib|name:爱丽丝]',
+        outfitsOnlyText: '[outfitlib|name:学院制服]',
+        currentPlanText: '<ccore_image>\n[scene|id:s1|tags:1girl, sunset]\n</ccore_image>',
+    });
+    assert.ok(resolvedSup.prompt.includes('[scene|id:s1|tags:1girl, sunset]'));
+    assert.ok(!resolvedSup.prompt.includes('（当前尚无已有配图方案）'));
+    assert.ok(!resolvedSup.prompt.includes('{{ccore_image::plan}}'));
 
     const editTpl = buildDefaultSlotEditPrompt();
     assert.ok(editTpl.startsWith('【修改要求】\n{{ccore_image::edit_request}}'), '槽位修改模板首段必须是修改要求');

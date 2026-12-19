@@ -589,7 +589,7 @@ function _createSaveCallback(ctx) {
                     targetInnerSwipe = saveExtraImagePlan(
                         mesId,
                         extraImageTarget.genName,
-                        oSwipe,
+                        extraImageTarget.outerSwipeId ?? oSwipe,
                         extraImageTarget.extraVersionId,
                         built.plan,
                         { mode },
@@ -1077,6 +1077,7 @@ export const moduleAiGenerator = {
         let imageRecentFloors = 0;
         let imageSuppressFormalPrompt = false;
         let imageModuleFilterNames = null;
+        let imageMacroCtx = null;
 
         if (!isModule && !isImage) {
             // 其他生成内容：从 generator_config 查找提示词
@@ -1227,17 +1228,22 @@ export const moduleAiGenerator = {
             const charsOnlyText = buildActiveCharsOnlyText();
             const outfitsOnlyText = buildActiveOutfitsOnlyText();
             const charLibText = [charsOnlyText, outfitsOnlyText].filter(Boolean).join('\n');
+            const targetPlanMesId = extraImageTarget ? (extraImageTarget.mesId ?? truncateToMesId) : truncateToMesId;
+            const targetPlanOuterSwipe = extraImageTarget
+                ? (extraImageTarget.outerSwipeId ?? (chat?.[targetPlanMesId]?.swipe_id ?? 0))
+                : (chat?.[truncateToMesId]?.swipe_id ?? 0);
             const activePlanHit = extraImageTarget
                 ? getExtraActiveImagePlan(
-                    extraImageTarget.mesId ?? truncateToMesId,
+                    targetPlanMesId,
                     extraImageTarget.genName,
-                    extraImageTarget.outerSwipeId,
+                    targetPlanOuterSwipe,
                     extraImageTarget.extraVersionId,
                 )
-                : getActiveImagePlan(truncateToMesId, chat?.[truncateToMesId]?.swipe_id ?? 0);
+                : getActiveImagePlan(truncateToMesId, targetPlanOuterSwipe);
             const currentPlanText = activePlanHit?.plan?.slots?.length
                 ? serializeImagePlanToTags(activePlanHit.plan)
                 : '';
+            imageMacroCtx = { currentPlanText };
 
             imageRecentFloors = Number.isFinite(Number(promptCfg.recentFloors)) ? Math.max(0, Math.trunc(Number(promptCfg.recentFloors))) : 1;
             imageSuppressFormalPrompt = promptCfg.suppressModulePrompt !== false;
@@ -1259,6 +1265,9 @@ export const moduleAiGenerator = {
                 systemPrompt: '',
                 defaultSize,
                 charLibText,
+                charsOnlyText,
+                outfitsOnlyText,
+                currentPlanText,
             });
 
             if (Array.isArray(selectedPromptIds)) {
@@ -1335,6 +1344,7 @@ export const moduleAiGenerator = {
                 genRefSelections: options.genRefSelections,
                 refsPrefix: refPrompt?.refsPrefix,
                 refsSuffix: refPrompt?.refsSuffix,
+                ...(imageMacroCtx ? { imageMacroCtx } : {}),
             };
             const expandedRawSystemPrompt = _expandPromptMacros(
                 effectiveRawSystemPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra);
@@ -1370,6 +1380,7 @@ export const moduleAiGenerator = {
                 genRefSelections: options.genRefSelections,
                 refsPrefix: refPrompt?.refsPrefix,
                 refsSuffix: refPrompt?.refsSuffix,
+                ...(imageMacroCtx ? { imageMacroCtx } : {}),
             });
 
             // 开关：true=push 进 chat 作为最后 user 消息（{{lastUserMessage}} 可取）；false=经 quietPrompt（system 角色末尾）
@@ -1539,7 +1550,7 @@ export const moduleAiGenerator = {
                 postActionResult = await executePromptPostAction(rawPa, {
                     text: result.text,
                     mesId: messages[0].mesId,
-                    outerSwipeId: messages[0].activeSwipeId,
+                    outerSwipeId: extraImageTarget?.outerSwipeId ?? messages[0].activeSwipeId,
                     generatorName,
                     prompt: activePostActionPrompt,
                     extraImageTarget,
@@ -1567,7 +1578,7 @@ export const moduleAiGenerator = {
                     const msg = messages[0];
                     if (msg && parsedImageResult && parsedImageResult.plan.slots.length > 0) {
                         const newId = extraImageTarget
-                            ? saveExtraImagePlan(msg.mesId, extraImageTarget.genName, msg.activeSwipeId, extraImageTarget.extraVersionId, parsedImageResult.plan, { mode: 'append' })
+                            ? saveExtraImagePlan(msg.mesId, extraImageTarget.genName, extraImageTarget.outerSwipeId ?? msg.activeSwipeId, extraImageTarget.extraVersionId, parsedImageResult.plan, { mode: 'append' })
                             : appendGeneratorVersion(msg.mesId, IMAGE_GEN_NAME, msg.activeSwipeId, parsedImageResult.plan);
                         if (newId >= 0) {
                             storedCount = 1;

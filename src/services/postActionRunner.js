@@ -108,7 +108,9 @@ async function applyImagePlanMerge({ text, mesId, outerSwipeId, writeMode, extra
     } else {
         const res = mergeImagePlansCore(existing.plan, sourcePlan, { defaultSize });
         mergedPlan = res.plan;
-        summary = `已追加合并 ${res.addedCount} 个配图槽位`;
+        summary = res.skippedCount > 0
+            ? `已追加合并 ${res.addedCount} 个配图槽位（跳过 ${res.skippedCount} 个重复）`
+            : `已追加合并 ${res.addedCount} 个配图槽位`;
     }
 
     const savedId = extraImageTarget

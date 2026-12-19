@@ -20,7 +20,7 @@ import { showToast } from '../../shared/Toast.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { initImageInspect } from './ImageInspect.js';
 import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/themeScheme.js';
-import { initImageManager, renderImageManagerOnDemand } from './ImageManager.js';
+import { initImageManager, renderImageManagerOnDemand, syncImageManager } from './ImageManager.js';
 import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
 import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
@@ -29,6 +29,7 @@ import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
+import { openChatu8DuplicateCleaner } from './Chatu8DuplicateCleaner.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
 import { openMediaIndexRebuilder } from './MediaIndexRebuilder.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
@@ -421,6 +422,21 @@ function bindToolbox() {
     if (remapChatu8Btn) {
         remapChatu8Btn.addEventListener('click', () => {
             openChatu8PromptRemapper(doc, {
+                onSummary: (msg, isErr) => {
+                    const resultEl = doc.getElementById('np-tools-result');
+                    if (resultEl) showToolsResult(resultEl, msg, isErr);
+                },
+            });
+        });
+    }
+
+    const dedupChatu8Btn = doc.getElementById('np-dedup-chatu8-images');
+    if (dedupChatu8Btn) {
+        dedupChatu8Btn.addEventListener('click', () => {
+            openChatu8DuplicateCleaner(doc, {
+                onCleaned: () => {
+                    try { syncImageManager(doc); } catch { /* 忽略 */ }
+                },
                 onSummary: (msg, isErr) => {
                     const resultEl = doc.getElementById('np-tools-result');
                     if (resultEl) showToolsResult(resultEl, msg, isErr);

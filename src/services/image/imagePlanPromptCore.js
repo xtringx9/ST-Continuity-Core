@@ -191,6 +191,9 @@ export function resolveImagePlanningPromptCore({
     systemPrompt = '',
     defaultSize = '832x1216',
     charLibText = '',
+    charsOnlyText = '',
+    outfitsOnlyText = '',
+    currentPlanText = '',
     includeCharLibGuide = false,
     expand = true,
 } = {}) {
@@ -218,6 +221,9 @@ export function resolveImagePlanningPromptCore({
         ? expandImagePlanPlaceholders(rawPrompt, {
             defaultSize,
             charLibText,
+            charsOnlyText,
+            outfitsOnlyText,
+            currentPlanText,
         })
         : rawPrompt;
 

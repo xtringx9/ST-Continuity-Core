@@ -37,6 +37,7 @@ import {
     planChatChatu8Migration,
     buildMigratedImagePlan,
 } from '../../services/image/chatu8ChatMigratorCore.js';
+import { computeBlobFingerprint } from '../../services/image/chatu8DedupCore.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
@@ -144,27 +145,7 @@ function inferImageFormat(mime, path = '') {
 }
 
 async function computeBlobSha256(blob) {
-    const buf = await blob.arrayBuffer();
-    if (globalThis.crypto?.subtle?.digest) {
-        const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
-        const bytes = new Uint8Array(digest);
-        let hex = '';
-        for (let i = 0; i < bytes.length; i++) {
-            hex += bytes[i].toString(16).padStart(2, '0');
-        }
-        return hex;
-    }
-    // 非安全上下文（HTTP 局域网无 subtle）回退确定性 size:fnv1a64 指纹
-    const bytes = new Uint8Array(buf);
-    let h1 = 0x811c9dc5;
-    let h2 = 0x9e3779b1;
-    for (let i = 0; i < bytes.length; i++) {
-        h1 ^= bytes[i];
-        h1 = Math.imul(h1, 0x01000193) >>> 0;
-        h2 ^= bytes[i] ^ (i & 0xff);
-        h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-    }
-    return `fnv:${bytes.length}:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+    return computeBlobFingerprint(blob);
 }
 
 export async function fetchHistoryChatWithMeta(charObj, chatFile) {
