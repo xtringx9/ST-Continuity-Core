@@ -3,7 +3,7 @@
 
 import { parseImageSize } from '../../config/imageConfigTemplate.js';
 import { PRESET_NONE_SENTINEL } from './imagePlanModel.js';
-import { applyPresetToPrompts, joinPromptParts } from './presetResolverCore.js';
+import { applyPresetToPrompts, joinPromptParts, stripPromptChineseTranslations } from './presetResolverCore.js';
 
 /**
  * 组装单个 Slot 的生图请求与人类可读预览
@@ -44,8 +44,8 @@ export function assembleSlotPromptCore(slot, options = {}) {
         if (!ch || typeof ch !== 'object') continue;
         if (typeof options.characterResolverFn === 'function') {
             const resolvedChar = options.characterResolverFn(ch, slot) || {};
-            const charPrompt = String(resolvedChar.prompt ?? ch.tags ?? '').trim();
-            const charUc = String(resolvedChar.uc ?? ch.uc ?? '').trim();
+            const charPrompt = stripPromptChineseTranslations(String(resolvedChar.prompt ?? ch.tags ?? ''));
+            const charUc = stripPromptChineseTranslations(String(resolvedChar.uc ?? ch.uc ?? ''));
             const charPos = String(resolvedChar.pos ?? ch.pos ?? '').trim();
             if (charPrompt || charUc || resolvedChar.missing) {
                 characters.push({
@@ -61,8 +61,8 @@ export function assembleSlotPromptCore(slot, options = {}) {
                 });
             }
         } else {
-            const charPrompt = String(ch.tags || '').trim();
-            const charUc = String(ch.uc || '').trim();
+            const charPrompt = stripPromptChineseTranslations(String(ch.tags || ''));
+            const charUc = stripPromptChineseTranslations(String(ch.uc || ''));
             if (charPrompt || charUc) {
                 characters.push({
                     pos: String(ch.pos || '').trim(),
@@ -79,8 +79,8 @@ export function assembleSlotPromptCore(slot, options = {}) {
         }
     }
 
-    const scenePrompt = String(promptCfg.scene || '').trim();
-    const sceneNeg = String(promptCfg.neg || '').trim();
+    const scenePrompt = stripPromptChineseTranslations(String(promptCfg.scene || ''));
+    const sceneNeg = stripPromptChineseTranslations(String(promptCfg.neg || ''));
     const { positive: resolvedPositive, negative: resolvedNegative } = applyPresetToPrompts({
         prompt: scenePrompt,
         negative: sceneNeg,

@@ -4,7 +4,7 @@
 import { getRequestHeaders } from '../../../../../../../script.js';
 import configManager from '../../singleton/configManager.js';
 import { parseImageSize, NAI_MODES, NAI_DEFAULT_ENDPOINT } from '../../config/imageConfigTemplate.js';
-import { resolvePreset, applyPresetToPrompts } from './presetResolver.js';
+import { resolvePreset, applyPresetToPrompts, stripPromptChineseTranslations } from './presetResolver.js';
 import {
     buildNaiGenerateUrl,
     buildStCorsProxyUrl,
@@ -94,7 +94,7 @@ async function generate(request = {}, options = {}) {
     });
 
     const hasAnyCharPrompt = Array.isArray(request.characters)
-        && request.characters.some(c => c && String(c.prompt ?? c.tags ?? '').trim());
+        && request.characters.some(c => c && stripPromptChineseTranslations(String(c.prompt ?? c.tags ?? '')));
     if (!String(resolvedPrompt || '').trim() && !hasAnyCharPrompt) {
         throw new Error('提示词为空：请先填写场景正向词或角色正向词');
     }

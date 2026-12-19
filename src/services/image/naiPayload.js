@@ -1,7 +1,7 @@
 // src/services/image/naiPayload.js
 // 零 ST 依赖的 NAI 请求体构造器（支持 direct/proxy 原生 JSON 与 ST 内置端点格式）。
 
-import { joinPromptParts } from './presetResolverCore.js';
+import { joinPromptParts, stripPromptChineseTranslations } from './presetResolverCore.js';
 
 const GRID_COLUMNS = { A: 0.1, B: 0.3, C: 0.5, D: 0.7, E: 0.9 };
 
@@ -137,8 +137,17 @@ export function buildNaiDirectPayload({
     characters = [],
 } = {}) {
     const resolvedSeed = Number.isInteger(seed) && seed >= 0 ? seed : generateRandomSeed();
+    const cleanBasePrompt = stripPromptChineseTranslations(String(prompt || ''));
+    const cleanBaseNegative = stripPromptChineseTranslations(String(negative || ''));
     const charList = Array.isArray(characters)
-        ? characters.filter(c => c && (String(c.prompt || c.tags || '').trim() || String(c.uc || '').trim()))
+        ? characters
+            .filter(Boolean)
+            .map(c => ({
+                ...c,
+                _cleanPrompt: stripPromptChineseTranslations(String(c.prompt ?? c.tags ?? '')),
+                _cleanUc: stripPromptChineseTranslations(String(c.uc ?? '')),
+            }))
+            .filter(c => c._cleanPrompt || c._cleanUc)
         : [];
     const v4 = isV4PlusModel(model);
     const paramsVersion = isV5Model(model) ? 4 : 3;
@@ -150,8 +159,8 @@ export function buildNaiDirectPayload({
         let hasExplicitCoords = false;
 
         for (const ch of charList) {
-            const charCaption = String(ch.prompt ?? ch.tags ?? '').trim();
-            const charUc = String(ch.uc ?? '').trim();
+            const charCaption = ch._cleanPrompt;
+            const charUc = ch._cleanUc;
             const parsedPos = parseNaiGridPos(ch.pos);
             if (parsedPos.explicit) hasExplicitCoords = true;
             const center = { x: parsedPos.x, y: parsedPos.y };
@@ -171,8 +180,8 @@ export function buildNaiDirectPayload({
             });
         }
 
-        const basePrompt = String(prompt || '').trim()
-            || (charList.length > 0 ? dedupeTokens(joinPromptParts(charList.map(c => c.prompt ?? c.tags ?? ''))) : '');
+        const basePrompt = cleanBasePrompt
+            || (charList.length > 0 ? dedupeTokens(joinPromptParts(charList.map(c => c._cleanPrompt))) : '');
         const useCoords = charList.length > 0 && hasExplicitCoords;
         return {
             action: 'generate',
@@ -201,7 +210,7 @@ export function buildNaiDirectPayload({
                 noise_schedule: noiseSchedule,
                 seed: resolvedSeed,
                 use_coords: useCoords,
-                negative_prompt: String(negative || ''),
+                negative_prompt: cleanBaseNegative,
                 characterPrompts,
                 reference_image_multiple: [],
                 reference_information_extracted_multiple: [],
@@ -216,7 +225,7 @@ export function buildNaiDirectPayload({
                 },
                 v4_negative_prompt: {
                     caption: {
-                        base_caption: String(negative || ''),
+                        base_caption: cleanBaseNegative,
                         char_captions: negCharCaptions,
                     },
                     legacy_uc: false,
@@ -227,11 +236,11 @@ export function buildNaiDirectPayload({
 
     // V3 / 非 V4 模型：将多角色词安全合并进主提示词并去重
     const mergedPrompt = charList.length > 0
-        ? dedupeTokens(joinPromptParts([prompt, ...charList.map(c => c.prompt ?? c.tags ?? '')]))
-        : String(prompt || '');
+        ? dedupeTokens(joinPromptParts([cleanBasePrompt, ...charList.map(c => c._cleanPrompt)]))
+        : cleanBasePrompt;
     const mergedNeg = charList.length > 0
-        ? dedupeTokens(joinPromptParts([negative, ...charList.map(c => c.uc ?? '')]))
-        : String(negative || '');
+        ? dedupeTokens(joinPromptParts([cleanBaseNegative, ...charList.map(c => c._cleanUc)]))
+        : cleanBaseNegative;
 
     return {
         action: 'generate',
@@ -281,15 +290,23 @@ export function buildStNaiPayload({
     characters = [],
 } = {}) {
     const resolvedSeed = Number.isInteger(seed) && seed >= 0 ? seed : generateRandomSeed();
+    const cleanBasePrompt = stripPromptChineseTranslations(String(prompt || ''));
+    const cleanBaseNegative = stripPromptChineseTranslations(String(negative || ''));
     const charList = Array.isArray(characters)
-        ? characters.filter(c => c && (String(c.prompt || c.tags || '').trim() || String(c.uc || '').trim()))
+        ? characters
+            .filter(Boolean)
+            .map(c => ({
+                _cleanPrompt: stripPromptChineseTranslations(String(c.prompt ?? c.tags ?? '')),
+                _cleanUc: stripPromptChineseTranslations(String(c.uc ?? '')),
+            }))
+            .filter(c => c._cleanPrompt || c._cleanUc)
         : [];
     const mergedPrompt = charList.length > 0
-        ? dedupeTokens(joinPromptParts([prompt, ...charList.map(c => c.prompt ?? c.tags ?? '')]))
-        : String(prompt || '');
+        ? dedupeTokens(joinPromptParts([cleanBasePrompt, ...charList.map(c => c._cleanPrompt)]))
+        : cleanBasePrompt;
     const mergedNeg = charList.length > 0
-        ? dedupeTokens(joinPromptParts([negative, ...charList.map(c => c.uc ?? '')]))
-        : String(negative || '');
+        ? dedupeTokens(joinPromptParts([cleanBaseNegative, ...charList.map(c => c._cleanUc)]))
+        : cleanBaseNegative;
     return {
         prompt: mergedPrompt,
         negative_prompt: mergedNeg,

@@ -13,6 +13,7 @@ import {
     CHATU8_SETTINGS_KEY,
     EXT_PRESET_ID_PREFIX,
     joinPromptParts,
+    stripPromptChineseTranslations,
     mergePresetList,
     resolvePresetFromSources,
     applyPresetToPrompts,
@@ -22,6 +23,7 @@ export {
     CHATU8_SETTINGS_KEY,
     EXT_PRESET_ID_PREFIX,
     joinPromptParts,
+    stripPromptChineseTranslations,
     applyPresetToPrompts,
 };
 

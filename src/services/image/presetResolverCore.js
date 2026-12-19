@@ -20,6 +20,33 @@ export function joinPromptParts(parts) {
 }
 
 /**
+ * 清洗生图提示词中附带的中文翻译括号注释（如 `1girl（1个女孩）` / `smile(微笑)`），
+ * 保留英文 Danbooru 括号（如 `alice (fate)`）、NAI 权重语法（`1.5::...::`、`((...))`、`{...}`、`[...]`）与 `source#...`。
+ * 仅在组装预览与发送生图时调用，不改动存储库中用户可读的原记录。
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripPromptChineseTranslations(text) {
+    if (typeof text !== 'string' || !text) return '';
+    let out = text;
+    // 循环剥离嵌套含中文的全角/半角括号注释
+    for (let i = 0; i < 6; i++) {
+        const next = out
+            .replace(/[ \t]*（[^（）]*[\u3400-\u4dbf\u4e00-\u9fff][^（）]*）/g, '')
+            .replace(/[ \t]*\([^()]*[\u3400-\u4dbf\u4e00-\u9fff][^()]*\)/g, '');
+        if (next === out) break;
+        out = next;
+    }
+    return trimPromptEdges(
+        out
+            .replace(/，/g, ', ')
+            .replace(/[ \t]*,[ \t]*/g, ', ')
+            .replace(/(?:,\s*){2,}/g, ', ')
+            .replace(/[ \t]{2,}/g, ' '),
+    );
+}
+
+/**
  * 合并本地预设记录与外部 st-chatu8.yushe 数据源
  * @param {Array} localPresets
  * @param {Object} externalYushe
@@ -150,12 +177,12 @@ export function resolvePresetFromSources(presetRef, { localPresets = [], externa
 export function applyPresetToPrompts({ prompt = '', negative = '', preset = null } = {}) {
     if (preset && preset.status === 'ok') {
         return {
-            positive: joinPromptParts([preset.prefix, prompt, preset.suffix]),
-            negative: joinPromptParts([preset.negative, negative]),
+            positive: stripPromptChineseTranslations(joinPromptParts([preset.prefix, prompt, preset.suffix])),
+            negative: stripPromptChineseTranslations(joinPromptParts([preset.negative, negative])),
         };
     }
     return {
-        positive: trimPromptEdges(String(prompt || '')),
-        negative: trimPromptEdges(String(negative || '')),
+        positive: stripPromptChineseTranslations(String(prompt || '')),
+        negative: stripPromptChineseTranslations(String(negative || '')),
     };
 }

@@ -14,6 +14,7 @@ import {
 } from '../src/config/imageConfigTemplate.js';
 import {
     joinPromptParts,
+    stripPromptChineseTranslations,
     mergePresetList,
     resolvePresetFromSources,
     applyPresetToPrompts,
@@ -378,6 +379,55 @@ assert(
     && !diffSummary.html.includes('pst-new-secret-333')
     && !diffSummary.html.includes('pst-add-secret-444'),
     '变更摘要绝不泄露 API Token 明文',
+);
+
+// === 中文翻译括号清洗（仅组装/发送期，不破坏英文括号与权重语法） ===
+assert(
+    stripPromptChineseTranslations('1girl（一个女孩）, alice (fate), 1.5::artist:sleeptight::（画师）, ((masterpiece))（杰作）， {soft lighting}(柔光), [lowres], source#hugging（拥抱）, （纯翻译）, foo（外（内））')
+    === '1girl, alice (fate), 1.5::artist:sleeptight::, ((masterpiece)), {soft lighting}, [lowres], source#hugging, foo',
+    'stripPromptChineseTranslations 清洗全/半角中文括号并保留英文括号与 NAI 权重语法',
+);
+
+const cleanedPresetApplied = applyPresetToPrompts({
+    prompt: '1girl（女孩）, beach (sunny)',
+    negative: 'bad hands（坏手）',
+    preset: { status: 'ok', prefix: 'masterpiece（杰作）', suffix: 'best quality(高质量)', negative: 'lowres（低清）' },
+});
+assert(
+    cleanedPresetApplied.positive === 'masterpiece, 1girl, beach (sunny), best quality'
+    && cleanedPresetApplied.negative === 'lowres, bad hands',
+    'applyPresetToPrompts 自动清洗预设与正负提示词中的中文翻译',
+);
+
+const cleanedV4Payload = buildNaiDirectPayload({
+    prompt: 'scenery（风景）, sunset (warm)',
+    negative: 'blurry（模糊）',
+    model: 'nai-diffusion-4-5-full',
+    seed: 1,
+    characters: [
+        { pos: 'C3', prompt: 'hatsune miku (vocaloid)（初音未来）, smile(微笑)', uc: 'extra fingers（多余手指）' },
+        { pos: 'A1', prompt: '（仅中文备注）', uc: '' },
+    ],
+});
+assert(
+    cleanedV4Payload.input === 'scenery, sunset (warm)'
+    && cleanedV4Payload.parameters.negative_prompt === 'blurry'
+    && cleanedV4Payload.parameters.v4_prompt.caption.char_captions.length === 1
+    && cleanedV4Payload.parameters.v4_prompt.caption.char_captions[0].char_caption === 'hatsune miku (vocaloid), smile'
+    && cleanedV4Payload.parameters.v4_negative_prompt.caption.char_captions[0].char_caption === 'extra fingers',
+    'buildNaiDirectPayload 清洗主提示词/负面及 V4 角色词条，并过滤清洗后为空的角色',
+);
+
+const cleanedStPayload = buildStNaiPayload({
+    prompt: 'indoor（室内）',
+    negative: 'watermark（水印）',
+    characters: [{ prompt: '1boy（男孩）, jacket(夹克)', uc: 'deformed（畸形）' }],
+    seed: 2,
+});
+assert(
+    cleanedStPayload.prompt === 'indoor, 1boy, jacket'
+    && cleanedStPayload.negative_prompt === 'watermark, deformed',
+    'buildStNaiPayload 同步清洗中文翻译注释',
 );
 
 if (failures > 0) {
