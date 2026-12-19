@@ -323,7 +323,7 @@ export async function planExtraImagesWithAi({
     });
 
     if (!Array.isArray(parsed?.slots) || parsed.slots.length === 0) {
-        const reason = parsed?.errors?.[0] || 'AI 未输出有效的 <image> 与 [scene] 标签';
+        const reason = parsed?.errors?.[0] || 'AI 未输出有效的 <ccore_image> 与 [scene] 标签';
         throw new Error(`规划解析失败：${reason}`);
     }
 

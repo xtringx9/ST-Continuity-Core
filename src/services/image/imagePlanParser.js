@@ -1,5 +1,5 @@
 // src/services/image/imagePlanParser.js
-// 正文配图规划协议解析器（零 ST 依赖）：支持 <image>...</image> + [scene|...] + [char|...]
+// 正文配图规划协议解析器（零 ST 依赖）：支持 <ccore_image>...</ccore_image>（兼容旧 <image>） + [scene|...] + [char|...]
 
 import { parseImageSize } from '../../config/imageConfigTemplate.js';
 import {
@@ -193,16 +193,25 @@ function resolvePresetField(rawPreset, resolvePresetId, warnings, blockIndex) {
 
 function extractImageBlocks(rawText) {
     const blocks = [];
-    const tagRegex = /<image(?:\s[^>]*)?>([\s\S]*?)<\/image>/gi;
+    const ccoreTagRegex = /<ccore_image(?:\s[^>]*)?>([\s\S]*?)<\/ccore_image>/gi;
     let match;
-    while ((match = tagRegex.exec(rawText)) !== null) {
+    while ((match = ccoreTagRegex.exec(rawText)) !== null) {
         if (match[1] && match[1].trim()) {
             blocks.push(match[1]);
         }
     }
     if (blocks.length > 0) return blocks;
 
-    // 兜底：无 <image> 包裹时，识别顶层 [image|...] 或按 [scene|...] 分组
+    // 向下兼容旧版 <image>...</image>
+    const legacyTagRegex = /<image(?:\s[^>]*)?>([\s\S]*?)<\/image>/gi;
+    while ((match = legacyTagRegex.exec(rawText)) !== null) {
+        if (match[1] && match[1].trim()) {
+            blocks.push(match[1]);
+        }
+    }
+    if (blocks.length > 0) return blocks;
+
+    // 兜底：无外层标签包裹时，识别顶层 [image|...] 或按 [scene|...] 分组
     const tags = extractBalancedBracketTags(rawText);
     const hasSceneOrImage = tags.some(t => t.tagName === 'scene' || t.tagName === 'image');
     if (!hasSceneOrImage) return [];
@@ -259,7 +268,7 @@ export function parseImagePlanText(rawText, options = {}) {
 
     const rawBlocks = extractImageBlocks(text);
     if (rawBlocks.length === 0) {
-        errors.push('未检测到有效的 <image>...</image> 或 [scene|...] 配图标签');
+        errors.push('未检测到有效的 <ccore_image>...</ccore_image> 或 [scene|...] 配图标签');
         return { slots: [], warnings, errors, blockCount: 0 };
     }
 
@@ -276,7 +285,7 @@ export function parseImagePlanText(rawText, options = {}) {
         const tags = extractBalancedBracketTags(rawBlocks[idx]);
         const sceneTag = tags.find(t => t.tagName === 'scene') || tags.find(t => t.tagName === 'image');
         if (!sceneTag) {
-            warnings.push(`第 ${blockNo} 个 <image> 块缺少 [scene|...] 标签，已跳过`);
+            warnings.push(`第 ${blockNo} 个 <ccore_image> 块缺少 [scene|...] 标签，已跳过`);
             continue;
         }
         const sceneKv = parsePipeKeyValues(sceneTag.inner, SCENE_KNOWN_KEYS);
@@ -313,7 +322,7 @@ export function parseImagePlanText(rawText, options = {}) {
         const sceneNl = (sceneKv.nl || '').trim();
 
         if (!sceneTags && characters.length === 0) {
-            warnings.push(`第 ${blockNo} 个 <image> 块未包含有效画面提示词或角色，已跳过`);
+            warnings.push(`第 ${blockNo} 个 <ccore_image> 块未包含有效画面提示词或角色，已跳过`);
             continue;
         }
 
@@ -412,7 +421,7 @@ export function formatImagePlanSummary(plan) {
 }
 
 /**
- * 将结构化配图方案序列化为 <image>...</image> + [scene|...]/[char|...] 文本（供编辑器展示与往返解析）
+ * 将结构化配图方案序列化为 <ccore_image>...</ccore_image> + [scene|...]/[char|...] 文本（供编辑器展示与往返解析）
  * @param {Object} plan
  * @returns {string}
  */
@@ -447,7 +456,7 @@ export function serializeImagePlanToTags(plan) {
         if (san(prompt.neg)) sceneParts.push(`uc:${san(prompt.neg)}`);
         if (san(prompt.nl)) sceneParts.push(`nl:${san(prompt.nl)}`);
 
-        const lines = ['<image>', `[${sceneParts.join('|')}]`];
+        const lines = ['<ccore_image>', `[${sceneParts.join('|')}]`];
         const chars = Array.isArray(prompt.characters) ? prompt.characters : [];
         for (const ch of chars) {
             if (!ch || typeof ch !== 'object') continue;
@@ -470,7 +479,7 @@ export function serializeImagePlanToTags(plan) {
             if (san(ch.uc)) cParts.push(`uc:${san(ch.uc)}`);
             if (cParts.length > 1) lines.push(`[${cParts.join('|')}]`);
         }
-        lines.push('</image>');
+        lines.push('</ccore_image>');
         return lines.join('\n');
     }).join('\n\n');
 }
@@ -587,4 +596,98 @@ export function mergeImagePlansCore(targetPlan, sourcePlan, { defaultSize = '832
         plan: mergedPlan,
         addedCount: clonedAdded.length,
     };
+}
+
+/**
+ * 纯函数：原地升级聊天消息中本插件配图方案（正文 + 番外）的旧 `<image>` 标签为 `<ccore_image>` 并补全槽位 ID，
+ * 不修改消息正文（mes / swipes），也不改动槽位中的 images / activeImageId / migratedFrom。
+ * @param {Array<Object>} messages
+ * @param {{ defaultSize?: string }} [options]
+ * @returns {{ changedPlans: number, changedFloors: number }}
+ */
+export function upgradeChatImagePlansTagCore(messages = [], { defaultSize = '832x1216' } = {}) {
+    const list = Array.isArray(messages) ? messages : [];
+    let changedPlans = 0;
+    let changedFloors = 0;
+
+    const upgradePlanNode = (planObj) => {
+        if (!planObj || typeof planObj !== 'object') return false;
+        const rawText = typeof planObj.text === 'string' ? planObj.text : '';
+        const hasLegacyTag = /<\/?image\b/i.test(rawText);
+        if (!hasLegacyTag) return false;
+
+        if (Array.isArray(planObj.slots) && planObj.slots.length > 0) {
+            const norm = normalizeImagePlan(planObj, { defaultSize });
+            const nextText = serializeImagePlanToTags(norm);
+            if (nextText && nextText !== rawText) {
+                planObj.text = nextText;
+                return true;
+            }
+            return false;
+        }
+
+        const replaced = rawText
+            .replace(/<image(\s[^>]*)?>/gi, '<ccore_image$1>')
+            .replace(/<\/image>/gi, '</ccore_image>');
+        if (replaced !== rawText) {
+            planObj.text = replaced;
+            return true;
+        }
+        return false;
+    };
+
+    const upgradeImageBag = (imgBag) => {
+        let count = 0;
+        if (!imgBag || typeof imgBag !== 'object') return 0;
+        for (const outerNode of Object.values(imgBag)) {
+            const swipes = outerNode?.swipes;
+            if (!swipes || typeof swipes !== 'object') continue;
+            for (const planObj of Object.values(swipes)) {
+                if (upgradePlanNode(planObj)) count += 1;
+            }
+        }
+        return count;
+    };
+
+    for (const mes of list) {
+        if (!mes || typeof mes !== 'object') continue;
+        let floorChanged = false;
+        const containers = [];
+        if (mes.ccore?.generators) containers.push(mes.ccore.generators);
+        if (mes.extra?.ccore?.generators && mes.extra.ccore.generators !== mes.ccore?.generators) {
+            containers.push(mes.extra.ccore.generators);
+        }
+
+        for (const gens of containers) {
+            if (!gens || typeof gens !== 'object') continue;
+            const mainChanged = upgradeImageBag(gens.images);
+            if (mainChanged > 0) {
+                changedPlans += mainChanged;
+                floorChanged = true;
+            }
+            for (const [genName, genBag] of Object.entries(gens)) {
+                if (genName === 'modules' || genName === 'images' || !genBag || typeof genBag !== 'object') continue;
+                for (const outerNode of Object.values(genBag)) {
+                    const swipes = outerNode?.swipes;
+                    if (!swipes || typeof swipes !== 'object') continue;
+                    for (const verEntry of Object.values(swipes)) {
+                        const extraSwipes = verEntry && typeof verEntry === 'object' ? verEntry.images?.swipes : null;
+                        if (!extraSwipes || typeof extraSwipes !== 'object') continue;
+                        let extraChanged = 0;
+                        for (const planObj of Object.values(extraSwipes)) {
+                            if (upgradePlanNode(planObj)) extraChanged += 1;
+                        }
+                        if (extraChanged > 0) {
+                            changedPlans += extraChanged;
+                            floorChanged = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (floorChanged) changedFloors += 1;
+    }
+
+    return { changedPlans, changedFloors };
 }

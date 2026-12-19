@@ -554,7 +554,7 @@ function _createSaveCallback(ctx) {
             if (isImage) {
                 const built = _parseAndBuildImagePlan(rawText, mesId, promptIds?.length ? promptIds : null, extraImageTarget);
                 if (built.plan.slots.length === 0) {
-                    const msg = `保存失败：未解析到有效配图槽位（${built.errors[0] || '请检查 <image> 与 [scene] 标签'}）`;
+                    const msg = `保存失败：未解析到有效配图槽位（${built.errors[0] || '请检查 <ccore_image> 与 [scene] 标签'}）`;
                     showToast(msg, 'error');
                     return;
                 }

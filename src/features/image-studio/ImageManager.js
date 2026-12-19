@@ -31,7 +31,7 @@ import {
 } from '../../services/image/imageFavoriteBridge.js';
 import { toFetchUrl, IMAGE_FOLDERS, listImages, deleteImage } from '../../shared/imageBridge.js';
 import { computeOrphanDiskImages } from '../../services/image/imageIndexCore.js';
-import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, syncCurrentOpenChatToImageIndex, scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
+import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, syncCurrentOpenChatToImageIndex, saveImageIndexNow } from '../../singleton/imageIndexStore.js';
 import { switchSlotActiveImage } from '../../services/image/imagePlanStore.js';
 import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
 import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
@@ -2106,10 +2106,13 @@ function bindControls() {
                 scanBtn.disabled = true;
                 scanBtn.textContent = '扫描中…';
                 if (getMediaSource() === 'ccore') {
-                    const res = await scanAllChatsToImageIndex({
-                        onProgress: ({ doneChats, totalChats }) => { scanBtn.textContent = `扫描 ${doneChats}/${totalChats}…`; },
-                    });
-                    showToast(doc, `已扫描 ${res.chats} 个聊天，索引 ${res.images} 张图片`, res.failedChats > 0 ? 'warning' : 'success');
+                    const res = syncCurrentOpenChatToImageIndex();
+                    if (!res) {
+                        showToast(doc, '当前未打开聊天，无法扫描', 'warning');
+                        return;
+                    }
+                    await saveImageIndexNow();
+                    showToast(doc, `已同步当前聊天媒体索引（新增 ${res.added} / 更新 ${res.updated} / 移除 ${res.removed}）`, 'success');
                     _orphanScanCache = null;
                     render();
                     try { window.__refreshReadMode?.(); } catch { /* 忽略 */ }

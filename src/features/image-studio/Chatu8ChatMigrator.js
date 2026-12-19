@@ -196,7 +196,7 @@ async function saveHistoryChatWithMeta(charObj, chatFile, meta, messages) {
     if (result?.error) throw new Error(result.error);
 }
 
-function appendPlanToHistoryMessage(msg, outerSwipeId, plan) {
+function writePlanToHistoryMessage(msg, outerSwipeId, plan, { mode = 'append' } = {}) {
     if (!msg || typeof msg !== 'object') return -1;
     if (!msg.ccore || typeof msg.ccore !== 'object') msg.ccore = {};
     if (!msg.ccore.generators || typeof msg.ccore.generators !== 'object') msg.ccore.generators = {};
@@ -210,11 +210,39 @@ function appendPlanToHistoryMessage(msg, outerSwipeId, plan) {
         msg.ccore.generators[IMAGE_GEN_NAME][outerKey] = node;
     }
     if (!node.swipes || typeof node.swipes !== 'object') node.swipes = {};
-    const existingIds = Object.keys(node.swipes).map(Number).filter(Number.isFinite);
-    const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0;
+    const existingIds = Object.keys(node.swipes).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    if (mode === 'overwrite' && existingIds.length > 0) {
+        const curActive = Number(node.swipe_id);
+        const targetId = existingIds.includes(curActive) ? curActive : existingIds[existingIds.length - 1];
+        node.swipes[String(targetId)] = JSON.parse(JSON.stringify(plan));
+        node.swipe_id = targetId;
+        return targetId;
+    }
+    const nextId = existingIds.length > 0 ? existingIds[existingIds.length - 1] + 1 : 0;
     node.swipes[String(nextId)] = JSON.parse(JSON.stringify(plan));
     node.swipe_id = nextId;
     return nextId;
+}
+
+function collectExistingCcoreImagePaths(messages = []) {
+    const paths = new Set();
+    for (const msg of (Array.isArray(messages) ? messages : [])) {
+        const imgBag = (msg?.ccore || msg?.extra?.ccore)?.generators?.[IMAGE_GEN_NAME];
+        if (!imgBag || typeof imgBag !== 'object') continue;
+        for (const outerNode of Object.values(imgBag)) {
+            const swipes = outerNode?.swipes;
+            if (!swipes || typeof swipes !== 'object') continue;
+            for (const planObj of Object.values(swipes)) {
+                for (const slot of (Array.isArray(planObj?.slots) ? planObj.slots : [])) {
+                    for (const im of (Array.isArray(slot?.images) ? slot.images : [])) {
+                        const p = String(im?.path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+                        if (p && p.includes('ccore_images/')) paths.add(p);
+                    }
+                }
+            }
+        }
+    }
+    return [...paths];
 }
 
 function hasExistingPlanInHistoryMsg(msg, outerSwipeId) {
@@ -286,13 +314,14 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                     <label>若该楼层分支已有本插件配图</label>
                     <select data-opt="conflict">
                         <option value="skip" selected>跳过已有配图分支（稳妥默认）</option>
+                        <option value="overwrite">覆盖已有配图方案（重新迁移，按哈希复用已迁图片）</option>
                         <option value="append_version">作为新的配图版本追加</option>
                     </select>
                 </div>
                 <div class="form-group form-stacked" style="justify-content:flex-end;">
                     <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
-                        <input type="checkbox" data-opt="strip-tags" />
-                        <span>迁移后同步清除正文 <code>&lt;image&gt;...&lt;/image&gt;</code> 旧标记</span>
+                        <input type="checkbox" data-opt="strip-tags" checked />
+                        <span>迁移后同步清除正文 <code>&lt;image&gt;image###...###&lt;/image&gt;</code> 旧标记</span>
                     </label>
                 </div>
             </div>
@@ -341,16 +370,15 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             : `${targetCharName} / ${targetChatFile || '未选择'}`;
         if (headSubEl) {
             headSubEl.textContent = planResult.floors.length > 0
-                ? `「${chatTitle}」命中 ${planResult.summary.matchedFloors} 个楼层、${planResult.summary.totalBranches} 个分支（含 ${planResult.summary.nonActiveBranches} 个非当前 swipe）、${planResult.summary.totalSlots} 个槽位、${planResult.summary.totalImages} 张图`
-                    + (planResult.summary.missingImages > 0 ? `（另有 ${planResult.summary.missingImages} 条未匹配到文件）` : '')
-                : `「${chatTitle}」未检测到可迁移的智绘姬图片`;
+                ? `「${chatTitle}」命中 ${planResult.summary.matchedFloors} 个楼层、${planResult.summary.totalBranches} 个分支（含 ${planResult.summary.nonActiveBranches} 个非当前 swipe）、${planResult.summary.totalSlots} 个槽位（含 ${planResult.summary.promptOnlySlots || 0} 个纯提示词未出图）、${planResult.summary.totalImages} 张图`
+                : `「${chatTitle}」未检测到可迁移的智绘姬图片或提示词标记`;
         }
 
         listEl.innerHTML = '';
         if (planResult.floors.length === 0) {
             const empty = doc.createElement('div');
             empty.className = 'np-char-list-empty';
-            empty.textContent = '未扫描到匹配的智绘姬图片（需正文含 <image> 标签且在 st-chatu8.jiuguanStorage 中存在记录）。';
+            empty.textContent = '未扫描到匹配的智绘姬图片或提示词标记（需正文含 <image> 或 image###...### 标记）。';
             listEl.appendChild(empty);
             updateFooter();
             return;
@@ -361,9 +389,10 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             const row = doc.createElement('div');
             row.className = 'np-chatu8-import-item';
 
-            const slotsHtml = f.slots.map(s => (
-                `<div class="np-chatu8-import-tags"><b>${escapeHtml(s.slotId)}</b> (${s.images.length} 张图): ${escapeHtml(s.promptText.slice(0, 140))}${s.promptText.length > 140 ? '…' : ''}</div>`
-            )).join('');
+            const slotsHtml = f.slots.map((s) => {
+                const countLabel = s.images.length > 0 ? `${s.images.length} 张图` : '未出图 · 仅提示词';
+                return `<div class="np-chatu8-import-tags"><b>${escapeHtml(s.slotId)}</b> (${countLabel}): ${escapeHtml(s.promptText.slice(0, 140))}${s.promptText.length > 140 ? '…' : ''}</div>`;
+            }).join('');
 
             const swipeBadge = f.swipeCount > 1
                 ? `<span class="np-bind-badge">${f.isActiveSwipe ? `Swipe ${f.outerSwipeId + 1}/${f.swipeCount}` : `非当前 Swipe ${f.outerSwipeId + 1}/${f.swipeCount}`}</span>`
@@ -503,6 +532,27 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         const sessionHashMap = new Map();
         const verifiedExistsCache = new Map();
 
+        // 预热当前目标聊天中已有 ccore_images 图片的 SHA-256，确保重新迁移时 100% 复用原已迁文件不产生重复图
+        const existingPaths = collectExistingCcoreImagePaths(loadedMessages);
+        if (existingPaths.length > 0) {
+            for (let i = 0; i < existingPaths.length; i++) {
+                const p = existingPaths[i];
+                migrateBtn.textContent = `校验已有图片 ${i + 1}/${existingPaths.length}…`;
+                try {
+                    const resp = await fetch(toFetchUrl(p), { method: 'GET', headers: ctx?.getRequestHeaders?.() || {} });
+                    if (!resp.ok) continue;
+                    const blob = await resp.blob();
+                    if (!blob || blob.size === 0) continue;
+                    const h = await computeBlobSha256(blob);
+                    sessionHashMap.set(h, p);
+                    verifiedExistsCache.set(p, true);
+                    registerImageContentHash(h, p);
+                } catch {
+                    // 忽略单张预热失败
+                }
+            }
+        }
+
         const verifyExistingPath = async (p) => {
             if (!p) return false;
             if (verifiedExistsCache.has(p)) return verifiedExistsCache.get(p);
@@ -523,10 +573,31 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
 
         let migratedBranches = 0;
         let skippedBranches = 0;
+        let migratedSlots = 0;
+        let migratedPromptOnlySlots = 0;
         let copiedImages = 0;
         let reusedImages = 0;
         let failedImages = 0;
         const affectedMesIds = new Set();
+
+        const refreshStMessageDom = (mid, mes) => {
+            if (!mes || typeof document === 'undefined') return;
+            try {
+                if (typeof ctx?.updateMessageBlock === 'function') {
+                    ctx.updateMessageBlock(mid, mes);
+                    return;
+                }
+            } catch { /* 回退手动格式化 */ }
+            try {
+                const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mid))}"] .mes_text`);
+                if (mesTextEl && typeof ctx?.messageFormatting === 'function') {
+                    const source = typeof mes.extra?.display_text === 'string' && mes.extra.display_text
+                        ? mes.extra.display_text
+                        : String(mes.mes || '');
+                    mesTextEl.innerHTML = ctx.messageFormatting(source, mes.name, mes.is_system, mes.is_user, mid);
+                }
+            } catch { /* 忽略 DOM 刷新异常 */ }
+        };
 
         try {
             const totalToProcess = pickedBranches
@@ -544,6 +615,10 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                 for (let sIdx = 0; sIdx < f.slots.length; sIdx++) {
                     const slot = f.slots[sIdx];
                     const slotImgs = [];
+                    if (slot.images.length === 0) {
+                        uploadedBySlotIdx.push(slotImgs);
+                        continue;
+                    }
                     for (const im of slot.images) {
                         processedImages += 1;
                         migrateBtn.textContent = `处理图片 ${processedImages}/${Math.max(1, totalToProcess)}…`;
@@ -600,12 +675,15 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                 const plan = buildMigratedImagePlan(f, uploadedBySlotIdx, { defaultSize });
                 if (!plan.slots || plan.slots.length === 0) continue;
 
+                const writeMode = conflictMode === 'overwrite' ? 'overwrite' : 'append';
                 const savedSwipeId = targetMode === 'current'
-                    ? saveImagePlan(f.mesId, f.outerSwipeId, plan, { mode: 'append' })
-                    : appendPlanToHistoryMessage(loadedMessages[f.mesId], f.outerSwipeId, plan);
+                    ? saveImagePlan(f.mesId, f.outerSwipeId, plan, { mode: writeMode })
+                    : writePlanToHistoryMessage(loadedMessages[f.mesId], f.outerSwipeId, plan, { mode: writeMode });
 
                 if (savedSwipeId >= 0) {
                     migratedBranches += 1;
+                    migratedSlots += plan.slots.length;
+                    migratedPromptOnlySlots += plan.slots.filter(s => !Array.isArray(s.images) || s.images.length === 0).length;
                     affectedMesIds.add(f.mesId);
                     if (stripTags) {
                         const mes = loadedMessages[f.mesId];
@@ -613,8 +691,13 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                             if (Array.isArray(mes.swipes) && typeof mes.swipes[f.outerSwipeId] === 'string') {
                                 mes.swipes[f.outerSwipeId] = stripChatu8TagsFromBody(mes.swipes[f.outerSwipeId], { startTag, endTag });
                             }
-                            if (f.isActiveSwipe && typeof mes.mes === 'string') {
-                                mes.mes = stripChatu8TagsFromBody(mes.mes, { startTag, endTag });
+                            if (f.isActiveSwipe) {
+                                if (typeof mes.mes === 'string') {
+                                    mes.mes = stripChatu8TagsFromBody(mes.mes, { startTag, endTag });
+                                }
+                                if (typeof mes.extra?.display_text === 'string') {
+                                    mes.extra.display_text = stripChatu8TagsFromBody(mes.extra.display_text, { startTag, endTag });
+                                }
                             }
                         }
                     }
@@ -624,6 +707,7 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
             if (migratedBranches > 0) {
                 if (targetMode === 'current') {
                     affectedMesIds.forEach(mid => {
+                        if (stripTags) refreshStMessageDom(mid, loadedMessages[mid]);
                         try { renderInlineImagesForMessage(mid); } catch { /* 忽略 */ }
                     });
                     try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
@@ -643,13 +727,24 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                 }
             }
 
-            const msg = `聊天图片迁移完成：迁入 ${migratedBranches} 个分支（跳过 ${skippedBranches}），新复制 ${copiedImages} 张，去重复用 ${reusedImages} 张`
+            const msg = `聊天图片迁移完成：迁入 ${migratedBranches} 个分支（跳过 ${skippedBranches}），共建立 ${migratedSlots} 个槽位`
+                + (migratedPromptOnlySlots > 0 ? `（含 ${migratedPromptOnlySlots} 个纯提示词槽位）` : '')
+                + `，新复制 ${copiedImages} 张，去重复用 ${reusedImages} 张`
                 + (failedImages > 0 ? `，失败 ${failedImages} 张` : '')
                 + (stripTags && migratedBranches > 0 ? '，已清理旧标记' : '')
                 + '。';
             showToast(doc, msg, failedImages > 0 && copiedImages === 0 && reusedImages === 0 ? 'warning' : 'success');
             onSummary?.(msg, false);
-            onMigrated?.({ migratedFloors: affectedMesIds.size, migratedBranches, skippedBranches, copiedImages, reusedImages, failedImages });
+            onMigrated?.({
+                migratedFloors: affectedMesIds.size,
+                migratedBranches,
+                migratedSlots,
+                migratedPromptOnlySlots,
+                skippedBranches,
+                copiedImages,
+                reusedImages,
+                failedImages,
+            });
             closeDialog();
         } catch (err) {
             const errMsg = `迁移聊天图片失败：${err?.message || err}`;

@@ -2779,9 +2779,9 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
                 <div class="ccore-img-edit-slots" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-right:auto;"></div>
                 <button type="button" class="ccore-img-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="在当前方案下新增一个图形化配图槽位">+ 新增槽位</button>
                 <button type="button" class="ccore-img-edit-merge menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;display:none;" title="将另一个版本的槽位追加合并到当前方案">合并方案</button>
-                <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="按当前正文段落填入 <image> 示例标签">填入示例</button>
+                <button type="button" class="ccore-img-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="按当前正文段落填入 <ccore_image> 示例标签">填入示例</button>
             </div>
-            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <image>...</image> 与 [scene|...]/[char|...] 标签；或点击上方「+ 新增槽位」图形化添加" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
+            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <ccore_image>...</ccore_image> 与 [scene|...]/[char|...] 标签；或点击上方「+ 新增槽位」图形化添加" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
             <div class="ccore-img-edit-status" style="margin-top:4px;font-size:11px;opacity:0.78;line-height:1.35;"></div>
         </div>
     `);
@@ -2802,7 +2802,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
     const refreshLiveParseStatus = () => {
         const rawText = String($textarea.val() || '');
         if (!rawText.trim()) {
-            $statusLine.text('当前文本为空（可贴入 <image> 标签、点击「填入示例」或「+ 新增槽位」）').css('color', '');
+            $statusLine.text('当前文本为空（可贴入 <ccore_image> 标签、点击「填入示例」或「+ 新增槽位」）').css('color', '');
             return { rawText, parsed: { slots: [], warnings: [], errors: [] } };
         }
         const { paragraphs, defaultSize } = getParseParams();
@@ -3049,14 +3049,14 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         const q1 = (paragraphs[0]?.text || '第一段').replace(/\|/g, ' ').slice(0, 20);
         const q2 = (paragraphs[1]?.text || q1).replace(/\|/g, ' ').slice(0, 20);
         const sample = [
-            '<image>',
+            '<ccore_image>',
             `[scene|pos:${q1}|at:after|size:${defaultSize}|tags:1girl, solo, upper body, sunlight, soft lighting, detailed background]`,
             '[char|at:C3|tags:1girl, silver hair, blue eyes, gentle smile|uc:extra fingers]',
-            '</image>',
+            '</ccore_image>',
             '',
-            '<image>',
+            '<ccore_image>',
             `[scene|pos:${q2}|at:after|size:1216x832|preset:none|tags:no humans, scenery, sunset sky, warm light, wide shot]`,
-            '</image>',
+            '</ccore_image>',
         ].join('\n');
         $textarea.val(sample);
         refreshLiveParseStatus();
@@ -3086,7 +3086,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
         }
 
         if (parsed.slots.length === 0) {
-            showToast(parsed.errors?.[0] || '未检测到有效的 <image> 配图标签，保存已取消', 'error');
+            showToast(parsed.errors?.[0] || '未检测到有效的 <ccore_image> 配图标签，保存已取消', 'error');
             return false;
         }
 
@@ -3218,7 +3218,7 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
     const totalSwipes = chat[mesId]?.swipes?.length ?? 1;
     const outerSwipeDisplay = `${Number(outerSwipeId) + 1}\u200b/\u200b${totalSwipes}`;
 
-    // 正文配图专用内联编辑器：版本切换 / 新建 / 删除 / + 新增槽位 / 填入示例 / <image> 标签编辑与实时解析预览
+    // 正文配图专用内联编辑器：版本切换 / 新建 / 删除 / + 新增槽位 / 填入示例 / <ccore_image> 标签编辑与实时解析预览
     if (generatorName === IMAGE_GEN_NAME) {
         renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe });
         return;

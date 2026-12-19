@@ -2653,7 +2653,7 @@ function openExtraImageManageDialog() {
 
     const parseRawPreview = (rawText) => {
         const trimmed = String(rawText || '').trim();
-        if (!trimmed) return { ok: true, count: 0, text: '标签为空（可点击「+ 新增槽位」直接添加，或粘贴 <image> 标签）' };
+        if (!trimmed) return { ok: true, count: 0, text: '标签为空（可点击「+ 新增槽位」直接添加，或粘贴 <ccore_image> 标签）' };
         const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
         const paragraphs = splitPlainTextToParagraphs(version.text);
         const parsed = parseImagePlanText(trimmed, {
@@ -2663,7 +2663,7 @@ function openExtraImageManageDialog() {
             resolveCharacterRef: resolveCharacterRefForParser,
         });
         if (!Array.isArray(parsed?.slots) || parsed.slots.length === 0) {
-            return { ok: false, count: 0, text: `解析失败：${parsed?.errors?.[0] || '未识别到有效的 <image> / [scene] 标签'}` };
+            return { ok: false, count: 0, text: `解析失败：${parsed?.errors?.[0] || '未识别到有效的 <ccore_image> / [scene] 标签'}` };
         }
         const warnPart = parsed.errors?.length ? ` · 提示：${parsed.errors[0]}` : '';
         return { ok: true, count: parsed.slots.length, text: `已识别 ${parsed.slots.length} 个配图槽位${warnPart}`, parsed };
@@ -2682,7 +2682,7 @@ function openExtraImageManageDialog() {
                     <button type="button" class="btn-secondary" id="dlg-extra-plan-del" ${active ? '' : 'disabled'}>删除方案</button>
                 </div>
                 <div class="ccore-extra-plan-slots" id="dlg-extra-plan-slots"></div>
-                <textarea id="dlg-extra-plan-raw" class="ccore-extra-plan-raw" rows="10" spellcheck="false" placeholder="在此编写 <image>[scene|...] [char|...]</image> 标签，保存后解析更新槽位">${escapeHtml(active?.plan?.text || '')}</textarea>
+                <textarea id="dlg-extra-plan-raw" class="ccore-extra-plan-raw" rows="10" spellcheck="false" placeholder="在此编写 <ccore_image>[scene|...] [char|...]</ccore_image> 标签，保存后解析更新槽位">${escapeHtml(active?.plan?.text || '')}</textarea>
                 <div id="dlg-extra-plan-msg" class="ccore-extra-plan-status"></div>
             </div>`,
         buttons: [

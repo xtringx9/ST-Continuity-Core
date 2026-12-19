@@ -1017,14 +1017,14 @@ export function openImagePlanImportModal(mesId) {
         const q1 = (paragraphs[0]?.text || '第一段').replace(/\|/g, ' ').slice(0, 20);
         const q2 = (paragraphs[1]?.text || q1).replace(/\|/g, ' ').slice(0, 20);
         return [
-            '<image>',
+            '<ccore_image>',
             `[scene|pos:${q1}|at:after|size:${defaultSize}|tags:1girl, solo, upper body, sunlight, soft lighting, detailed background]`,
             '[char|at:C3|tags:1girl, silver hair, blue eyes, gentle smile|uc:extra fingers]',
-            '</image>',
+            '</ccore_image>',
             '',
-            '<image>',
+            '<ccore_image>',
             `[scene|pos:${q2}|at:after|size:1216x832|preset:none|tags:no humans, scenery, sunset sky, warm light, wide shot]`,
-            '</image>',
+            '</ccore_image>',
         ].join('\n');
     };
 
@@ -1040,11 +1040,11 @@ export function openImagePlanImportModal(mesId) {
         <div class="ccore-slot-popup-scroll">
         <div class="ccore-slot-section">
             <div class="ccore-slot-section-title">
-                <span>&lt;image&gt;...&lt;/image&gt; 规划文本</span>
+                <span>&lt;ccore_image&gt;...&lt;/ccore_image&gt; 规划文本</span>
                 <button type="button" class="menu_button interactable" data-act="fill-sample">填入示例</button>
             </div>
             <div class="ccore-slot-field">
-                <textarea rows="8" data-field="raw-plan" placeholder="粘贴包含 <image> 与 [scene|...]/[char|...] 的文本；点击右上角「填入示例」可立即测试">${escapeHtml(active?.plan?.text || '')}</textarea>
+                <textarea rows="8" data-field="raw-plan" placeholder="粘贴包含 <ccore_image> 与 [scene|...]/[char|...] 的文本；点击右上角「填入示例」可立即测试">${escapeHtml(active?.plan?.text || '')}</textarea>
             </div>
             <div class="ccore-slot-warn" data-el="parse-warn" style="display:none;"></div>
         </div>

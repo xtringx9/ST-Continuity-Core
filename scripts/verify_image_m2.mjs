@@ -370,6 +370,18 @@ assert(
     && roundTripParsed.slots[0].prompt.characters[0].ref?.add?.[0] === 'blush',
     'serializeImagePlanToTags 往返解析完整保留位置/preset:none/权重语法与 M3 ref',
 );
+assert(
+    roundTripText.startsWith('<ccore_image>\n') && roundTripText.endsWith('\n</ccore_image>') && !roundTripText.includes('<image>'),
+    'serializeImagePlanToTags 默认输出 <ccore_image>...</ccore_image>',
+);
+const ccorePreferred = parseImagePlanText(
+    '<ccore_image>\n[scene|pos:第一句|tags:new format]\n</ccore_image>\n<image>\n[scene|pos:第一句|tags:old format]\n</image>',
+    { messageText: '第一句' },
+);
+assert(
+    ccorePreferred.slots.length === 1 && ccorePreferred.slots[0].prompt.scene === 'new format',
+    'parseImagePlanText 优先解析 <ccore_image> 且不误混入旧 <image>',
+);
 
 if (failures > 0) {
     console.error(`\n❌ 总计失败: ${failures}`);

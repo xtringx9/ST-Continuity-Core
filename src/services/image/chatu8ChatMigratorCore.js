@@ -143,27 +143,25 @@ function normalizeTag(tag) {
     return String(tag || '').replace(/\s+/g, ' ').trim();
 }
 
+function buildStrictChatu8Regex(startTag = 'image###', endTag = '###') {
+    const safeStart = String(startTag || 'image###');
+    const safeEnd = String(endTag || '###');
+    return new RegExp(`<image>\\s*${escapeRegex(safeStart)}([\\s\\S]*?)${escapeRegex(safeEnd)}\\s*</image>`, 'g');
+}
+
 /**
- * 从楼层正文按出现顺序提取智绘姬 `<image>...</image>` 或裸 `startTag...endTag` 标记
+ * 严格按智绘姬格式（`<image>startTag...endTag</image>`，默认 `<image>image###...###</image>`）提取提示词标记，避免误伤其他标签
  * @param {string} body
  * @param {{ startTag?: string, endTag?: string }} [options]
  * @returns {Array<{ raw: string, tag: string, start: number, end: number }>}
  */
 export function extractChatu8TagsFromBody(body, { startTag = 'image###', endTag = '###' } = {}) {
     if (typeof body !== 'string' || !body) return [];
-    const safeStart = startTag || 'image###';
-    const safeEnd = endTag || '###';
-    const escapedStart = escapeRegex(safeStart);
-    const escapedEnd = escapeRegex(safeEnd);
-    const pureTagRegex = new RegExp(`${escapedStart}([\\s\\S]*?)${escapedEnd}`);
-
+    const strictRegex = buildStrictChatu8Regex(startTag, endTag);
     const tags = [];
-    const imageBlockRegex = /<image>([\s\S]*?)<\/image>/g;
     let m;
-    while ((m = imageBlockRegex.exec(body)) !== null) {
-        const inner = m[1] || '';
-        const innerMatch = inner.match(pureTagRegex);
-        const raw = (innerMatch && innerMatch[1] && innerMatch[1].trim()) ? innerMatch[1].trim() : inner.trim();
+    while ((m = strictRegex.exec(body)) !== null) {
+        const raw = String(m[1] || '').trim();
         const tag = normalizeTag(raw);
         if (!tag) continue;
         tags.push({
@@ -173,42 +171,24 @@ export function extractChatu8TagsFromBody(body, { startTag = 'image###', endTag 
             end: m.index + m[0].length,
         });
     }
-
-    if (tags.length === 0) {
-        const bareRegex = new RegExp(`${escapedStart}([\\s\\S]*?)${escapedEnd}`, 'g');
-        while ((m = bareRegex.exec(body)) !== null) {
-            const raw = String(m[1] || '').trim();
-            const tag = normalizeTag(raw);
-            if (!tag) continue;
-            tags.push({
-                raw,
-                tag,
-                start: m.index,
-                end: m.index + m[0].length,
-            });
-        }
-    }
-
     return tags;
 }
 
 /**
- * 清理正文中的 `<image>...</image>` 与裸 `startTag...endTag` 标记
+ * 严格按智绘姬格式（`<image>startTag...endTag</image>`）清理正文残留提示词标记，并顺带清理遗留空段落与多余空行
  * @param {string} body
  * @param {{ startTag?: string, endTag?: string }} [options]
  * @returns {string}
  */
 export function stripChatu8TagsFromBody(body, { startTag = 'image###', endTag = '###' } = {}) {
     if (typeof body !== 'string' || !body) return '';
-    const safeStart = startTag || 'image###';
-    const safeEnd = endTag || '###';
-    const escapedStart = escapeRegex(safeStart);
-    const escapedEnd = escapeRegex(safeEnd);
-    const bareRegex = new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}`, 'g');
+    const strictRegex = buildStrictChatu8Regex(startTag, endTag);
 
     return body
-        .replace(/<image>[\s\S]*?<\/image>/g, '')
-        .replace(bareRegex, '')
+        .replace(strictRegex, '')
+        .replace(/<p\b[^>]*>\s*<\/p>/gi, '')
+        .replace(/<div\b[^>]*>\s*<\/div>/gi, '')
+        .replace(/[ \t]+$/gm, '')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
@@ -305,7 +285,7 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
     let nonActiveBranches = 0;
     let totalSlots = 0;
     let totalImages = 0;
-    let missingImages = 0;
+    let promptOnlySlots = 0;
     let conflictFloors = 0;
 
     for (let mesId = 0; mesId < messages.length; mesId++) {
@@ -337,24 +317,17 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
             const tags = extractChatu8TagsFromBody(rawBody, { startTag, endTag });
             if (tags.length === 0) continue;
 
-            const seenMd5 = new Set();
+            const seenKeys = new Set();
             const slots = [];
+            let branchPromptOnly = 0;
             for (const t of tags) {
                 const md5 = resolveChatu8StorageKey(t.raw, storage, { startTag, endTag });
-                if (!md5) {
-                    missingImages += 1;
-                    continue;
-                }
-                if (seenMd5.has(md5)) continue;
-                seenMd5.add(md5);
+                const dedupKey = md5 ? `md5:${md5}` : `tag:${t.tag}`;
+                if (seenKeys.has(dedupKey)) continue;
+                seenKeys.add(dedupKey);
 
-                const entry = storage[md5];
+                const entry = md5 ? storage[md5] : null;
                 const rawImgs = Array.isArray(entry?.images) ? entry.images : [];
-                if (rawImgs.length === 0) {
-                    missingImages += 1;
-                    continue;
-                }
-
                 const sortedImgs = rawImgs
                     .map((im, origIdx) => ({
                         uuid: String(im?.uuid || ''),
@@ -367,22 +340,29 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
                     .filter(im => !im.isVideo && (im.path || im.uuid))
                     .sort((a, b) => a.date - b.date);
 
-                if (sortedImgs.length === 0) continue;
+                const hasImages = sortedImgs.length > 0;
+                const rawIdx = hasImages
+                    ? (typeof entry.index === 'number' && entry.index >= 0
+                        ? Math.min(entry.index, sortedImgs.length - 1)
+                        : sortedImgs.length - 1)
+                    : -1;
 
-                const rawIdx = typeof entry.index === 'number' && entry.index >= 0
-                    ? Math.min(entry.index, sortedImgs.length - 1)
-                    : sortedImgs.length - 1;
+                if (!hasImages) {
+                    promptOnlySlots += 1;
+                    branchPromptOnly += 1;
+                }
 
                 const anchor = computeMigratedSlotAnchor(rawBody, t.start, { startTag, endTag });
                 slots.push({
                     slotId: `s${slots.length + 1}`,
-                    md5,
+                    md5: md5 || '',
                     raw: t.raw,
                     tag: t.tag,
-                    promptText: String(entry.change || t.raw || '').trim(),
+                    promptText: String(entry?.change || t.raw || '').trim(),
                     anchor,
                     images: sortedImgs,
                     activeIndex: rawIdx,
+                    hasImages,
                     defaultSize,
                 });
             }
@@ -412,6 +392,7 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
                 cleanedBody: stripChatu8TagsFromBody(rawBody, { startTag, endTag }),
                 slots,
                 imageCount: floorImgCount,
+                promptOnlySlotCount: branchPromptOnly,
             });
         }
     }
@@ -424,7 +405,8 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
             nonActiveBranches,
             totalSlots,
             totalImages,
-            missingImages,
+            promptOnlySlots,
+            missingImages: promptOnlySlots,
             conflictFloors,
         },
     };
@@ -432,6 +414,7 @@ export function planChatChatu8Migration(chatMessages = [], chatu8Settings = {}, 
 
 /**
  * 将单个楼层/swipe 的迁移槽位与已独立上传（或去重复用）的 ccore 图片指针组装为标准 ImagePlan
+ * （即使尚未生成图片，也保留纯提示词槽位与 migratedFrom 元数据）
  * @param {Object} floorPlan
  * @param {Array<Array<{ imageId: string, path: string, seed?: number|null, createdAt?: number }>>} uploadedBySlotIdx
  * @param {{ defaultSize?: string }} [options]
@@ -444,14 +427,17 @@ export function buildMigratedImagePlan(floorPlan, uploadedBySlotIdx = [], { defa
     for (let i = 0; i < srcSlots.length; i++) {
         const s = srcSlots[i];
         const imgs = Array.isArray(uploadedBySlotIdx[i]) ? uploadedBySlotIdx[i].filter(Boolean) : [];
-        if (imgs.length === 0) continue;
+        const promptText = String(s?.promptText || '').trim();
+        if (imgs.length === 0 && !promptText) continue;
 
-        const actIdx = Math.max(0, Math.min(Number(s.activeIndex) || 0, imgs.length - 1));
+        const actIdx = imgs.length > 0
+            ? Math.max(0, Math.min(Number(s.activeIndex) || 0, imgs.length - 1))
+            : -1;
         slots.push({
             slotId: `s${slots.length + 1}`,
             anchor: s.anchor || { quote: '', para: 0, occurrence: 0, at: 'after' },
             prompt: {
-                scene: s.promptText || '',
+                scene: promptText,
                 neg: '',
                 nl: '',
                 size: s.defaultSize || defaultSize,
@@ -461,11 +447,11 @@ export function buildMigratedImagePlan(floorPlan, uploadedBySlotIdx = [], { defa
             migratedFrom: {
                 source: 'chatu8',
                 md5: String(s.md5 || '').trim(),
-                rawPrompt: String(s.promptText || '').trim(),
+                rawPrompt: promptText,
                 originalTag: String(s.raw || '').trim(),
             },
             images: imgs,
-            activeImageId: imgs[actIdx].imageId,
+            activeImageId: actIdx >= 0 ? imgs[actIdx].imageId : '',
         });
     }
 

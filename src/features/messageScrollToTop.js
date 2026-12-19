@@ -37,7 +37,7 @@ const NAV_PROGRESS_CLASS = 'ccore-msg-nav-progress';
 const NAV_DOT_NONUSER_COLOR = 'var(--ccore-host-accent, rgb(225,138,36))';
 const NAV_DOT_USER_COLOR = 'var(--SmartThemeUnderlineColor, rgb(188,231,207))';
 const NAV_DOT_ENDPOINT_COLOR = 'var(--SmartThemeLinkColor, rgb(120,170,255))'; // 顶/底跳转特殊圆点（链接蓝继承色）
-const NAV_PROGRESS_COLOR = 'var(--ccore-host-border, rgba(128,128,128,0.6))'; // 背景竖线（撑满高度）
+const NAV_PROGRESS_COLOR = 'var(--ccore-host-cc-border, rgba(128,128,128,0.5))'; // 背景竖线（撑满高度，随正文色淡化适配明暗主题）
 const NAV_SCROLL_HANDLE_CLASS = 'ccore-msg-nav-scroll-handle'; // 整条竖线末端的拖拽滑块（替代滚动条 thumb）
 // handle 位置模式：true=贴已读线末端（与已读线联动）；false=整页滚动比例（原生滚动条 thumb 语义）。
 // 两种逻辑都保留，后续想切回整页滚动模式改这里为 false 即可。

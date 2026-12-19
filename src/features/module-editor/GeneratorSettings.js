@@ -569,7 +569,7 @@ function renderBuiltinImagesDetail(detailEl) {
                         </select>
                     </div>
                     <div class="form-group form-full-width">
-                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="生图规划期屏蔽 CONTINUITY_PROMPT/ORDER/GUIDE，避免模块输出规则干扰 <image> 格式">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="生图规划期屏蔽 CONTINUITY_PROMPT/ORDER/GUIDE，避免模块输出规则干扰 <ccore_image> 格式">
                             <input type="checkbox" id="gen-img-suppress-module-prompt" ${p.suppressModulePrompt !== false ? 'checked' : ''}>
                             <span>规划期屏蔽模块写作规则（推荐）</span>
                         </label>

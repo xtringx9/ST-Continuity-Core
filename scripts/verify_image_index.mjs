@@ -20,6 +20,7 @@ import {
     serializeImagePlanToTags,
     preserveImagesOnEditedSlots,
     mergeImagePlansCore,
+    upgradeChatImagePlansTagCore,
 } from '../src/services/image/imagePlanParser.js';
 import {
     md5Utf8,
@@ -288,6 +289,78 @@ test('planChatChatu8Migration scans all non-active swipes and preserves migrated
     assert.equal(plan.slots[0].migratedFrom?.source, 'chatu8');
     assert.equal(plan.slots[0].migratedFrom?.rawPrompt, tag0);
     assert.equal(plan.slots[0].migratedFrom?.md5, md5_0);
+});
+
+test('upgradeChatImagePlansTagCore upgrades main & extra plans without touching body or images', () => {
+    const messages = [
+        {
+            mes: '正文保留 <image>literal text</image>',
+            ccore: {
+                generators: {
+                    images: {
+                        0: {
+                            swipe_id: 0,
+                            swipes: {
+                                0: {
+                                    text: '<image>\n[scene|pos:p1|tags:forest]\n</image>',
+                                    slots: [{
+                                        slotId: 's1',
+                                        anchor: { para: 0, quote: 'p1', at: 'after', occurrence: 0 },
+                                        prompt: { scene: 'forest', size: '832x1216', characters: [] },
+                                        images: [{ imageId: 'im1', path: 'user/images/ccore_images/im1.png' }],
+                                        activeImageId: 'im1',
+                                        migratedFrom: { source: 'chatu8', md5: 'm1', rawPrompt: 'forest', originalTag: 'forest' },
+                                    }],
+                                },
+                            },
+                        },
+                    },
+                    extraStory: {
+                        0: {
+                            swipe_id: 0,
+                            swipes: {
+                                0: {
+                                    text: '番外正文',
+                                    images: {
+                                        swipe_id: 0,
+                                        swipes: {
+                                            0: {
+                                                text: '<image>\n[scene|pos:e1|tags:beach]\n</image>',
+                                                slots: [{
+                                                    slotId: 's2',
+                                                    anchor: { para: 0, quote: 'e1', at: 'after', occurrence: 0 },
+                                                    prompt: { scene: 'beach', size: '1216x832', characters: [] },
+                                                    images: [],
+                                                    activeImageId: '',
+                                                }],
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    ];
+
+    const res = upgradeChatImagePlansTagCore(messages);
+    assert.deepEqual(res, { changedPlans: 2, changedFloors: 1 });
+    assert.equal(messages[0].mes, '正文保留 <image>literal text</image>');
+
+    const mainPlan = messages[0].ccore.generators.images[0].swipes[0];
+    assert.ok(mainPlan.text.includes('<ccore_image>'));
+    assert.ok(mainPlan.text.includes('[scene|id:s1|'));
+    assert.equal(mainPlan.slots[0].images[0].imageId, 'im1');
+    assert.equal(mainPlan.slots[0].migratedFrom?.md5, 'm1');
+
+    const extraPlan = messages[0].ccore.generators.extraStory[0].swipes[0].images.swipes[0];
+    assert.ok(extraPlan.text.includes('<ccore_image>'));
+    assert.ok(extraPlan.text.includes('[scene|id:s2|'));
+
+    // 幂等性
+    assert.deepEqual(upgradeChatImagePlansTagCore(messages), { changedPlans: 0, changedFloors: 0 });
 });
 
 console.log(`\nAll ${passed} image-index & merge checks passed.`);

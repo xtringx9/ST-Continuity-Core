@@ -28,6 +28,12 @@ import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
 import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
 import { scanAllChatsToImageIndex } from '../../singleton/imageIndexStore.js';
+import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
+import {
+    listRealCharacters,
+    fetchChatListForCharacter,
+    getCurrentChatInfo,
+} from '../../core/foreignChatData.js';
 import {
     hasChatu8MediaSource,
     getMediaSource,
@@ -2394,6 +2400,14 @@ function bindChatu8PresetImporterButton() {
     const rebuildIdxBtn = doc.getElementById('np-rebuild-media-index');
     if (rebuildIdxBtn) {
         rebuildIdxBtn.addEventListener('click', async () => {
+            const ok = await confirmWithDialog(doc, {
+                title: '扫描重建媒体索引',
+                message: '将遍历全部角色卡的所有历史聊天文件并重建持久化媒体索引。',
+                hint: '聊天文件较多时可能耗时较长，确认继续？',
+                confirmText: '开始扫描',
+            });
+            if (!ok) return;
+
             const resultEl = doc.getElementById('np-tools-result');
             rebuildIdxBtn.disabled = true;
             const origText = rebuildIdxBtn.textContent;
@@ -2421,6 +2435,148 @@ function bindChatu8PresetImporterButton() {
             } finally {
                 rebuildIdxBtn.disabled = false;
                 rebuildIdxBtn.textContent = origText;
+            }
+        });
+    }
+
+    const upgradeTagCurBtn = doc.getElementById('np-upgrade-ccore-image-tag-current');
+    if (upgradeTagCurBtn) {
+        upgradeTagCurBtn.addEventListener('click', async () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            const ctx = globalThis.SillyTavern?.getContext?.() || null;
+            if (!Array.isArray(ctx?.chat) || ctx.chat.length === 0) {
+                const warnMsg = '当前未打开包含消息的聊天，无法升级。';
+                if (resultEl) showToolsResult(resultEl, warnMsg, true);
+                showToast(doc, warnMsg, 'warning');
+                return;
+            }
+            const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+            try {
+                const res = upgradeChatImagePlansTagCore(ctx.chat, { defaultSize });
+                if (res.changedPlans > 0) {
+                    try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                }
+                const summary = res.changedPlans > 0
+                    ? `当前聊天配图标签升级完成：更新 ${res.changedFloors} 个楼层 / ${res.changedPlans} 个方案。`
+                    : '当前聊天没有需要升级的旧 <image> 配图方案。';
+                if (resultEl) showToolsResult(resultEl, summary, false);
+                showToast(doc, summary, res.changedPlans > 0 ? 'success' : 'info');
+            } catch (err) {
+                const errMsg = `当前聊天配图标签升级失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, errMsg, true);
+                showToast(doc, errMsg, 'error');
+            }
+        });
+    }
+
+    const upgradeTagBtn = doc.getElementById('np-upgrade-ccore-image-tag');
+    if (upgradeTagBtn) {
+        upgradeTagBtn.addEventListener('click', async () => {
+            const ok = await confirmWithDialog(doc, {
+                title: '升级全部聊天配图标签为 <ccore_image>',
+                message: '将遍历当前聊天与全部角色卡的所有历史聊天文件，把本插件配图方案（正文与番外）中的旧 <image> 标签升级为 <ccore_image> 并补全槽位 ID。',
+                hint: '仅修改配图方案文本并写回发生变更的聊天文件，不改动聊天正文、不删除图片；聊天较多时可能耗时较长。',
+                confirmText: '确认扫描升级',
+            });
+            if (!ok) return;
+
+            const resultEl = doc.getElementById('np-tools-result');
+            upgradeTagBtn.disabled = true;
+            const origText = upgradeTagBtn.textContent;
+            upgradeTagBtn.textContent = '升级中…';
+            const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+
+            let scannedChats = 0;
+            let upgradedChats = 0;
+            let upgradedPlans = 0;
+            let failedChats = 0;
+
+            try {
+                const ctx = globalThis.SillyTavern?.getContext?.() || null;
+                const curInfo = getCurrentChatInfo();
+                const curKey = (curInfo?.charName && curInfo?.chatFile) ? `${curInfo.charName}::${curInfo.chatFile}` : '';
+
+                // 1. 优先处理当前打开的聊天
+                if (Array.isArray(ctx?.chat) && ctx.chat.length > 0) {
+                    scannedChats += 1;
+                    const res = upgradeChatImagePlansTagCore(ctx.chat, { defaultSize });
+                    if (res.changedPlans > 0) {
+                        upgradedChats += 1;
+                        upgradedPlans += res.changedPlans;
+                        try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                    }
+                }
+
+                // 2. 遍历全部角色的历史聊天文件
+                const chars = listRealCharacters();
+                const jobs = [];
+                for (const c of chars) {
+                    try {
+                        const list = await fetchChatListForCharacter(c.name);
+                        for (const item of list) {
+                            if (!item?.name) continue;
+                            if (curKey && `${c.name}::${item.name}` === curKey) continue;
+                            jobs.push({ charObj: c, chatFile: item.name });
+                        }
+                    } catch {
+                        failedChats += 1;
+                    }
+                }
+
+                for (let i = 0; i < jobs.length; i++) {
+                    const { charObj, chatFile } = jobs[i];
+                    upgradeTagBtn.textContent = `升级 ${i + 1}/${jobs.length}…`;
+                    if (resultEl) {
+                        showToolsResult(resultEl, `正在升级配图标签：${i + 1}/${jobs.length}（已升级 ${upgradedPlans} 个方案）…`, false);
+                    }
+                    try {
+                        const getResp = await fetch('/api/chats/get', {
+                            method: 'POST',
+                            headers: getRequestHeaders(),
+                            body: JSON.stringify({ ch_name: charObj.name, file_name: chatFile, avatar_url: charObj.avatar }),
+                            cache: 'no-cache',
+                        });
+                        if (!getResp.ok) throw new Error(`HTTP ${getResp.status}`);
+                        const data = await getResp.json();
+                        if (!Array.isArray(data)) throw new Error('聊天格式异常');
+                        const meta = data[0] && typeof data[0] === 'object' ? data[0] : null;
+                        const messages = meta ? data.slice(1) : data;
+                        scannedChats += 1;
+
+                        const res = upgradeChatImagePlansTagCore(messages, { defaultSize });
+                        if (res.changedPlans > 0) {
+                            const saveResp = await fetch('/api/chats/save', {
+                                method: 'POST',
+                                headers: getRequestHeaders(),
+                                body: JSON.stringify({
+                                    file_name: chatFile,
+                                    avatar_url: charObj.avatar,
+                                    chat: meta ? [meta, ...messages] : messages,
+                                    force: true,
+                                }),
+                            });
+                            if (!saveResp.ok) throw new Error(`保存 HTTP ${saveResp.status}`);
+                            const saveResult = await saveResp.json().catch(() => ({}));
+                            if (saveResult?.error) throw new Error(saveResult.error);
+                            upgradedChats += 1;
+                            upgradedPlans += res.changedPlans;
+                        }
+                    } catch {
+                        failedChats += 1;
+                    }
+                }
+
+                const summary = `配图标签升级完成：扫描 ${scannedChats} 个聊天，更新 ${upgradedChats} 个聊天 / ${upgradedPlans} 个方案`
+                    + (failedChats > 0 ? `（失败 ${failedChats} 个聊天）` : '。');
+                if (resultEl) showToolsResult(resultEl, summary, false);
+                showToast(doc, summary, failedChats > 0 ? 'warning' : 'success');
+            } catch (err) {
+                const errMsg = `配图标签升级失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, errMsg, true);
+                showToast(doc, errMsg, 'error');
+            } finally {
+                upgradeTagBtn.disabled = false;
+                upgradeTagBtn.textContent = origText;
             }
         });
     }

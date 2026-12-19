@@ -233,4 +233,50 @@ test('extractChatu8TagsFromBody, stripChatu8TagsFromBody, computeMigratedSlotAnc
     assert.match(plan.text, /\[scene\|id:s2\|pos:第二段她们来到天台吹风。/);
 });
 
+test('migration keeps unrendered prompt-only slots and strictly matches <image>startTag...endTag</image> only', () => {
+    const promptUnrendered = 'Scene Composition: twilight harbor, 1girl standing near railing';
+    const promptBare = 'Scene Composition: rain-soaked alley, warm lantern light';
+    const promptPlainTag = 'plain unrelated image tag content';
+    const promptEscaped = 'Scene Composition: quiet beach at dawn';
+    const rawBody = [
+        '第一段正文。',
+        `<image>image###${promptUnrendered}###</image>`,
+        '第二段正文。',
+        `image###${promptBare}###`,
+        `<image>${promptPlainTag}</image>`,
+        `&lt;image&gt;image###${promptEscaped}###&lt;/image&gt;`,
+        '<image>\n[scene|id:s9|pos:保留|tags:structured keep]\n</image>',
+        '<ccore_image>\n[scene|id:s10|pos:保留|tags:ccore keep]\n</ccore_image>',
+    ].join('\n');
+
+    const extracted = extractChatu8TagsFromBody(rawBody, { startTag: 'image###', endTag: '###' });
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0].raw, promptUnrendered);
+
+    const stripped = stripChatu8TagsFromBody(rawBody, { startTag: 'image###', endTag: '###' });
+    assert.equal(stripped.includes(promptUnrendered), false);
+    assert.equal(stripped.includes(`image###${promptBare}###`), true);
+    assert.equal(stripped.includes(`<image>${promptPlainTag}</image>`), true);
+    assert.equal(stripped.includes('&lt;image&gt;'), true);
+    assert.equal(stripped.includes('[scene|id:s9|'), true);
+    assert.equal(stripped.includes('[scene|id:s10|'), true);
+
+    const migPlan = planChatChatu8Migration(
+        [{ name: 'Hero', is_user: false, swipe_id: 0, mes: rawBody }],
+        { startTag: 'image###', endTag: '###', jiuguanStorage: {} },
+    );
+    assert.equal(migPlan.summary.totalSlots, 1);
+    assert.equal(migPlan.summary.promptOnlySlots, 1);
+    assert.equal(migPlan.summary.totalImages, 0);
+
+    const built = buildMigratedImagePlan(migPlan.floors[0], [[]]);
+    assert.equal(built.source, 'migrated');
+    assert.equal(built.slots.length, 1);
+    assert.equal(built.slots[0].images.length, 0);
+    assert.equal(built.slots[0].activeImageId, '');
+    assert.equal(built.slots[0].prompt.scene, promptUnrendered);
+    assert.equal(built.slots[0].migratedFrom?.rawPrompt, promptUnrendered);
+    assert.equal(built.text.startsWith('<ccore_image>'), true);
+});
+
 console.log(`All ${passed} media & migration checks passed.`);
