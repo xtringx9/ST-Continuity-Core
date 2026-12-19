@@ -65,8 +65,8 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
         ? pool.map(c => (c && c.id === normChar.id ? normChar : c))
         : [...pool, normChar];
 
-    const dims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
-    let selectedFramingId = 'upper_body';
+    const dims = { view: 'front', head: 'on', upper: 'none', lower: 'none' };
+    let selectedFramingId = 'closeup';
     let activeController = null;
     const candidates = [];
     let activeCandIdx = -1;
@@ -90,7 +90,7 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             },
             { fields, characters: poolWithSelf },
         );
-        const framing = FRAMING_PRESETS.find(f => f.id === selectedFramingId) || FRAMING_PRESETS[1];
+        const framing = FRAMING_PRESETS.find(f => f.id === selectedFramingId) || FRAMING_PRESETS[0];
         return {
             prompt: joinPromptParts([resolved.prompt, framing.tags]),
             negative: resolved.uc || '',
