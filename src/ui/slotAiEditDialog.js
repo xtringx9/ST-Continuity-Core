@@ -3,13 +3,7 @@
 // 模板读取自「生图」提示词组（slotEditDefaultPromptId / 「槽位修改」标签），用户输入要求置于模板最前。
 
 import configManager from '../singleton/configManager.js';
-import { IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
-import { resolveAsyncConfig } from '../services/asyncConfigResolver.js';
-import { aiCaller } from '../services/aiCaller.js';
-import {
-    beginExternalGenerationRecord,
-    finishExternalGenerationRecord,
-} from '../services/moduleAiGenerator.js';
+import { callImageTaskLlm } from '../services/image/imageLlmCaller.js';
 import {
     ready as promptLibraryReady,
 } from '../singleton/promptLibraryStore.js';
@@ -233,26 +227,13 @@ export async function openSlotAiEditDialog({
             defaultSize,
         });
 
-        const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
-        const runId = beginExternalGenerationRecord({
-            generatorName: IMAGE_GEN_NAME,
-            sourceLabel: `槽位AI修改::${slot.slotId || ''}`,
-            kind: 'text',
-            debugData: { prompt: finalPrompt },
-        });
-
         try {
-            const res = await aiCaller.call({
-                mode: 'raw',
-                prompt: [{ role: 'user', content: finalPrompt }],
-                customApi: asyncCfg.useIndependentApi ? asyncCfg.customApi : null,
+            const res = await callImageTaskLlm({
+                promptText: finalPrompt,
+                sourceLabel: `槽位修改::${slot.slotId || ''}`,
+                hideAllChat: true,
             });
             const replyText = String(res?.text || '');
-
-            finishExternalGenerationRecord(runId, {
-                status: 'saved',
-                debugData: { prompt: res?.debug?.prompt || finalPrompt, response: replyText, apiUsed: res?.debug?.apiUsed },
-            });
 
             const parsed = parseImagePlanText(replyText, {
                 paragraphs,
@@ -279,13 +260,8 @@ export async function openSlotAiEditDialog({
             if (statusEl) statusEl.textContent = '已生成修改预览，确认无误后点击「应用到当前槽位」。';
         } catch (err) {
             errorLog('[SlotAiEditDialog]', err);
-            finishExternalGenerationRecord(runId, {
-                status: 'error',
-                debugData: { prompt: err?.debugInfo?.prompt || finalPrompt, response: err?.debugInfo?.response || '' },
-                note: err?.message || String(err),
-            });
             if (statusEl) statusEl.textContent = `生成失败：${err?.message || err}`;
-            notify(`AI 修改失败：${err?.message || err}`, 'error');
+            notify(`修改失败：${err?.message || err}`, 'error');
         } finally {
             generating = false;
             genBtn.disabled = false;

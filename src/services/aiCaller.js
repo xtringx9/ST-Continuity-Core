@@ -788,8 +788,9 @@ export const aiCaller = {
         const replaceChatWithText = (typeof options.replaceChatWithText === 'string' && options.replaceChatWithText.trim())
             ? options.replaceChatWithText
             : '';
-        const recentFloors = replaceChatWithText ? 0 : (Number(options.recentFloors) || 0);
-        const floorWindow = (!replaceChatWithText && recentFloors > 0)
+        const hideAllChat = Boolean(options.hideAllChat) && !replaceChatWithText;
+        const recentFloors = (replaceChatWithText || hideAllChat) ? 0 : (Number(options.recentFloors) || 0);
+        const floorWindow = (!replaceChatWithText && !hideAllChat && recentFloors > 0)
             ? computePipelineVisibleFloorWindow(chat, truncateToMesId, recentFloors)
             : null;
 
@@ -810,6 +811,15 @@ export const aiCaller = {
             forceFallbackPush = true;
             lastUserSearchUpper = -1;
             debugLog(LOG_TAG, `pipeline 启用番外独占上下文：临时隐藏 ${hiddenBackup.length} 条聊天楼层，仅注入番外正文（len=${replaceChatWithText.length}）`);
+        } else if (hideAllChat && Array.isArray(chat)) {
+            for (let i = 0; i < chat.length; i++) {
+                if (!chat[i]) continue;
+                hiddenBackup.push({ index: i, wasSystem: !!chat[i].is_system });
+                chat[i].is_system = true;
+            }
+            forceFallbackPush = true;
+            lastUserSearchUpper = -1;
+            debugLog(LOG_TAG, `pipeline 启用无聊天上下文模式：临时隐藏 ${hiddenBackup.length} 条聊天楼层`);
         } else if (floorWindow?.bounded && Array.isArray(chat)) {
             forceFallbackPush = floorWindow.forceFallbackPush;
             lastUserSearchUpper = floorWindow.lastUserSearchUpper;

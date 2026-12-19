@@ -5,13 +5,7 @@
 //   3) 逐字段 Diff 勾选、覆盖/追加去重合并、微调后写入服装库
 
 import configManager from '../../singleton/configManager.js';
-import { IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
-import { resolveAsyncConfig } from '../../services/asyncConfigResolver.js';
-import { aiCaller } from '../../services/aiCaller.js';
-import {
-    beginExternalGenerationRecord,
-    finishExternalGenerationRecord,
-} from '../../services/moduleAiGenerator.js';
+import { callImageTaskLlm } from '../../services/image/imageLlmCaller.js';
 import { ready as promptLibraryReady } from '../../singleton/promptLibraryStore.js';
 import {
     IMAGE_PROMPT_PURPOSE_TAGS,
@@ -43,6 +37,63 @@ import {
 import { listRealCharacters, getCurrentChatInfo, loadCharacterProfileSources } from '../../core/foreignChatData.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+
+function notifySafe(targetDoc, msg, type = 'info') {
+    if (targetDoc?.body?.isConnected) {
+        showToast(targetDoc, msg, type);
+    } else {
+        showToast(msg, type);
+    }
+}
+
+const sessionState = {
+    running: false,
+    mode: 'create',
+    targetId: '',
+    requestText: '',
+    templateId: '',
+    onlyEmpty: false,
+    groupVal: '',
+    groupCustom: '',
+    statusText: '',
+    rawReply: '',
+    parsedResult: null,
+    selectionState: {},
+    applyMetaState: null,
+    activeView: null,
+};
+
+function resetSessionResult({ clearRequest = false } = {}) {
+    sessionState.statusText = '';
+    sessionState.rawReply = '';
+    sessionState.parsedResult = null;
+    sessionState.selectionState = {};
+    sessionState.applyMetaState = null;
+    if (clearRequest) {
+        sessionState.requestText = '';
+        sessionState.targetId = '';
+        sessionState.mode = 'create';
+    }
+}
+
+function storeParsedOutput(rawReply, { baseFields = {}, onlyEmpty = false }) {
+    const safeRaw = String(rawReply || '');
+    sessionState.rawReply = safeRaw;
+    const parsed = parseOutfitAiOutput(safeRaw);
+    sessionState.parsedResult = parsed;
+    const nextSel = {};
+    for (const sug of parsed.fieldSuggestions) {
+        const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
+        nextSel[sug.fieldId] = {
+            selected: !(onlyEmpty && alreadyFilled),
+            mode: sug.mode,
+            tags: sug.tags,
+        };
+    }
+    sessionState.selectionState = nextSel;
+    sessionState.statusText = `已完成解析（识别 ${parsed.fieldSuggestions.length} 个字段）`;
+    return parsed;
+}
 
 function escapeHtml(text) {
     return String(text ?? '')
@@ -92,30 +143,39 @@ export async function openOutfitAiAssistant(doc, {
     const allOutfits = Array.isArray(store.outfits) ? store.outfits : [];
     const existingGroups = listOutfitGroups(allOutfits);
     const hasTargetOutfit = Boolean(outfit && outfit.id);
-    let currentMode = (mode === 'edit' && hasTargetOutfit) ? 'edit' : 'create';
+    const hasSessionData = sessionState.running || Boolean(sessionState.parsedResult) || Boolean(sessionState.rawReply);
+    let currentMode = (hasSessionData && sessionState.mode === 'edit' && hasTargetOutfit && sessionState.targetId === outfit.id)
+        ? 'edit'
+        : ((mode === 'edit' && hasTargetOutfit) ? 'edit' : 'create');
 
     const promptCandidates = collectOutfitAiPromptCandidates();
-    let parsedResult = null;
-    let selectionState = {};
-    let applyMetaState = { name: !hasTargetOutfit || currentMode === 'create', aliases: true, group: currentMode === 'create' };
-    let generating = false;
+    if (!sessionState.applyMetaState) {
+        sessionState.applyMetaState = { name: !hasTargetOutfit || currentMode === 'create', aliases: true, group: currentMode === 'create' };
+    }
+    let parsedResult = sessionState.parsedResult;
+    let selectionState = sessionState.selectionState;
+    let applyMetaState = sessionState.applyMetaState;
+    let generating = sessionState.running;
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-field-dialog np-chatu8-import-dialog np-char-ai-dialog np-outfit-ai-dialog';
 
+    const preferredTplId = hasSessionData && sessionState.templateId ? sessionState.templateId : '';
     const templateOpts = [
-        ...promptCandidates.map((p, idx) => (
-            `<option value="${escapeHtml(p.id)}"${idx === 0 ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}${p.isPinnedDefault ? ' (默认)' : (p.isPurposeMatch ? ' ★' : '')}</option>`
-        )),
-        `<option value="__BUILTIN__"${promptCandidates.length === 0 ? ' selected' : ''}>内置默认（服装库默认提示词）</option>`,
+        ...promptCandidates.map((p, idx) => {
+            const isSel = preferredTplId ? p.id === preferredTplId : idx === 0;
+            return `<option value="${escapeHtml(p.id)}"${isSel ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}${p.isPinnedDefault ? ' (默认)' : (p.isPurposeMatch ? ' ★' : '')}</option>`;
+        }),
+        `<option value="__BUILTIN__"${(promptCandidates.length === 0 || preferredTplId === '__BUILTIN__') ? ' selected' : ''}>内置默认（服装库默认提示词）</option>`,
     ].join('');
 
+    const initGroupVal = hasSessionData ? (sessionState.groupVal || defaultGroup) : defaultGroup;
     const groupOpts = [
         '<option value="">未分组</option>',
         ...existingGroups.map(g => (
-            `<option value="${escapeHtml(g)}"${g === defaultGroup ? ' selected' : ''}>${escapeHtml(g)}</option>`
+            `<option value="${escapeHtml(g)}"${g === initGroupVal ? ' selected' : ''}>${escapeHtml(g)}</option>`
         )),
-        '<option value="__NEW__">+ 新建分组…</option>',
+        `<option value="__NEW__"${initGroupVal === '__NEW__' ? ' selected' : ''}>+ 新建分组…</option>`,
     ].join('');
 
     dialog.innerHTML = `
@@ -176,9 +236,21 @@ export async function openOutfitAiAssistant(doc, {
                         <span>仅补全空字段</span>
                     </label>
                 </div>
-                <button type="button" class="btn-primary" data-act="generate">生成字段建议</button>
+                <div class="np-char-ai-run-actions">
+                    <button type="button" class="btn-secondary" data-act="clear-result" style="display:none;">清空结果</button>
+                    <button type="button" class="btn-secondary" data-act="toggle-paste">粘贴输出解析</button>
+                    <button type="button" class="btn-primary" data-act="generate">生成字段建议</button>
+                </div>
             </div>
             <div class="np-char-ai-status-line" data-el="status"></div>
+            <div class="np-char-ai-paste-panel" data-el="paste-panel" style="display:none;">
+                <textarea rows="5" data-el="paste-input" placeholder="从生成记录面板复制模型返回的原始文本粘贴到此处，点击下方「解析并预览」即可勾选入库…"></textarea>
+                <div class="np-char-ai-paste-foot">
+                    <button type="button" class="btn-secondary" data-act="paste-clip">从剪贴板粘贴</button>
+                    <button type="button" class="btn-secondary" data-act="paste-close">收起</button>
+                    <button type="button" class="btn-primary" data-act="paste-parse">解析并预览</button>
+                </div>
+            </div>
 
             <div data-el="diff-wrap" style="display:none;" class="np-char-ai-diff-wrap"></div>
 
@@ -205,12 +277,48 @@ export async function openOutfitAiAssistant(doc, {
     const groupCustom = dialog.querySelector('[data-opt="group-custom"]');
     const onlyEmptyCb = dialog.querySelector('[data-opt="only-empty"]');
     const genBtn = dialog.querySelector('[data-act="generate"]');
+    const clearResultBtn = dialog.querySelector('[data-act="clear-result"]');
+    const pastePanel = dialog.querySelector('[data-el="paste-panel"]');
+    const pasteInput = dialog.querySelector('[data-el="paste-input"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
     const diffWrap = dialog.querySelector('[data-el="diff-wrap"]');
     const rawWrap = dialog.querySelector('[data-el="raw-wrap"]');
     const rawTextEl = dialog.querySelector('[data-el="raw-text"]');
     const summaryEl = dialog.querySelector('[data-el="summary"]');
     const applyBtn = dialog.querySelector('[data-act="apply"]');
+
+    const syncFromSession = () => {
+        generating = sessionState.running;
+        parsedResult = sessionState.parsedResult;
+        selectionState = sessionState.selectionState;
+        if (sessionState.applyMetaState) applyMetaState = sessionState.applyMetaState;
+        if (genBtn) {
+            genBtn.disabled = generating;
+            genBtn.textContent = generating ? '生成中…' : (parsedResult || sessionState.rawReply ? '重新生成建议' : '生成字段建议');
+        }
+        if (statusEl) statusEl.textContent = sessionState.statusText || '';
+        if (clearResultBtn) {
+            clearResultBtn.style.display = (!generating && (parsedResult || sessionState.rawReply)) ? '' : 'none';
+        }
+        if (rawWrap && rawTextEl) {
+            if (sessionState.rawReply) {
+                rawWrap.style.display = '';
+                rawTextEl.textContent = sessionState.rawReply;
+            } else {
+                rawWrap.style.display = 'none';
+                rawTextEl.textContent = '';
+            }
+        }
+        if (diffWrap) {
+            if (parsedResult) {
+                renderDiffPreview();
+            } else {
+                diffWrap.style.display = 'none';
+                diffWrap.innerHTML = '';
+                updateApplySummary();
+            }
+        }
+    };
 
     dialog.querySelector('[data-act="pin-template"]')?.addEventListener('click', () => {
         const val = templateSel?.value || '';
@@ -233,8 +341,10 @@ export async function openOutfitAiAssistant(doc, {
         if (createOptsEl) {
             createOptsEl.style.display = currentMode === 'create' ? '' : 'none';
         }
-        applyMetaState.name = currentMode === 'create';
-        applyMetaState.group = currentMode === 'create';
+        if (!hasSessionData || !sessionState.parsedResult) {
+            applyMetaState.name = currentMode === 'create';
+            applyMetaState.group = currentMode === 'create';
+        }
     };
 
     const getWorkingBaseOutfit = () => (currentMode === 'edit' && hasTargetOutfit ? outfit : null);
@@ -355,9 +465,67 @@ export async function openOutfitAiAssistant(doc, {
             const nextMode = btn.getAttribute('data-mode');
             if (nextMode === 'edit' && !hasTargetOutfit) return;
             currentMode = nextMode;
+            sessionState.mode = nextMode;
+            sessionState.targetId = nextMode === 'edit' ? (outfit?.id || '') : '';
+            applyMetaState.name = currentMode === 'create';
+            applyMetaState.group = currentMode === 'create';
             syncModeUi();
             if (parsedResult) renderDiffPreview();
         });
+    });
+
+    requestEl?.addEventListener('input', () => { sessionState.requestText = requestEl.value; });
+    templateSel?.addEventListener('change', () => { sessionState.templateId = templateSel.value; });
+    groupCustom?.addEventListener('input', () => { sessionState.groupCustom = groupCustom.value; });
+    groupSel?.addEventListener('change', (e) => {
+        const isNew = e.target.value === '__NEW__';
+        sessionState.groupVal = e.target.value;
+        if (groupCustom) groupCustom.style.display = isNew ? '' : 'none';
+        if (isNew) groupCustom?.focus();
+    });
+
+    dialog.querySelector('[data-act="toggle-paste"]')?.addEventListener('click', () => {
+        if (!pastePanel) return;
+        const willOpen = pastePanel.style.display === 'none';
+        pastePanel.style.display = willOpen ? 'flex' : 'none';
+        if (willOpen) pasteInput?.focus();
+    });
+    dialog.querySelector('[data-act="paste-close"]')?.addEventListener('click', () => {
+        if (pastePanel) pastePanel.style.display = 'none';
+    });
+    dialog.querySelector('[data-act="paste-clip"]')?.addEventListener('click', async () => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (pasteInput && text) {
+                pasteInput.value = text;
+                showToast(doc, '已从剪贴板填入', 'success');
+            }
+        } catch {
+            showToast(doc, '无法读取剪贴板，请直接按 Ctrl+V 粘贴到文本框中', 'warning');
+        }
+    });
+    dialog.querySelector('[data-act="paste-parse"]')?.addEventListener('click', () => {
+        const rawText = String(pasteInput?.value || '').trim();
+        if (!rawText) {
+            showToast(doc, '请先粘贴模型返回的文本', 'warning');
+            pasteInput?.focus();
+            return;
+        }
+        const parsed = storeParsedOutput(rawText, {
+            baseFields: getWorkingBaseOutfit()?.fields || {},
+            onlyEmpty: Boolean(onlyEmptyCb?.checked),
+        });
+        if (pastePanel) pastePanel.style.display = 'none';
+        syncFromSession();
+        if (parsed.fieldSuggestions.length === 0) {
+            showToast(doc, '未解析出有效服装字段，可展开下方「查看原始输出」排查', 'warning');
+        } else {
+            showToast(doc, `已解析 ${parsed.fieldSuggestions.length} 个字段`, 'success');
+        }
+    });
+    clearResultBtn?.addEventListener('click', () => {
+        resetSessionResult({ clearRequest: false });
+        syncFromSession();
     });
 
     groupSel?.addEventListener('change', (e) => {
@@ -499,6 +667,7 @@ export async function openOutfitAiAssistant(doc, {
     });
 
     onlyEmptyCb?.addEventListener('change', () => {
+        sessionState.onlyEmpty = onlyEmptyCb.checked;
         if (!parsedResult) return;
         const baseFields = getWorkingBaseOutfit()?.fields || {};
         for (const sug of parsedResult.fieldSuggestions) {
@@ -513,7 +682,7 @@ export async function openOutfitAiAssistant(doc, {
     });
 
     genBtn?.addEventListener('click', async () => {
-        if (generating) return;
+        if (sessionState.running) return;
         const rawReq = String(requestEl?.value || '').trim();
         if (!rawReq) {
             showToast(doc, '请先填写服装描述或导入参考资料', 'warning');
@@ -522,7 +691,8 @@ export async function openOutfitAiAssistant(doc, {
         }
 
         const chosenTplId = templateSel?.value || '__BUILTIN__';
-        const chosenTpl = promptCandidates.find(p => p.id === chosenTplId)?.content || buildDefaultOutfitAiPrompt();
+        const chosenTplObj = promptCandidates.find(p => p.id === chosenTplId);
+        const chosenTpl = chosenTplObj?.content || buildDefaultOutfitAiPrompt();
         const baseOutfit = getWorkingBaseOutfit();
         const reqWithConstraint = onlyEmptyCb?.checked
             ? `${rawReq}\n\n（重要要求：仅补全当前空缺字段，不要修改已有非空字段）`
@@ -532,70 +702,55 @@ export async function openOutfitAiAssistant(doc, {
         const currentText = buildOutfitCurrentContextText(baseOutfit);
         const finalPrompt = expandOutfitAiPrompt(chosenTpl, { schemaText, currentText, requestText: reqWithConstraint });
 
-        generating = true;
-        genBtn.disabled = true;
-        genBtn.textContent = '生成中…';
-        if (statusEl) statusEl.textContent = '正在分析并拆解服装字段…';
-
-        const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
-        const runId = beginExternalGenerationRecord({
-            generatorName: IMAGE_GEN_NAME,
-            sourceLabel: '工作台::服装库',
-            kind: 'text',
-            debugData: { prompt: finalPrompt },
-        });
+        sessionState.running = true;
+        sessionState.mode = currentMode;
+        sessionState.targetId = currentMode === 'edit' ? (baseOutfit?.id || '') : '';
+        sessionState.requestText = requestEl?.value || '';
+        sessionState.templateId = chosenTplId;
+        sessionState.onlyEmpty = Boolean(onlyEmptyCb?.checked);
+        sessionState.groupVal = groupSel?.value || '';
+        sessionState.groupCustom = groupCustom?.value || '';
+        sessionState.statusText = '正在分析并拆解服装字段…';
+        const runBaseFields = { ...(baseOutfit?.fields || {}) };
+        syncFromSession();
 
         try {
-            const res = await aiCaller.call({
-                mode: 'raw',
-                prompt: [{ role: 'user', content: finalPrompt }],
-                customApi: asyncCfg.useIndependentApi ? asyncCfg.customApi : null,
+            const res = await callImageTaskLlm({
+                promptText: finalPrompt,
+                sourceLabel: '工作台::服装库',
+                promptRole: chosenTplObj?.role || '',
+                hideAllChat: true,
             });
-            const rawReply = String(res?.text || '');
-            if (!rawReply.trim()) {
-                throw new Error('模型返回空内容，请检查 API 配置与网络连接');
-            }
-            finishExternalGenerationRecord(runId, {
-                status: 'saved',
-                debugData: { prompt: res?.debug?.prompt || finalPrompt, response: rawReply, apiUsed: res?.debug?.apiUsed },
+            const parsed = storeParsedOutput(res?.text || '', {
+                baseFields: runBaseFields,
+                onlyEmpty: sessionState.onlyEmpty,
             });
-
-            if (rawWrap && rawTextEl) {
-                rawWrap.style.display = '';
-                rawTextEl.textContent = rawReply;
+            sessionState.running = false;
+            if (sessionState.activeView?.isConnected()) {
+                sessionState.activeView.syncFromSession();
+            } else {
+                notifySafe(null, `服装字段已生成完毕（识别 ${parsed.fieldSuggestions.length} 个字段），重新打开「生成服装」即可查看并入库`, 'success');
             }
-
-            parsedResult = parseOutfitAiOutput(rawReply);
-            selectionState = {};
-            const baseFields = baseOutfit?.fields || {};
-            for (const sug of parsedResult.fieldSuggestions) {
-                const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
-                selectionState[sug.fieldId] = {
-                    selected: !(onlyEmptyCb?.checked && alreadyFilled),
-                    mode: sug.mode,
-                    tags: sug.tags,
-                };
-            }
-
-            renderDiffPreview();
-            if (statusEl) statusEl.textContent = `已完成解析（识别 ${parsedResult.fieldSuggestions.length} 个字段）`;
         } catch (err) {
             errorLog('[OutfitAiAssistant]', err);
-            finishExternalGenerationRecord(runId, {
-                status: 'error',
-                debugData: { prompt: err?.debugInfo?.prompt || finalPrompt, response: err?.debugInfo?.response || '' },
-                note: err?.message || String(err),
-            });
-            if (statusEl) statusEl.textContent = `生成失败：${err?.message || err}`;
-            showToast(doc, `生成失败：${err?.message || err}`, 'error');
-        } finally {
-            generating = false;
-            genBtn.disabled = false;
-            genBtn.textContent = '重新生成建议';
+            sessionState.running = false;
+            sessionState.statusText = `生成失败：${err?.message || err}`;
+            if (sessionState.activeView?.isConnected()) {
+                sessionState.activeView.syncFromSession();
+                showToast(doc, `生成失败：${err?.message || err}`, 'error');
+            } else {
+                notifySafe(null, `服装生成失败：${err?.message || err}`, 'error');
+            }
         }
     });
 
     const close = () => {
+        if (sessionState.activeView && sessionState.activeView.dlg === dialog) {
+            sessionState.activeView = null;
+        }
+        if (sessionState.running) {
+            notifySafe(doc, '后台仍在生成中，稍后重新打开弹窗或到生成记录查看', 'info');
+        }
         try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
         dialog.remove();
     };
@@ -616,6 +771,7 @@ export async function openOutfitAiAssistant(doc, {
             const saved = upsertOutfit(toSave);
             await saveImageOutfitStoreNow();
             showToast(doc, `已写入服装「${saved.name}」（变更 ${plan.appliedCount} 个字段）`, 'success');
+            resetSessionResult({ clearRequest: true });
             onApplied?.(saved);
             close();
         } catch (err) {
@@ -624,9 +780,24 @@ export async function openOutfitAiAssistant(doc, {
     });
 
     dialog.querySelectorAll('[data-act="close"], [data-act="cancel"]').forEach(btn => btn.addEventListener('click', close));
+    dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
     dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
 
+    if (hasSessionData) {
+        if (requestEl && sessionState.requestText) requestEl.value = sessionState.requestText;
+        if (onlyEmptyCb) onlyEmptyCb.checked = Boolean(sessionState.onlyEmpty);
+        if (groupCustom && sessionState.groupVal === '__NEW__') {
+            groupCustom.style.display = '';
+            groupCustom.value = sessionState.groupCustom || '';
+        }
+    }
+    sessionState.activeView = {
+        dlg: dialog,
+        syncFromSession,
+        isConnected: () => dialog.isConnected,
+    };
     syncModeUi();
+    syncFromSession();
     doc.body.appendChild(dialog);
     dialog.showModal();
 }

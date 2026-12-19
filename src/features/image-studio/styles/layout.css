@@ -3992,6 +3992,17 @@ dialog.np-char-ai-dialog .np-char-ai-tpl-wrap select {
     line-height: 1;
     padding: 0 8px;
     box-sizing: border-box;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+}
+
+dialog.np-char-ai-dialog .np-char-ai-tpl-wrap select:focus,
+dialog.np-char-ai-dialog .np-char-ai-profile-row select:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
 }
 
 .np-char-ai-top-section {
@@ -4060,6 +4071,62 @@ dialog.np-char-ai-dialog .np-char-ai-run-bar {
     min-height: 0;
 }
 
+.np-char-ai-run-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-paste-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    border-radius: var(--radius-md, 6px);
+    background: var(--bg-panel, #f9fafb);
+}
+
+.np-char-ai-paste-panel textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    font-size: 12px;
+    font-family: var(--font-mono, monospace);
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
+    resize: vertical;
+}
+
+.np-char-ai-paste-panel textarea:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+    box-shadow: 0 0 0 3px var(--ring-accent, rgba(37, 99, 235, 0.28));
+}
+
+.np-char-ai-paste-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-paste-foot button {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+}
+
 .np-char-ai-status-line:empty {
     display: none;
 }
@@ -4086,6 +4153,12 @@ dialog.np-char-ai-dialog .np-char-ai-run-bar {
     min-width: 0;
     height: 28px;
     font-size: 12px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    background: var(--bg-input, #fff);
+    color: var(--text-input, #111827);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: var(--radius-md, 6px);
 }
 
 .np-char-ai-profile-list {

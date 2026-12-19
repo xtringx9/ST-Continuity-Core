@@ -3,13 +3,7 @@
 
 import { getCurrentChatDetails } from '../../../../../../../script.js';
 import configManager from '../../singleton/configManager.js';
-import { IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
-import { resolveAsyncConfig } from '../asyncConfigResolver.js';
-import { aiCaller } from '../aiCaller.js';
-import {
-    beginExternalGenerationRecord,
-    finishExternalGenerationRecord,
-} from '../moduleAiGenerator.js';
+import { callImageTaskLlm } from './imageLlmCaller.js';
 import {
     resolveDefaultImagePrompt,
     ensureDefaultImagePromptGroup,
@@ -276,43 +270,15 @@ export async function planExtraImagesWithAi({
         || buildDefaultImagePlanPrompt({ defaultSize, includeCharLibGuide: true });
 
     const expandedGuide = expandImagePlanPlaceholders(rawTemplate, { defaultSize, charLibText });
-    const fullPrompt = [
-        expandedGuide,
-        '',
-        '【本次需要配图规划的番外正文】',
-        cleanText,
-    ].join('\n');
-
-    const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
-    const runId = beginExternalGenerationRecord({
-        generatorName: IMAGE_GEN_NAME,
+    const res = await callImageTaskLlm({
+        promptText: expandedGuide,
+        sourceLabel: `番外配图规划::${genName}`,
         mesId,
         swipeId: outerSwipeId,
-        sourceLabel: `番外配图规划::${genName}`,
-        kind: 'text',
-        debugData: { prompt: fullPrompt },
+        replaceChatWithText: cleanText,
+        syntheticStoryName: genName || 'Assistant',
     });
-
-    let rawReply = '';
-    try {
-        const res = await aiCaller.call({
-            mode: 'raw',
-            prompt: [{ role: 'user', content: fullPrompt }],
-            customApi: asyncCfg.useIndependentApi ? asyncCfg.customApi : null,
-        });
-        rawReply = String(res?.text || '');
-        finishExternalGenerationRecord(runId, {
-            status: 'saved',
-            debugData: { prompt: res?.debug?.prompt || fullPrompt, response: rawReply, apiUsed: res?.debug?.apiUsed },
-        });
-    } catch (err) {
-        finishExternalGenerationRecord(runId, {
-            status: 'error',
-            debugData: { prompt: err?.debugInfo?.prompt || fullPrompt, response: err?.debugInfo?.response || '' },
-            note: err?.message || String(err),
-        });
-        throw err;
-    }
+    const rawReply = String(res?.text || '');
 
     const paragraphs = splitPlainTextToParagraphs(cleanText);
     const parsed = parseImagePlanText(rawReply, {

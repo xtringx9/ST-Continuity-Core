@@ -5,13 +5,7 @@
 //   3) 展示逐字段 Diff、支持勾选/切换覆盖或追加去重/就地微调后确认入库
 
 import configManager from '../../singleton/configManager.js';
-import { IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
-import { resolveAsyncConfig } from '../../services/asyncConfigResolver.js';
-import { aiCaller } from '../../services/aiCaller.js';
-import {
-    beginExternalGenerationRecord,
-    finishExternalGenerationRecord,
-} from '../../services/moduleAiGenerator.js';
+import { callImageTaskLlm } from '../../services/image/imageLlmCaller.js';
 import {
     ready as promptLibraryReady,
 } from '../../singleton/promptLibraryStore.js';
@@ -59,6 +53,73 @@ import {
 import { listRealCharacters, getCurrentChatInfo, loadCharacterProfileSources } from '../../core/foreignChatData.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+
+function notifySafe(targetDoc, msg, type = 'info') {
+    if (targetDoc?.body?.isConnected) {
+        showToast(targetDoc, msg, type);
+    } else {
+        showToast(msg, type);
+    }
+}
+
+const sessionState = {
+    running: false,
+    mode: 'create',
+    targetId: '',
+    requestText: '',
+    templateId: '',
+    onlyEmpty: false,
+    withOutfit: true,
+    groupVal: '',
+    groupCustom: '',
+    extendsVal: '',
+    statusText: '',
+    rawReply: '',
+    parsedResult: null,
+    selectionState: {},
+    applyMetaState: null,
+    companionOutfitState: { enabled: true, name: '' },
+    activeView: null,
+};
+
+function resetSessionResult({ clearRequest = false } = {}) {
+    sessionState.statusText = '';
+    sessionState.rawReply = '';
+    sessionState.parsedResult = null;
+    sessionState.selectionState = {};
+    sessionState.applyMetaState = null;
+    sessionState.companionOutfitState = { enabled: true, name: '' };
+    if (clearRequest) {
+        sessionState.requestText = '';
+        sessionState.targetId = '';
+        sessionState.mode = 'create';
+    }
+}
+
+function storeParsedOutput(rawReply, { fields, baseFields = {}, wantsOutfit = false, onlyEmpty = false }) {
+    const safeRaw = String(rawReply || '');
+    sessionState.rawReply = safeRaw;
+    const parsed = wantsOutfit
+        ? parseCharacterAndOutfitAiOutput(safeRaw, fields)
+        : { ...parseCharacterAiOutput(safeRaw, fields), outfitDraft: null };
+    sessionState.parsedResult = parsed;
+    sessionState.companionOutfitState = {
+        enabled: Boolean(parsed.outfitDraft),
+        name: parsed.outfitDraft?.name || '',
+    };
+    const nextSel = {};
+    for (const sug of parsed.fieldSuggestions) {
+        const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
+        nextSel[sug.fieldId] = {
+            selected: !(onlyEmpty && alreadyFilled),
+            mode: sug.mode,
+            tags: sug.tags,
+        };
+    }
+    sessionState.selectionState = nextSel;
+    sessionState.statusText = `已完成解析（识别 ${parsed.fieldSuggestions.length} 个字段）`;
+    return parsed;
+}
 
 function escapeHtml(text) {
     return String(text ?? '')
@@ -110,37 +171,46 @@ export async function openCharacterAiAssistant(doc, {
     const allChars = Array.isArray(store.characters) ? store.characters : [];
     const existingGroups = listCharacterGroups(allChars);
     const hasTargetChar = Boolean(character && character.id);
-    let currentMode = (mode === 'edit' && hasTargetChar) ? 'edit' : 'create';
+    const hasSessionData = sessionState.running || Boolean(sessionState.parsedResult) || Boolean(sessionState.rawReply);
+    let currentMode = (hasSessionData && sessionState.mode === 'edit' && hasTargetChar && sessionState.targetId === character.id)
+        ? 'edit'
+        : ((mode === 'edit' && hasTargetChar) ? 'edit' : 'create');
 
     const promptCandidates = collectCharAiPromptCandidates();
-    let parsedResult = null;
-    let selectionState = {};
-    let applyMetaState = { name: !hasTargetChar || currentMode === 'create', aliases: true, group: currentMode === 'create' };
-    let companionOutfitState = { enabled: true, name: '' };
-    let generating = false;
+    if (!sessionState.applyMetaState) {
+        sessionState.applyMetaState = { name: !hasTargetChar || currentMode === 'create', aliases: true, group: currentMode === 'create' };
+    }
+    let parsedResult = sessionState.parsedResult;
+    let selectionState = sessionState.selectionState;
+    let applyMetaState = sessionState.applyMetaState;
+    let companionOutfitState = sessionState.companionOutfitState;
+    let generating = sessionState.running;
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-field-dialog np-chatu8-import-dialog np-char-ai-dialog';
 
+    const preferredTplId = hasSessionData && sessionState.templateId ? sessionState.templateId : '';
     const templateOpts = [
-        ...promptCandidates.map((p, idx) => (
-            `<option value="${escapeHtml(p.id)}"${idx === 0 ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}${p.isPinnedDefault ? ' (默认)' : (p.isPurposeMatch ? ' ★' : '')}</option>`
-        )),
-        `<option value="__BUILTIN__"${promptCandidates.length === 0 ? ' selected' : ''}>内置默认（角色库默认提示词）</option>`,
+        ...promptCandidates.map((p, idx) => {
+            const isSel = preferredTplId ? p.id === preferredTplId : idx === 0;
+            return `<option value="${escapeHtml(p.id)}"${isSel ? ' selected' : ''}>[${escapeHtml(p.groupName)}] ${escapeHtml(p.label)}${p.isPinnedDefault ? ' (默认)' : (p.isPurposeMatch ? ' ★' : '')}</option>`;
+        }),
+        `<option value="__BUILTIN__"${(promptCandidates.length === 0 || preferredTplId === '__BUILTIN__') ? ' selected' : ''}>内置默认（角色库默认提示词）</option>`,
     ].join('');
 
+    const initGroupVal = hasSessionData ? (sessionState.groupVal || defaultGroup) : defaultGroup;
     const groupOpts = [
         '<option value="">未分组</option>',
         ...existingGroups.map(g => (
-            `<option value="${escapeHtml(g)}"${g === defaultGroup ? ' selected' : ''}>${escapeHtml(g)}</option>`
+            `<option value="${escapeHtml(g)}"${g === initGroupVal ? ' selected' : ''}>${escapeHtml(g)}</option>`
         )),
-        '<option value="__NEW__">+ 新建分组…</option>',
+        `<option value="__NEW__"${initGroupVal === '__NEW__' ? ' selected' : ''}>+ 新建分组…</option>`,
     ].join('');
 
     const baseOpts = [
         '<option value="">独立角色（不继承基底）</option>',
         ...allChars.map(c => (
-            `<option value="${escapeHtml(c.id)}">${escapeHtml(c.group ? `[${c.group}] ` : '')}${escapeHtml(c.name)}</option>`
+            `<option value="${escapeHtml(c.id)}"${hasSessionData && sessionState.extendsVal === c.id ? ' selected' : ''}>${escapeHtml(c.group ? `[${c.group}] ` : '')}${escapeHtml(c.name)}</option>`
         )),
     ].join('');
 
@@ -210,9 +280,21 @@ export async function openCharacterAiAssistant(doc, {
                         <span>同时生成默认服装</span>
                     </label>
                 </div>
-                <button type="button" class="btn-primary" data-act="generate">生成字段建议</button>
+                <div class="np-char-ai-run-actions">
+                    <button type="button" class="btn-secondary" data-act="clear-result" style="display:none;">清空结果</button>
+                    <button type="button" class="btn-secondary" data-act="toggle-paste">粘贴输出解析</button>
+                    <button type="button" class="btn-primary" data-act="generate">生成字段建议</button>
+                </div>
             </div>
             <div class="np-char-ai-status-line" data-el="status"></div>
+            <div class="np-char-ai-paste-panel" data-el="paste-panel" style="display:none;">
+                <textarea rows="5" data-el="paste-input" placeholder="从生成记录面板复制模型返回的原始文本粘贴到此处，点击下方「解析并预览」即可勾选入库…"></textarea>
+                <div class="np-char-ai-paste-foot">
+                    <button type="button" class="btn-secondary" data-act="paste-clip">从剪贴板粘贴</button>
+                    <button type="button" class="btn-secondary" data-act="paste-close">收起</button>
+                    <button type="button" class="btn-primary" data-act="paste-parse">解析并预览</button>
+                </div>
+            </div>
 
             <div data-el="diff-wrap" style="display:none;" class="np-char-ai-diff-wrap"></div>
 
@@ -253,12 +335,49 @@ export async function openCharacterAiAssistant(doc, {
     const onlyEmptyCb = dialog.querySelector('[data-opt="only-empty"]');
     const withOutfitCb = dialog.querySelector('[data-opt="with-outfit"]');
     const genBtn = dialog.querySelector('[data-act="generate"]');
+    const clearResultBtn = dialog.querySelector('[data-act="clear-result"]');
+    const pastePanel = dialog.querySelector('[data-el="paste-panel"]');
+    const pasteInput = dialog.querySelector('[data-el="paste-input"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
     const diffWrap = dialog.querySelector('[data-el="diff-wrap"]');
     const rawWrap = dialog.querySelector('[data-el="raw-wrap"]');
     const rawTextEl = dialog.querySelector('[data-el="raw-text"]');
     const summaryEl = dialog.querySelector('[data-el="summary"]');
     const applyBtn = dialog.querySelector('[data-act="apply"]');
+
+    const syncFromSession = () => {
+        generating = sessionState.running;
+        parsedResult = sessionState.parsedResult;
+        selectionState = sessionState.selectionState;
+        if (sessionState.applyMetaState) applyMetaState = sessionState.applyMetaState;
+        companionOutfitState = sessionState.companionOutfitState;
+        if (genBtn) {
+            genBtn.disabled = generating;
+            genBtn.textContent = generating ? '生成中…' : (parsedResult || sessionState.rawReply ? '重新生成建议' : '生成字段建议');
+        }
+        if (statusEl) statusEl.textContent = sessionState.statusText || '';
+        if (clearResultBtn) {
+            clearResultBtn.style.display = (!generating && (parsedResult || sessionState.rawReply)) ? '' : 'none';
+        }
+        if (rawWrap && rawTextEl) {
+            if (sessionState.rawReply) {
+                rawWrap.style.display = '';
+                rawTextEl.textContent = sessionState.rawReply;
+            } else {
+                rawWrap.style.display = 'none';
+                rawTextEl.textContent = '';
+            }
+        }
+        if (diffWrap) {
+            if (parsedResult) {
+                renderDiffPreview();
+            } else {
+                diffWrap.style.display = 'none';
+                diffWrap.innerHTML = '';
+                updateApplySummary();
+            }
+        }
+    };
 
     const syncModeUi = () => {
         dialog.querySelectorAll('[data-mode]').forEach(btn => {
@@ -269,9 +388,11 @@ export async function openCharacterAiAssistant(doc, {
         if (createOptsEl) {
             createOptsEl.style.display = currentMode === 'create' ? '' : 'none';
         }
-        applyMetaState.name = currentMode === 'create';
-        applyMetaState.group = currentMode === 'create';
-        if (withOutfitCb) withOutfitCb.checked = currentMode === 'create';
+        if (!hasSessionData || !sessionState.parsedResult) {
+            applyMetaState.name = currentMode === 'create';
+            applyMetaState.group = currentMode === 'create';
+            if (withOutfitCb && !hasSessionData) withOutfitCb.checked = currentMode === 'create';
+        }
     };
 
     const getWorkingBaseChar = () => {
@@ -445,15 +566,77 @@ export async function openCharacterAiAssistant(doc, {
             const nextMode = btn.getAttribute('data-mode');
             if (nextMode === 'edit' && !hasTargetChar) return;
             currentMode = nextMode;
+            sessionState.mode = nextMode;
+            sessionState.targetId = nextMode === 'edit' ? (character?.id || '') : '';
+            applyMetaState.name = currentMode === 'create';
+            applyMetaState.group = currentMode === 'create';
+            if (withOutfitCb) {
+                withOutfitCb.checked = currentMode === 'create';
+                sessionState.withOutfit = withOutfitCb.checked;
+            }
             syncModeUi();
             if (parsedResult) renderDiffPreview();
         });
     });
 
+    requestEl?.addEventListener('input', () => { sessionState.requestText = requestEl.value; });
+    templateSel?.addEventListener('change', () => { sessionState.templateId = templateSel.value; });
+    withOutfitCb?.addEventListener('change', () => { sessionState.withOutfit = withOutfitCb.checked; });
+    extendsSel?.addEventListener('change', () => { sessionState.extendsVal = extendsSel.value; });
+    groupCustom?.addEventListener('input', () => { sessionState.groupCustom = groupCustom.value; });
+
     groupSel?.addEventListener('change', (e) => {
         const isNew = e.target.value === '__NEW__';
+        sessionState.groupVal = e.target.value;
         if (groupCustom) groupCustom.style.display = isNew ? '' : 'none';
         if (isNew) groupCustom?.focus();
+    });
+
+    dialog.querySelector('[data-act="toggle-paste"]')?.addEventListener('click', () => {
+        if (!pastePanel) return;
+        const willOpen = pastePanel.style.display === 'none';
+        pastePanel.style.display = willOpen ? 'flex' : 'none';
+        if (willOpen) pasteInput?.focus();
+    });
+    dialog.querySelector('[data-act="paste-close"]')?.addEventListener('click', () => {
+        if (pastePanel) pastePanel.style.display = 'none';
+    });
+    dialog.querySelector('[data-act="paste-clip"]')?.addEventListener('click', async () => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (pasteInput && text) {
+                pasteInput.value = text;
+                showToast(doc, '已从剪贴板填入', 'success');
+            }
+        } catch {
+            showToast(doc, '无法读取剪贴板，请直接按 Ctrl+V 粘贴到文本框中', 'warning');
+        }
+    });
+    dialog.querySelector('[data-act="paste-parse"]')?.addEventListener('click', () => {
+        const rawText = String(pasteInput?.value || '').trim();
+        if (!rawText) {
+            showToast(doc, '请先粘贴模型返回的文本', 'warning');
+            pasteInput?.focus();
+            return;
+        }
+        const wantsOutfit = Boolean(withOutfitCb?.checked);
+        const parsed = storeParsedOutput(rawText, {
+            fields,
+            baseFields: getWorkingBaseChar()?.fields || {},
+            wantsOutfit,
+            onlyEmpty: Boolean(onlyEmptyCb?.checked),
+        });
+        if (pastePanel) pastePanel.style.display = 'none';
+        syncFromSession();
+        if (parsed.fieldSuggestions.length === 0) {
+            showToast(doc, '未解析出有效角色字段，可展开下方「查看原始输出」排查', 'warning');
+        } else {
+            showToast(doc, `已解析 ${parsed.fieldSuggestions.length} 个字段`, 'success');
+        }
+    });
+    clearResultBtn?.addEventListener('click', () => {
+        resetSessionResult({ clearRequest: false });
+        syncFromSession();
     });
 
     const profilePanel = dialog.querySelector('[data-el="profile-panel"]');
@@ -596,6 +779,7 @@ export async function openCharacterAiAssistant(doc, {
     });
 
     onlyEmptyCb?.addEventListener('change', () => {
+        sessionState.onlyEmpty = onlyEmptyCb.checked;
         if (!parsedResult) return;
         const baseFields = getWorkingBaseChar()?.fields || {};
         for (const sug of parsedResult.fieldSuggestions) {
@@ -610,16 +794,17 @@ export async function openCharacterAiAssistant(doc, {
     });
 
     genBtn?.addEventListener('click', async () => {
-        if (generating) return;
+        if (sessionState.running) return;
         const rawReq = String(requestEl?.value || '').trim();
         if (!rawReq) {
-            showToast(doc, '请先填写需求说明或抓取角色资料', 'warning');
+            showToast(doc, '请先填写需求说明或导入角色资料', 'warning');
             requestEl?.focus();
             return;
         }
 
         const chosenTplId = templateSel?.value || '__BUILTIN__';
-        const chosenTpl = promptCandidates.find(p => p.id === chosenTplId)?.content || buildDefaultCharacterAiPrompt();
+        const chosenTplObj = promptCandidates.find(p => p.id === chosenTplId);
+        const chosenTpl = chosenTplObj?.content || buildDefaultCharacterAiPrompt();
 
         const baseChar = getWorkingBaseChar();
         const requestWithConstraint = onlyEmptyCb?.checked
@@ -636,76 +821,59 @@ export async function openCharacterAiAssistant(doc, {
         const basePrompt = expandCharacterAiPrompt(chosenTpl, { schemaText, currentText, requestText: requestWithConstraint });
         const finalPrompt = wantsOutfit ? `${basePrompt}\n${buildOutfitCompanionPromptAddon()}` : basePrompt;
 
-        generating = true;
-        genBtn.disabled = true;
-        genBtn.textContent = '生成中…';
-        if (statusEl) statusEl.textContent = '正在分析并拆分角色字段标签…';
-
-        const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
-        const runId = beginExternalGenerationRecord({
-            generatorName: IMAGE_GEN_NAME,
-            sourceLabel: '工作台::角色库',
-            kind: 'text',
-            debugData: { prompt: finalPrompt },
-        });
+        sessionState.running = true;
+        sessionState.mode = currentMode;
+        sessionState.targetId = currentMode === 'edit' ? (baseChar?.id || '') : '';
+        sessionState.requestText = requestEl?.value || '';
+        sessionState.templateId = chosenTplId;
+        sessionState.onlyEmpty = Boolean(onlyEmptyCb?.checked);
+        sessionState.withOutfit = wantsOutfit;
+        sessionState.groupVal = groupSel?.value || '';
+        sessionState.groupCustom = groupCustom?.value || '';
+        sessionState.extendsVal = extendsSel?.value || '';
+        sessionState.statusText = '正在分析并拆分角色字段标签…';
+        const runBaseFields = { ...(baseChar?.fields || {}) };
+        syncFromSession();
 
         try {
-            const res = await aiCaller.call({
-                mode: 'raw',
-                prompt: [{ role: 'user', content: finalPrompt }],
-                customApi: asyncCfg.useIndependentApi ? asyncCfg.customApi : null,
+            const res = await callImageTaskLlm({
+                promptText: finalPrompt,
+                sourceLabel: '工作台::角色库',
+                promptRole: chosenTplObj?.role || '',
+                hideAllChat: true,
             });
-            const rawReply = String(res?.text || '');
-            if (!rawReply.trim()) {
-                throw new Error('模型返回空内容，请检查 API 配置与网络连接');
-            }
-            finishExternalGenerationRecord(runId, {
-                status: 'saved',
-                debugData: { prompt: res?.debug?.prompt || finalPrompt, response: rawReply, apiUsed: res?.debug?.apiUsed },
+            const parsed = storeParsedOutput(res?.text || '', {
+                fields,
+                baseFields: runBaseFields,
+                wantsOutfit,
+                onlyEmpty: sessionState.onlyEmpty,
             });
-
-            if (rawWrap && rawTextEl) {
-                rawWrap.style.display = '';
-                rawTextEl.textContent = rawReply;
+            sessionState.running = false;
+            if (sessionState.activeView?.isConnected()) {
+                sessionState.activeView.syncFromSession();
+            } else {
+                notifySafe(null, `角色字段已生成完毕（识别 ${parsed.fieldSuggestions.length} 个字段），重新打开「生成角色」即可查看并入库`, 'success');
             }
-
-            parsedResult = wantsOutfit
-                ? parseCharacterAndOutfitAiOutput(rawReply, fields)
-                : { ...parseCharacterAiOutput(rawReply, fields), outfitDraft: null };
-            companionOutfitState = {
-                enabled: Boolean(parsedResult.outfitDraft),
-                name: parsedResult.outfitDraft?.name || '',
-            };
-            selectionState = {};
-            const baseFields = baseChar?.fields || {};
-            for (const sug of parsedResult.fieldSuggestions) {
-                const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
-                selectionState[sug.fieldId] = {
-                    selected: !(onlyEmptyCb?.checked && alreadyFilled),
-                    mode: sug.mode,
-                    tags: sug.tags,
-                };
-            }
-
-            renderDiffPreview();
-            if (statusEl) statusEl.textContent = `已完成解析（识别 ${parsedResult.fieldSuggestions.length} 个字段）`;
         } catch (err) {
             errorLog('[CharacterAiAssistant]', err);
-            finishExternalGenerationRecord(runId, {
-                status: 'error',
-                debugData: { prompt: err?.debugInfo?.prompt || finalPrompt, response: err?.debugInfo?.response || '' },
-                note: err?.message || String(err),
-            });
-            if (statusEl) statusEl.textContent = `生成失败：${err?.message || err}`;
-            showToast(doc, `生成失败：${err?.message || err}`, 'error');
-        } finally {
-            generating = false;
-            genBtn.disabled = false;
-            genBtn.textContent = '重新生成建议';
+            sessionState.running = false;
+            sessionState.statusText = `生成失败：${err?.message || err}`;
+            if (sessionState.activeView?.isConnected()) {
+                sessionState.activeView.syncFromSession();
+                showToast(doc, `生成失败：${err?.message || err}`, 'error');
+            } else {
+                notifySafe(null, `角色生成失败：${err?.message || err}`, 'error');
+            }
         }
     });
 
     const close = () => {
+        if (sessionState.activeView && sessionState.activeView.dlg === dialog) {
+            sessionState.activeView = null;
+        }
+        if (sessionState.running) {
+            notifySafe(doc, '后台仍在生成中，稍后重新打开弹窗或到生成记录查看', 'info');
+        }
         try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
         dialog.remove();
     };
@@ -760,6 +928,7 @@ export async function openCharacterAiAssistant(doc, {
             const saved = upsertCharacter(toSave);
             await saveImageCharacterStoreNow();
             showToast(doc, `已写入角色「${saved.name}」（变更 ${plan.appliedCount} 个字段${createdOutfitMsg}）`, 'success');
+            resetSessionResult({ clearRequest: true });
             onApplied?.(saved);
             close();
         } catch (err) {
@@ -768,9 +937,25 @@ export async function openCharacterAiAssistant(doc, {
     });
 
     dialog.querySelectorAll('[data-act="close"], [data-act="cancel"]').forEach(btn => btn.addEventListener('click', close));
+    dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
     dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
 
+    if (hasSessionData) {
+        if (requestEl && sessionState.requestText) requestEl.value = sessionState.requestText;
+        if (onlyEmptyCb) onlyEmptyCb.checked = Boolean(sessionState.onlyEmpty);
+        if (withOutfitCb) withOutfitCb.checked = Boolean(sessionState.withOutfit);
+        if (groupCustom && sessionState.groupVal === '__NEW__') {
+            groupCustom.style.display = '';
+            groupCustom.value = sessionState.groupCustom || '';
+        }
+    }
+    sessionState.activeView = {
+        dlg: dialog,
+        syncFromSession,
+        isConnected: () => dialog.isConnected,
+    };
     syncModeUi();
+    syncFromSession();
     doc.body.appendChild(dialog);
     dialog.showModal();
 }

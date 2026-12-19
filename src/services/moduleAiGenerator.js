@@ -171,6 +171,14 @@ function _trackRunningTask(runId, chatKey, mesId, generatorName, taskKey, swipeI
  * @param {Object} [params]
  * @returns {string} runId
  */
+function _normalizeExternalDebugData(data) {
+    const out = data && typeof data === 'object' ? { ...data } : {};
+    if (out.capturedPrompt === undefined && out.prompt !== undefined) {
+        out.capturedPrompt = out.prompt;
+    }
+    return out;
+}
+
 export function beginExternalGenerationRecord({
     generatorName = 'NAI生图',
     mesId = null,
@@ -198,7 +206,7 @@ export function beginExternalGenerationRecord({
         startedAt: Date.now(),
         kind: String(kind || 'image'),
         sourceLabel: String(sourceLabel || ''),
-        debugData: debugData && typeof debugData === 'object' ? { ...debugData } : {},
+        debugData: _normalizeExternalDebugData(debugData),
     });
     _emitRunningTaskChanged();
     return runId;
@@ -211,15 +219,16 @@ export function beginExternalGenerationRecord({
  */
 export function updateExternalGenerationRecord(idOrRunId, partialDebugData = {}) {
     if (!idOrRunId || !partialDebugData || typeof partialDebugData !== 'object') return;
+    const normalized = _normalizeExternalDebugData(partialDebugData);
     const running = runningTasks.get(idOrRunId);
     if (running) {
-        running.debugData = { ...(running.debugData || {}), ...partialDebugData };
+        running.debugData = { ...(running.debugData || {}), ...normalized };
         try { window.updateRunningRecord?.(idOrRunId, running.debugData); } catch { /* 忽略 */ }
         return;
     }
     const finished = _findRecordEntry(idOrRunId);
     if (finished?.record) {
-        finished.record.debugData = { ...(finished.record.debugData || {}), ...partialDebugData };
+        finished.record.debugData = { ...(finished.record.debugData || {}), ...normalized };
         _savePendingToStorage();
         window.dispatchEvent(new CustomEvent('ccore-pending-cleared', {
             detail: { generatorName: finished.record.context?.generatorName, mesId: finished.record.context?.mesId },
@@ -249,7 +258,7 @@ export function finishExternalGenerationRecord(runId, { status = 'saved', debugD
     const recordId = _nextPendingId();
     const mesToken = resolvedMesId === null ? '__workbench__' : resolvedMesId;
     const key = `${resolvedChatKey}::${resolvedGenName}::${mesToken}`;
-    const mergedDebug = { ...baseDebug, ...(debugData && typeof debugData === 'object' ? debugData : {}) };
+    const mergedDebug = _normalizeExternalDebugData({ ...baseDebug, ...(debugData && typeof debugData === 'object' ? debugData : {}) });
     delete mergedDebug.onAbort;
 
     const context = {
