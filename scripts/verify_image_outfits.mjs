@@ -44,6 +44,7 @@ import { generateImageConfigChangesSummary } from '../src/services/image/imageCo
 import {
     buildOutfitFieldSchemaText,
     buildOutfitCurrentContextText,
+    buildDefaultOutfitAiPrompt,
     expandOutfitAiPrompt,
     parseOutfitAiOutput,
     planOutfitAiApply,
@@ -348,6 +349,18 @@ assert(
     && aiApply.nextOutfit.fields.accessories.includes('school bag')
     && aiApply.nextOutfit.fields.accessories.includes('red scarf'),
     'planOutfitAiApply 支持 replace 与 append 去重合并',
+);
+assert(
+    !buildDefaultOutfitAiPrompt().includes('|group:'),
+    'buildDefaultOutfitAiPrompt 不再要求 AI 输出 group 字段',
+);
+const outfitCreatePlan = planOutfitAiApply(null, aiParsed, {}, {
+    applyMeta: { name: true, aliases: true, group: false },
+    fallbackGroup: '手动服装组',
+});
+assert(
+    outfitCreatePlan.nextOutfit.group === '手动服装组',
+    'planOutfitAiApply 新建模式下默认保留手动 fallbackGroup，不被 AI group 覆盖',
 );
 
 // 9. 媒体资产收集、收藏分类与孤立图过滤

@@ -36,6 +36,11 @@ import {
     addSlotToExtraPlan,
 } from '../../services/image/extraImageStore.js';
 import { renderExtraInlineImagesInContainer } from '../../services/image/extraInlineImageRenderer.js';
+import {
+    getExtraBatchGenState,
+    abortExtraBatchGeneration,
+    generateEmptyExtraSlots,
+} from '../../services/image/extraImageService.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { showToast } from '../../shared/Toast.js';
 import { confirmWithDialog, IframeDialog } from '../../shared/IframeDialog.js';
@@ -126,6 +131,7 @@ let imgVerLabelEl = null;
 let imgVerNextBtn = null;
 let imgPlanBtn = null;
 let imgManageBtn = null;
+let imgGenEmptyBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
 let remapSelectEl = null;
@@ -317,6 +323,7 @@ function bindDom() {
     imgVerNextBtn = doc.getElementById('extras-img-ver-next');
     imgPlanBtn = doc.getElementById('extras-img-plan-btn');
     imgManageBtn = doc.getElementById('extras-img-manage-btn');
+    imgGenEmptyBtn = doc.getElementById('extras-img-gen-empty-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
     remapSelectEl = doc.getElementById('extras-remap-target');
@@ -362,6 +369,7 @@ function bindDom() {
     });
     imgPlanBtn?.addEventListener('click', openExtraImagePlanDialog);
     imgManageBtn?.addEventListener('click', openExtraImageManageDialog);
+    imgGenEmptyBtn?.addEventListener('click', onExtraGenerateEmptyImagesClick);
 
     // 「⋯」更多操作菜单：点菜单内按钮后收起（版本切换按钮除外）；点外部也收起
     doc.querySelectorAll('.extras-more-menu button').forEach((btn) => {
@@ -1588,10 +1596,19 @@ function renderReader(entry) {
     const activePlan = isCurrentChat
         ? getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id)
         : getActiveExtraImagePlanFromVersion(version);
-    const hasExtraImages = Boolean(activePlan?.plan?.slots?.length);
+    const slots = Array.isArray(activePlan?.plan?.slots) ? activePlan.plan.slots : [];
+    const hasExtraImages = Boolean(slots.length);
+    const emptyCount = slots.filter(s => s && s.slotId && (!Array.isArray(s.images) || s.images.length === 0)).length;
+    const batchState = (isCurrentChat && activePlan)
+        ? getExtraBatchGenState(entry.mesId, entry.genName, entry.outer, version.id, activePlan.planSwipeId)
+        : null;
     const imageFeatureEnabled = Boolean(configManager.getImageConfig()?.enabled);
     if (imgMenuEl) {
         imgMenuEl.hidden = !(imageFeatureEnabled || hasExtraImages);
+    }
+    const imgSummaryEl = imgMenuEl?.querySelector('summary');
+    if (imgSummaryEl) {
+        imgSummaryEl.textContent = batchState?.running ? `配图 ${batchState.done}/${batchState.total}` : '配图';
     }
     const planIds = Array.isArray(activePlan?.planIds) ? activePlan.planIds : [];
     if (imgVerRowEl) {
@@ -1606,6 +1623,23 @@ function renderReader(entry) {
     }
     setModifyBtn(imgPlanBtn, '使用「生图」提示词组为当前番外 AI 规划配图');
     setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
+    if (imgGenEmptyBtn) {
+        if (batchState?.running) {
+            imgGenEmptyBtn.hidden = false;
+            imgGenEmptyBtn.disabled = false;
+            imgGenEmptyBtn.textContent = `停止出图 (${batchState.done}/${batchState.total})`;
+            imgGenEmptyBtn.title = '停止当前番外剩余空槽位的批量出图';
+        } else if (isCurrentChat && slots.length > 0) {
+            imgGenEmptyBtn.hidden = false;
+            imgGenEmptyBtn.disabled = emptyCount === 0;
+            imgGenEmptyBtn.textContent = `生成未出图 (${emptyCount})`;
+            imgGenEmptyBtn.title = emptyCount > 0
+                ? `依次为当前番外 ${emptyCount} 个未出图槽位生成图片`
+                : '当前配图方案的所有槽位均已有图';
+        } else {
+            imgGenEmptyBtn.hidden = true;
+        }
+    }
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
@@ -2634,6 +2668,27 @@ async function openExtraImagePlanDialog() {
         });
     } catch (err) {
         errorLog(LOG_TAG, '番外 AI 配图规划失败:', err);
+    }
+}
+
+async function onExtraGenerateEmptyImagesClick() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const active = getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    if (!active?.plan?.slots?.length) {
+        showToast('当前番外尚无配图方案，请先执行「配图规划」', 'info');
+        return;
+    }
+    if (getExtraBatchGenState(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId)?.running) {
+        abortExtraBatchGeneration(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        return;
+    }
+    try {
+        await generateEmptyExtraSlots(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+    } catch (err) {
+        errorLog(LOG_TAG, '番外空槽位批量出图失败:', err);
     }
 }
 

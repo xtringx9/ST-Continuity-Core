@@ -150,7 +150,9 @@ export async function openOutfitAiAssistant(doc, {
 
     const promptCandidates = collectOutfitAiPromptCandidates();
     if (!sessionState.applyMetaState) {
-        sessionState.applyMetaState = { name: !hasTargetOutfit || currentMode === 'create', aliases: true, group: currentMode === 'create' };
+        sessionState.applyMetaState = { name: !hasTargetOutfit || currentMode === 'create', aliases: true, group: false };
+    } else {
+        sessionState.applyMetaState.group = false;
     }
     let parsedResult = sessionState.parsedResult;
     let selectionState = sessionState.selectionState;
@@ -343,7 +345,7 @@ export async function openOutfitAiAssistant(doc, {
         }
         if (!hasSessionData || !sessionState.parsedResult) {
             applyMetaState.name = currentMode === 'create';
-            applyMetaState.group = currentMode === 'create';
+            applyMetaState.group = false;
         }
     };
 
@@ -368,9 +370,6 @@ export async function openOutfitAiAssistant(doc, {
         }
         if (meta.aliases?.length) {
             metaParts.push(`<label class="np-char-ai-meta-chip"><input type="checkbox" data-meta="aliases" ${applyMetaState.aliases ? 'checked' : ''} /><span>别称: <b>${escapeHtml(meta.aliases.join(', '))}</b></span></label>`);
-        }
-        if (meta.group) {
-            metaParts.push(`<label class="np-char-ai-meta-chip"><input type="checkbox" data-meta="group" ${applyMetaState.group ? 'checked' : ''} /><span>分组: <b>${escapeHtml(meta.group)}</b></span></label>`);
         }
 
         const rowsHtml = plan.rows.length > 0
@@ -468,7 +467,7 @@ export async function openOutfitAiAssistant(doc, {
             sessionState.mode = nextMode;
             sessionState.targetId = nextMode === 'edit' ? (outfit?.id || '') : '';
             applyMetaState.name = currentMode === 'create';
-            applyMetaState.group = currentMode === 'create';
+            applyMetaState.group = false;
             syncModeUi();
             if (parsedResult) renderDiffPreview();
         });

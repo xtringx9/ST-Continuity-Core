@@ -3835,6 +3835,7 @@ dialog.np-avatar-gen-dialog {
     max-height: 440px;
     object-fit: contain;
     border-radius: 6px;
+    cursor: zoom-in;
 }
 
 .np-avatar-gen-placeholder {

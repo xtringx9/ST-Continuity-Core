@@ -101,10 +101,11 @@ export function buildDefaultOutfitAiPrompt() {
         '   - 包、围巾、首饰、手套等可独立配饰放 `accessories`；',
         '   - 易误生成的相反服饰词（如短袖填 `long sleeves`）放入负面字段 `uc`。',
         '3. 增量意识：修改已有服装时，仅输出需要新增或修改的字段；无需改变的字段不要重复输出。',
-        '4. 若背面与正面视觉完全一致且用户未要求补充背面细节，可省略 `back_upper` / `back_lower`（渲染时会自动回退复用正面）。',
+        '4. 分组由用户手动管理：不要在 `[outfit_meta|...]` 中输出 `group` 字段。',
+        '5. 若背面与正面视觉完全一致且用户未要求补充背面细节，可省略 `back_upper` / `back_lower`（渲染时会自动回退复用正面）。',
         '',
         '【严格输出格式（逐行输出，不要输出多余寒暄或 JSON）】',
-        '[outfit_meta|name:服装名|aliases:别名1,别名2|group:可选分组|notes:一句话说明本次改动]',
+        '[outfit_meta|name:服装名|aliases:别名1,别名2|notes:一句话说明本次改动]',
         '[field|id:字段id|mode:replace|tags:tag1, tag2, tag3]',
         '（注：若仅想在原有字段基础上补充标签，可将 `mode:replace` 改为 `mode:append`；`tags:` 必须放在每行最后一列。）',
         '',
@@ -295,7 +296,7 @@ export function planOutfitAiApply(baseOutfit, parsed, selectionMap = {}, {
             id: createIdFn(),
             name: parsed?.meta?.name || 'AI 新建服装',
             aliases: parsed?.meta?.aliases || [],
-            group: parsed?.meta?.group || fallbackGroup || '',
+            group: (applyMeta.group && parsed?.meta?.group) ? parsed.meta.group : (fallbackGroup || ''),
             fields: {},
         })
         : normalizeOutfitEntry({ ...baseOutfit, fields: { ...(baseOutfit.fields || {}) } });

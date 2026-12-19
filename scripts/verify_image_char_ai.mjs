@@ -11,6 +11,7 @@ import {
     buildCharacterFieldSchemaText,
     buildCharacterCurrentContextText,
     buildDefaultCharacterAiPrompt,
+    buildOutfitCompanionPromptAddon,
     expandCharacterAiPrompt,
     parseCharacterAiOutput,
     planCharacterAiApply,
@@ -160,6 +161,28 @@ test('planCharacterAiApply merges append/replace fields accurately and preserves
     assert.equal(plan.nextChar.fields.uc, undefined);
     assert.equal(plan.nextChar.avatarPath, 'user/images/ccore_images/char_avatar_1.png');
     assert.equal(DEFAULT_CHAR_AI_PROMPT_LABEL, '角色库默认提示词');
+});
+
+test('default prompts omit group output and include canon conciseness rule; create mode respects fallbackGroup', () => {
+    const charPrompt = buildDefaultCharacterAiPrompt();
+    assert.match(charPrompt, /知名作品角色精简原则/);
+    assert.match(charPrompt, /`canon`/);
+    assert.equal(charPrompt.includes('|group:'), false);
+
+    const outfitAddon = buildOutfitCompanionPromptAddon();
+    assert.equal(outfitAddon.includes('|group:'), false);
+
+    const parsedWithGroup = parseCharacterAiOutput([
+        '[char_meta|name:新角色|group:AI猜测组]',
+        '[field|id:gender|mode:replace|tags:1girl]',
+    ].join('\n'), fields);
+
+    const plan = planCharacterAiApply(null, parsedWithGroup, {}, {
+        fields,
+        applyMeta: { name: true, aliases: true, group: false },
+        fallbackGroup: '手动组',
+    });
+    assert.equal(plan.nextChar.group, '手动组');
 });
 
 console.log(`All ${passed} character AI checks passed.`);

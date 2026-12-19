@@ -15,7 +15,7 @@ export function buildDefaultImagePlanPrompt({
     includeCharLibGuide = false,
 } = {}) {
     const lines = [
-        '你是一个剧情插画分镜师。请阅读上述最新楼层正文，选取最适合配图的关键镜头（通常 1~3 张，按剧情重要镜头数量酌情选取），仅输出 <ccore_image>...</ccore_image> 结构块，不要输出分析、思考过程或多余解释。',
+        '你是一个剧情插画分镜师。请阅读上述最新楼层正文，选取最适合配图的关键镜头（通常 2~5 张，按剧情重要镜头数量酌情选取），仅输出 <ccore_image>...</ccore_image> 结构块，不要输出分析、思考过程或多余解释。',
         '',
         '格式示例（单人/多人）：',
         '<ccore_image>',

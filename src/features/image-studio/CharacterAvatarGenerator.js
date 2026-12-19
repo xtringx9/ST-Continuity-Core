@@ -262,6 +262,88 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
         if (negEl) negEl.value = next.negative;
     };
 
+    const openCandidateLightbox = (startIdx) => {
+        if (!candidates.length) return;
+        let curIdx = Math.max(0, Math.min(candidates.length - 1, Number(startIdx) || 0));
+        if (!candidates[curIdx]?.dataUrl) return;
+
+        doc.querySelector('dialog.np-avatar-lightbox')?.remove();
+        const lb = doc.createElement('dialog');
+        lb.className = 'np-field-dialog np-avatar-lightbox';
+        lb.innerHTML = `
+            <div class="np-field-dialog-head">
+                <h3 data-el="lb-title"></h3>
+                <button type="button" class="header-close-btn" data-act="lb-close" title="关闭">✕</button>
+            </div>
+            <div class="np-field-dialog-body np-avatar-lightbox-body">
+                <img data-el="lb-img" alt="大图预览" />
+            </div>
+            <div class="np-field-dialog-foot">
+                <div class="np-field-dialog-foot-left">
+                    <span class="np-avatar-gen-meta" data-el="lb-meta"></span>
+                </div>
+                <div class="np-field-dialog-foot-right">
+                    ${candidates.length > 1 ? '<button type="button" class="btn-secondary" data-act="lb-prev">← 上一张</button><button type="button" class="btn-secondary" data-act="lb-next">下一张 →</button>' : ''}
+                    <button type="button" class="btn-secondary" data-act="lb-close">关闭</button>
+                </div>
+            </div>
+        `;
+
+        const titleEl = lb.querySelector('[data-el="lb-title"]');
+        const imgEl = lb.querySelector('[data-el="lb-img"]');
+        const lbMetaEl = lb.querySelector('[data-el="lb-meta"]');
+        const prevBtn = lb.querySelector('[data-act="lb-prev"]');
+        const nextBtn = lb.querySelector('[data-act="lb-next"]');
+
+        const renderLb = () => {
+            const c = candidates[curIdx];
+            if (!c) return;
+            if (titleEl) {
+                titleEl.textContent = candidates.length > 1
+                    ? `大图预览（${curIdx + 1} / ${candidates.length}）`
+                    : '大图预览';
+            }
+            if (imgEl) imgEl.src = c.dataUrl;
+            if (lbMetaEl) lbMetaEl.textContent = `Seed: ${c.seed} · ${c.width}×${c.height}`;
+            if (prevBtn) prevBtn.disabled = curIdx <= 0;
+            if (nextBtn) nextBtn.disabled = curIdx >= candidates.length - 1;
+        };
+
+        const stepLb = (delta) => {
+            const next = curIdx + delta;
+            if (next < 0 || next >= candidates.length) return;
+            curIdx = next;
+            renderLb();
+        };
+
+        const onKeyDown = (e) => {
+            if (e.key === 'ArrowLeft') stepLb(-1);
+            else if (e.key === 'ArrowRight') stepLb(1);
+        };
+
+        prevBtn?.addEventListener('click', () => stepLb(-1));
+        nextBtn?.addEventListener('click', () => stepLb(1));
+        lb.querySelectorAll('[data-act="lb-close"]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                try { if (lb.open) lb.close(); } catch { /* 忽略 */ }
+            });
+        });
+        lb.addEventListener('click', (e) => {
+            if (e.target === lb) {
+                try { if (lb.open) lb.close(); } catch { /* 忽略 */ }
+            }
+        });
+        lb.addEventListener('close', () => {
+            doc.removeEventListener('keydown', onKeyDown);
+            lb.remove();
+        });
+
+        doc.body.appendChild(lb);
+        doc.addEventListener('keydown', onKeyDown);
+        renderLb();
+        lb.showModal();
+    };
+
     const renderPreview = () => {
         const cand = activeCandIdx >= 0 ? candidates[activeCandIdx] : null;
         if (!cand) {
@@ -275,7 +357,8 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             return;
         }
 
-        previewEl.innerHTML = `<img src="${cand.dataUrl}" alt="生成预览" />`;
+        previewEl.innerHTML = `<img src="${cand.dataUrl}" alt="生成预览" title="点击查看大图" />`;
+        previewEl.querySelector('img')?.addEventListener('click', () => openCandidateLightbox(activeCandIdx));
         const presetLabel = cand.presetInfo?.status === 'ok'
             ? cand.presetInfo.name
             : (cand.presetInfo?.missing ? `${cand.presetInfo.name}（失联，已忽略）` : '无');

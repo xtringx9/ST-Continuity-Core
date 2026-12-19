@@ -178,7 +178,9 @@ export async function openCharacterAiAssistant(doc, {
 
     const promptCandidates = collectCharAiPromptCandidates();
     if (!sessionState.applyMetaState) {
-        sessionState.applyMetaState = { name: !hasTargetChar || currentMode === 'create', aliases: true, group: currentMode === 'create' };
+        sessionState.applyMetaState = { name: !hasTargetChar || currentMode === 'create', aliases: true, group: false };
+    } else {
+        sessionState.applyMetaState.group = false;
     }
     let parsedResult = sessionState.parsedResult;
     let selectionState = sessionState.selectionState;
@@ -390,7 +392,7 @@ export async function openCharacterAiAssistant(doc, {
         }
         if (!hasSessionData || !sessionState.parsedResult) {
             applyMetaState.name = currentMode === 'create';
-            applyMetaState.group = currentMode === 'create';
+            applyMetaState.group = false;
             if (withOutfitCb && !hasSessionData) withOutfitCb.checked = currentMode === 'create';
         }
     };
@@ -432,14 +434,6 @@ export async function openCharacterAiAssistant(doc, {
                 <label class="np-char-ai-meta-chip">
                     <input type="checkbox" data-meta="aliases" ${applyMetaState.aliases ? 'checked' : ''} />
                     <span>别称: <b>${escapeHtml(meta.aliases.join(', '))}</b></span>
-                </label>
-            `);
-        }
-        if (meta.group) {
-            metaParts.push(`
-                <label class="np-char-ai-meta-chip">
-                    <input type="checkbox" data-meta="group" ${applyMetaState.group ? 'checked' : ''} />
-                    <span>分组: <b>${escapeHtml(meta.group)}</b></span>
                 </label>
             `);
         }
@@ -569,7 +563,7 @@ export async function openCharacterAiAssistant(doc, {
             sessionState.mode = nextMode;
             sessionState.targetId = nextMode === 'edit' ? (character?.id || '') : '';
             applyMetaState.name = currentMode === 'create';
-            applyMetaState.group = currentMode === 'create';
+            applyMetaState.group = false;
             if (withOutfitCb) {
                 withOutfitCb.checked = currentMode === 'create';
                 sessionState.withOutfit = withOutfitCb.checked;
@@ -903,7 +897,7 @@ export async function openCharacterAiAssistant(doc, {
                         id: createOutfitId(),
                         name: outfitName,
                         aliases: parsedResult.outfitDraft.aliases || [],
-                        group: parsedResult.outfitDraft.group || toSave.group || '',
+                        group: toSave.group || '',
                         fields: parsedResult.outfitDraft.fields || {},
                     });
                     const savedOutfit = upsertOutfit(newOutfit);

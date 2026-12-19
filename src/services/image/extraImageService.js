@@ -41,6 +41,7 @@ import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
 
 const LOG_TAG = '[ExtraImageService]';
 const extraRuntimeStates = new Map();
+const extraBatchStates = new Map();
 
 function getCurrentChatKey() {
     try {
@@ -53,6 +54,10 @@ function getCurrentChatKey() {
 
 function makeExtraRuntimeKey(chatKey, mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId) {
     return `${chatKey}::${mesId}::${genName}::${outerSwipeId}::${extraVersionId}::${planSwipeId}::${slotId}`;
+}
+
+function makeExtraBatchKey(chatKey, mesId, genName, outerSwipeId, extraVersionId, planSwipeId) {
+    return `${chatKey}::${mesId}::${genName}::${outerSwipeId}::${extraVersionId}::${planSwipeId}`;
 }
 
 function emitExtraSlotStateChanged(detail) {
@@ -243,6 +248,136 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
         try { removeIndexedImageRef(targetImg.path, refScope); } catch { /* 忽略 */ }
     }
     return updated;
+}
+
+/**
+ * 读取指定番外配图方案的批量空槽位出图运行态
+ */
+export function getExtraBatchGenState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId) {
+    const key = makeExtraBatchKey(getCurrentChatKey(), mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+    const b = extraBatchStates.get(key);
+    return b ? { running: true, done: b.done, total: b.total, currentSlotId: b.currentSlotId } : null;
+}
+
+/**
+ * 中止当前番外配图方案的批量空槽位出图
+ */
+export function abortExtraBatchGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId) {
+    const key = makeExtraBatchKey(getCurrentChatKey(), mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+    const batch = extraBatchStates.get(key);
+    if (!batch) return false;
+    batch.aborted = true;
+    if (batch.currentSlotId) {
+        abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, batch.currentSlotId);
+    }
+    emitExtraSlotStateChanged({
+        mesId,
+        outerSwipeId,
+        planSwipeId,
+        slotId: batch.currentSlotId || '',
+        extraTarget: { genName, extraVersionId },
+        status: 'idle',
+        batch: true,
+    });
+    return true;
+}
+
+/**
+ * 依次为当前番外配图方案中尚未出图的槽位生成图片
+ */
+export async function generateEmptyExtraSlots(mesId, genName, outerSwipeId, extraVersionId, planSwipeId) {
+    const originChatKey = getCurrentChatKey();
+    const batchKey = makeExtraBatchKey(originChatKey, mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+    if (extraBatchStates.has(batchKey)) {
+        showToast('当前番外正在批量出图中…', 'info');
+        return { ok: false, error: '正在批量出图中' };
+    }
+
+    const plan = readExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+    const targetSlotIds = (Array.isArray(plan?.slots) ? plan.slots : [])
+        .filter(s => s && s.slotId && (!Array.isArray(s.images) || s.images.length === 0))
+        .filter(s => getExtraSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, s.slotId)?.status !== 'generating')
+        .map(s => s.slotId);
+
+    if (targetSlotIds.length === 0) {
+        showToast('当前配图方案的所有槽位均已有图（或正在生图中）', 'info');
+        return { ok: true, generated: 0, failed: 0, total: 0 };
+    }
+
+    const batch = {
+        running: true,
+        aborted: false,
+        currentSlotId: '',
+        done: 0,
+        total: targetSlotIds.length,
+    };
+    const extraTarget = { genName, extraVersionId };
+    extraBatchStates.set(batchKey, batch);
+    emitExtraSlotStateChanged({
+        mesId,
+        outerSwipeId,
+        planSwipeId,
+        slotId: targetSlotIds[0],
+        extraTarget,
+        status: 'generating',
+        batch: true,
+    });
+    showToast(`开始依次为 ${targetSlotIds.length} 个未出图槽位生成图片…`, 'info');
+
+    let generated = 0;
+    let failed = 0;
+    try {
+        for (const slotId of targetSlotIds) {
+            if (batch.aborted || getCurrentChatKey() !== originChatKey) break;
+
+            const latestPlan = readExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
+            const latestSlot = latestPlan?.slots?.find(s => s && s.slotId === slotId);
+            if (!latestSlot || (Array.isArray(latestSlot.images) && latestSlot.images.length > 0)) {
+                batch.done += 1;
+                continue;
+            }
+
+            batch.currentSlotId = slotId;
+            const res = await generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId);
+            if (res?.ok) {
+                generated += 1;
+            } else if (res?.aborted) {
+                break;
+            } else {
+                failed += 1;
+            }
+            batch.done += 1;
+        }
+    } finally {
+        extraBatchStates.delete(batchKey);
+        emitExtraSlotStateChanged({
+            mesId,
+            outerSwipeId,
+            planSwipeId,
+            slotId: '',
+            extraTarget,
+            status: 'idle',
+            batch: true,
+        });
+    }
+
+    if (batch.aborted) {
+        showToast(`已停止批量出图（已完成 ${generated}/${targetSlotIds.length} 张）`, 'info');
+    } else if (getCurrentChatKey() !== originChatKey) {
+        showToast('聊天已切换，已停止剩余番外槽位批量出图', 'warning');
+    } else if (failed > 0) {
+        showToast(`批量出图结束：成功 ${generated} 张，失败 ${failed} 张`, 'warning');
+    } else {
+        showToast(`番外空槽位批量出图完成（共 ${generated} 张）`, 'success');
+    }
+
+    return {
+        ok: !batch.aborted && failed === 0,
+        generated,
+        failed,
+        total: targetSlotIds.length,
+        aborted: batch.aborted,
+    };
 }
 
 /**
