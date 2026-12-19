@@ -1,6 +1,6 @@
 // MemoPanel.js
 // 便利便签：右下角悬浮球 + 可拖动小面板，两份纯文本草稿互不干扰：
-//   1) 当前聊天 —— user/files 下的 ccore-memo-store.json（不写 chat_metadata，避免整份聊天回写）
+//   1) 当前聊天 —— user/files 下的 ccore_memo_store.json（不写 chat_metadata，避免整份聊天回写）
 //   2) 全局     —— extension_settings[...].chat_tools.globalMemo（经 configManager，跨聊天共享）
 // 设计取舍：输入 800ms 防抖自动保存，无保存按钮；失焦 / 切 tab / 收起 / 页面隐藏时立即刷盘。
 // 不注入提示词、不做楼层锚定（有意保持"随手记"的轻量）。
@@ -17,7 +17,7 @@ import { debugLog, warnLog } from '../../utils/logger.js';
 
 const LOG_TAG = '[Memo]';
 const MEMO_KEY = 'memo';              // 旧的 chat_metadata.ccore.memo（仅用于迁移）
-const MEMO_STORE_SCOPE = 'memo';      // user/files 内的作用域名 → ccore-memo-store.json
+const MEMO_STORE_SCOPE = 'memo';      // user/files 内的作用域名 → ccore_memo_store.json
 const STYLE_ID = 'ccore_memo_styles';
 const BALL_ID = 'ccore-memo-ball';
 const PANEL_ID = 'ccore-memo-panel';

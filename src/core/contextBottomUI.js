@@ -119,7 +119,7 @@ async function flushMsgBottom() {
  */
 export function scheduleMsgBottom(kind, mesid) {
     if (!configManager.isLoaded) return;
-    if (!configManager.isExtensionEnabled()) {
+    if (!configManager.isModulesEnabled()) {
         removeUIfromContextBottom();
         return;
     }
@@ -838,7 +838,7 @@ let isUpdatingRenderUI = false;
 export function checkUItoContextBottom() {
     if (!configManager.isLoaded) return false;
     debugLog('[UI EVENTS]UpdateUI: 开始更新上下文底部UI');
-    if (configManager.isExtensionEnabled()) {
+    if (configManager.isModulesEnabled()) {
         if (!isInChatPage()) {
             debugLog('[PAGE_CHECK] 当前不在聊天页面，不插入UI');
             return false;
@@ -907,7 +907,7 @@ export function checkRenderCurrentMessageContext(mesid, force = false) {
     //   下方 renderCurrentMessageContext 的 force 逻辑出于排查需要暂未删除。
     force = false;
     debugLog('[UI EVENTS]RenderUI: 开始渲染当前消息上下文', mesid, force ? '(force)' : '');
-    if (configManager.isExtensionEnabled()) {
+    if (configManager.isModulesEnabled()) {
         if (!isInChatPage()) {
             debugLog('[PAGE_CHECK] 当前不在聊天页面，不渲染UI');
             return false;
@@ -1067,7 +1067,7 @@ export function closeContextBottomModal() {
  */
 export function openContextBottomAsModal() {
     if (!configManager.isLoaded) return;
-    if (!configManager.isExtensionEnabled()) return;
+    if (!configManager.isModulesEnabled()) return;
 
     if (!summaryModal) {
         summaryModal = new IframeModal();

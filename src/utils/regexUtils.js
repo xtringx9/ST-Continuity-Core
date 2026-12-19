@@ -62,14 +62,10 @@ async function registerCallback() {
     }
     const scripts = extension_settings.regex;
     // let isChange = registerRegexPatterns(REGEX_PATTERNS.patterns, scripts);
-    let isChange = registerConfigRegexPatterns(scripts, configManager.isExtensionEnabled());
+    let isChange = registerConfigRegexPatterns(scripts, configManager.isModulesEnabled());
     if (isChange) {
         await saveScriptsByType(scripts, SCRIPT_TYPES.GLOBAL);
-
-        if (eventSource && event_types) {
-            eventSource.emit(event_types.CHAT_CHANGED);
-            debugLog('[REGEX]已触发事件刷新Regex扩展UI');
-        }
+        debugLog('[REGEX]已保存 Regex 扩展脚本变更');
     }
 }
 
@@ -119,6 +115,34 @@ function registerRegexPatterns(patterns, scripts) {
     }
 
     return isChange;
+}
+
+function _isSameNumOrNaN(a, b) {
+    if (Number.isNaN(a) && Number.isNaN(b)) return true;
+    return a === b;
+}
+
+function _isSameArray(a, b) {
+    const arrA = Array.isArray(a) ? a : [];
+    const arrB = Array.isArray(b) ? b : [];
+    if (arrA.length !== arrB.length) return false;
+    return arrA.every((v, i) => v === arrB[i]);
+}
+
+function _isSameRegexPattern(existing, next) {
+    if (!existing || !next) return false;
+    return existing.scriptName === next.scriptName
+        && existing.findRegex === next.findRegex
+        && existing.replaceString === next.replaceString
+        && Boolean(existing.disabled) === Boolean(next.disabled)
+        && Boolean(existing.markdownOnly) === Boolean(next.markdownOnly)
+        && Boolean(existing.promptOnly) === Boolean(next.promptOnly)
+        && Boolean(existing.runOnEdit) === Boolean(next.runOnEdit)
+        && existing.substituteRegex === next.substituteRegex
+        && _isSameNumOrNaN(existing.minDepth, next.minDepth)
+        && _isSameNumOrNaN(existing.maxDepth, next.maxDepth)
+        && _isSameArray(existing.placement, next.placement)
+        && _isSameArray(existing.trimStrings, next.trimStrings);
 }
 
 /**
@@ -193,20 +217,23 @@ export function registerConfigRegexPatterns(scripts, isEnabled = true) {
                 isChange = true;
                 infoLog(`[REGEX]配置正则模式"${scriptName}"已成功注册到Regex扩展`);
             } else {
-                // } else if (scripts[existingPatternIndex].scriptName !== scriptName || scriptName === configPatternScriptName) {
-                // 更新现有的模式，保留原有的id
+                // 更新现有的模式，保留原有的id（无实际差异则不标记变更，避免无谓写盘）
                 const existingPattern = scripts[existingPatternIndex];
-                scripts[existingPatternIndex] = {
-                    ...patternConfig,
-                    id: existingPattern.id // 保留原有的id
-                };
-                isChange = true;
-                debugLog(`[REGEX]配置正则模式"${scriptName}"已更新，保留原有ID: ${existingPattern.id}`);
+                if (!_isSameRegexPattern(existingPattern, patternConfig)) {
+                    scripts[existingPatternIndex] = {
+                        ...patternConfig,
+                        id: existingPattern.id // 保留原有的id
+                    };
+                    isChange = true;
+                    debugLog(`[REGEX]配置正则模式"${scriptName}"已更新，保留原有ID: ${existingPattern.id}`);
+                }
             }
         }
         else if (existingPatternIndex !== -1 && scriptName === configPatternScriptName) {
-            scripts[existingPatternIndex].disabled = isEnabled ? !sumModuleEnabled : true;
-            isChange = true;
+            if (scripts[existingPatternIndex].disabled !== true) {
+                scripts[existingPatternIndex].disabled = true;
+                isChange = true;
+            }
         }
     }
 

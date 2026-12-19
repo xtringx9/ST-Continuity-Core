@@ -575,6 +575,31 @@ function _healSettingsAfterPresetWindow(shouldHeal) {
  *   const result = await aiCaller.call({ mode: 'raw', prompt: [...], customApi: {...} });
  *   const result = await aiCaller.call({ mode: 'pipeline', quietPrompt: '...', injectPrompt: '...', customApi: {...} });
  */
+async function _extractOpenAIResponseText(responseData, options = {}) {
+    let resultText = '';
+    // 流式：sendOpenAIRequest 返回 async function*，调用得 generator，需 for await 累积 text
+    if (typeof responseData === 'function' || (responseData && typeof responseData[Symbol.asyncIterator] === 'function')) {
+        const gen = typeof responseData === 'function' ? responseData() : responseData;
+        for await (const chunk of gen) {
+            if (typeof chunk?.text === 'string' && chunk.text) {
+                resultText = chunk.text; // 每次 chunk 是累计文本，取最后
+                options.onStream?.(chunk.text);
+            }
+        }
+    } else if (responseData && typeof responseData === 'object') {
+        if (typeof responseData.content === 'string') {
+            resultText = responseData.content;
+        } else if (responseData.choices?.[0]?.message?.content) {
+            resultText = responseData.choices[0].message.content;
+        } else if (responseData.choices?.[0]?.text) {
+            resultText = responseData.choices[0].text;
+        }
+    } else if (typeof responseData === 'string') {
+        resultText = responseData;
+    }
+    return resultText;
+}
+
 export const aiCaller = {
     /**
      * 调用 AI 生成
@@ -656,57 +681,41 @@ export const aiCaller = {
     },
 
     /**
-     * Raw 模式：自定义提示词
-     * 使用 generateRaw，触发 CHAT_COMPLETION_PROMPT_READY 事件
+     * Raw 模式：自定义提示词消息数组
+     * 直接走 sendOpenAIRequest 发送（兼容无打开聊天场景、独立 API、流式与非流式响应）
      */
     async _callRaw(options, capture) {
-        const { prompt, responseLength } = options;
+        const { prompt } = options;
 
         if (!prompt || !Array.isArray(prompt)) {
             throw new Error('raw 模式需要提供 prompt 消息数组');
         }
 
-        /** @type {Array|null} raw 模式实际发送的 messages（用于拦截器匹配） */
-        let sentMessages = null;
-        const promptHandler = (eventData) => {
-            if (Array.isArray(eventData.chat)) {
-                // raw 发送时 generateRaw 会把该数组原样交给 sendOpenAIRequest，
-                // 保存引用供发送期拦截器精确匹配本请求的 SETTINGS_READY。
-                sentMessages = eventData.chat;
-                capture.prompt = eventData.chat.map(m => ({ ...m }));
-            }
-        };
-        eventSource.once(event_types.CHAT_COMPLETION_PROMPT_READY, promptHandler);
+        const messages = prompt.map(m => ({
+            role: m?.role || 'user',
+            content: String(m?.content ?? ''),
+        }));
+        capture.prompt = messages.map(m => ({ ...m }));
+        options.onPrompt?.(capture.prompt);
 
-        const textPromptHandler = (eventData) => {
-            if (typeof eventData.prompt === 'string') {
-                capture.prompt = eventData.prompt;
-            }
-        };
-        eventSource.once(event_types.GENERATE_AFTER_COMBINE_PROMPTS, textPromptHandler);
-
-        try {
-            // 调试拦截：不真正发送（raw 模式 prompt 即最终提示词，直接喂给 capture 供面板显示）
-            if (configManager.isAiSendIntercepted()) {
-                debugLog(LOG_TAG, '调试拦截：raw 模式不发送，返回占位响应');
-                capture.prompt = prompt;
-                return INTERCEPT_MOCK_RESPONSE;
-            }
-            const result = await sendWithSettingsInterceptor({
-                customApi: options.customApi,
-                capture,
-                options,
-                send: () => generateRaw({
-                    prompt: prompt,
-                    responseLength: responseLength || 500,
-                }),
-                getExpectedMessages: () => sentMessages,
-            });
-            return result || '';
-        } finally {
-            eventSource.removeListener(event_types.CHAT_COMPLETION_PROMPT_READY, promptHandler);
-            eventSource.removeListener(event_types.GENERATE_AFTER_COMBINE_PROMPTS, textPromptHandler);
+        // 调试拦截：不真正发送（raw 模式 prompt 即最终提示词，直接喂给 capture 供面板显示）
+        if (configManager.isAiSendIntercepted()) {
+            debugLog(LOG_TAG, '调试拦截：raw 模式不发送，返回占位响应');
+            return INTERCEPT_MOCK_RESPONSE;
         }
+
+        const abortController = new AbortController();
+        options.onAbort?.(() => abortController.abort());
+        const responseData = await sendWithSettingsInterceptor({
+            customApi: options.customApi,
+            capture,
+            options,
+            send: () => sendOpenAIRequest('normal', messages, abortController.signal),
+            getExpectedMessages: () => messages,
+        });
+        const resultText = await _extractOpenAIResponseText(responseData, options);
+        infoLog(LOG_TAG, `raw sendOpenAIRequest 返回，文本长度: ${resultText.length}`);
+        return resultText;
     },
 
     /**
@@ -1094,28 +1103,7 @@ export const aiCaller = {
             });
 
             // 解析响应：流式（async generator）与非流式（对象/字符串）
-            let resultText = '';
-            // 流式：sendOpenAIRequest 返回 async function*，调用得 generator，需 for await 累积 text
-            if (typeof responseData === 'function' || (responseData && typeof responseData[Symbol.asyncIterator] === 'function')) {
-                const gen = typeof responseData === 'function' ? responseData() : responseData;
-                for await (const chunk of gen) {
-                    if (typeof chunk?.text === 'string' && chunk.text) {
-                        resultText = chunk.text; // 每次 chunk 是累计文本，取最后
-                        // 流式增量推送（阶段 2：调试面板实时更新）
-                        options.onStream?.(chunk.text);
-                    }
-                }
-            } else if (responseData && typeof responseData === 'object') {
-                if (typeof responseData.content === 'string') {
-                    resultText = responseData.content;
-                } else if (responseData.choices?.[0]?.message?.content) {
-                    resultText = responseData.choices[0].message.content;
-                } else if (responseData.choices?.[0]?.text) {
-                    resultText = responseData.choices[0].text;
-                }
-            } else if (typeof responseData === 'string') {
-                resultText = responseData;
-            }
+            const resultText = await _extractOpenAIResponseText(responseData, options);
             infoLog(LOG_TAG, `sendOpenAIRequest 返回，文本长度: ${resultText.length}`);
             return resultText;
         } finally {

@@ -83,7 +83,7 @@ export function handlePromptLibraryExport(doc, { groups = [], hasUnsavedChanges 
                         return;
                     }
                     const ok = downloadJson(
-                        `ccore-prompt-library_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, -1)}.json`,
+                        `ccore_prompt_library_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, -1)}.json`,
                         {
                             type: EXPORT_TYPE,
                             version: EXPORT_VERSION,

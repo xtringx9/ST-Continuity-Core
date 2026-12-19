@@ -60,7 +60,7 @@ export function ensureInlineImageCss(targetDoc = null) {
     link.id = INLINE_IMAGE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css?v=2`, baseHref).href;
     d.head.appendChild(link);
 }
 

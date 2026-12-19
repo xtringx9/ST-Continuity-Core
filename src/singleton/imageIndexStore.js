@@ -1,5 +1,5 @@
 // src/singleton/imageIndexStore.js
-// 持久化媒体索引单例（独立存储于 user/files/ccore-image-index-store.json）：
+// 持久化媒体索引单例（独立存储于 user/files/ccore_image_index_store.json）：
 //   内存缓存同步读 + 启动异步加载 + 读取失败禁写保护 + 防抖串行落盘 + 增量更新/全量聊天回填扫描。
 
 import { readRawDocument, writeRawDocument } from '../shared/userFileBridge.js';

@@ -1,5 +1,5 @@
 // src/singleton/postActionStore.js
-// 可复用提示词后置动作脚本 Store（独立文件 user/files/ccore-post-actions-store.json）。
+// 可复用提示词后置动作脚本 Store（独立文件 user/files/ccore_post_actions_store.json）。
 // 内存缓存同步读取 + 启动异步加载 + 读取失败防误覆盖保护 + 防抖串行落盘。
 
 import { readRawDocument, writeRawDocument } from '../shared/userFileBridge.js';

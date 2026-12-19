@@ -440,6 +440,7 @@ export const MODULE_CONFIG_TEMPLATE = {
  * 默认配置值
  */
 export const DEFAULT_CONFIG_VALUES = {
+    enabled: true,
     metadata: {
         version: CONFIG_CONSTANTS.version,
         lastUpdated: new Date().toISOString(),
@@ -610,6 +611,7 @@ export function normalizeConfig(config, extension_config = null) {
     }
 
     const normalized = {
+        enabled: config.enabled !== false,
         metadata: {
             // 导入规范化：extension_config 可能是外部导入的配置对象（非当前激活配置），
             // 不能走 configManager.getModuleDomainConfig()（只返回当前激活配置）。故直读。

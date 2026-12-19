@@ -61,7 +61,8 @@ let promptPage = 0;
 let promptSortMode = getPromptSortMode();
 let lastDetailGroupId = null;
 let renderTimer = null;
-let initialized = false;
+let boundDoc = null;
+let windowListenersBound = false;
 
 // 提示词库草稿（显式保存 + ChangeSummary；未保存前不影响主运行时的生效库）
 let draftLibrary = null;
@@ -1523,107 +1524,115 @@ async function handleFillDefaultImagePrompts() {
  */
 export function initPromptLibraryView(iframeDocument) {
     doc = iframeDocument;
-    if (initialized) return;
-    initialized = true;
+    if (!doc) return;
 
-    doc.getElementById('btn-add-prompt-group')?.addEventListener('click', openAddGroupDialog);
-    doc.getElementById('btn-promptlib-fill-defaults')?.addEventListener('click', () => handleFillDefaultImagePrompts());
+    if (boundDoc !== doc) {
+        boundDoc = doc;
+        doc.getElementById('btn-add-prompt-group')?.addEventListener('click', openAddGroupDialog);
+        doc.getElementById('btn-promptlib-fill-defaults')?.addEventListener('click', () => handleFillDefaultImagePrompts());
 
-    const searchInput = doc.getElementById('promptlib-group-search');
-    searchInput?.addEventListener('input', () => {
-        groupSearchTerm = searchInput.value || '';
-        renderGroupList();
-    });
-
-    const saveBtn = doc.getElementById('header-promptlib-save-btn');
-    saveBtn?.addEventListener('click', () => confirmAndSavePromptLibrary());
-
-    const exportBtn = doc.getElementById('header-promptlib-export-btn');
-    exportBtn?.addEventListener('click', () => {
-        if (store.getPromptLibraryError()) {
-            showToast('提示词库读取失败，无法导出', 'error');
-            return;
-        }
-        handlePromptLibraryExport(doc, {
-            groups: store.getPromptLibrary().groups || [],
-            hasUnsavedChanges: draftDirty,
+        const searchInput = doc.getElementById('promptlib-group-search');
+        searchInput?.addEventListener('input', () => {
+            groupSearchTerm = searchInput.value || '';
+            renderGroupList();
         });
-    });
 
-    const importBtn = doc.getElementById('header-promptlib-import-btn');
-    importBtn?.addEventListener('click', () => {
-        if (store.getPromptLibraryError()) {
-            showToast('提示词库读取失败，无法导入', 'error');
-            return;
-        }
-        handlePromptLibraryImport(doc, {
-            existingGroups: getDraftGroups(),
-            onApply: (picked, mode) => {
-                const beforeDirty = draftDirty;
-                try {
-                    let result = null;
-                    mutateDraft((lib) => {
-                        result = mergeImportedPromptGroups(lib, picked, mode);
-                        return result;
-                    });
-                    if (!result || (!result.added && !result.replaced)) {
-                        if (!beforeDirty) {
-                            draftDirty = false;
-                            updateSaveButtonState();
+        const saveBtn = doc.getElementById('header-promptlib-save-btn');
+        saveBtn?.addEventListener('click', () => confirmAndSavePromptLibrary());
+
+        const exportBtn = doc.getElementById('header-promptlib-export-btn');
+        exportBtn?.addEventListener('click', () => {
+            if (store.getPromptLibraryError()) {
+                showToast('提示词库读取失败，无法导出', 'error');
+                return;
+            }
+            handlePromptLibraryExport(doc, {
+                groups: store.getPromptLibrary().groups || [],
+                hasUnsavedChanges: draftDirty,
+            });
+        });
+
+        const importBtn = doc.getElementById('header-promptlib-import-btn');
+        importBtn?.addEventListener('click', () => {
+            if (store.getPromptLibraryError()) {
+                showToast('提示词库读取失败，无法导入', 'error');
+                return;
+            }
+            handlePromptLibraryImport(doc, {
+                existingGroups: getDraftGroups(),
+                onApply: (picked, mode) => {
+                    const beforeDirty = draftDirty;
+                    try {
+                        let result = null;
+                        mutateDraft((lib) => {
+                            result = mergeImportedPromptGroups(lib, picked, mode);
+                            return result;
+                        });
+                        if (!result || (!result.added && !result.replaced)) {
+                            if (!beforeDirty) {
+                                draftDirty = false;
+                                updateSaveButtonState();
+                            }
+                            showToast(translate('ccore_promptlib_import_all_skipped') || '没有可导入的提示词组（均已跳过）', 'info');
+                            return;
                         }
-                        showToast(translate('ccore_promptlib_import_all_skipped') || '没有可导入的提示词组（均已跳过）', 'info');
-                        return;
+                        if (!selectedGroupId || !getDraftGroupById(selectedGroupId)) selectedGroupId = null;
+                        const msg = (translate('ccore_promptlib_import_done') || '导入完成：新增 {{added}}，覆盖 {{replaced}}，跳过 {{skipped}}（保存后生效）')
+                            .replace('{{added}}', String(result.added))
+                            .replace('{{replaced}}', String(result.replaced))
+                            .replace('{{skipped}}', String(result.skipped));
+                        showToast(msg, 'success');
+                    } catch (err) {
+                        showToast(`导入失败：${err.message || err}`, 'error');
                     }
-                    if (!selectedGroupId || !getDraftGroupById(selectedGroupId)) selectedGroupId = null;
-                    const msg = (translate('ccore_promptlib_import_done') || '导入完成：新增 {{added}}，覆盖 {{replaced}}，跳过 {{skipped}}（保存后生效）')
-                        .replace('{{added}}', String(result.added))
-                        .replace('{{replaced}}', String(result.replaced))
-                        .replace('{{skipped}}', String(result.skipped));
-                    showToast(msg, 'success');
-                } catch (err) {
-                    showToast(`导入失败：${err.message || err}`, 'error');
-                }
-            },
+                },
+            });
         });
-    });
 
-    const onChanged = () => {
-        // 外部（如迁移）更新了生效库且当前没有本地草稿修改时，同步最新数据
-        if (!draftDirty) {
-            loadDraftFromStore();
-            exitSelectionMode();
+        // 视图从隐藏变为可见 / 尺寸变化时重排提示词列表（分页按可见高度计算）
+        const detailEl = doc.getElementById('promptlib-detail');
+        if (detailEl && typeof ResizeObserver !== 'undefined' && !detailEl._ccorePromptlibResizeObserved) {
+            detailEl._ccorePromptlibResizeObserved = true;
+            let refitTimer = null;
+            const ro = new ResizeObserver(() => {
+                if (!detailEl.clientHeight) return;
+                clearTimeout(refitTimer);
+                refitTimer = setTimeout(() => {
+                    const group = getDraftGroupById(selectedGroupId);
+                    if (group && doc.getElementById('view-prompt-library')?.classList.contains('active')) {
+                        renderPromptList(group);
+                    }
+                }, 120);
+            });
+            ro.observe(detailEl);
         }
-        updateSaveButtonState();
-        scheduleRender();
-    };
-    const onSaved = () => updateSaveButtonState();
-    window.addEventListener(store.PROMPT_LIBRARY_EVENT, onChanged);
-    doc.defaultView?.addEventListener?.(store.PROMPT_LIBRARY_EVENT, onChanged);
-    window.addEventListener(store.PROMPT_LIBRARY_SAVED_EVENT, onSaved);
-    doc.defaultView?.addEventListener?.(store.PROMPT_LIBRARY_SAVED_EVENT, onSaved);
-
-    // 视图从隐藏变为可见 / 尺寸变化时重排提示词列表（分页按可见高度计算）
-    const detailEl = doc.getElementById('promptlib-detail');
-    if (detailEl && typeof ResizeObserver !== 'undefined' && !detailEl._ccorePromptlibResizeObserved) {
-        detailEl._ccorePromptlibResizeObserved = true;
-        let refitTimer = null;
-        const ro = new ResizeObserver(() => {
-            if (!detailEl.clientHeight) return;
-            clearTimeout(refitTimer);
-            refitTimer = setTimeout(() => {
-                const group = getDraftGroupById(selectedGroupId);
-                if (group && doc.getElementById('view-prompt-library')?.classList.contains('active')) {
-                    renderPromptList(group);
-                }
-            }, 120);
-        });
-        ro.observe(detailEl);
     }
 
-    store.ready().then(() => {
-        loadDraftFromStore();
+    if (!windowListenersBound) {
+        windowListenersBound = true;
+        const onChanged = () => {
+            // 外部（如迁移）更新了生效库且当前没有本地草稿修改时，同步最新数据
+            if (!draftDirty) {
+                loadDraftFromStore();
+                exitSelectionMode();
+            }
+            updateSaveButtonState();
+            scheduleRender();
+        };
+        const onSaved = () => updateSaveButtonState();
+        window.addEventListener(store.PROMPT_LIBRARY_EVENT, onChanged);
+        window.addEventListener(store.PROMPT_LIBRARY_SAVED_EVENT, onSaved);
+    }
+
+    if (store.isPromptLibraryLoaded()) {
+        if (!draftDirty) loadDraftFromStore();
         renderAll();
-    }).catch(() => {
-        renderAll();
-    });
+    } else {
+        store.ready().then(() => {
+            if (!draftDirty) loadDraftFromStore();
+            renderAll();
+        }).catch(() => {
+            renderAll();
+        });
+    }
 }

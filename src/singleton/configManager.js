@@ -150,6 +150,8 @@ class ConfigManager {
         this.autoSaveDelay = 1000; // 自动保存延迟（毫秒）
         this.generatorAutoSaveTimeout = null; // 生成内容配置自动保存的超时ID
         this.phoneAutoSaveTimeout = null; // 手机模式配置自动保存的超时ID
+        this._batchSaveDepth = 0;
+        this._batchSavePending = false;
         // 事件监听系统
         this.loadCallbacks = []; // 存储加载完成时的回调函数
         this.loadCallbacksExecuted = false; // 标记回调是否已执行
@@ -157,6 +159,27 @@ class ConfigManager {
 
     MODULE_TITLE_LEFT = "## "
     MODULE_TITLE_RIGHT = "";
+
+    _commitSettingsSave() {
+        if (this._batchSaveDepth > 0) {
+            this._batchSavePending = true;
+            return;
+        }
+        saveSettings();
+    }
+
+    withBatchedSave(fn) {
+        this._batchSaveDepth += 1;
+        try {
+            return fn();
+        } finally {
+            this._batchSaveDepth = Math.max(0, this._batchSaveDepth - 1);
+            if (this._batchSaveDepth === 0 && this._batchSavePending) {
+                this._batchSavePending = false;
+                saveSettings();
+            }
+        }
+    }
 
     /**
      * 从旧版顶级 key 迁移 → stFeatureEnhance（一次迁移后旧 key 删除，不再落盘）
@@ -666,6 +689,25 @@ class ConfigManager {
     }
 
     /**
+     * 判断「模块系统」总开关是否开启（需插件总开关 + module_config.enabled 同时为真）
+     * @returns {boolean}
+     */
+    isModulesEnabled() {
+        if (!this.isExtensionEnabled()) return false;
+        return this.getModuleConfig()?.enabled !== false;
+    }
+
+    /**
+     * 设置「模块系统」总开关（写 module_config.enabled 并排期保存）
+     * @param {boolean} enabled
+     */
+    setModulesEnabled(enabled) {
+        const mc = this.getModuleConfig();
+        mc.enabled = Boolean(enabled);
+        this.scheduleAutoSave();
+    }
+
+    /**
      * 获取扩展配置（从内存缓存）
      * @returns {Object} 扩展配置
      */
@@ -1063,7 +1105,7 @@ class ConfigManager {
         if (typeof config !== 'object' || config === null) return;
         this.globalAsyncConfig = normalizeAsyncConfig({ ...config, scopesMigrated: true });
         extension_settings[extensionName][ASYNC_CONFIG_KEY] = this.globalAsyncConfig;
-        saveSettings();
+        this._commitSettingsSave();
         debugLog('全局异步配置已更新到内存缓存');
         try {
             window.dispatchEvent(new CustomEvent('ccore-async-config-changed'));
@@ -1231,7 +1273,7 @@ class ConfigManager {
 
             extension_settings[extensionName][EXTENSION_CONFIG_KEY] = this.extensionConfig;
             infoLog('扩展配置已更新到内存缓存:', this.extensionConfig);
-            saveSettings();
+            this._commitSettingsSave();
         } catch (error) {
             errorLog('设置扩展配置失败:', error);
             throw error;
@@ -1514,10 +1556,14 @@ class ConfigManager {
                 debugLog('创建了新的扩展设置对象');
             }
 
+            if (this.autoSaveTimeout) {
+                clearTimeout(this.autoSaveTimeout);
+                this.autoSaveTimeout = null;
+            }
             extension_settings[extensionName][MODULE_CONFIG_KEY] = this.moduleConfig;
             debugLog('配置已设置到扩展设置中');
 
-            saveSettings();
+            this._commitSettingsSave();
 
             setTimeout(() => {
                 const savedConfig = extension_settings[extensionName] && extension_settings[extensionName][MODULE_CONFIG_KEY];
@@ -1729,8 +1775,12 @@ class ConfigManager {
             if (!extension_settings[extensionName]) {
                 extension_settings[extensionName] = {};
             }
+            if (this.generatorAutoSaveTimeout) {
+                clearTimeout(this.generatorAutoSaveTimeout);
+                this.generatorAutoSaveTimeout = null;
+            }
             extension_settings[extensionName][GENERATOR_CONFIG_KEY] = this.generatorConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('生成内容配置已保存');
             return true;
         } catch (error) {
@@ -1773,8 +1823,8 @@ class ConfigManager {
      */
     isPhoneModeEnabled() {
         if (this.getPhoneConfig()?.enabled === false) return false;
-        // 依赖插件总开关：总开关关闭则手机模式不可用
-        return this.isExtensionEnabled() === true;
+        // 依赖模块系统（含插件总开关）：模块系统或插件关闭则手机模式不可用
+        return this.isModulesEnabled() === true;
     }
 
     /**
@@ -1855,8 +1905,12 @@ class ConfigManager {
             if (!extension_settings[extensionName]) {
                 extension_settings[extensionName] = {};
             }
+            if (this.phoneAutoSaveTimeout) {
+                clearTimeout(this.phoneAutoSaveTimeout);
+                this.phoneAutoSaveTimeout = null;
+            }
             extension_settings[extensionName][PHONE_CONFIG_KEY] = this.phoneConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('手机模式配置已保存');
             return true;
         } catch (error) {
@@ -1938,7 +1992,7 @@ class ConfigManager {
                 extension_settings[extensionName] = {};
             }
             extension_settings[extensionName][NAI_PRESET_CONFIG_KEY] = this.naiPresetConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('预设配置已保存');
             return true;
         } catch (error) {
@@ -2029,7 +2083,7 @@ class ConfigManager {
                 extension_settings[extensionName] = {};
             }
             extension_settings[extensionName][IMAGE_CONFIG_KEY] = this.imageConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('文生图配置已保存');
             return true;
         } catch (error) {
@@ -2117,8 +2171,12 @@ class ConfigManager {
             if (!extension_settings[extensionName]) {
                 extension_settings[extensionName] = {};
             }
+            if (this.characterBindingAutoSaveTimeout) {
+                clearTimeout(this.characterBindingAutoSaveTimeout);
+                this.characterBindingAutoSaveTimeout = null;
+            }
             extension_settings[extensionName][CHARACTER_BINDING_KEY] = this.characterBindingConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('角色绑定配置已保存');
             return true;
         } catch (error) {
@@ -2176,7 +2234,7 @@ class ConfigManager {
                 extension_settings[extensionName] = {};
             }
             extension_settings[extensionName][CHAT_TOOLS_KEY] = this.chatToolsConfig;
-            saveSettings();
+            this._commitSettingsSave();
             debugLog('聊天工具配置已保存');
             return true;
         } catch (error) {

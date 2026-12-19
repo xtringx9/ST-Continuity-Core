@@ -36,7 +36,7 @@ const MACRO_CATEGORY = 'continuity';
  */
 export function getContinuityPrompt() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -62,7 +62,7 @@ export function getContinuityPrompt() {
  */
 export function getContinuityConfig() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -97,7 +97,7 @@ export function getContinuityConfig() {
  */
 export function getContinuityModules() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -129,7 +129,7 @@ export function getContinuityModules() {
  */
 export function getContinuityUsageGuide() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -153,7 +153,7 @@ export function getContinuityUsageGuide() {
  */
 export function getContinuityOrder() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -173,7 +173,7 @@ export function getContinuityOrder() {
 
 export function getContinuityModuleData() {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }
@@ -193,7 +193,7 @@ export function getContinuityModuleData() {
 
 export function getContinuityChatModule(index) {
     try {
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             debugLog("[Macro]宏管理器: 扩展未启用，返回空提示词");
             return "";
         }

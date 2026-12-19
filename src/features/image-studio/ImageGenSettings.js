@@ -43,7 +43,7 @@ const MODE_HINTS = {
 };
 
 let doc = null;
-let initialized = false;
+let boundDoc = null;
 let originalConfig = null;
 let originalConfigJson = '';
 let workingProfiles = [];
@@ -854,11 +854,11 @@ function bindEvents() {
 export function initImageGenSettings(iframeDocument) {
     if (!iframeDocument) return;
     doc = iframeDocument;
-    if (initialized) {
+    if (boundDoc === doc) {
         refreshImageGenSettings(doc);
         return;
     }
-    initialized = true;
+    boundDoc = doc;
 
     populateStaticSelects();
     bindEvents();

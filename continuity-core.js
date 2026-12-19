@@ -1,6 +1,6 @@
 // 主模块 - ST-Continuity-Core
 import { SettingsPanel } from "./src/features/extension-settings/SettingsPanel.js";
-import { EntryButton } from "./src/features/entry/EntryButton.js";
+import { getEntryButton } from "./src/features/entry/EntryButton.js";
 import { registerMacros } from "./src/core/macro/registry.js";
 import { initPromptInjector, syncMacroInjection } from "./src/core/promptInjector.js";
 import { infoLog, debugLog } from "./src/utils/logger.js";
@@ -107,13 +107,7 @@ jQuery(async function () {
     imageIndexStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
 
     // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
-    runLegacyPromptLibraryMigration().then(() => ensureDefaultImagePromptGroup()).then(() => ensureDefaultCharacterAiPromptInImageGroup()).catch(() => { /* 失败保留旧数据回退 */ });
-
-    // 智能折叠：正文内联渲染的 <script> 不会执行，改由主文档事件委托统一接管
-    initSmartFold();
-
-    // 页签：主文档写入开关初值（iframe 由运行时回溯父窗口读取）
-    initTabGroup();
+    runLegacyPromptLibraryMigration().catch(() => { /* 失败保留旧数据回退 */ });
 
     // 总是加载设置面板（即使插件禁用，也需要让用户能重新启用）
     await new SettingsPanel().load();
@@ -125,12 +119,8 @@ jQuery(async function () {
 
     const eventHandler = new EventHandler();
 
-    // 总是注册宏到SillyTavern系统（无论插件是否启用）
-    // 这样插件重新启用时不会出现重复注册问题
-    const macrosRegistered = registerMacros();
-
-    // 宏注入通道：按 module_config.inject 把选中的宏写进 setExtensionPrompt
-    // （未启用的条目/非自动注入模式不会写入；配置变更事件会自动重新同步）
+    // 总是注册宏与注入通道（内部按插件/模块总开关动态门控，运行时切换开关即时生效）
+    registerMacros();
     initPromptInjector();
 
     // ST 在新建/切换聊天时会把 extension_prompts 整体清空（script.js clearChat），
@@ -138,62 +128,42 @@ jQuery(async function () {
     eventHandler.registerEvent(event_types.CHAT_CHANGED, () => syncMacroInjection());
     eventHandler.registerEvent(event_types.GENERATION_STARTED, () => syncMacroInjection());
 
-    // ── 界面增强功能（不受全局 enabled 控制，各自有独立开关）──
-    // 消息区间视图（注入 #extensionsMenu 菜单项）
-    initMessageRangeView();
-
-    // 优化原生 Quick Reply（单排横滑 / 按住拖拽平移 / 隐藏滚动条 / 集合分割线）
-    if (configManager.getStFeatureEnhanceConfig().quickReplyOptimize) {
-        initQuickReplyOptimize();
-    }
-
-    // 提示词库中选中的提示词组显示到快速回复栏（自行注入按钮；点击对齐原生宏展开填入输入框）
-    initPromptLibraryQuickReply();
-
-    // 发送键劫持（受自身开关门控，initSendHijack 内部会做双入口 capture 监听）
-    if (configManager.getSendHijackTarget()) {
-        initSendHijack();
-    }
-
-    // 消息「滚动到顶部」按钮（手动版，单一开关控制）
-    initMessageScrollToTop();
-
-    // 便利便签（受自身开关门控，initMemoPanel 内部判定并创建/移除）
-    initMemoPanel();
-
-    // 世界书条目·聊天绑定：在原生素世界书条目上支持「绑定当前聊天」三态
-    initWorldBookBinding();
-
-    // 提示词预设条目·聊天绑定：在 PromptManager 每条提示词上支持「绑定当前聊天」三态
-    initPromptBinding();
-
-    // 提示词预设条目·扩展操作：复制 / 插入空白 / 移除（接管原生 Remove）
-    initPromptEntryActions();
-
-    // 提示词预设条目·搜索定位：按名称/内容搜索 + 上一下一/下拉跳转 + 回顶/跳底
-    initPromptEntrySearch();
-
-    // 提示词预设·保存时条目差异提示（捕获拦截保存按钮，显示条目变动条数）
-    initPresetSaveDiff();
-
-    // 预设·绑定当前聊天：按打开的聊天切换 ST 当前预设（未绑定聊天切回默认预设）
-    initPresetBinding();
-
-    // 智绘姬文生图工作台启动器：独立模块（与 EntryButton 解耦），不受全局 enabled 控制，
-    // 仅看自身开关；此处聊天页已就绪、#leftSendForm 存在，保证刷新后自动注入
-    // （幂等，自带等待重试应对智绘姬面板时序）。置于 enabled 判定之前以维持独立生命周期。
-    initChatu8Launcher();
-
-    // ── 模块核心功能（受全局 enabled 控制）──
-    // 检查全局开关状态
+    // ── 整插件总开关：关闭时停用全部功能（包括界面增强、模块、配图与自定义任务）──
     if (!configManager.extensionConfig.enabled) {
-        infoLog("♥️ Continuity Core 已禁用");//事件监听器和宏已注册但不会处理事件
+        infoLog("♥️ Continuity Core 已禁用");
         return;
     }
     infoLog("♥️ Continuity Core 已启用");
 
+    // 智能折叠 & 页签运行时
+    initSmartFold();
+    initTabGroup();
+
+    // ── 界面增强功能（受整插件总开关 + 各自子开关双重控制）──
+    initMessageRangeView();
+
+    if (configManager.getStFeatureEnhanceConfig().quickReplyOptimize) {
+        initQuickReplyOptimize();
+    }
+
+    initPromptLibraryQuickReply();
+
+    if (configManager.getSendHijackTarget()) {
+        initSendHijack();
+    }
+
+    initMessageScrollToTop();
+    initMemoPanel();
+    initWorldBookBinding();
+    initPromptBinding();
+    initPromptEntryActions();
+    initPromptEntrySearch();
+    initPresetSaveDiff();
+    initPresetBinding();
+    initChatu8Launcher();
+
     // 初始化入口按钮 (EntryButton 内部会根据配置决定显示方式)
-    new EntryButton(extensionFolderPath).init();
+    getEntryButton(extensionFolderPath).init();
 
     // 初始化消息 AI 生成按钮
     initMessageAiButton();

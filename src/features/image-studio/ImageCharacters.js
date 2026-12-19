@@ -94,7 +94,8 @@ function saveBoolPref(key, val) {
 }
 
 let doc = null;
-let initialized = false;
+let boundDoc = null;
+let windowListenersBound = false;
 let searchTerm = '';
 let hostSearchTerm = '';
 let selectedHostScope = '';
@@ -109,11 +110,34 @@ const chatListCache = new Map();
 const chatListLoading = new Set();
 
 let draftChar = null;
-let originalDraftJson = '';
+const draftMap = new Map();
+const baselineMap = new Map();
+const draftUploadedAvatarPathsById = new Map();
 let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
 let previewOutfitOverride = ''; // '' = 跟随默认 | 'none' | outfitId
-let listenersBound = false;
-const draftUploadedAvatarPaths = new Set();
+
+function addDraftUploadedPath(charId, path) {
+    if (!charId || !path) return;
+    let set = draftUploadedAvatarPathsById.get(charId);
+    if (!set) {
+        set = new Set();
+        draftUploadedAvatarPathsById.set(charId, set);
+    }
+    set.add(path);
+}
+
+function getDraftUploadedPaths(charId) {
+    const set = draftUploadedAvatarPathsById.get(charId);
+    return set ? [...set] : [];
+}
+
+function getAllDraftUploadedPaths() {
+    const out = [];
+    for (const set of draftUploadedAvatarPathsById.values()) {
+        out.push(...set);
+    }
+    return out;
+}
 
 function collectCharacterAvatarPaths(ch) {
     if (!ch || typeof ch !== 'object') return [];
@@ -125,7 +149,8 @@ function collectCharacterAvatarPaths(ch) {
 
 async function cleanupOrphanAvatars(candidatePaths) {
     const store = getImageCharacterStore();
-    const orphans = findOrphanAvatarPaths(candidatePaths, store.characters);
+    const keepChars = [...(store.characters || []), ...draftMap.values()];
+    const orphans = findOrphanAvatarPaths(candidatePaths, keepChars);
     for (const orphanPath of orphans) {
         await deleteImage(orphanPath).catch((err) => {
             errorLog('[ImageCharacters] 清理孤立头像失败:', orphanPath, err);
@@ -170,28 +195,73 @@ function cloneCharDraft(ch) {
     return normalizeCharacterEntry(JSON.parse(JSON.stringify(ch || {})));
 }
 
+function isItemDirty(charId) {
+    if (!charId || !draftMap.has(charId)) return false;
+    const draft = draftMap.get(charId);
+    const baseline = baselineMap.get(charId);
+    if (!draft || !baseline) return false;
+    return JSON.stringify(normalizeCharacterEntry(draft)) !== baseline;
+}
+
+function getDirtyIds() {
+    const ids = [];
+    for (const id of draftMap.keys()) {
+        if (isItemDirty(id)) ids.push(id);
+    }
+    return ids;
+}
+
 function isDraftDirty() {
-    if (!draftChar || !originalDraftJson) return false;
-    const norm = normalizeCharacterEntry(draftChar);
-    return JSON.stringify(norm) !== originalDraftJson;
+    return getDirtyIds().length > 0;
+}
+
+function getMergedCharacters() {
+    const base = getImageCharacterStore().characters || [];
+    const merged = [];
+    const seen = new Set();
+    for (const ch of base) {
+        if (!ch?.id) continue;
+        seen.add(ch.id);
+        merged.push(draftMap.has(ch.id) ? normalizeCharacterEntry(draftMap.get(ch.id)) : ch);
+    }
+    for (const [id, draft] of draftMap.entries()) {
+        if (!seen.has(id) && draft) {
+            merged.push(normalizeCharacterEntry(draft));
+        }
+    }
+    return merged;
+}
+
+function syncActiveListItemDom() {
+    if (!selectedCharId) return;
+    const listEl = $('np-char-list');
+    if (!listEl) return;
+    const row = [...listEl.querySelectorAll('.np-char-list-item')].find(
+        el => el.dataset.charId === selectedCharId,
+    );
+    if (!row) return;
+    row.classList.toggle('is-dirty', isItemDirty(selectedCharId));
+    const nameEl = row.querySelector('.module-item-name');
+    if (nameEl && draftChar) {
+        const nextName = draftChar.name || '未命名角色';
+        if (nameEl.textContent !== nextName) nameEl.textContent = nextName;
+    }
 }
 
 function updateSaveButtonState() {
     const saveBtn = $('np-char-save');
-    if (!saveBtn) return;
-    const hasErr = Boolean(getImageCharacterStoreError());
-    const dirty = !hasErr && isDraftDirty();
-    saveBtn.disabled = !dirty;
-    if (dirty) {
-        saveBtn.classList.remove('btn-secondary');
-        saveBtn.classList.add('btn-primary');
-    } else {
-        saveBtn.classList.remove('btn-primary');
-        saveBtn.classList.add('btn-secondary');
+    if (saveBtn) {
+        const hasErr = Boolean(getImageCharacterStoreError());
+        const dirtyCount = hasErr ? 0 : getDirtyIds().length;
+        const dirty = dirtyCount > 0;
+        saveBtn.disabled = !dirty;
+        saveBtn.classList.toggle('btn-primary', dirty);
+        saveBtn.classList.toggle('btn-secondary', !dirty);
+        if (saveBtn.dataset.saving !== 'true') {
+            saveBtn.textContent = dirtyCount > 1 ? `保存 (${dirtyCount})` : '保存';
+        }
     }
-    if (saveBtn.dataset.saving !== 'true') {
-        saveBtn.textContent = '保存';
-    }
+    syncActiveListItemDom();
 }
 
 function updateBindingsButtonBadge() {
@@ -655,8 +725,8 @@ function renderBindingBar() {
 function renderFilterBar() {
     const bar = $('np-char-filter-bar');
     if (!bar) return;
-    const { store, isGlobal } = getBindingEditingState();
-    const chars = Array.isArray(store.characters) ? store.characters : [];
+    const { isGlobal } = getBindingEditingState();
+    const chars = getMergedCharacters();
     const groups = listCharacterGroups(chars);
     const hasUngrouped = chars.some(c => !String(c?.group || '').trim());
 
@@ -726,8 +796,8 @@ function renderCharacterList() {
     const listEl = $('np-char-list');
     if (!listEl) return;
 
-    const { store, isGlobal, active, hasChat, hasCard, editingIds } = getBindingEditingState();
-    const chars = Array.isArray(store.characters) ? store.characters : [];
+    const { isGlobal, active, hasChat, hasCard, editingIds } = getBindingEditingState();
+    const chars = getMergedCharacters();
     const checkedSet = new Set(editingIds);
     const activeSet = new Set(active.charIds || []);
     const hasErr = Boolean(getImageCharacterStoreError());
@@ -833,7 +903,9 @@ function renderCharacterList() {
 
         for (const ch of groupChars) {
             const item = doc.createElement('div');
-            item.className = `module-list-item np-char-list-item${ch.id === selectedCharId ? ' active' : ''}`;
+            const isDirty = isItemDirty(ch.id);
+            item.className = `module-list-item np-char-list-item${ch.id === selectedCharId ? ' active' : ''}${isDirty ? ' is-dirty' : ''}`;
+            item.dataset.charId = ch.id;
             const effChar = resolveEffectiveCharacter(ch, chars);
             const filledCount = Object.values(ch.fields || {}).filter(v => String(v || '').trim()).length;
             const effectiveAvatarPath = ch.avatarPath || effChar.character?.avatarPath || '';
@@ -856,6 +928,7 @@ function renderCharacterList() {
                 <div class="module-item-content">
                     <div class="module-item-header">
                         <span class="module-item-name">${escapeHtml(ch.name)}</span>
+                        <span class="np-char-dirty-dot" title="有未保存修改"></span>
                         <small class="np-char-item-sub">${
                             baseTagText ? `${escapeHtml(baseTagText)} · ` : ''
                         }${
@@ -880,7 +953,7 @@ function renderCharacterList() {
                 });
             }
 
-            item.addEventListener('click', async () => {
+            item.addEventListener('click', () => {
                 if (ch.id === selectedCharId) {
                     if (doc.body && window.matchMedia?.('(max-width: 768px)')?.matches && subAsideOpen) {
                         subAsideOpen = false;
@@ -888,18 +961,6 @@ function renderCharacterList() {
                         syncAsideLayoutState();
                     }
                     return;
-                }
-                if (isDraftDirty()) {
-                    const ok = await confirmWithDialog(doc, {
-                        title: '有未保存的角色修改',
-                        message: `当前正在编辑的角色「${draftChar?.name || ''}」有未保存改动，确定放弃并切换角色吗？`,
-                        confirmText: '放弃修改并切换',
-                        cancelText: '留在本页',
-                    });
-                    if (!ok) return;
-                    const discardedUploads = [...draftUploadedAvatarPaths];
-                    draftUploadedAvatarPaths.clear();
-                    await cleanupOrphanAvatars(discardedUploads);
                 }
                 selectCharacter(ch.id);
                 if (doc.body && window.matchMedia?.('(max-width: 768px)')?.matches && subAsideOpen) {
@@ -925,9 +986,7 @@ function renderCharacterDetailPreview(container) {
     const store = getImageCharacterStore();
     const outfitStore = getImageOutfitStore();
     const normChar = normalizeCharacterEntry(draftChar);
-    const allCharsWithDraft = store.characters.some(c => c && c.id === normChar.id)
-        ? store.characters.map(c => (c && c.id === normChar.id ? normChar : c))
-        : [...store.characters, normChar];
+    const allCharsWithDraft = getMergedCharacters();
     const resolved = resolveCharacterEntryCore(
         {
             ref: {
@@ -1029,36 +1088,7 @@ function renderCharacterDetail() {
     if (!detailEl) return;
 
     if (!draftChar) {
-        const allOutfits = getImageOutfitStore().outfits || [];
-    const ownOutfitIds = Array.isArray(normDraftForEff.outfitIds) ? normDraftForEff.outfitIds : [];
-    const ownDefaultOutfitId = normDraftForEff.defaultOutfitId || '';
-    const effDefaultOutfitId = effInfo.character?.defaultOutfitId || '';
-    const effDefaultOutfitObj = allOutfits.find(o => o.id === effDefaultOutfitId) || null;
-    const outfitInheritHint = effInfo.inheritedOutfits && effInfo.directBase
-        ? `<span class="np-char-inherit-badge is-inherited">继承自「${escapeHtml(effInfo.directBase.name)}」</span>`
-        : '';
-    const defaultOutfitOptions = [
-        `<option value=""${ownDefaultOutfitId === '' ? ' selected' : ''}>${effInfo.inheritedOutfits && effDefaultOutfitObj ? `跟随基底（${escapeHtml(effDefaultOutfitObj.name)}）` : '不设默认服装'}</option>`,
-        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${ownDefaultOutfitId === o.id ? ' selected' : ''}>${escapeHtml(o.group ? `[${o.group}] ` : '')}${escapeHtml(o.name)}</option>`),
-    ].join('');
-    const previewOutfitOptions = [
-        `<option value=""${previewOutfitOverride === '' ? ' selected' : ''}>${effDefaultOutfitObj ? `跟随默认（${escapeHtml(effDefaultOutfitObj.name)}）` : '跟随默认（无）'}</option>`,
-        `<option value="none"${previewOutfitOverride === 'none' ? ' selected' : ''}>不穿服装</option>`,
-        ...allOutfits.map(o => `<option value="${escapeHtml(o.id)}"${previewOutfitOverride === o.id ? ' selected' : ''}>${escapeHtml(o.name)}</option>`),
-    ].join('');
-    const linkedOutfitsHtml = allOutfits.length > 0
-        ? allOutfits.map(o => {
-            const checked = ownOutfitIds.includes(o.id) || ownDefaultOutfitId === o.id;
-            const isInheritedChecked = effInfo.inheritedOutfits && (effInfo.character?.outfitIds || []).includes(o.id);
-            return `
-                <button type="button" class="np-when-chip${checked ? ' active' : (isInheritedChecked ? ' is-inherited-outfit' : '')}" data-toggle-outfit="${escapeHtml(o.id)}" title="${escapeHtml(o.group || '未分组')}${isInheritedChecked ? '（继承自基底，点击可设为自有）' : ''}">
-                    ${o.id === ownDefaultOutfitId ? '★ ' : ''}${escapeHtml(o.name)}
-                </button>
-            `;
-        }).join('')
-        : '<span style="font-size:12px;opacity:0.7;">暂无服装</span>';
-
-    detailEl.innerHTML = `
+        detailEl.innerHTML = `
             <div class="np-char-empty-detail">
                 <p>请在左侧选择或新建一个角色。</p>
                 <p style="font-size:12px;opacity:0.75;">角色资产全局存储，可通过「分组」整理不同世界观/作品，并按角色卡或当前聊天独立勾选激活。</p>
@@ -1070,7 +1100,7 @@ function renderCharacterDetail() {
 
     const store = getImageCharacterStore();
     const fields = Array.isArray(store.fields) ? store.fields : [];
-    const allChars = Array.isArray(store.characters) ? store.characters : [];
+    const allChars = getMergedCharacters();
     const existingGroups = listCharacterGroups(allChars);
     const normDraftForEff = normalizeCharacterEntry(draftChar);
     const effInfo = resolveEffectiveCharacter(normDraftForEff, allChars);
@@ -1407,7 +1437,7 @@ function renderCharacterDetail() {
 
     const addAvatarToDraft = async (newPath, setAsActive = true) => {
         if (!newPath || !draftChar) return;
-        const wasDirty = isDraftDirty();
+        const wasThisItemDirty = isItemDirty(draftChar.id);
         const curStore = getImageCharacterStore();
         const existsInStore = curStore.characters.some(c => c && c.id === draftChar.id);
 
@@ -1423,12 +1453,14 @@ function renderCharacterDetail() {
             draftChar.avatarPath = newPath;
         }
 
-        if (!wasDirty && existsInStore && !getImageCharacterStoreError()) {
+        if (!wasThisItemDirty && existsInStore && !getImageCharacterStoreError()) {
             try {
                 const saved = upsertCharacter(normalizeCharacterEntry(draftChar));
                 await saveImageCharacterStoreNow();
-                draftChar = cloneCharDraft(saved);
-                originalDraftJson = JSON.stringify(draftChar);
+                const savedClone = cloneCharDraft(saved);
+                draftMap.set(saved.id, savedClone);
+                baselineMap.set(saved.id, JSON.stringify(savedClone));
+                draftChar = savedClone;
                 renderCharacterList();
                 renderCharacterDetail();
                 showToast(doc, `已存入角色头像库（共 ${saved.avatarPaths.length} 张）`, 'success');
@@ -1438,7 +1470,8 @@ function renderCharacterDetail() {
             }
         }
 
-        draftUploadedAvatarPaths.add(newPath);
+        addDraftUploadedPath(draftChar.id, newPath);
+        renderCharacterList();
         renderCharacterDetail();
         updateSaveButtonState();
         showToast(doc, '已加入角色头像库，请点击顶栏「保存」生效', 'info');
@@ -1553,7 +1586,7 @@ function renderCharacterDetail() {
     // 创建变体 / 复制 / 删除角色
     detailEl.querySelector('[data-act="create-variant"]')?.addEventListener('click', async () => {
         if (getImageCharacterStoreError()) return;
-        if (isDraftDirty()) {
+        if (isItemDirty(draftChar.id)) {
             const ok = await confirmWithDialog(doc, {
                 title: '当前角色有未保存修改',
                 message: `「${draftChar?.name || ''}」有未保存改动，是否先保存后再创建变体？`,
@@ -1624,15 +1657,16 @@ function renderCharacterDetail() {
         const cleanupCandidates = [
             ...collectCharacterAvatarPaths(prevSaved),
             ...collectCharacterAvatarPaths(draftChar),
-            ...draftUploadedAvatarPaths,
+            ...getDraftUploadedPaths(targetId),
         ];
+        draftMap.delete(targetId);
+        baselineMap.delete(targetId);
+        draftUploadedAvatarPathsById.delete(targetId);
         deleteCharacter(targetId);
         await saveImageCharacterStoreNow().catch(() => {});
-        draftUploadedAvatarPaths.clear();
         await cleanupOrphanAvatars(cleanupCandidates);
         selectedCharId = '';
         draftChar = null;
-        originalDraftJson = '';
         const remaining = getImageCharacterStore().characters;
         if (remaining.length > 0) {
             selectCharacter(remaining[0].id);
@@ -1692,17 +1726,30 @@ function renderCharacterDetail() {
 }
 
 function selectCharacter(charId) {
-    draftUploadedAvatarPaths.clear();
-    const chars = getImageCharacterStore().characters;
-    const hit = chars.find(c => c && c.id === charId) || null;
-    if (!hit) {
+    if (selectedCharId && selectedCharId !== charId && !isItemDirty(selectedCharId)) {
+        draftMap.delete(selectedCharId);
+        baselineMap.delete(selectedCharId);
+    }
+
+    if (!charId) {
         selectedCharId = '';
         draftChar = null;
-        originalDraftJson = '';
+    } else if (draftMap.has(charId)) {
+        selectedCharId = charId;
+        draftChar = draftMap.get(charId);
     } else {
-        selectedCharId = hit.id;
-        draftChar = cloneCharDraft(hit);
-        originalDraftJson = JSON.stringify(draftChar);
+        const chars = getImageCharacterStore().characters;
+        const hit = chars.find(c => c && c.id === charId) || null;
+        if (!hit) {
+            selectedCharId = '';
+            draftChar = null;
+        } else {
+            const clone = cloneCharDraft(hit);
+            draftMap.set(hit.id, clone);
+            baselineMap.set(hit.id, JSON.stringify(clone));
+            selectedCharId = hit.id;
+            draftChar = clone;
+        }
     }
     renderFilterBar();
     renderCharacterList();
@@ -1710,32 +1757,62 @@ function selectCharacter(charId) {
 }
 
 async function handleSaveCharacter() {
-    if (getImageCharacterStoreError() || !draftChar) return;
-    const normalized = normalizeCharacterEntry(draftChar);
-    if (!String(draftChar.name || '').trim()) {
-        showToast(doc, '请填写角色名称', 'warning');
-        return;
+    if (getImageCharacterStoreError()) return;
+    const dirtyIds = getDirtyIds();
+    if (dirtyIds.length === 0) return;
+
+    for (const id of dirtyIds) {
+        const draft = draftMap.get(id);
+        if (!String(draft?.name || '').trim()) {
+            selectCharacter(id);
+            showToast(doc, '请填写角色名称', 'warning');
+            return;
+        }
     }
 
     try {
-        const prevSaved = getImageCharacterStore().characters.find(c => c && c.id === normalized.id);
-        const cleanupCandidates = [
-            ...collectCharacterAvatarPaths(prevSaved),
-            ...draftUploadedAvatarPaths,
-        ];
-        const saved = upsertCharacter(normalized);
+        const storeChars = getImageCharacterStore().characters || [];
+        const cleanupCandidates = [...getAllDraftUploadedPaths()];
+        for (const id of dirtyIds) {
+            const prevSaved = storeChars.find(c => c && c.id === id);
+            cleanupCandidates.push(...collectCharacterAvatarPaths(prevSaved));
+        }
+
+        for (const id of dirtyIds) {
+            const draft = draftMap.get(id);
+            if (!draft) continue;
+            upsertCharacter(normalizeCharacterEntry(draft));
+        }
         await saveImageCharacterStoreNow();
-        draftUploadedAvatarPaths.clear();
+        draftMap.clear();
+        baselineMap.clear();
+        draftUploadedAvatarPathsById.clear();
         await cleanupOrphanAvatars(cleanupCandidates);
-        selectedCharId = saved.id;
-        draftChar = cloneCharDraft(saved);
-        originalDraftJson = JSON.stringify(draftChar);
+
+        if (selectedCharId) {
+            const fresh = (getImageCharacterStore().characters || []).find(c => c && c.id === selectedCharId);
+            if (fresh) {
+                const freshClone = cloneCharDraft(fresh);
+                draftMap.set(fresh.id, freshClone);
+                baselineMap.set(fresh.id, JSON.stringify(freshClone));
+                draftChar = freshClone;
+            } else {
+                selectedCharId = '';
+                draftChar = null;
+            }
+        } else {
+            draftChar = null;
+        }
+
         renderHostCardTree();
         renderBindingBar();
         renderFilterBar();
         renderCharacterList();
         renderCharacterDetail();
         showSavedFeedback();
+        if (dirtyIds.length > 1) {
+            showToast(doc, `已保存 ${dirtyIds.length} 个角色`, 'success');
+        }
     } catch (err) {
         showToast(doc, `保存角色失败：${err?.message || err}`, 'error');
     }
@@ -1743,20 +1820,8 @@ async function handleSaveCharacter() {
 
 async function handleCreateCharacter() {
     if (getImageCharacterStoreError()) return;
-    if (isDraftDirty()) {
-        const ok = await confirmWithDialog(doc, {
-            title: '有未保存的角色修改',
-            message: `当前正在编辑的角色「${draftChar?.name || ''}」有未保存改动，确定放弃并新建角色吗？`,
-            confirmText: '放弃并新建',
-            cancelText: '留在本页',
-        });
-        if (!ok) return;
-        const discardedUploads = [...draftUploadedAvatarPaths];
-        draftUploadedAvatarPaths.clear();
-        await cleanupOrphanAvatars(discardedUploads);
-    }
 
-    const existingNames = new Set(getImageCharacterStore().characters.map(c => c.name));
+    const existingNames = new Set(getMergedCharacters().map(c => c.name));
     let idx = getImageCharacterStore().characters.length + 1;
     let name = `新角色 ${idx}`;
     while (existingNames.has(name)) {
@@ -2150,10 +2215,12 @@ function openAiAssistantForCharacters(preferredMode = 'create') {
         activeCardKey,
         onApplied: (savedChar) => {
             if (!savedChar?.id) return;
+            const savedClone = cloneCharDraft(savedChar);
+            draftMap.set(savedChar.id, savedClone);
+            baselineMap.set(savedChar.id, JSON.stringify(savedClone));
+            draftUploadedAvatarPathsById.delete(savedChar.id);
             selectedCharId = savedChar.id;
-            draftChar = cloneCharDraft(savedChar);
-            originalDraftJson = JSON.stringify(draftChar);
-            draftUploadedAvatarPaths.clear();
+            draftChar = savedClone;
             renderHostCardTree();
             renderBindingBar();
             renderFilterBar();
@@ -2164,8 +2231,9 @@ function openAiAssistantForCharacters(preferredMode = 'create') {
 }
 
 function bindEventsOnce() {
-    if (listenersBound || !doc) return;
-    listenersBound = true;
+    if (!doc) return;
+    if (boundDoc !== doc) {
+        boundDoc = doc;
 
     $('np-char-host-search')?.addEventListener('input', (e) => {
         hostSearchTerm = e.target.value || '';
@@ -2218,7 +2286,7 @@ function bindEventsOnce() {
     $('np-char-preview-lib')?.addEventListener('click', openCharLibPreviewDialog);
     $('np-char-bindings-btn')?.addEventListener('click', openBindingsManagerDialog);
     $('np-char-ai-btn')?.addEventListener('click', () => {
-        openAiAssistantForCharacters(draftChar ? 'edit' : 'create');
+        openAiAssistantForCharacters('create');
     });
 
     $('np-char-fields-btn')?.addEventListener('click', () => {
@@ -2241,6 +2309,10 @@ function bindEventsOnce() {
             },
         });
     });
+    }
+
+    if (windowListenersBound) return;
+    windowListenersBound = true;
 
     window.addEventListener(IMAGE_OUTFITS_EVENT, () => {
         if (!doc) return;
@@ -2252,19 +2324,33 @@ function bindEventsOnce() {
 
     window.addEventListener(IMAGE_CHARACTERS_EVENT, () => {
         if (!doc) return;
+        const chars = getImageCharacterStore().characters || [];
+        const charById = new Map(chars.map(c => [c.id, c]));
+        for (const id of [...draftMap.keys()]) {
+            if (!charById.has(id)) {
+                draftMap.delete(id);
+                baselineMap.delete(id);
+                draftUploadedAvatarPathsById.delete(id);
+            } else if (!isItemDirty(id)) {
+                const freshClone = cloneCharDraft(charById.get(id));
+                draftMap.set(id, freshClone);
+                baselineMap.set(id, JSON.stringify(freshClone));
+            }
+        }
+        if (selectedCharId && draftMap.has(selectedCharId)) {
+            draftChar = draftMap.get(selectedCharId);
+        } else if (selectedCharId && !charById.has(selectedCharId)) {
+            selectedCharId = '';
+            draftChar = null;
+        }
         renderStoreErrorBanner();
         renderHostCardTree();
         renderBindingBar();
         renderFilterBar();
         renderCharacterList();
         updateBindingsButtonBadge();
-        if (!isDraftDirty() && selectedCharId) {
-            const hit = getImageCharacterStore().characters.find(c => c.id === selectedCharId);
-            if (hit) {
-                draftChar = cloneCharDraft(hit);
-                originalDraftJson = JSON.stringify(draftChar);
-                renderCharacterDetail();
-            }
+        if (selectedCharId && !isItemDirty(selectedCharId)) {
+            renderCharacterDetail();
         }
     });
 }
@@ -2287,26 +2373,44 @@ export async function refreshImageCharacters(iframeDocument) {
     renderStoreErrorBanner();
     renderHostCardTree();
     renderBindingBar();
-    renderFilterBar();
     updateBindingsButtonBadge();
 
-    const chars = getImageCharacterStore().characters;
-    if (!selectedCharId && chars.length > 0) {
-        selectedCharId = chars[0].id;
-        draftChar = cloneCharDraft(chars[0]);
-        originalDraftJson = JSON.stringify(draftChar);
-    } else if (selectedCharId && !chars.some(c => c.id === selectedCharId)) {
-        selectedCharId = chars[0]?.id || '';
-        draftChar = selectedCharId ? cloneCharDraft(chars[0]) : null;
-        originalDraftJson = draftChar ? JSON.stringify(draftChar) : '';
-    } else if (selectedCharId && !isDraftDirty()) {
-        const latest = chars.find(c => c.id === selectedCharId);
-        if (latest) {
-            draftChar = cloneCharDraft(latest);
-            originalDraftJson = JSON.stringify(draftChar);
+    const chars = getImageCharacterStore().characters || [];
+    const charById = new Map(chars.map(c => [c.id, c]));
+    for (const id of [...draftMap.keys()]) {
+        if (!charById.has(id)) {
+            draftMap.delete(id);
+            baselineMap.delete(id);
+            draftUploadedAvatarPathsById.delete(id);
+        } else if (!isItemDirty(id)) {
+            const freshClone = cloneCharDraft(charById.get(id));
+            draftMap.set(id, freshClone);
+            baselineMap.set(id, JSON.stringify(freshClone));
         }
     }
 
+    if (!selectedCharId && chars.length > 0) {
+        selectedCharId = chars[0].id;
+    } else if (selectedCharId && !charById.has(selectedCharId)) {
+        selectedCharId = chars[0]?.id || '';
+    }
+
+    if (selectedCharId) {
+        if (draftMap.has(selectedCharId)) {
+            draftChar = draftMap.get(selectedCharId);
+        } else if (charById.has(selectedCharId)) {
+            const freshClone = cloneCharDraft(charById.get(selectedCharId));
+            draftMap.set(selectedCharId, freshClone);
+            baselineMap.set(selectedCharId, JSON.stringify(freshClone));
+            draftChar = freshClone;
+        } else {
+            draftChar = null;
+        }
+    } else {
+        draftChar = null;
+    }
+
+    renderFilterBar();
     renderCharacterList();
     renderCharacterDetail();
 }
@@ -2319,8 +2423,5 @@ export function initImageCharacters(iframeDocument) {
     if (!iframeDocument) return;
     doc = iframeDocument;
     bindEventsOnce();
-    if (!initialized) {
-        initialized = true;
-    }
     refreshImageCharacters(doc);
 }

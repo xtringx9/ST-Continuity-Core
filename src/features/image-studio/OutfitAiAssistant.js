@@ -121,36 +121,30 @@ export async function openOutfitAiAssistant(doc, {
     dialog.innerHTML = `
         <div class="np-field-dialog-head">
             <div>
-                <h3>AI 辅助生成 / 修改服装字段</h3>
+                <h3>生成服装 / 修改服装字段</h3>
             </div>
             <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
         </div>
         <div class="np-field-dialog-body">
-            <div class="np-char-ai-top-bar">
-                <div class="np-char-ai-mode-tabs">
-                    <button type="button" class="btn-secondary" data-mode="create">AI 新建服装</button>
-                    <button type="button" class="btn-secondary" data-mode="edit" ${hasTargetOutfit ? '' : 'disabled title="当前未选中服装"'}>修改当前服装${hasTargetOutfit ? `（${escapeHtml(outfit.name || '')}）` : ''}</button>
-                </div>
-                <div class="form-group form-stacked" style="flex:1 1 220px;min-width:0;">
-                    <label>提示词模板（来自「生图」组 · 可单独设默认）</label>
-                    <div style="display:flex;gap:6px;align-items:center;">
-                        <select data-el="template" style="flex:1;min-width:0;">${templateOpts}</select>
-                        <button type="button" class="btn-secondary" data-act="pin-template" title="将所选条目设为服装库 AI 建卡的默认提示词" style="white-space:nowrap;padding:4px 8px;font-size:11px;">设为默认</button>
+            <div class="np-char-ai-top-section">
+                <label class="np-char-ai-top-label">提示词模板（来自「生图」组 · 可单独设默认）</label>
+                <div class="np-char-ai-top-bar">
+                    <div class="np-char-ai-tpl-wrap">
+                        <select data-el="template">${templateOpts}</select>
+                        <button type="button" class="btn-secondary" data-act="pin-template" title="将所选条目设为服装库默认提示词">设为默认</button>
+                    </div>
+                    <div class="np-char-ai-mode-tabs">
+                        <button type="button" class="btn-secondary" data-mode="create">新建服装</button>
+                        <button type="button" class="btn-secondary" data-mode="edit" ${hasTargetOutfit ? '' : 'disabled title="当前未选中服装"'}>修改当前服装${hasTargetOutfit ? `（${escapeHtml(outfit.name || '')}）` : ''}</button>
                     </div>
                 </div>
             </div>
 
-            <div class="np-chatu8-import-controls np-char-ai-create-opts" data-el="create-opts">
+            <div class="np-chatu8-import-controls np-char-ai-create-opts np-char-ai-create-opts-1col" data-el="create-opts">
                 <div class="form-group form-stacked">
                     <label>目标分组</label>
                     <select data-opt="group-select">${groupOpts}</select>
                     <input type="text" data-opt="group-custom" placeholder="输入新分组名…" style="display:none;margin-top:4px;" />
-                </div>
-                <div class="form-group form-stacked" style="justify-content:flex-end;">
-                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
-                        <input type="checkbox" data-opt="only-empty" />
-                        <span>仅补全当前空字段（保留已有值）</span>
-                    </label>
                 </div>
             </div>
 
@@ -175,15 +169,21 @@ export async function openOutfitAiAssistant(doc, {
                 <textarea rows="5" data-el="request" placeholder="例如：夏季白色短袖水手服，深蓝领巾，百褶裙配白色中筒袜和乐福鞋，背面有大蝴蝶结…"></textarea>
             </div>
 
-            <div class="np-avatar-gen-run-bar">
-                <span data-el="status" style="font-size:12px;color:var(--text-secondary,#6b7280);"></span>
-                <button type="button" class="btn-primary" data-act="generate">✨ 生成字段建议</button>
+            <div class="np-avatar-gen-run-bar np-char-ai-run-bar">
+                <div class="np-char-ai-run-opts">
+                    <label class="np-char-ai-inline-check">
+                        <input type="checkbox" data-opt="only-empty" />
+                        <span>仅补全空字段</span>
+                    </label>
+                </div>
+                <button type="button" class="btn-primary" data-act="generate">生成字段建议</button>
             </div>
+            <div class="np-char-ai-status-line" data-el="status"></div>
 
             <div data-el="diff-wrap" style="display:none;" class="np-char-ai-diff-wrap"></div>
 
             <details class="np-avatar-gen-debug" data-el="raw-wrap" style="display:none;">
-                <summary>查看 AI 原始输出</summary>
+                <summary>查看原始输出</summary>
                 <pre data-el="raw-text"></pre>
             </details>
         </div>
@@ -200,6 +200,7 @@ export async function openOutfitAiAssistant(doc, {
 
     const requestEl = dialog.querySelector('[data-el="request"]');
     const templateSel = dialog.querySelector('[data-el="template"]');
+    const createOptsEl = dialog.querySelector('[data-el="create-opts"]');
     const groupSel = dialog.querySelector('[data-opt="group-select"]');
     const groupCustom = dialog.querySelector('[data-opt="group-custom"]');
     const onlyEmptyCb = dialog.querySelector('[data-opt="only-empty"]');
@@ -229,8 +230,8 @@ export async function openOutfitAiAssistant(doc, {
             btn.classList.toggle('btn-primary', active);
             btn.classList.toggle('btn-secondary', !active);
         });
-        if (groupSel?.closest('.form-group')) {
-            groupSel.closest('.form-group').style.display = currentMode === 'create' ? '' : 'none';
+        if (createOptsEl) {
+            createOptsEl.style.display = currentMode === 'create' ? '' : 'none';
         }
         applyMetaState.name = currentMode === 'create';
         applyMetaState.group = currentMode === 'create';
@@ -294,7 +295,7 @@ export async function openOutfitAiAssistant(doc, {
 
         diffWrap.style.display = '';
         diffWrap.innerHTML = `
-            ${meta.notes ? `<div class="np-char-ai-note"><b>AI 说明：</b>${escapeHtml(meta.notes)}</div>` : ''}
+            ${meta.notes ? `<div class="np-char-ai-note"><b>说明：</b>${escapeHtml(meta.notes)}</div>` : ''}
             ${metaParts.length ? `<div class="np-char-ai-meta-bar">${metaParts.join('')}</div>` : ''}
             ${unmappedHtml}
             <div class="np-chatu8-import-list">${rowsHtml}</div>
@@ -534,12 +535,12 @@ export async function openOutfitAiAssistant(doc, {
         generating = true;
         genBtn.disabled = true;
         genBtn.textContent = '生成中…';
-        if (statusEl) statusEl.textContent = '正在调用 AI 分析并拆解服装字段…';
+        if (statusEl) statusEl.textContent = '正在分析并拆解服装字段…';
 
         const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
         const runId = beginExternalGenerationRecord({
             generatorName: IMAGE_GEN_NAME,
-            sourceLabel: '工作台::服装库AI',
+            sourceLabel: '工作台::服装库',
             kind: 'text',
             debugData: { prompt: finalPrompt },
         });
@@ -551,6 +552,9 @@ export async function openOutfitAiAssistant(doc, {
                 customApi: asyncCfg.useIndependentApi ? asyncCfg.customApi : null,
             });
             const rawReply = String(res?.text || '');
+            if (!rawReply.trim()) {
+                throw new Error('模型返回空内容，请检查 API 配置与网络连接');
+            }
             finishExternalGenerationRecord(runId, {
                 status: 'saved',
                 debugData: { prompt: res?.debug?.prompt || finalPrompt, response: rawReply, apiUsed: res?.debug?.apiUsed },
@@ -587,7 +591,7 @@ export async function openOutfitAiAssistant(doc, {
         } finally {
             generating = false;
             genBtn.disabled = false;
-            genBtn.textContent = '✨ 重新生成建议';
+            genBtn.textContent = '重新生成建议';
         }
     });
 

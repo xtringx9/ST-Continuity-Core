@@ -81,8 +81,8 @@ function saveBoolPref(key, val) {
 }
 
 let doc = null;
-let initialized = false;
-let listenersBound = false;
+let boundDoc = null;
+let windowListenersBound = false;
 let searchTerm = '';
 let hostSearchTerm = '';
 let selectedHostScope = '';
@@ -97,10 +97,34 @@ const chatListCache = new Map();
 const chatListLoading = new Set();
 
 let draftOutfit = null;
-let originalDraftJson = '';
+const draftMap = new Map();
+const baselineMap = new Map();
+const draftUploadedPreviewPathsById = new Map();
 let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
 let previewTryOnCharId = '';
-const draftUploadedPreviewPaths = new Set();
+
+function addDraftUploadedPath(outfitId, path) {
+    if (!outfitId || !path) return;
+    let set = draftUploadedPreviewPathsById.get(outfitId);
+    if (!set) {
+        set = new Set();
+        draftUploadedPreviewPathsById.set(outfitId, set);
+    }
+    set.add(path);
+}
+
+function getDraftUploadedPaths(outfitId) {
+    const set = draftUploadedPreviewPathsById.get(outfitId);
+    return set ? [...set] : [];
+}
+
+function getAllDraftUploadedPaths() {
+    const out = [];
+    for (const set of draftUploadedPreviewPathsById.values()) {
+        out.push(...set);
+    }
+    return out;
+}
 
 function $(id) {
     return doc ? doc.getElementById(id) : null;
@@ -141,7 +165,8 @@ function collectOutfitPreviewPaths(o) {
 
 async function cleanupOrphanPreviews(candidatePaths) {
     const store = getImageOutfitStore();
-    const orphans = findOrphanOutfitPreviewPaths(candidatePaths, store.outfits);
+    const keepOutfits = [...(store.outfits || []), ...draftMap.values()];
+    const orphans = findOrphanOutfitPreviewPaths(candidatePaths, keepOutfits);
     for (const p of orphans) {
         await deleteImage(p).catch((err) => {
             errorLog('[ImageOutfits] 清理孤立服装预览图失败:', p, err);
@@ -149,22 +174,73 @@ async function cleanupOrphanPreviews(candidatePaths) {
     }
 }
 
+function isItemDirty(outfitId) {
+    if (!outfitId || !draftMap.has(outfitId)) return false;
+    const draft = draftMap.get(outfitId);
+    const baseline = baselineMap.get(outfitId);
+    if (!draft || !baseline) return false;
+    return JSON.stringify(normalizeOutfitEntry(draft)) !== baseline;
+}
+
+function getDirtyIds() {
+    const ids = [];
+    for (const id of draftMap.keys()) {
+        if (isItemDirty(id)) ids.push(id);
+    }
+    return ids;
+}
+
 function isDraftDirty() {
-    if (!draftOutfit || !originalDraftJson) return false;
-    return JSON.stringify(normalizeOutfitEntry(draftOutfit)) !== originalDraftJson;
+    return getDirtyIds().length > 0;
+}
+
+function getMergedOutfits() {
+    const base = getImageOutfitStore().outfits || [];
+    const merged = [];
+    const seen = new Set();
+    for (const o of base) {
+        if (!o?.id) continue;
+        seen.add(o.id);
+        merged.push(draftMap.has(o.id) ? normalizeOutfitEntry(draftMap.get(o.id)) : o);
+    }
+    for (const [id, draft] of draftMap.entries()) {
+        if (!seen.has(id) && draft) {
+            merged.push(normalizeOutfitEntry(draft));
+        }
+    }
+    return merged;
+}
+
+function syncActiveListItemDom() {
+    if (!selectedOutfitId) return;
+    const listEl = $('np-outfit-list');
+    if (!listEl) return;
+    const row = [...listEl.querySelectorAll('.np-char-list-item')].find(
+        el => el.dataset.outfitId === selectedOutfitId,
+    );
+    if (!row) return;
+    row.classList.toggle('is-dirty', isItemDirty(selectedOutfitId));
+    const nameEl = row.querySelector('.module-item-name');
+    if (nameEl && draftOutfit) {
+        const nextName = draftOutfit.name || '未命名服装';
+        if (nameEl.textContent !== nextName) nameEl.textContent = nextName;
+    }
 }
 
 function updateSaveButtonState() {
     const saveBtn = $('np-outfit-save');
-    if (!saveBtn) return;
-    const hasErr = Boolean(getImageOutfitStoreError());
-    const dirty = !hasErr && isDraftDirty();
-    saveBtn.disabled = !dirty;
-    saveBtn.classList.toggle('btn-primary', dirty);
-    saveBtn.classList.toggle('btn-secondary', !dirty);
-    if (saveBtn.dataset.saving !== 'true') {
-        saveBtn.textContent = '保存';
+    if (saveBtn) {
+        const hasErr = Boolean(getImageOutfitStoreError());
+        const dirtyCount = hasErr ? 0 : getDirtyIds().length;
+        const dirty = dirtyCount > 0;
+        saveBtn.disabled = !dirty;
+        saveBtn.classList.toggle('btn-primary', dirty);
+        saveBtn.classList.toggle('btn-secondary', !dirty);
+        if (saveBtn.dataset.saving !== 'true') {
+            saveBtn.textContent = dirtyCount > 1 ? `保存 (${dirtyCount})` : '保存';
+        }
     }
+    syncActiveListItemDom();
 }
 
 function updateBindingsButtonBadge() {
@@ -606,8 +682,8 @@ function renderErrorBanner() {
 function renderFilterBar() {
     const bar = $('np-outfit-filter-bar');
     if (!bar) return;
-    const { store, isGlobal, editingIds } = getBindingEditingState();
-    const outfits = store.outfits || [];
+    const { isGlobal, editingIds } = getBindingEditingState();
+    const outfits = getMergedOutfits();
     const groups = listOutfitGroups(outfits);
     const hasUngrouped = outfits.some(o => !String(o.group || '').trim());
 
@@ -663,9 +739,12 @@ function renderOutfitList() {
     const listEl = $('np-outfit-list');
     if (!listEl) return;
 
-    const { store, isGlobal, editingIds } = getBindingEditingState();
-    const outfits = store.outfits || [];
+    const { isGlobal, hasChat, hasCard, editingIds } = getBindingEditingState();
+    const outfits = getMergedOutfits();
     const checkedSet = new Set(editingIds);
+    const hasErr = Boolean(getImageOutfitStoreError());
+    const showCheckboxes = !isGlobal;
+    const canToggleBinding = !isGlobal && !hasErr && (hasChat || hasCard);
     const kw = searchTerm.trim().toLowerCase();
 
     const filtered = outfits.filter((o) => {
@@ -701,45 +780,88 @@ function renderOutfitList() {
     for (const gk of groupKeys) {
         const items = byGroup.get(gk);
         const label = gk === UNGROUPED_KEY ? '未分组' : gk;
-        const isCollapsed = collapsedGroups.has(gk);
+        const checkedInGroup = items.filter(o => checkedSet.has(o.id)).length;
+        const isCollapsed = collapsedGroups.has(gk) && !kw;
 
         const groupBox = doc.createElement('div');
-        groupBox.className = 'np-char-group';
+        groupBox.className = `np-char-group-box${isCollapsed ? ' collapsed' : ''}`;
 
         const groupHead = doc.createElement('div');
         groupHead.className = 'np-char-group-head';
         groupHead.innerHTML = `
-            <span class="np-char-group-caret">${isCollapsed ? '▸' : '▾'}</span>
-            <span class="np-char-group-name">${escapeHtml(label)}</span>
-            <span class="np-char-group-count">${items.length}</span>
+            <span class="np-char-group-toggle" title="折叠或展开分组">
+                <span class="np-char-group-caret">${isCollapsed ? '▸' : '▾'}</span>
+                <span class="np-char-group-name">${escapeHtml(label)}</span>
+                <span class="np-char-group-count">(${showCheckboxes ? `${checkedInGroup}/${items.length}` : items.length})</span>
+            </span>
+            ${canToggleBinding ? `
+                <span class="np-char-group-actions">
+                    <button type="button" data-grp-act="all" title="激活本组全部服装">全选</button>
+                    <button type="button" data-grp-act="none" title="取消激活本组服装">清空</button>
+                </span>
+            ` : ''}
         `;
-        groupHead.addEventListener('click', () => {
+
+        groupHead.querySelector('.np-char-group-toggle')?.addEventListener('click', () => {
             if (collapsedGroups.has(gk)) collapsedGroups.delete(gk);
             else collapsedGroups.add(gk);
-            renderOutfitList();
+            groupBox.classList.toggle('collapsed', collapsedGroups.has(gk));
+            const caret = groupHead.querySelector('.np-char-group-caret');
+            if (caret) caret.textContent = collapsedGroups.has(gk) ? '▸' : '▾';
+        });
+
+        groupHead.querySelector('[data-grp-act="all"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try {
+                const nextSet = new Set(checkedSet);
+                for (const o of items) nextSet.add(o.id);
+                applyBindingIds([...nextSet]);
+            } catch (err) {
+                showToast(doc, err?.message || '更新服装激活状态失败', 'error');
+            }
+        });
+
+        groupHead.querySelector('[data-grp-act="none"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try {
+                const nextSet = new Set(checkedSet);
+                for (const o of items) nextSet.delete(o.id);
+                applyBindingIds([...nextSet]);
+            } catch (err) {
+                showToast(doc, err?.message || '更新服装激活状态失败', 'error');
+            }
         });
 
         const groupItems = doc.createElement('div');
         groupItems.className = 'np-char-group-items';
-        groupItems.style.display = isCollapsed ? 'none' : '';
 
         for (const o of items) {
             const item = doc.createElement('div');
-            item.className = `np-char-list-item${o.id === selectedOutfitId ? ' active' : ''}`;
+            const isDirty = isItemDirty(o.id);
+            item.className = `module-list-item np-char-list-item${o.id === selectedOutfitId ? ' active' : ''}${isDirty ? ' is-dirty' : ''}`;
+            item.dataset.outfitId = o.id;
             const thumbPath = o.previewPath || o.previewPaths?.[0] || '';
             const thumbUrl = thumbPath ? toFetchUrl(thumbPath) : '';
             const refCnt = getOutfitRefCountByChar(o.id);
             const filledCnt = OUTFIT_FIELDS.filter(f => Boolean(String(o.fields?.[f.id] || '').trim())).length;
-            const checkHtml = isGlobal
-                ? ''
-                : `<input type="checkbox" class="np-char-active-cb" ${checkedSet.has(o.id) ? 'checked' : ''} title="在当前角色卡/聊天激活此共享服装" />`;
+            const thumbHtml = thumbUrl
+                ? `<img class="np-char-mini-avatar" src="${escapeHtml(thumbUrl)}" alt="" />`
+                : `<span class="np-char-mini-avatar np-char-mini-placeholder">${escapeHtml((o.name || '?').slice(0, 1))}</span>`;
+            const isChecked = checkedSet.has(o.id);
 
             item.innerHTML = `
-                ${checkHtml}
-                <div class="np-char-avatar-sm">${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" />` : '👗'}</div>
-                <div class="np-char-item-info">
-                    <div class="np-char-item-name">${escapeHtml(o.name)}</div>
-                    <div class="np-char-item-sub">${filledCnt}/7 项${refCnt > 0 ? ` · ${refCnt} 人关联` : ''}</div>
+                ${showCheckboxes ? `
+                    <label class="np-char-check-wrap" title="${canToggleBinding ? '勾选以在当前范围激活该服装' : '当前只读'}">
+                        <input type="checkbox" data-outfit-check="${escapeHtml(o.id)}" ${isChecked ? 'checked' : ''} ${canToggleBinding ? '' : 'disabled'} />
+                    </label>
+                ` : ''}
+                ${thumbHtml}
+                <div class="module-item-content">
+                    <div class="module-item-header">
+                        <span class="module-item-name">${escapeHtml(o.name || '未命名服装')}</span>
+                        <span class="np-char-dirty-dot" title="有未保存修改"></span>
+                        <small class="np-char-item-sub">${filledCnt}/${OUTFIT_FIELDS.length} 字段${refCnt > 0 ? ` · ${refCnt} 人关联` : ''}</small>
+                    </div>
                 </div>
             `;
 
@@ -758,19 +880,14 @@ function renderOutfitList() {
                 });
             }
 
-            item.addEventListener('click', async () => {
-                if (o.id === selectedOutfitId) return;
-                if (isDraftDirty()) {
-                    const ok = await confirmWithDialog(doc, {
-                        title: '有未保存的服装修改',
-                        message: `当前服装「${draftOutfit?.name || ''}」有未保存改动，确定放弃并切换吗？`,
-                        confirmText: '放弃修改并切换',
-                        cancelText: '留在本页',
-                    });
-                    if (!ok) return;
-                    const discarded = [...draftUploadedPreviewPaths];
-                    draftUploadedPreviewPaths.clear();
-                    await cleanupOrphanPreviews(discarded);
+            item.addEventListener('click', () => {
+                if (o.id === selectedOutfitId) {
+                    if (doc.body && window.matchMedia?.('(max-width: 768px)')?.matches && subAsideOpen) {
+                        subAsideOpen = false;
+                        saveBoolPref(SUB_ASIDE_OPEN_KEY, subAsideOpen);
+                        syncAsideLayoutState();
+                    }
+                    return;
                 }
                 selectOutfit(o.id);
                 if (doc.body && window.matchMedia?.('(max-width: 768px)')?.matches && subAsideOpen) {
@@ -860,7 +977,7 @@ function openBindingsManagerDialog() {
         <div class="np-field-dialog-head">
             <div>
                 <h3>角色卡 / 聊天服装绑定管理与重映射</h3>
-                <div class="np-field-dialog-sub">服装资产独立保存于 <code>ccore-image-outfits-store.json</code>。原角色卡改名导致旧绑定悬空时，可在此一键迁移或清理。</div>
+                <div class="np-field-dialog-sub">服装资产独立保存于 <code>ccore_image_outfits_store.json</code>。原角色卡改名导致旧绑定悬空时，可在此一键迁移或清理。</div>
             </div>
             <button type="button" class="header-close-btn" data-act="close">✕</button>
         </div>
@@ -1280,7 +1397,7 @@ function renderOutfitDetail() {
 
     const addPreviewToDraft = async (newPath, setAsActive = true) => {
         if (!newPath || !draftOutfit) return;
-        const wasDirty = isDraftDirty();
+        const wasThisItemDirty = isItemDirty(draftOutfit.id);
         const existsInStore = getImageOutfitStore().outfits.some(o => o && o.id === draftOutfit.id);
         const nextPaths = Array.isArray(draftOutfit.previewPaths) ? [...draftOutfit.previewPaths] : [];
         if (draftOutfit.previewPath && !nextPaths.includes(draftOutfit.previewPath)) nextPaths.unshift(draftOutfit.previewPath);
@@ -1288,12 +1405,14 @@ function renderOutfitDetail() {
         draftOutfit.previewPaths = nextPaths;
         if (setAsActive || !draftOutfit.previewPath) draftOutfit.previewPath = newPath;
 
-        if (!wasDirty && existsInStore && !getImageOutfitStoreError()) {
+        if (!wasThisItemDirty && existsInStore && !getImageOutfitStoreError()) {
             try {
                 const saved = upsertOutfit(normalizeOutfitEntry(draftOutfit));
                 await saveImageOutfitStoreNow();
-                draftOutfit = cloneOutfitDraft(saved);
-                originalDraftJson = JSON.stringify(draftOutfit);
+                const savedClone = cloneOutfitDraft(saved);
+                draftMap.set(saved.id, savedClone);
+                baselineMap.set(saved.id, JSON.stringify(savedClone));
+                draftOutfit = savedClone;
                 renderOutfitList();
                 renderOutfitDetail();
                 showToast(doc, `已存入服装图库（共 ${saved.previewPaths.length} 张）`, 'success');
@@ -1302,7 +1421,8 @@ function renderOutfitDetail() {
                 errorLog('[ImageOutfits] 自动保存预览图失败:', err);
             }
         }
-        draftUploadedPreviewPaths.add(newPath);
+        addDraftUploadedPath(draftOutfit.id, newPath);
+        renderOutfitList();
         renderOutfitDetail();
         updateSaveButtonState();
         showToast(doc, '已加入服装图库，请点击顶栏「保存」生效', 'info');
@@ -1416,16 +1536,17 @@ function renderOutfitDetail() {
         });
         if (!ok) return;
         try {
-            const candidatePaths = [...collectOutfitPreviewPaths(draftOutfit), ...draftUploadedPreviewPaths];
             const targetId = draftOutfit.id;
+            const candidatePaths = [...collectOutfitPreviewPaths(draftOutfit), ...getDraftUploadedPaths(targetId)];
+            draftMap.delete(targetId);
+            baselineMap.delete(targetId);
+            draftUploadedPreviewPathsById.delete(targetId);
             deleteOutfit(targetId);
             await saveImageOutfitStoreNow();
             const changedChars = removeOutfitFromAllCharacters(targetId);
             if (changedChars > 0) await saveImageCharacterStoreNow().catch(() => {});
-            draftUploadedPreviewPaths.clear();
             await cleanupOrphanPreviews(candidatePaths);
             draftOutfit = null;
-            originalDraftJson = '';
             selectedOutfitId = '';
             refreshImageOutfits(doc);
             showToast(doc, '已删除服装', 'success');
@@ -1454,50 +1575,106 @@ function renderOutfitDetail() {
 }
 
 function selectOutfit(outfitId) {
-    const store = getImageOutfitStore();
-    const hit = (store.outfits || []).find(o => o && o.id === outfitId) || null;
-    selectedOutfitId = hit ? hit.id : '';
-    draftOutfit = hit ? cloneOutfitDraft(hit) : null;
-    originalDraftJson = draftOutfit ? JSON.stringify(draftOutfit) : '';
+    if (selectedOutfitId && selectedOutfitId !== outfitId && !isItemDirty(selectedOutfitId)) {
+        draftMap.delete(selectedOutfitId);
+        baselineMap.delete(selectedOutfitId);
+    }
+
+    if (!outfitId) {
+        selectedOutfitId = '';
+        draftOutfit = null;
+    } else if (draftMap.has(outfitId)) {
+        selectedOutfitId = outfitId;
+        draftOutfit = draftMap.get(outfitId);
+    } else {
+        const store = getImageOutfitStore();
+        const hit = (store.outfits || []).find(o => o && o.id === outfitId) || null;
+        if (!hit) {
+            selectedOutfitId = '';
+            draftOutfit = null;
+        } else {
+            const clone = cloneOutfitDraft(hit);
+            draftMap.set(hit.id, clone);
+            baselineMap.set(hit.id, JSON.stringify(clone));
+            selectedOutfitId = hit.id;
+            draftOutfit = clone;
+        }
+    }
+    renderFilterBar();
     renderOutfitList();
     renderOutfitDetail();
 }
 
 async function handleSaveDraft() {
-    if (!draftOutfit || getImageOutfitStoreError()) return;
-    const prevSaved = getImageOutfitStore().outfits.find(o => o && o.id === draftOutfit.id);
-    const oldPaths = prevSaved ? collectOutfitPreviewPaths(prevSaved) : [];
-    const norm = normalizeOutfitEntry(draftOutfit);
-    if (!norm.name) {
-        showToast(doc, '服装名称不能为空', 'warning');
-        return;
-    }
-    try {
-        const saved = upsertOutfit(norm);
-        await saveImageOutfitStoreNow();
-        draftUploadedPreviewPaths.clear();
-        const nextPathsSet = new Set(collectOutfitPreviewPaths(saved));
-        const removedPaths = oldPaths.filter(p => !nextPathsSet.has(p));
-        if (removedPaths.length > 0) await cleanupOrphanPreviews(removedPaths);
+    if (getImageOutfitStoreError()) return;
+    const dirtyIds = getDirtyIds();
+    if (dirtyIds.length === 0) return;
 
-        draftOutfit = cloneOutfitDraft(saved);
-        originalDraftJson = JSON.stringify(draftOutfit);
-        selectedOutfitId = saved.id;
+    for (const id of dirtyIds) {
+        const draft = draftMap.get(id);
+        const norm = normalizeOutfitEntry(draft);
+        if (!norm.name) {
+            selectOutfit(id);
+            showToast(doc, '服装名称不能为空', 'warning');
+            return;
+        }
+    }
+
+    try {
+        const storeOutfits = getImageOutfitStore().outfits || [];
+        const cleanupCandidates = [...getAllDraftUploadedPaths()];
+        for (const id of dirtyIds) {
+            const prevSaved = storeOutfits.find(o => o && o.id === id);
+            cleanupCandidates.push(...collectOutfitPreviewPaths(prevSaved));
+        }
+
+        let lastSaved = null;
+        for (const id of dirtyIds) {
+            const draft = draftMap.get(id);
+            if (!draft) continue;
+            lastSaved = upsertOutfit(normalizeOutfitEntry(draft));
+        }
+        await saveImageOutfitStoreNow();
+        draftMap.clear();
+        baselineMap.clear();
+        draftUploadedPreviewPathsById.clear();
+        await cleanupOrphanPreviews(cleanupCandidates);
+
+        if (selectedOutfitId) {
+            const fresh = (getImageOutfitStore().outfits || []).find(o => o && o.id === selectedOutfitId);
+            if (fresh) {
+                const freshClone = cloneOutfitDraft(fresh);
+                draftMap.set(fresh.id, freshClone);
+                baselineMap.set(fresh.id, JSON.stringify(freshClone));
+                draftOutfit = freshClone;
+            } else {
+                selectedOutfitId = '';
+                draftOutfit = null;
+            }
+        } else {
+            draftOutfit = null;
+        }
+
         renderHostCardTree();
         renderScopeHeader();
         renderFilterBar();
         renderOutfitList();
         renderOutfitDetail();
         showSavedFeedback();
-        showToast(doc, `已保存服装「${saved.name}」`, 'success');
+        if (dirtyIds.length > 1) {
+            showToast(doc, `已保存 ${dirtyIds.length} 套服装`, 'success');
+        } else if (lastSaved) {
+            showToast(doc, `已保存服装「${lastSaved.name}」`, 'success');
+        }
     } catch (err) {
         showToast(doc, `保存失败：${err?.message || err}`, 'error');
     }
 }
 
 function bindStaticControls() {
-    if (listenersBound || !doc) return;
-    listenersBound = true;
+    if (!doc) return;
+    if (boundDoc !== doc) {
+        boundDoc = doc;
 
     $('np-outfit-card-aside-toggle')?.addEventListener('click', () => {
         cardAsideCollapsed = !cardAsideCollapsed;
@@ -1566,18 +1743,48 @@ function bindStaticControls() {
 
     $('np-outfit-ai-btn')?.addEventListener('click', () => {
         openOutfitAiAssistant(doc, {
-            mode: draftOutfit ? 'edit' : 'create',
+            mode: 'create',
             outfit: draftOutfit ? normalizeOutfitEntry(draftOutfit) : null,
             defaultGroup: (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '',
             onApplied: (saved) => {
-                selectedOutfitId = saved.id;
+                if (saved?.id) {
+                    const savedClone = cloneOutfitDraft(saved);
+                    draftMap.set(saved.id, savedClone);
+                    baselineMap.set(saved.id, JSON.stringify(savedClone));
+                    draftUploadedPreviewPathsById.delete(saved.id);
+                    selectedOutfitId = saved.id;
+                    draftOutfit = savedClone;
+                }
                 refreshImageOutfits(doc);
             },
         });
     });
+    }
+
+    if (windowListenersBound) return;
+    windowListenersBound = true;
 
     window.addEventListener(IMAGE_OUTFITS_EVENT, () => {
         if (!doc) return;
+        const outfits = getImageOutfitStore().outfits || [];
+        const outfitById = new Map(outfits.map(o => [o.id, o]));
+        for (const id of [...draftMap.keys()]) {
+            if (!outfitById.has(id)) {
+                draftMap.delete(id);
+                baselineMap.delete(id);
+                draftUploadedPreviewPathsById.delete(id);
+            } else if (!isItemDirty(id)) {
+                const freshClone = cloneOutfitDraft(outfitById.get(id));
+                draftMap.set(id, freshClone);
+                baselineMap.set(id, JSON.stringify(freshClone));
+            }
+        }
+        if (selectedOutfitId && draftMap.has(selectedOutfitId)) {
+            draftOutfit = draftMap.get(selectedOutfitId);
+        } else if (selectedOutfitId && !outfitById.has(selectedOutfitId)) {
+            selectedOutfitId = '';
+            draftOutfit = null;
+        }
         const active = doc.querySelector('.content-area .view-section.active');
         if (active?.id === 'view-outfits') {
             renderErrorBanner();
@@ -1586,6 +1793,9 @@ function bindStaticControls() {
             renderFilterBar();
             renderOutfitList();
             updateBindingsButtonBadge();
+            if (selectedOutfitId && !isItemDirty(selectedOutfitId)) {
+                renderOutfitDetail();
+            }
         }
     });
 }
@@ -1598,23 +1808,41 @@ export function refreshImageOutfits(iframeDoc) {
     renderHostCardTree();
     renderScopeHeader();
     updateBindingsButtonBadge();
-    const store = getImageOutfitStore();
-    if (selectedOutfitId && !store.outfits.some(o => o && o.id === selectedOutfitId)) {
-        selectedOutfitId = '';
-        draftOutfit = null;
-        originalDraftJson = '';
-    }
-    if (!selectedOutfitId && !draftOutfit && store.outfits.length > 0) {
-        selectedOutfitId = store.outfits[0].id;
-        draftOutfit = cloneOutfitDraft(store.outfits[0]);
-        originalDraftJson = JSON.stringify(draftOutfit);
-    } else if (selectedOutfitId && draftOutfit && !isDraftDirty()) {
-        const fresh = store.outfits.find(o => o && o.id === selectedOutfitId);
-        if (fresh) {
-            draftOutfit = cloneOutfitDraft(fresh);
-            originalDraftJson = JSON.stringify(draftOutfit);
+    const outfits = getImageOutfitStore().outfits || [];
+    const outfitById = new Map(outfits.map(o => [o.id, o]));
+    for (const id of [...draftMap.keys()]) {
+        if (!outfitById.has(id)) {
+            draftMap.delete(id);
+            baselineMap.delete(id);
+            draftUploadedPreviewPathsById.delete(id);
+        } else if (!isItemDirty(id)) {
+            const freshClone = cloneOutfitDraft(outfitById.get(id));
+            draftMap.set(id, freshClone);
+            baselineMap.set(id, JSON.stringify(freshClone));
         }
     }
+
+    if (!selectedOutfitId && outfits.length > 0) {
+        selectedOutfitId = outfits[0].id;
+    } else if (selectedOutfitId && !outfitById.has(selectedOutfitId)) {
+        selectedOutfitId = outfits[0]?.id || '';
+    }
+
+    if (selectedOutfitId) {
+        if (draftMap.has(selectedOutfitId)) {
+            draftOutfit = draftMap.get(selectedOutfitId);
+        } else if (outfitById.has(selectedOutfitId)) {
+            const freshClone = cloneOutfitDraft(outfitById.get(selectedOutfitId));
+            draftMap.set(selectedOutfitId, freshClone);
+            baselineMap.set(selectedOutfitId, JSON.stringify(freshClone));
+            draftOutfit = freshClone;
+        } else {
+            draftOutfit = null;
+        }
+    } else {
+        draftOutfit = null;
+    }
+
     renderFilterBar();
     renderOutfitList();
     renderOutfitDetail();
@@ -1623,10 +1851,7 @@ export function refreshImageOutfits(iframeDoc) {
 export function initImageOutfits(iframeDoc) {
     doc = iframeDoc;
     if (!doc) return;
-    if (!initialized) {
-        initialized = true;
-        bindStaticControls();
-    }
+    bindStaticControls();
     syncAsideLayoutState();
     if (!isImageOutfitStoreLoaded()) {
         outfitStoreReady().then(() => refreshImageOutfits(doc)).catch(() => {});

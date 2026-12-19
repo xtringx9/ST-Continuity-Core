@@ -7,8 +7,9 @@
 //   data/default-user/user/files/ 下的独立小文件，读写都不碰聊天正文。
 //
 // 存储形态（一个 scope 一个文件）：
-//   ccore-{scope}-store.json
+//   ccore_{scope_with_underscores}_store.json
 //   { version: 1, updatedAt: 0, entries: { [key]: { value, updatedAt } } }
+//   兼容旧版 ccore-{scope}-store.json：新文件 404 时自动读取旧文件并迁移写入新文件名。
 //
 // 作用域按文件名区分（memo / 未来其他功能各用一个文件），互不影响。
 
@@ -19,12 +20,34 @@ const LOG_TAG = '[UserFileBridge]';
 const STORE_VERSION = 1;
 
 /**
- * 生成某个作用域的存储文件名。
- * @param {string} scope 作用域名（小写字母/数字/连字符）
+ * 生成某个作用域的新版存储文件名（统一使用下划线）。
+ * @param {string} scope 作用域名（小写字母/数字/连字符/下划线）
  * @returns {string}
  */
 export function buildStoreFileName(scope) {
-    return `ccore-${scope}-store.json`;
+    const norm = String(scope || '').trim().replace(/-/g, '_');
+    return `ccore_${norm}_store.json`;
+}
+
+/**
+ * 生成旧版连字符存储文件名（仅用于兼容读取与自动迁移）。
+ * @param {string} scope
+ * @returns {string}
+ */
+export function buildLegacyStoreFileName(scope) {
+    return `ccore-${String(scope || '').trim()}-store.json`;
+}
+
+async function fetchJsonFileText(name) {
+    const response = await fetch(`/user/files/${encodeURIComponent(name)}`, {
+        method: 'GET',
+        cache: 'no-store',
+    });
+    if (response.status === 404) return { exists: false, text: '' };
+    if (!response.ok) {
+        throw new Error(`${LOG_TAG} 读取 ${name} 失败: HTTP ${response.status}`);
+    }
+    return { exists: true, text: await response.text() };
 }
 
 function emptyStore() {
@@ -61,17 +84,28 @@ function encodeBase64(text) {
  */
 export async function readStore(scope) {
     const name = buildStoreFileName(scope);
-    const response = await fetch(`/user/files/${encodeURIComponent(name)}`, {
-        method: 'GET',
-        cache: 'no-store',
-    });
-    if (response.status === 404) return emptyStore();
-    if (!response.ok) {
-        throw new Error(`${LOG_TAG} 读取 ${name} 失败: HTTP ${response.status}`);
+    const primary = await fetchJsonFileText(name);
+    if (primary.exists) {
+        if (!primary.text.trim()) return emptyStore();
+        return normalizeStore(JSON.parse(primary.text));
     }
-    const text = await response.text();
-    if (!text.trim()) return emptyStore();
-    return normalizeStore(JSON.parse(text));
+
+    const legacyName = buildLegacyStoreFileName(scope);
+    if (legacyName !== name) {
+        const legacy = await fetchJsonFileText(legacyName);
+        if (legacy.exists) {
+            if (!legacy.text.trim()) return emptyStore();
+            const migrated = normalizeStore(JSON.parse(legacy.text));
+            try {
+                await writeStore(scope, migrated);
+                debugLog(LOG_TAG, '已自动迁移旧版 KV 存储文件', { from: legacyName, to: name });
+            } catch (err) {
+                debugLog(LOG_TAG, '旧版 KV 存储文件自动迁移写入失败（保留旧文件）', { from: legacyName, to: name, err });
+            }
+            return migrated;
+        }
+    }
+    return emptyStore();
 }
 
 /**
@@ -103,21 +137,35 @@ export async function writeStore(scope, store) {
  */
 export async function readRawDocument(scope) {
     const name = buildStoreFileName(scope);
-    const response = await fetch(`/user/files/${encodeURIComponent(name)}`, {
-        method: 'GET',
-        cache: 'no-store',
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) {
-        throw new Error(`${LOG_TAG} 读取 ${name} 失败: HTTP ${response.status}`);
+    const primary = await fetchJsonFileText(name);
+    if (primary.exists) {
+        if (!primary.text.trim()) return null;
+        const parsed = JSON.parse(primary.text);
+        if (!parsed || typeof parsed !== 'object') {
+            throw new Error(`${LOG_TAG} 读取 ${name} 失败: 内容不是对象`);
+        }
+        return parsed;
     }
-    const text = await response.text();
-    if (!text.trim()) return null;
-    const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object') {
-        throw new Error(`${LOG_TAG} 读取 ${name} 失败: 内容不是对象`);
+
+    const legacyName = buildLegacyStoreFileName(scope);
+    if (legacyName !== name) {
+        const legacy = await fetchJsonFileText(legacyName);
+        if (legacy.exists) {
+            if (!legacy.text.trim()) return null;
+            const parsed = JSON.parse(legacy.text);
+            if (!parsed || typeof parsed !== 'object') {
+                throw new Error(`${LOG_TAG} 读取 ${legacyName} 失败: 内容不是对象`);
+            }
+            try {
+                await writeRawDocument(scope, parsed);
+                debugLog(LOG_TAG, '已自动迁移旧版原始文档', { from: legacyName, to: name });
+            } catch (err) {
+                debugLog(LOG_TAG, '旧版原始文档自动迁移写入失败（保留旧文件）', { from: legacyName, to: name, err });
+            }
+            return parsed;
+        }
     }
-    return parsed;
+    return null;
 }
 
 /**

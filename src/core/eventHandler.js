@@ -373,6 +373,10 @@ export class EventHandler {
                 if (msgType === 'first_message') return;
                 const moduleAsync = resolveAsyncConfig('modules');
                 this._maybeAutoGenerateImages(msgType);
+                if (!configManager.isModulesEnabled()) {
+                    debugLog('[EVENTS]自动生成跳过：模块系统未开启');
+                    return;
+                }
                 if (!moduleAsync.enabled) {
                     debugLog('[EVENTS]自动生成跳过：模块异步未开启');
                     return;
@@ -663,38 +667,40 @@ export class EventHandler {
         this.registerEvent(event_types.CHAT_CHANGED, () => {
             beginChatEpoch();
             moduleCacheManager.clearAllCache();
-            runChatLoadTasks([
-                {
+            const tasks = [];
+            if (configManager.isModulesEnabled()) {
+                tasks.push({
                     label: translate('ccore_progress_step_warm_cache'),
                     run: () => moduleCacheManager.updateModuleCacheImmediate(false),
-                },
-                {
+                });
+                tasks.push({
                     label: translate('ccore_progress_step_msg_bottom'),
                     run: () => (isInChatPage() ? updateUItoMsgBottom(null) : null),
+                });
+            }
+            tasks.push({
+                label: translate('ccore_progress_step_inline'),
+                run: () => {
+                    if (configManager.isModulesEnabled()) checkRenderCurrentMessageContext(null);
+                    renderInlineImagesForAllMessages();
                 },
-                {
-                    label: translate('ccore_progress_step_inline'),
-                    run: () => {
-                        checkRenderCurrentMessageContext(null);
-                        renderInlineImagesForAllMessages();
-                    },
-                },
-            ]);
+            });
+            runChatLoadTasks(tasks);
         }, true, "Module Cache", true);
         this.registerEvent(event_types.CHAT_CHANGED, () => generatedContentCache.clear(), true, "Generated Content Cache", true);
-        this.registerEvent(event_types.MESSAGE_SENT, () => moduleCacheManager.updateModuleCacheImmediate(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_RECEIVED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_EDITED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_DELETED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_SWIPED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_SWIPE_DELETED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_UPDATED, () => moduleCacheManager.updateModuleCacheDebounced(true), true, "Module Cache", true);
-        this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, () => moduleCacheManager.updateModuleCacheDebounced(false), true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_SENT, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheImmediate(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_RECEIVED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_EDITED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_DELETED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_SWIPED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_SWIPE_DELETED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_UPDATED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(false); }, true, "Module Cache", true);
 
         // F 一期：floor 模块数据变更 → 刷新模块缓存 + 刷新该楼层 UI（机制 A，写侧只发事件，收口在此）
         this.floorModulesUpdatedHandler = (e) => {
-            // 受全局 enabled 控制（window 监听不走 registerEvent，此处手动门控）
-            if (!configManager.isExtensionEnabled()) return;
+            // 受插件总开关 + 模块总开关控制（window 监听不走 registerEvent，此处手动门控）
+            if (!configManager.isModulesEnabled()) return;
             // 纯生成内容（generator 非 modules）写入不影响模块管线与正文内模块样式，
             // 跳过整层模块刷新，避免保存时卡顿。
             if (e?.detail?.kind && e.detail.kind !== 'modules') return;
@@ -723,8 +729,8 @@ export class EventHandler {
         //   full   → 全量（负数起始态条目 / 整体开关 / 清空）
         //   none   → 渲染相关字段无变化，跳过
         this.chatModuleEntriesUpdatedHandler = (e) => {
-            // 受全局 enabled 控制（window 监听不走 registerEvent，此处手动门控）
-            if (!configManager.isExtensionEnabled()) return;
+            // 受插件总开关 + 模块总开关控制（window 监听不走 registerEvent，此处手动门控）
+            if (!configManager.isModulesEnabled()) return;
             const { floor, affect, inline, floors } = e?.detail || {};
             debugLog('[Module Cache]聊天级模块条目变更，刷新缓存', { floor, affect, inline, floors });
             if (affect === 'none') return;

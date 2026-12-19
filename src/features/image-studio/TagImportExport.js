@@ -68,7 +68,7 @@ export function handleTagExport(doc) {
                         return;
                     }
                     const picked = idxs.map(i => ({ name: list[i].name, tags: list[i].tags }));
-                    downloadJson(doc, `nai-preset-tags-${new Date().toISOString().slice(0, 10)}.json`, {
+                    downloadJson(doc, `nai_preset_tags_${new Date().toISOString().slice(0, 10)}.json`, {
                         type: TAG_EXPORT_TYPE,
                         version: TAG_EXPORT_VERSION,
                         presets: picked,

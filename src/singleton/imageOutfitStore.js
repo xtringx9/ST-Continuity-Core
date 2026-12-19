@@ -1,5 +1,5 @@
 // src/singleton/imageOutfitStore.js
-// 文生图服装库存储（独立文件 user/files/ccore-image-outfits-store.json）
+// 文生图服装库存储（独立文件 user/files/ccore_image_outfits_store.json）
 // 模式参照 src/singleton/imageCharacterStore.js：
 // - 内存缓存（同步读取，供槽位编辑弹窗 / 提示词装配 / 规划目录注入使用）
 // - 启动时异步加载；读取失败不视为空库（禁止保存，避免覆盖已有数据）

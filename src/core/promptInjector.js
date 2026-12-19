@@ -65,8 +65,8 @@ export function syncMacroInjection() {
 
         clearInjection(context);
 
-        if (!configManager.isExtensionEnabled()) {
-            debugLog('提示词注入器: 扩展未启用，已清空注入点');
+        if (!configManager.isModulesEnabled()) {
+            debugLog('提示词注入器: 插件或模块系统未启用，已清空注入点');
             return 0;
         }
 

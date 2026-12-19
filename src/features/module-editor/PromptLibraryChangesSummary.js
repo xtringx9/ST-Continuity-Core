@@ -1,6 +1,12 @@
 // 提示词库保存确认摘要：对比上次保存的库快照与当前草稿，生成 HTML 差异并返回需清理的引用 id。
 // 仅比较提示词库自身数据；模块/生成内容上的配置引用清理在保存成功后由调用方处理。
 
+import {
+    POST_ACTION_TYPE_LABELS,
+    normalizePromptPostAction,
+    isDefaultPostAction,
+} from '../../services/postActionCore.js';
+
 function escapeHtml(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -25,6 +31,7 @@ const PROMPT_FIELD_LABELS = {
     refsMode: '引用模式',
     refsPrefix: '引用前置',
     refsSuffix: '引用后置',
+    postAction: '返回后动作',
 };
 
 function cloneJson(value) {
@@ -39,7 +46,34 @@ function promptDisplayName(prompt, index = 0) {
     return prompt?.label || `#${index + 1}`;
 }
 
+function normalizePostActionForDiff(value) {
+    if (!value || isDefaultPostAction(value)) return null;
+    return normalizePromptPostAction(value);
+}
+
+function formatPostActionSummary(value) {
+    const norm = normalizePromptPostAction(value);
+    const label = POST_ACTION_TYPE_LABELS[norm.type] || norm.type;
+    if (norm.type === 'follow') return label;
+    const extras = [];
+    if (norm.type === 'save_generator') {
+        extras.push(`目标: ${norm.targetGenerator || '当前任务'}`);
+    }
+    if (norm.type === 'image_plan_merge') {
+        extras.push(norm.writeMode === 'replace_by_id' ? '按槽位 ID 覆盖' : '追加槽位');
+    } else if (norm.type === 'save_generator' || norm.type === 'module_update') {
+        extras.push(norm.writeMode === 'overwrite' ? '覆盖' : '追加');
+        if (norm.confirmBeforeApply) extras.push('执行前确认');
+    } else if (norm.type === 'custom_script') {
+        extras.push(`ID: ${norm.actionId || '未选择'}`);
+    }
+    return extras.length ? `${label}（${extras.join('，')}）` : label;
+}
+
 function formatValueForField(field, value) {
+    if (field === 'postAction') {
+        return escapeHtml(formatPostActionSummary(value));
+    }
     if (field === 'content') {
         const s = String(value ?? '');
         if (!s) return '(空)';
@@ -155,10 +189,12 @@ export function generatePromptLibraryChangesSummary(original, current) {
             movedPrompts.push(`${promptDisplayName(prompt, index)}：${origEntry.group.name || '未命名提示词组'} → ${group.name || '未命名提示词组'}`);
         }
         const fieldDiffs = [];
-        const fields = ['label', 'content', 'tags', 'role', 'source', 'sourceUrl', 'floorMode', 'floorRange', 'refsMode', 'refsPrefix', 'refsSuffix'];
+        const fields = ['label', 'content', 'tags', 'role', 'source', 'sourceUrl', 'floorMode', 'floorRange', 'refsMode', 'refsPrefix', 'refsSuffix', 'postAction'];
         for (const field of fields) {
-            if (!sameJson(origEntry.prompt[field], prompt[field])) {
-                fieldDiffs.push({ field, oldValue: origEntry.prompt[field], newValue: prompt[field] });
+            const oldVal = field === 'postAction' ? normalizePostActionForDiff(origEntry.prompt[field]) : origEntry.prompt[field];
+            const newVal = field === 'postAction' ? normalizePostActionForDiff(prompt[field]) : prompt[field];
+            if (!sameJson(oldVal, newVal)) {
+                fieldDiffs.push({ field, oldValue: oldVal, newValue: newVal });
             }
         }
         if (fieldDiffs.length) {

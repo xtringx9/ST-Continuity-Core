@@ -1,6 +1,6 @@
 // src/features/module-editor/PostActionManagerDialog.js
 // 可复用提示词后置动作脚本管理弹窗（原生 <dialog>.showModal()，零 backdrop-filter）。
-// 独立读写 user/files/ccore-post-actions-store.json；导入脚本强制默认未信任。
+// 独立读写 user/files/ccore_post_actions_store.json；导入脚本强制默认未信任。
 
 import {
     ready as storeReady,
@@ -68,7 +68,7 @@ export async function openPostActionManagerDialog(doc, { onChanged } = {}) {
             <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--border-color,rgba(128,128,128,0.22));gap:8px;">
                 <div>
                     <strong style="font-size:14px;">后置动作脚本管理</strong>
-                    <span style="font-size:11px;opacity:0.7;margin-left:8px;">独立存储于 ccore-post-actions-store.json</span>
+                    <span style="font-size:11px;opacity:0.7;margin-left:8px;">独立存储于 ccore_post_actions_store.json</span>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;">
                     <input type="file" accept=".json,application/json" data-el="import-file" style="display:none;" />
@@ -259,7 +259,7 @@ ctx.parseImagePlan(text) / ctx.copyText(text) / ctx.toast(msg, kind) / ctx.confi
         const url = URL.createObjectURL(blob);
         const a = doc.createElement('a');
         a.href = url;
-        a.download = `ccore-post-actions-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `ccore_post_actions_${new Date().toISOString().slice(0, 10)}.json`;
         doc.body.appendChild(a);
         a.click();
         a.remove();

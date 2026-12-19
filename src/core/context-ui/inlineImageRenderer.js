@@ -715,6 +715,7 @@ export function renderInlineImagesForAllMessages() {
         removeAllInlineImageCards();
         return;
     }
+    syncDisplaySize();
     const nodes = document.querySelectorAll('#chat .mes');
     nodes.forEach(el => {
         const id = Number(el.getAttribute('mesid'));

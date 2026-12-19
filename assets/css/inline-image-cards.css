@@ -12,11 +12,12 @@
 }
 
 /* 有图状态：无外框/无标题栏，直接展示图片 */
-.ccore-inline-image-wrap {
+.ccore-inline-image-wrap,
+#chat .mes_text .ccore-inline-image-wrap {
     position: relative;
     display: block;
-    width: fit-content;
-    max-width: 100%;
+    width: fit-content !important;
+    max-width: 100% !important;
     margin: 6px 0;
     line-height: 0;
     border-radius: 8px;
@@ -25,26 +26,30 @@
     -webkit-user-select: none;
 }
 
-.ccore-inline-image-img {
+.ccore-inline-image-img,
+#chat .mes_text .ccore-inline-image-img {
     display: block;
-    width: auto;
-    max-width: 100%;
-    max-height: var(--ccore-img-max-height, 520px);
+    width: auto !important;
+    height: auto !important;
+    max-width: 100% !important;
+    max-height: var(--ccore-img-max-height, 520px) !important;
     object-fit: contain;
     border-radius: 8px;
     cursor: default;
 }
 
-:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-wrap {
-    width: var(--ccore-img-width-percent, 60%);
-    max-width: 100%;
+:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-wrap,
+:root[data-ccore-img-size-mode="percent"] #chat .mes_text .ccore-inline-image-wrap {
+    width: var(--ccore-img-width-percent, 60%) !important;
+    max-width: 100% !important;
 }
 
-:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-img {
-    width: 100%;
-    height: auto;
-    max-width: 100%;
-    max-height: none;
+:root[data-ccore-img-size-mode="percent"] .ccore-inline-image-img,
+:root[data-ccore-img-size-mode="percent"] #chat .mes_text .ccore-inline-image-img {
+    width: 100% !important;
+    height: auto !important;
+    max-width: 100% !important;
+    max-height: none !important;
 }
 
 /* 底部悬浮操作栏（默认隐藏；桌面 hover / 触屏展开时带渐变黑影显示） */

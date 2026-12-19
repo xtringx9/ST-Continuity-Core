@@ -115,17 +115,17 @@ export class EntryButton {
         }
         this._buttonTypeListener = () => this.init();
         window.addEventListener('ccore-button-type-changed', this._buttonTypeListener);
+        if (this._modulesEnabledListener) {
+            window.removeEventListener('ccore-modules-enabled-changed', this._modulesEnabledListener);
+        }
+        this._modulesEnabledListener = () => {
+            this._updateMenuVisibility?.();
+            if (!configManager.isModulesEnabled()) closeContextBottomModal();
+        };
+        window.addEventListener('ccore-modules-enabled-changed', this._modulesEnabledListener);
 
-        // 如果插件未启用：通常完全不显示。
-        // 例外：各「界面增强/独立功能」独立开启时，仍在其原位置显示独立按钮（不依赖插件总开关）。
-        // ⚠️ 手机模式依赖模块功能，随总开关关闭（isPhoneModeEnabled 已含总开关判定），不在此列。
+        // 整插件总开关关闭时，一律不显示任何入口或独立按钮。
         if (!config.enabled) {
-            if (configManager.isNaiPresetSwitcherEnabled()) {
-                this._createStandaloneNaiPresetButton();
-            }
-            if (configManager.isChatReaderEnabled()) {
-                this._createStandaloneReaderButton();
-            }
             return;
         }
 
@@ -185,6 +185,10 @@ export class EntryButton {
         if (this._buttonTypeListener) {
             window.removeEventListener('ccore-button-type-changed', this._buttonTypeListener);
             this._buttonTypeListener = null;
+        }
+        if (this._modulesEnabledListener) {
+            window.removeEventListener('ccore-modules-enabled-changed', this._modulesEnabledListener);
+            this._modulesEnabledListener = null;
         }
         if (this._fabLayoutListener) {
             window.removeEventListener('resize', this._fabLayoutListener);
@@ -570,6 +574,9 @@ export class EntryButton {
             if (item.action === 'reader' && !configManager.isChatReaderEnabled()) {
                 return;
             }
+            if (item.action === 'summary' && !configManager.isModulesEnabled()) {
+                return;
+            }
             if (item.action === 'mobile' && !configManager.isPhoneModeEnabled()) {
                 return;
             }
@@ -748,6 +755,20 @@ export class EntryButton {
         }
     }
 
+    /**
+     * 刷新已展开菜单内的功能项显隐（不销毁按钮与已打开的 keepAlive 抽屉）。
+     */
+    _updateMenuVisibility() {
+        if (!this._activeMenu || !this._activeTrigger) return;
+        const trigger = this._activeTrigger;
+        this._closeMenu();
+        this._createMenu(trigger);
+    }
+
+    refreshMenu() {
+        this._updateMenuVisibility();
+    }
+
     _handleClick() {
         // 构建 HTML 文件的完整路径
         const pageUrl = `${this.extensionPath}/src/features/module-editor/index.html`;
@@ -780,4 +801,15 @@ export class EntryButton {
         // 重开时若停在角色绑定页，只重渲角色树（保留未保存编辑）
         if (this.editorIframe?.contentDocument) refreshCharacterBinding();
     }
+}
+
+let _singletonEntryButton = null;
+
+export function getEntryButton(extensionPath) {
+    if (!_singletonEntryButton) {
+        _singletonEntryButton = new EntryButton(extensionPath);
+    } else if (extensionPath) {
+        _singletonEntryButton.extensionPath = extensionPath;
+    }
+    return _singletonEntryButton;
 }

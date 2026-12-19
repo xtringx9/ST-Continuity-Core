@@ -236,7 +236,7 @@ export function applyWorldBookDetach(detach) {
     if (detach && inGlobal) {
         removeWorldBookFromGlobalSettings(worldBookName, true);
         infoLog('[WORLD BOOK]已从全局世界书摘除（宏注入方式已接管提示词）');
-    } else if (!detach && !inGlobal && configManager.isExtensionEnabled()) {
+    } else if (!detach && !inGlobal && configManager.isModulesEnabled()) {
         addWorldBookToGlobalSettings(worldBookName, true);
         infoLog('[WORLD BOOK]已加回全局世界书');
     }
@@ -268,7 +268,7 @@ async function getWorldBook(worldBookName) {
         //  - 扩展禁用 → 移出全局列表；
         //  - 自动注入模式 → 保持现状（摘除动作已在用户切换开关时执行过，这里不再主动加/删）；
         //  - 世界书宏模式 → 加回全局列表。
-        if (!configManager.isExtensionEnabled()) {
+        if (!configManager.isModulesEnabled()) {
             removeWorldBookFromGlobalSettings(worldBookName);
         }
         else if (configManager.getMacroInjectConfig().injectMode !== 'extension') {

@@ -65,13 +65,16 @@ export function resolveDefaultPromptGroup(scope) {
  * @returns {boolean}
  */
 export function isModuleAsyncEnabled() {
-    return configManager.getModuleAsyncConfig().enabled === true;
+    return configManager.isModulesEnabled() && configManager.getModuleAsyncConfig().enabled === true;
 }
 
 /**
- * 小 Cc 是否应有任何可用 scope（模块开关开 或 存在启用的生成内容）
+ * 小 Cc 是否应有任何可用 scope（模块异步开 或 配图开 或 存在启用的生成内容）
  * @returns {boolean}
  */
 export function isAnyAsyncScopeAvailable() {
-    return isModuleAsyncEnabled() || configManager.getGenerators().length > 0;
+    if (!configManager.isExtensionEnabled()) return false;
+    return isModuleAsyncEnabled()
+        || configManager.isImageGenerationEnabled()
+        || configManager.getGenerators().length > 0;
 }

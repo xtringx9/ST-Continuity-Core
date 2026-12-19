@@ -17,6 +17,7 @@ import {
     generateExtraSlotImage,
     deleteExtraSlotSingleImage,
 } from './extraImageService.js';
+import { IMAGE_SLOT_STATE_EVENT } from './slotImageService.js';
 import {
     isCcoreImageFavorited,
     toggleCcoreImageFavorite,
@@ -288,8 +289,154 @@ function mountCardAtAnchor(cardEl, articleEl, located, afterCursors) {
     articleEl.appendChild(cardEl);
 }
 
+const BRIDGE_MAP_KEY = '__ccoreExtraIframeBridgeMap';
+const BRIDGE_INSTALLED_KEY = '__ccoreExtraIframeBridgeInstalled';
+const dataUrlCache = new Map();
+
+function getDisplayConfigSnapshot() {
+    const disp = configManager.getImageConfig()?.display || {};
+    return {
+        sizeMode: disp.sizeMode === 'percent' ? 'percent' : 'maxHeight',
+        maxHeight: Math.max(120, Math.min(2000, Math.round(Number(disp.maxHeight) || 520))),
+        widthPercent: Math.max(15, Math.min(100, Math.round(Number(disp.widthPercent) || 60))),
+    };
+}
+
+function toAbsoluteFetchUrl(relPath) {
+    const rel = toFetchUrl(relPath);
+    if (!rel) return '';
+    try {
+        return new URL(rel, window.location.href).href;
+    } catch {
+        return rel;
+    }
+}
+
+async function fetchImageAsDataUrl(relPath) {
+    const rel = toFetchUrl(relPath);
+    if (!rel) return '';
+    if (dataUrlCache.has(rel)) return dataUrlCache.get(rel);
+    const resp = await fetch(rel, { credentials: 'same-origin' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+        reader.readAsDataURL(blob);
+    });
+    if (dataUrlCache.size >= 60) {
+        const oldestKey = dataUrlCache.keys().next().value;
+        if (oldestKey) dataUrlCache.delete(oldestKey);
+    }
+    dataUrlCache.set(rel, dataUrl);
+    return dataUrl;
+}
+
+function serializeSlotForBridge(slot, { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, readOnly }) {
+    const runtime = readOnly
+        ? { status: 'idle' }
+        : getExtraSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+    const images = Array.isArray(slot.images) ? slot.images : [];
+    const activeIndex = images.length > 0
+        ? Math.max(0, images.findIndex(im => im.imageId === slot.activeImageId))
+        : -1;
+    const activeImg = activeIndex >= 0 ? images[activeIndex] : null;
+    return {
+        slotId: slot.slotId,
+        anchor: slot.anchor || {},
+        desc: slot.prompt?.scene || slot.anchor?.quote || slot.slotId,
+        status: runtime.status || 'idle',
+        progressText: runtime.progressText || '',
+        error: runtime.error || '',
+        readOnly: Boolean(readOnly),
+        activeIndex,
+        totalImages: images.length,
+        activeImage: activeImg ? {
+            imageId: activeImg.imageId,
+            url: toAbsoluteFetchUrl(activeImg.path),
+        } : null,
+        favorited: activeImg ? isCcoreImageFavorited(activeImg.path) : false,
+    };
+}
+
+function installExtraIframeBridge(doc) {
+    const win = doc?.defaultView;
+    if (!win) return null;
+    if (!win[BRIDGE_MAP_KEY]) win[BRIDGE_MAP_KEY] = new Map();
+    const map = win[BRIDGE_MAP_KEY];
+
+    if (!win[BRIDGE_INSTALLED_KEY]) {
+        win[BRIDGE_INSTALLED_KEY] = true;
+        win.addEventListener('message', async (ev) => {
+            const d = ev?.data;
+            if (!d || !d.id) return;
+            const ctrl = map.get(String(d.id));
+            if (!ctrl) return;
+            if (!ctrl.iframe || !ctrl.doc.contains(ctrl.iframe)) {
+                map.delete(String(d.id));
+                return;
+            }
+            if (d.__ccore === 'ccDocReady') {
+                ctrl.pushSlots();
+                return;
+            }
+            if (d.__ccore === 'ccExtraImgNeedDataUrl') {
+                const path = ctrl.getImagePath(d.slotId, d.imageId);
+                if (!path) return;
+                try {
+                    const dataUrl = await fetchImageAsDataUrl(path);
+                    if (dataUrl && ctrl.iframe?.contentWindow) {
+                        ctrl.iframe.contentWindow.postMessage({
+                            __ccore: 'ccExtraImgDataUrl',
+                            id: ctrl.docId,
+                            slotId: d.slotId,
+                            imageId: d.imageId,
+                            dataUrl,
+                        }, '*');
+                    }
+                } catch { /* 图片加载失败忽略 */ }
+                return;
+            }
+            if (d.__ccore === 'ccExtraImgAction') {
+                await ctrl.handleAction(d.action, d.slotId, d.imageId);
+            }
+        });
+
+        window.addEventListener(IMAGE_SLOT_STATE_EVENT, (ev) => {
+            const det = ev?.detail;
+            if (!det?.extraTarget) return;
+            for (const [docId, ctrl] of map.entries()) {
+                if (!ctrl.iframe || !ctrl.doc.contains(ctrl.iframe)) {
+                    map.delete(docId);
+                    continue;
+                }
+                if (
+                    ctrl.mesId === det.mesId
+                    && ctrl.genName === det.extraTarget.genName
+                    && ctrl.extraVersionId === det.extraTarget.extraVersionId
+                ) {
+                    ctrl.pushSlots();
+                }
+            }
+        });
+    }
+    return map;
+}
+
+function getAccessibleChildIframeBody(iframe) {
+    if (!iframe || iframe.classList?.contains('ccore-gen-doc')) return null;
+    try {
+        const subDoc = iframe.contentDocument;
+        return subDoc?.body ? { subDoc, body: subDoc.body } : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
- * 在番外阅读容器内渲染或刷新全部行内配图卡片（复用 ST 主界面样式与 FontAwesome 图标）
+ * 在番外阅读容器内渲染或刷新全部行内配图卡片（复用 ST 主界面样式与 FontAwesome 图标）。
+ * 自动支持：普通 HTML 段落、可访问同源子 iframe、以及沙盒子 iframe（.ccore-gen-doc postMessage 桥）。
  * @param {Document} doc
  * @param {HTMLElement} articleEl
  * @param {Object} params
@@ -310,11 +457,177 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
 
     articleEl.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
 
-    const slots = Array.isArray(plan?.slots) ? plan.slots : [];
-    if (slots.length === 0) return;
+    const allSlots = Array.isArray(plan?.slots) ? plan.slots : [];
+    const docIframes = Array.from(articleEl.querySelectorAll('iframe.ccore-gen-doc[data-doc-id]'));
+    const sameOriginIframes = Array.from(articleEl.querySelectorAll('iframe'))
+        .map(f => ({ iframe: f, acc: getAccessibleChildIframeBody(f) }))
+        .filter(item => item.acc);
+    for (const item of sameOriginIframes) {
+        item.acc.body.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
+    }
+
+    const bridgeMap = docIframes.length > 0 ? installExtraIframeBridge(doc) : null;
+    if (allSlots.length === 0) {
+        if (bridgeMap) {
+            for (const f of docIframes) {
+                const docId = f.getAttribute('data-doc-id');
+                if (docId) {
+                    bridgeMap.delete(docId);
+                    try { f.contentWindow?.postMessage({ __ccore: 'ccExtraImgRender', id: docId, slots: [], display: getDisplayConfigSnapshot() }, '*'); } catch { /* 忽略 */ }
+                }
+            }
+        }
+        return;
+    }
 
     const paragraphs = extractDomParagraphs(articleEl);
-    const afterCursors = new Map();
+    const sameOriginParas = sameOriginIframes.map(item => ({
+        ...item,
+        paragraphs: extractDomParagraphs(item.acc.body),
+        afterCursors: new Map(),
+    }));
+
+    const outerSlots = [];
+    const sameOriginBuckets = new Map();
+    const bridgeSlots = [];
+
+    for (const slot of allSlots) {
+        const outerLoc = locateAnchorInParagraphs(paragraphs, slot.anchor);
+        if (paragraphs.length > 0 && outerLoc.matchedBy === 'quote') {
+            outerSlots.push({ slot, located: outerLoc });
+            continue;
+        }
+        let matchedSameOrigin = null;
+        for (const item of sameOriginParas) {
+            const subLoc = locateAnchorInParagraphs(item.paragraphs, slot.anchor);
+            if (subLoc.matchedBy === 'quote') {
+                matchedSameOrigin = { item, located: subLoc };
+                break;
+            }
+        }
+        if (matchedSameOrigin) {
+            const arr = sameOriginBuckets.get(matchedSameOrigin.item) || [];
+            arr.push({ slot, located: matchedSameOrigin.located });
+            sameOriginBuckets.set(matchedSameOrigin.item, arr);
+            continue;
+        }
+        if (docIframes.length > 0) {
+            bridgeSlots.push(slot);
+        } else {
+            outerSlots.push({ slot, located: outerLoc });
+        }
+    }
+
+    if (bridgeMap && docIframes.length > 0) {
+        for (const f of docIframes) {
+            const docId = f.getAttribute('data-doc-id');
+            if (!docId) continue;
+            const localActiveIdx = new Map();
+            const getResolvedSlot = (slotId) => {
+                const s = bridgeSlots.find(x => x.slotId === slotId);
+                if (!s) return null;
+                if (readOnly && localActiveIdx.has(slotId)) {
+                    const imgs = Array.isArray(s.images) ? s.images : [];
+                    const idx = localActiveIdx.get(slotId);
+                    if (imgs[idx]) return { ...s, activeImageId: imgs[idx].imageId };
+                }
+                return s;
+            };
+            const ctrl = {
+                doc,
+                docId,
+                iframe: f,
+                mesId,
+                genName,
+                extraVersionId,
+                pushSlots: () => {
+                    try {
+                        const payloads = bridgeSlots.map(s =>
+                            serializeSlotForBridge(getResolvedSlot(s.slotId) || s, { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, readOnly })
+                        );
+                        f.contentWindow?.postMessage({
+                            __ccore: 'ccExtraImgRender',
+                            id: docId,
+                            slots: payloads,
+                            display: getDisplayConfigSnapshot(),
+                        }, '*');
+                    } catch { /* 忽略 */ }
+                },
+                getImagePath: (slotId, imageId) => {
+                    const s = bridgeSlots.find(x => x.slotId === slotId);
+                    const im = s?.images?.find(x => x.imageId === imageId);
+                    return im?.path || '';
+                },
+                handleAction: async (action, slotId, imageId) => {
+                    const slot = getResolvedSlot(slotId);
+                    if (!slot) return;
+                    const imgs = Array.isArray(slot.images) ? slot.images : [];
+                    const curIdx = imgs.length > 0 ? Math.max(0, imgs.findIndex(im => im.imageId === (imageId || slot.activeImageId))) : -1;
+                    const curImg = curIdx >= 0 ? imgs[curIdx] : null;
+                    if (action === 'generate') {
+                        if (!readOnly) await generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId);
+                    } else if (action === 'abort') {
+                        if (!readOnly) abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId);
+                    } else if (action === 'edit') {
+                        if (!readOnly) {
+                            openImageSlotEditor({
+                                mesId,
+                                outerSwipeId,
+                                planSwipeId,
+                                slotId,
+                                extraTarget: { genName, extraVersionId, sourceText, onChanged: () => onRefresh?.() },
+                                hostDoc: doc,
+                            });
+                        }
+                    } else if (action === 'zoom') {
+                        if (curImg) openExtraLightbox(doc, slot, curImg.imageId);
+                    } else if (action === 'fav') {
+                        if (curImg) {
+                            const nextFav = toggleCcoreImageFavorite({
+                                path: curImg.path,
+                                cat: 'ccore_chat',
+                                label: `番外 ${genName} · ${slotId}`,
+                            });
+                            showToast(doc, nextFav ? '已收藏 ♥' : '已取消收藏', nextFav ? 'success' : 'info');
+                            ctrl.pushSlots();
+                        }
+                    } else if (action === 'prev' || action === 'next') {
+                        const delta = action === 'prev' ? -1 : 1;
+                        if (readOnly && imgs.length > 1) {
+                            const nextIdx = (curIdx + delta + imgs.length) % imgs.length;
+                            localActiveIdx.set(slotId, nextIdx);
+                            ctrl.pushSlots();
+                        } else if (!readOnly) {
+                            switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, delta);
+                            onRefresh?.();
+                        }
+                    } else if (action === 'delete') {
+                        if (!readOnly && curImg) {
+                            const ok = await confirmWithDialog(doc, {
+                                title: '删除当前图片',
+                                message: `确定删除番外槽位 ${escapeHtml(slotId)} 的这张图片？`,
+                                confirmText: '删除',
+                            });
+                            if (!ok) return;
+                            await deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, curImg.imageId);
+                            onRefresh?.();
+                        }
+                    }
+                },
+            };
+            bridgeMap.set(docId, ctrl);
+            ctrl.pushSlots();
+        }
+    }
+
+    const mountTargets = [];
+    if (outerSlots.length > 0) {
+        mountTargets.push({ targetDoc: doc, targetEl: articleEl, entries: outerSlots, afterCursors: new Map() });
+    }
+    for (const [item, entries] of sameOriginBuckets.entries()) {
+        ensureExtraInlineAssets(item.acc.subDoc);
+        mountTargets.push({ targetDoc: item.acc.subDoc, targetEl: item.acc.body, entries, afterCursors: item.afterCursors });
+    }
 
     const buildExtraTarget = () => ({
         genName,
@@ -323,7 +636,12 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         onChanged: () => onRefresh?.(),
     });
 
-    for (const slot of slots) {
+    for (const target of mountTargets) {
+        const mDoc = target.targetDoc;
+        const mEl = target.targetEl;
+        const afterCursors = target.afterCursors;
+        for (const { slot, located } of target.entries) {
+        const locatedRef = located;
         const runtime = readOnly
             ? { status: 'idle' }
             : getExtraSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
@@ -331,11 +649,10 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         let activeIdx = images.length > 0
             ? Math.max(0, images.findIndex(im => im.imageId === slot.activeImageId))
             : -1;
-        const located = locateAnchorInParagraphs(paragraphs, slot.anchor);
 
         if (activeIdx < 0) {
             if (readOnly) continue;
-            const pill = doc.createElement('div');
+            const pill = mDoc.createElement('div');
             pill.className = 'ccore-cc-pill ccore-inline-image-pill';
             pill.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
             pill.setAttribute(INLINE_IMG_CARD_ATTR, '1');
@@ -345,7 +662,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             const isErr = runtime.status === 'error' && !!runtime.error;
 
             if (isGen) {
-                const abortBtn = buildCcPillButton(doc, {
+                const abortBtn = buildCcPillButton(mDoc, {
                     iconClass: 'fa-solid fa-spinner fa-spin',
                     label: runtime.progressText || '生成中…',
                     title: '正在生图（点击中止）',
@@ -356,7 +673,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 abortBtn.setAttribute('data-act', 'abort');
                 pill.appendChild(abortBtn);
             } else if (isErr) {
-                const retryBtn = buildCcPillButton(doc, {
+                const retryBtn = buildCcPillButton(mDoc, {
                     iconClass: 'fa-solid fa-triangle-exclamation',
                     label: '重试',
                     title: `生图失败（点击重试）：${runtime.error}`,
@@ -369,7 +686,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 pill.appendChild(retryBtn);
             } else {
                 const previewDesc = slot.prompt?.scene || slot.anchor?.quote || slot.slotId;
-                const genBtn = buildCcPillButton(doc, {
+                const genBtn = buildCcPillButton(mDoc, {
                     iconClass: 'fa-regular fa-image',
                     label: '生成',
                     title: `生成配图：${previewDesc}`,
@@ -381,7 +698,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 pill.appendChild(genBtn);
             }
 
-            const editBtn = buildCcPillButton(doc, {
+            const editBtn = buildCcPillButton(mDoc, {
                 iconClass: 'fa-solid fa-pen-to-square',
                 title: `编辑配图槽位 ${slot.slotId}`,
                 onClick: () => {
@@ -398,13 +715,13 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             editBtn.setAttribute('data-act', 'edit');
             pill.appendChild(editBtn);
 
-            mountCardAtAnchor(pill, articleEl, located, afterCursors);
+            mountCardAtAnchor(pill, mEl, locatedRef, afterCursors);
             continue;
         }
 
         // 已出图卡片（与 ST 正文行内图同构）
         let currentImg = images[activeIdx];
-        const wrap = doc.createElement('div');
+        const wrap = mDoc.createElement('div');
         wrap.className = 'ccore-inline-image-wrap';
         wrap.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
         wrap.setAttribute(INLINE_IMG_CARD_ATTR, '1');
@@ -412,7 +729,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         if (runtime.status === 'generating') wrap.classList.add('is-generating');
         if (runtime.status === 'error' && runtime.error) wrap.classList.add('is-error');
 
-        const imgEl = doc.createElement('img');
+        const imgEl = mDoc.createElement('img');
         imgEl.className = 'ccore-inline-image-img';
         imgEl.loading = 'lazy';
         imgEl.decoding = 'async';
@@ -423,9 +740,9 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         });
         wrap.appendChild(imgEl);
 
-        const topBar = doc.createElement('div');
+        const topBar = mDoc.createElement('div');
         topBar.className = 'ccore-img-bar-top';
-        const expandBtn = buildCcPillButton(doc, {
+        const expandBtn = buildCcPillButton(mDoc, {
             iconClass: 'fa-solid fa-expand',
             title: '查看大图预览',
             onClick: () => openExtraLightbox(doc, slot, currentImg.imageId),
@@ -434,13 +751,13 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         topBar.appendChild(expandBtn);
         wrap.appendChild(topBar);
 
-        const bottomBar = doc.createElement('div');
+        const bottomBar = mDoc.createElement('div');
         bottomBar.className = 'ccore-img-bar-bottom';
 
-        const leftGroup = doc.createElement('div');
+        const leftGroup = mDoc.createElement('div');
         leftGroup.className = 'ccore-img-bar-group';
         const initFav = isCcoreImageFavorited(currentImg.path);
-        const favBtn = buildCcPillButton(doc, {
+        const favBtn = buildCcPillButton(mDoc, {
             iconClass: initFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart',
             title: initFav ? '取消收藏' : '收藏',
             className: initFav ? 'is-active' : '',
@@ -450,7 +767,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                     cat: 'ccore_chat',
                     label: `番外 ${genName} · ${slot.slotId}`,
                 });
-                setBtnIconAndLabel(doc, btn, nextFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
+                setBtnIconAndLabel(mDoc, btn, nextFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
                 btn.title = nextFav ? '取消收藏' : '收藏';
                 btn.classList.toggle('is-active', nextFav);
                 showToast(doc, nextFav ? '已收藏 ♥' : '已取消收藏', nextFav ? 'success' : 'info');
@@ -460,10 +777,10 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         leftGroup.appendChild(favBtn);
         bottomBar.appendChild(leftGroup);
 
-        const midGroup = doc.createElement('div');
+        const midGroup = mDoc.createElement('div');
         midGroup.className = 'ccore-img-bar-group';
         midGroup.setAttribute('data-group', 'switch');
-        const counterEl = doc.createElement('span');
+        const counterEl = mDoc.createElement('span');
         counterEl.className = 'ccore-img-counter';
 
         const syncLocalImageView = () => {
@@ -471,13 +788,13 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             imgEl.src = toFetchUrl(currentImg.path);
             counterEl.textContent = `${activeIdx + 1}/${images.length}`;
             const favOn = isCcoreImageFavorited(currentImg.path);
-            setBtnIconAndLabel(doc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
+            setBtnIconAndLabel(mDoc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
             favBtn.title = favOn ? '取消收藏' : '收藏';
             favBtn.classList.toggle('is-active', favOn);
         };
 
         if (images.length > 1) {
-            midGroup.appendChild(buildCcPillButton(doc, {
+            midGroup.appendChild(buildCcPillButton(mDoc, {
                 label: '‹',
                 title: '上一张',
                 onClick: () => {
@@ -492,7 +809,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             }));
             counterEl.textContent = `${activeIdx + 1}/${images.length}`;
             midGroup.appendChild(counterEl);
-            midGroup.appendChild(buildCcPillButton(doc, {
+            midGroup.appendChild(buildCcPillButton(mDoc, {
                 label: '›',
                 title: '下一张',
                 onClick: () => {
@@ -510,13 +827,13 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         }
         bottomBar.appendChild(midGroup);
 
-        const rightGroup = doc.createElement('div');
+        const rightGroup = mDoc.createElement('div');
         rightGroup.className = 'ccore-img-bar-group';
         if (!readOnly) {
             const regenIcon = runtime.status === 'generating'
                 ? 'fa-solid fa-spinner fa-spin'
                 : (runtime.status === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-play');
-            const regenBtn = buildCcPillButton(doc, {
+            const regenBtn = buildCcPillButton(mDoc, {
                 iconClass: regenIcon,
                 title: runtime.status === 'generating'
                     ? '正在生图（点击中止）'
@@ -534,7 +851,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             if (runtime.status === 'error') regenBtn.setAttribute('data-state', 'error');
             rightGroup.appendChild(regenBtn);
 
-            const editBtn = buildCcPillButton(doc, {
+            const editBtn = buildCcPillButton(mDoc, {
                 iconClass: 'fa-solid fa-pen-to-square',
                 title: '编辑配图槽位',
                 onClick: () => {
@@ -551,7 +868,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             editBtn.setAttribute('data-act', 'edit');
             rightGroup.appendChild(editBtn);
 
-            const delBtn = buildCcPillButton(doc, {
+            const delBtn = buildCcPillButton(mDoc, {
                 iconClass: 'fa-solid fa-trash-can',
                 title: '删除当前这张图片',
                 className: 'danger',
@@ -572,6 +889,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         bottomBar.appendChild(rightGroup);
         wrap.appendChild(bottomBar);
 
-        mountCardAtAnchor(wrap, articleEl, located, afterCursors);
+        mountCardAtAnchor(wrap, mEl, locatedRef, afterCursors);
+        }
     }
 }

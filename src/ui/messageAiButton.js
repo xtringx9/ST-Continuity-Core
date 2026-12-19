@@ -3500,7 +3500,14 @@ function onSummaryPanel() {
  * 仅负责非事件初始化：MutationObserver + 事件委托 + 首次添加按钮。
  * 事件注册由 eventHandler.initializeMessageAiButton 统一管理。
  */
+let _aiButtonInitialized = false;
+
 export function initMessageAiButton() {
+    if (_aiButtonInitialized) {
+        addAiButtonsToAllMessages();
+        return;
+    }
+    _aiButtonInitialized = true;
     ensureHostUiCss();
     // MutationObserver：监听 #chat 子元素变化，.mes 被重建时自动重新添加按钮
     // ST 在 swipe 切换/生成/编辑等场景会重建 .mes 元素，append 到 .mes 内的浮动按钮被清除。

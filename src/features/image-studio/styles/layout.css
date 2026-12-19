@@ -3969,6 +3969,7 @@ dialog.np-char-ai-dialog {
 }
 
 dialog.np-char-ai-dialog .np-char-ai-mode-tabs button,
+dialog.np-char-ai-dialog .np-char-ai-tpl-wrap button,
 dialog.np-char-ai-dialog .np-avatar-gen-run-bar button,
 dialog.np-char-ai-dialog .np-char-ai-profile-panel button,
 dialog.np-char-ai-dialog .np-field-dialog-foot button {
@@ -3980,14 +3981,87 @@ dialog.np-char-ai-dialog .np-field-dialog-foot button {
     align-items: center;
     justify-content: center;
     white-space: nowrap;
+    box-sizing: border-box;
 }
 
-dialog.np-char-ai-dialog .np-avatar-gen-run-bar {
-    justify-content: flex-end;
+dialog.np-char-ai-dialog .np-char-ai-tpl-wrap select {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    font-size: 12px;
+    line-height: 1;
+    padding: 0 8px;
+    box-sizing: border-box;
 }
 
-dialog.np-char-ai-dialog .np-avatar-gen-run-bar [data-el="status"] {
-    margin-right: auto;
+.np-char-ai-top-section {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.np-char-ai-top-label {
+    font-size: 12px;
+    color: var(--text-secondary, #6b7280);
+    margin: 0;
+}
+
+.np-char-ai-tpl-wrap {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.np-char-ai-create-opts-2col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.np-char-ai-create-opts-1col {
+    grid-template-columns: 1fr;
+}
+
+@media (max-width: 680px) {
+    .np-char-ai-create-opts-2col {
+        grid-template-columns: 1fr;
+    }
+}
+
+dialog.np-char-ai-dialog .np-char-ai-run-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-run-opts {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.np-char-ai-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-primary, inherit);
+    margin: 0;
+    user-select: none;
+}
+
+.np-char-ai-status-line {
+    font-size: 12px;
+    color: var(--text-secondary, #6b7280);
+    min-height: 0;
+}
+
+.np-char-ai-status-line:empty {
+    display: none;
 }
 
 .np-char-ai-profile-panel {
@@ -4054,15 +4128,18 @@ dialog.np-char-ai-dialog .np-avatar-gen-run-bar [data-el="status"] {
 
 .np-char-ai-top-bar {
     display: flex;
-    align-items: flex-end;
-    gap: 10px;
+    align-items: center;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
 .np-char-ai-mode-tabs {
     display: inline-flex;
+    align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    margin-left: auto;
+    flex-shrink: 0;
 }
 
 .np-char-ai-note {
@@ -4195,4 +4272,23 @@ dialog.np-char-ai-dialog .np-avatar-gen-run-bar [data-el="status"] {
     .np-img-split:not(.mobile-show-list) > .md-aside {
         display: none;
     }
+}
+
+/* 角色库/服装库多条未保存草稿圆点指示 */
+.np-char-dirty-dot {
+    display: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-color, #2563eb);
+    flex-shrink: 0;
+    margin-left: 4px;
+}
+
+.np-char-list-item.is-dirty .np-char-dirty-dot {
+    display: inline-block;
+}
+
+#np-outfit-list .module-item-name {
+    font-size: 12px;
 }

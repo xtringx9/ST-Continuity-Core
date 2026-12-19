@@ -324,7 +324,7 @@ export function resolveNamespaceMacro(ns, args, ctx = {}) {
     try {
         if (!configManager.isExtensionEnabled()) return '';
         if (!Array.isArray(args) || args.length === 0) return '';
-        if (ns === 'module') return resolveModuleNamespace(args, ctx);
+        if (ns === 'module') return configManager.isModulesEnabled() ? resolveModuleNamespace(args, ctx) : '';
         if (ns === 'generator') return resolveGeneratorNamespace(args, ctx);
         if (ns === 'image') return resolveImageNamespace(args, ctx);
         return '';

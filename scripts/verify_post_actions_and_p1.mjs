@@ -18,6 +18,8 @@ import {
     normalizeGeneratorModuleContext,
     normalizeGeneratorConfig,
 } from '../src/config/generatorConfigTemplate.js';
+import { normalizeConfig } from '../src/config/moduleConfigTemplate.js';
+import { generatePromptLibraryChangesSummary } from '../src/features/module-editor/PromptLibraryChangesSummary.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -244,6 +246,81 @@ test('normalizeGeneratorModuleContext defaults, deduplication, and legacy genera
         suppressModulePrompt: false,
         injectInRaw: false,
     });
+});
+
+test('PromptLibraryChangesSummary detects postAction add/modify/remove and treats follow as default', () => {
+    const baseLib = {
+        groups: [{
+            id: 'g1',
+            name: 'General',
+            type: 'simple',
+            role: 'user',
+            prompts: [{ id: 'p1', label: 'Summarize', content: 'Hello', tags: [], role: '' }],
+        }],
+    };
+    const followLib = {
+        groups: [{
+            id: 'g1',
+            name: 'General',
+            type: 'simple',
+            role: 'user',
+            prompts: [{ id: 'p1', label: 'Summarize', content: 'Hello', tags: [], role: '', postAction: { type: 'follow' } }],
+        }],
+    };
+    const followDiff = generatePromptLibraryChangesSummary(baseLib, followLib);
+    assert.equal(followDiff.hasChanges, false);
+
+    const addedLib = {
+        groups: [{
+            id: 'g1',
+            name: 'General',
+            type: 'simple',
+            role: 'user',
+            prompts: [{
+                id: 'p1',
+                label: 'Summarize',
+                content: 'Hello',
+                tags: [],
+                role: '',
+                postAction: { type: 'save_generator', targetGenerator: 'notes', writeMode: 'overwrite', confirmBeforeApply: true, actionId: '' },
+            }],
+        }],
+    };
+    const addDiff = generatePromptLibraryChangesSummary(baseLib, addedLib);
+    assert.equal(addDiff.hasChanges, true);
+    assert.match(addDiff.html, /返回后动作/);
+    assert.match(addDiff.html, /notes/);
+
+    const modLib = {
+        groups: [{
+            id: 'g1',
+            name: 'General',
+            type: 'simple',
+            role: 'user',
+            prompts: [{
+                id: 'p1',
+                label: 'Summarize',
+                content: 'Hello',
+                tags: [],
+                role: '',
+                postAction: { type: 'image_plan_merge', targetGenerator: '', writeMode: 'replace_by_id', confirmBeforeApply: false, actionId: '' },
+            }],
+        }],
+    };
+    const modDiff = generatePromptLibraryChangesSummary(addedLib, modLib);
+    assert.equal(modDiff.hasChanges, true);
+    assert.match(modDiff.html, /按槽位 ID 覆盖/);
+
+    const removedDiff = generatePromptLibraryChangesSummary(modLib, baseLib);
+    assert.equal(removedDiff.hasChanges, true);
+});
+
+test('moduleConfigTemplate.normalizeConfig defaults enabled to true and preserves explicit false', () => {
+    const legacy = normalizeConfig({ modules: [], globalSettings: {} });
+    assert.equal(legacy.enabled, true);
+
+    const disabled = normalizeConfig({ enabled: false, modules: [], globalSettings: {} });
+    assert.equal(disabled.enabled, false);
 });
 
 console.log(`ALL ${passed} TESTS PASSED`);

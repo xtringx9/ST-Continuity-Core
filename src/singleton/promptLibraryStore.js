@@ -1,4 +1,4 @@
-// 提示词库存储（独立文件 user/files/ccore-prompt-library-store.json）
+// 提示词库存储（独立文件 user/files/ccore_prompt_library_store.json）
 // 结构：{ schemaVersion: 1, updatedAt, groups: [{ id, name, type, role, defaultPromptId, prompts: [...] }] }
 // - 内存缓存（同步读取，供弹窗/生成/编辑器使用）
 // - 启动时异步加载；读取失败不视为空库（禁止保存，避免覆盖已有数据）

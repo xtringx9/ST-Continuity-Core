@@ -3,19 +3,23 @@
 import configManager, { extensionFolderPath } from "../singleton/configManager.js";
 import moduleCacheManager from "../singleton/moduleCacheManager.js";
 import { infoLog, errorLog, debugLog, DEBUG_GROUPS } from "../utils/logger.js";
-import { removeUIfromContextBottom } from "../core/contextBottomUI.js";
-import { setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/smartFold.js";
-import { setTabGroupEnabled } from "../core/context-ui/tabGroup.js";
+import { removeUIfromContextBottom, closeContextBottomModal, refreshOnModuleConfigChange } from "../core/contextBottomUI.js";
+import { syncMacroInjection } from "../core/promptInjector.js";
+import { initPromptLibraryQuickReply, removePromptLibraryQuickReply } from "../features/prompt-library-quick-reply/PromptLibraryQuickReply.js";
+import { initMemoPanel, removeMemoPanel } from "../features/memo/MemoPanel.js";
+import { initVariableBinding, removeVariableBinding } from "../features/variable-binding/variableBinding.js";
+import { initSmartFold, setSmartFoldEnabled, setSmartFoldAllDetails } from "../core/context-ui/smartFold.js";
+import { initTabGroup, setTabGroupEnabled } from "../core/context-ui/tabGroup.js";
 import { applyMacroInjectConfig } from "../core/promptInjector.js";
-import { addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
-import { renderInlineImagesForAllMessages, removeAllInlineImageCards } from "../core/context-ui/inlineImageRenderer.js";
+import { initMessageAiButton, addAiButtonsToAllMessages, removeAllAiButtons } from "../ui/messageAiButton.js";
+import { initInlineImageRenderer, renderInlineImagesForAllMessages, removeAllInlineImageCards } from "../core/context-ui/inlineImageRenderer.js";
+import { initImageFavoriteBridge } from "../services/image/imageFavoriteBridge.js";
 import {
-    addWorldBookToGlobalSettings,
     removeWorldBookFromGlobalSettings,
     WORLD_BOOK_CONSTANTS
 } from "../utils/worldBookUtils.js"
 import { registerContinuityRegexPattern } from "../utils/regexUtils.js"
-import { EntryButton } from "../features/entry/EntryButton.js";
+import { getEntryButton } from "../features/entry/EntryButton.js";
 import { initMessageRangeView, removeMessageRangeView } from "../features/message-range-view/MessageRangeView.js";
 import { initQuickReplyOptimize, removeQuickReplyOptimize } from "../features/quick-reply-optimize/QuickReplyOptimize.js";
 import { initMessageScrollToTop, removeMessageScrollToTop, addScrollTopButtonsToAllMessages, removeAllScrollTopButtons } from "../features/messageScrollToTop.js";
@@ -89,7 +93,7 @@ export function loadSettingsToUI() {
     updateExtensionUIState(extensionConfig.enabled);
 
     // API 连接管理面板：开启状态下打开设置页时自动补齐注入（initApiManager 幂等，安全）
-    if (configManager.isApiManagerEnabled()) {
+    if (extensionConfig.enabled && configManager.isApiManagerEnabled()) {
         initApiManager();
     }
 }
@@ -108,8 +112,6 @@ export function onEnabledToggle(event) {
     } else {
         disableContinuityCore();
     }
-    // 启用/禁用后重算宏注入点（禁用时清空，避免宏原文漏进提示词）
-    applyMacroInjectConfig();
 }
 
 /**
@@ -207,7 +209,7 @@ export function onButtonTypeChange(event) {
     extensionConfig.module.buttonType = buttonType;
     configManager.setExtensionConfig(extensionConfig);
 
-    new EntryButton(extensionFolderPath).init();
+    getEntryButton(extensionFolderPath).init();
 }
 
 /**
@@ -221,7 +223,7 @@ export function onMessageRangeViewToggle(event) {
     extensionConfig.stFeatureEnhance.messageRangeView = enabled;
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initMessageRangeView();
     } else {
         removeMessageRangeView();
@@ -239,7 +241,7 @@ export function onQuickReplyOptimizeToggle(event) {
     extensionConfig.stFeatureEnhance.quickReplyOptimize = enabled;
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initQuickReplyOptimize();
     } else {
         removeQuickReplyOptimize();
@@ -308,7 +310,7 @@ export function onSendHijackToggle(event) {
     extensionConfig.stFeatureEnhance.sendHijack = { ...(extensionConfig.stFeatureEnhance.sendHijack || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initSendHijack();
     } else {
         removeSendHijack();
@@ -350,7 +352,7 @@ export function onScrollToTopToggle(event) {
     extensionConfig.stFeatureEnhance.scrollToTop.enabled = enabled;
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initMessageScrollToTop();
     } else {
         removeMessageScrollToTop();
@@ -404,7 +406,7 @@ export function onWorldBookBindingToggle(event) {
     extensionConfig.stFeatureEnhance.worldBookBinding = { ...(extensionConfig.stFeatureEnhance.worldBookBinding || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initWorldBookBinding();
     } else {
         removeWorldBookBinding();
@@ -418,7 +420,7 @@ export function onPromptBindingToggle(event) {
     extensionConfig.stFeatureEnhance.promptBinding = { ...(extensionConfig.stFeatureEnhance.promptBinding || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initPromptBinding();
     } else {
         removePromptBinding();
@@ -432,7 +434,7 @@ export function onPromptEntryActionsToggle(event) {
     extensionConfig.stFeatureEnhance.promptEntryActions = { ...(extensionConfig.stFeatureEnhance.promptEntryActions || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initPromptEntryActions();
     } else {
         removePromptEntryActions();
@@ -446,7 +448,7 @@ export function onPromptEntrySearchToggle(event) {
     extensionConfig.stFeatureEnhance.promptEntrySearch = { ...(extensionConfig.stFeatureEnhance.promptEntrySearch || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initPromptEntrySearch();
     } else {
         removePromptEntrySearch();
@@ -460,7 +462,7 @@ export function onPresetSaveDiffToggle(event) {
     extensionConfig.stFeatureEnhance.presetSaveDiff = { ...(extensionConfig.stFeatureEnhance.presetSaveDiff || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initPresetSaveDiff();
     } else {
         removePresetSaveDiff();
@@ -474,7 +476,7 @@ export function onPresetBindingToggle(event) {
     extensionConfig.stFeatureEnhance.presetBinding = { ...(extensionConfig.stFeatureEnhance.presetBinding || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initPresetBinding();
     } else {
         removePresetBinding();
@@ -486,9 +488,8 @@ export function onNaiPresetSwitcherToggle(event) {
     const naiConfig = configManager.getNaiPresetSwitcherConfig();
     configManager.setNaiPresetSwitcherConfig({ ...naiConfig, enabled });
 
-    // 重建入口按钮：开关即时反映到 Cc 菜单 / 独立按钮（init 自带 remove 旧按钮，幂等安全）。
-    // UI 模块（侧边栏 + 导入器）在后续阶段实现；门控内聚在其 init 内。
-    new EntryButton(extensionFolderPath).init();
+    // 即时刷新已展开 Cc 菜单项（不销毁按钮与已打开的 keepAlive 抽屉）。
+    getEntryButton(extensionFolderPath).refreshMenu();
 
     if (enabled) {
         infoLog('[智绘姬NAI预设切换] 功能已开启');
@@ -505,7 +506,7 @@ export function onChatu8LauncherToggle(event) {
         chatu8Launcher: { ...(naiConfig.chatu8Launcher || {}), enabled },
     });
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initChatu8Launcher();
         infoLog('[智绘姬文生图启动器] 功能已开启');
     } else {
@@ -517,8 +518,8 @@ export function onChatu8LauncherToggle(event) {
 export function onPhoneModeToggle(event) {
     const enabled = Boolean($(event.target).prop("checked"));
     configManager.setPhoneModeEnabled(enabled);
-    // 开关即时反映到 Cc 菜单（重建按钮，门控在 EntryButton 内）
-    new EntryButton(extensionFolderPath).init();
+    // 即时刷新已展开 Cc 菜单项（不销毁按钮与已打开的 keepAlive 抽屉）
+    getEntryButton(extensionFolderPath).refreshMenu();
     infoLog(`[手机模式] ${enabled ? '已开启' : '已关闭'}`);
 }
 
@@ -528,8 +529,8 @@ export function onChatReaderToggle(event) {
     extensionConfig.stFeatureEnhance ||= {};
     extensionConfig.stFeatureEnhance.chatReader = enabled;
     configManager.setExtensionConfig(extensionConfig);
-    // 开关即时反映到 Cc 菜单 / 独立按钮（重建入口，门控在 EntryButton 内）
-    new EntryButton(extensionFolderPath).init();
+    // 即时刷新已展开 Cc 菜单项（不销毁按钮与已打开的 keepAlive 抽屉）
+    getEntryButton(extensionFolderPath).refreshMenu();
     infoLog(`[图文阅读器] ${enabled ? '已开启' : '已关闭'}`);
 }
 
@@ -612,7 +613,7 @@ export function onApiManagerToggle(event) {
     extensionConfig.stFeatureEnhance.apiManager = { ...(extensionConfig.stFeatureEnhance.apiManager || {}), enabled };
     configManager.setExtensionConfig(extensionConfig);
 
-    if (enabled) {
+    if (enabled && configManager.isExtensionEnabled()) {
         initApiManager();
         infoLog('[API连接管理] 已开启');
     } else {
@@ -663,12 +664,43 @@ export function onSnapshotIntervalChange(event) {
 
 function enableContinuityCore() {
     try {
-        new EntryButton(extensionFolderPath).init();
-        addWorldBookToGlobalSettings(WORLD_BOOK_CONSTANTS.worldBookName, true);
+        const enh = configManager.getStFeatureEnhanceConfig() || {};
+        initSmartFold();
+        initTabGroup();
+        setSmartFoldEnabled(configManager.isSmartFoldEnabled());
+        setSmartFoldAllDetails(configManager.isSmartFoldOtherDetailsEnabled());
+        setTabGroupEnabled(configManager.isTabGroupEnabled());
+        initMessageRangeView();
+        if (enh.quickReplyOptimize) initQuickReplyOptimize();
+        initPromptLibraryQuickReply();
+        if (configManager.getSendHijackTarget()) initSendHijack();
+        initMessageScrollToTop();
+        initMemoPanel();
+        initWorldBookBinding();
+        initPromptBinding();
+        initPromptEntryActions();
+        initPromptEntrySearch();
+        initPresetSaveDiff();
+        initPresetBinding();
+        initChatu8Launcher();
+        if (configManager.isApiManagerEnabled()) initApiManager();
+        initVariableBinding();
+        initMessageAiButton();
+        initInlineImageRenderer();
+        initImageFavoriteBridge();
+        getEntryButton(extensionFolderPath).init();
+        applyMacroInjectConfig();
         registerContinuityRegexPattern();
-        // 显式添加 Cc 按钮（不依赖事件/Observer 兜底，与 contextBottomUI 行为一致）
-        addAiButtonsToAllMessages();
-        renderInlineImagesForAllMessages();
+        syncMacroInjection();
+        // 让出主线程，确保总开关 UI 立即切换后再执行较重的聊天 DOM 重绘
+        setTimeout(() => {
+            if (!configManager.isExtensionEnabled()) return;
+            if (configManager.isModulesEnabled()) {
+                refreshOnModuleConfigChange();
+            }
+            addAiButtonsToAllMessages();
+            renderInlineImagesForAllMessages();
+        }, 0);
         infoLog("♥️ Continuity Core has been enabled.");
     } catch (error) {
         errorLog("Failed to enable Continuity Core:", error);
@@ -678,19 +710,31 @@ function enableContinuityCore() {
 
 function disableContinuityCore() {
     try {
-        new EntryButton(extensionFolderPath).remove();
+        getEntryButton(extensionFolderPath).remove();
+        closeContextBottomModal();
         removeUIfromContextBottom();
         removeAllAiButtons();
         removeAllInlineImageCards();
         removeWorldBookFromGlobalSettings(WORLD_BOOK_CONSTANTS.worldBookName, true);
         registerContinuityRegexPattern();
-        // 插件关闭后：若各「界面增强/独立功能」独立开启，仍显示其独立按钮（不受总开关管控）
-        //   - 智绘姬NAI预设切换 / 图文阅读器
-        //   - ⚠️ 手机模式依赖模块功能，随总开关关闭（isPhoneModeEnabled 已含总开关判定），不在此列
-        if (configManager.isNaiPresetSwitcherEnabled()
-            || configManager.isChatReaderEnabled()) {
-            new EntryButton(extensionFolderPath).init();
-        }
+        syncMacroInjection();
+        removeVariableBinding();
+        setSmartFoldEnabled(false);
+        setTabGroupEnabled(false);
+        removeMessageRangeView();
+        removeQuickReplyOptimize();
+        removePromptLibraryQuickReply();
+        removeSendHijack();
+        removeMessageScrollToTop();
+        removeMemoPanel();
+        removeWorldBookBinding();
+        removePromptBinding();
+        removePromptEntryActions();
+        removePromptEntrySearch();
+        removePresetSaveDiff();
+        removePresetBinding();
+        removeChatu8Launcher();
+        removeApiManager();
         infoLog("♥️ Continuity Core has been disabled.");
     } catch (error) {
         errorLog("Failed to disable Continuity Core:", error);
@@ -698,12 +742,12 @@ function disableContinuityCore() {
 }
 
 function updateExtensionUIState(enabled) {
-    // 只禁用模块核心相关的控件，界面增强功能始终可用
-    const elementsToToggle = [$('#continuity_backend_url'), $('#continuity_button_type'), $('#continuity_test_backend')];
-    elementsToToggle.forEach(el => el.prop("disabled", !enabled));
+    // 整插件总开关：关闭时禁用并淡化全部子设置项（保留顶部总开关自身可点击）
+    const $panel = $('.continuity-settings-container');
+    $panel.find('.continuity-tab-content input, .continuity-tab-content select, .continuity-tab-content button').prop('disabled', !enabled);
+    $panel.find('.continuity-tabs, .continuity-tab-content').css('opacity', enabled ? '' : '0.55');
 
-    // 异步存储操作按钮显隐
-    const asyncEnabled = enabled && configManager.getModuleAsyncConfig().enabled;
+    const asyncEnabled = enabled && configManager.isModulesEnabled() && configManager.getModuleAsyncConfig().enabled;
     updateAsyncActionsVisibility(asyncEnabled);
 }
 
