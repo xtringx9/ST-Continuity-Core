@@ -328,6 +328,7 @@ export function buildCharLibDirectory(characters = [], fields = [], allCharacter
     if (!Array.isArray(characters) || characters.length === 0) return '';
     const pool = Array.isArray(allCharacters) ? allCharacters : characters;
     return characters
+        .filter(ch => ch && ch.imageEnabled !== false)
         .map(ch => buildCharLibEntry(ch, fields, pool, outfitStore, options))
         .filter(Boolean)
         .join('\n');

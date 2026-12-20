@@ -14,7 +14,9 @@ import {
     resolveGeneratorPromptCandidates,
     resolveDefaultModulePrompt,
     resolveDefaultImagePrompt,
+    resolveDefaultVoicePrompt,
     ensureDefaultImagePromptGroup,
+    ensureDefaultVoicePromptGroup,
     ensureDefaultSupplementImagePromptInImageGroup,
     findPromptCandidateById,
 } from './promptLibraryService.js';
@@ -22,7 +24,7 @@ import generatedContentCache from '../singleton/generatedContentCache.js';
 import { chat, getCurrentChatDetails } from '../../../../../../script.js';
 import { expandPrompts } from '../utils/variableReplacer.js';
 import { debugLog, warnLog, errorLog, infoLog } from '../utils/logger.js';
-import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
+import { readFloorModules, readGeneratorContent, readGeneratorVersion, writeGeneratorVersion, appendGeneratorVersion, appendGeneratorContent, overwriteGeneratorContent, writeGeneratorContent, writeGeneratorMeta, getActiveGeneratorSwipe, IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../core/floorModuleStore.js';
 import { generateFormalPrompt, generateModuleDataPromptAtCurrent } from '../modules/promptGenerator.js';
 import promptLibraryStore from '../singleton/promptLibraryStore.js';
 import { resolvePreset } from './image/presetResolver.js';
@@ -41,6 +43,20 @@ import { extractDomParagraphs, splitPlainTextToParagraphs } from './image/paragr
 import { parseImagePlanText, formatImagePlanSummary, serializeImagePlanToTags } from './image/imagePlanParser.js';
 import { resolveImagePlanningPromptCore, expandImagePlanPlaceholders } from './image/imagePlanPromptCore.js';
 import { normalizeImagePlan } from './image/imagePlanModel.js';
+import voiceProfileStore from '../singleton/voiceProfileStore.js';
+import { resolveEffectiveVoiceTargetLanguage } from '../config/voiceConfigTemplate.js';
+import { formatVoiceLibCatalog, isVoiceProfileConfigured } from './voice/voiceProfileModel.js';
+import {
+    parseVoicePlanText,
+    formatVoicePlanSummary,
+    serializeVoicePlanToTags,
+    preserveAudiosOnEditedSlots,
+} from './voice/voicePlanParser.js';
+import { getActiveVoicePlan } from './voice/voicePlanStore.js';
+import { getExtraActiveVoicePlan, saveExtraVoicePlan } from './voice/extraVoiceStore.js';
+import { buildDefaultVoicePlanPrompt, expandVoicePlanPlaceholders } from './voice/voicePlanPromptCore.js';
+import { normalizeVoicePlan } from './voice/voicePlanModel.js';
+import { synthesizeFloorSlots } from './voice/slotVoiceService.js';
 import { setGenerationContextEndFloor, setGenerationContextMode, setGenerationContextModuleDataAnchor, setGenerationContextSuppressFormalPrompt, setGenerationContextModuleFilterNames, clearGenerationContext, resetGenerationContextExtraRefs, getGenerationContextExtraRefs, resetGenerationContextExternalRefs, getGenerationContextExternalRefs } from '../core/generationContext.js';
 import { taskRegistry } from '../core/taskRegistry.js';
 import { showToast } from '../shared/Toast.js';
@@ -192,7 +208,9 @@ export function beginExternalGenerationRecord({
     let resolvedChatKey = String(chatKey || '').trim();
     if (!resolvedChatKey || resolvedChatKey === '::' || resolvedChatKey === 'unknown') {
         const current = _getChatKey();
-        resolvedChatKey = (current && current !== '::' && current !== 'unknown') ? current : '工作台::文生图';
+        resolvedChatKey = (current && current !== '::' && current !== 'unknown')
+            ? current
+            : (kind === 'voice' ? '工作台::配音' : '工作台::文生图');
     }
     const normalizedMesId = (mesId === null || mesId === undefined || Number.isNaN(Number(mesId)))
         ? null
@@ -244,11 +262,11 @@ export function updateExternalGenerationRecord(idOrRunId, partialDebugData = {})
  */
 export function finishExternalGenerationRecord(runId, { status = 'saved', debugData = {}, note = '' } = {}) {
     const running = runningTasks.get(runId);
-    const resolvedChatKey = running?.chatKey || '工作台::文生图';
+    const resolvedKind = running?.kind || 'image';
+    const resolvedChatKey = running?.chatKey || (resolvedKind === 'voice' ? '工作台::配音' : '工作台::文生图');
     const resolvedGenName = running?.generatorName || 'NAI生图';
     const resolvedMesId = running?.mesId ?? null;
     const resolvedSwipeId = running?.swipeId ?? null;
-    const resolvedKind = running?.kind || 'image';
     const resolvedSourceLabel = running?.sourceLabel || '';
     const baseDebug = running?.debugData && typeof running.debugData === 'object' ? running.debugData : {};
 
@@ -555,14 +573,79 @@ function _parseAndBuildImagePlan(rawText, mesId, promptIds = null, extraImageTar
 }
 
 /**
+ * 将 AI 返回的配音规划文本解析为结构化 VoicePlan 并计算当前楼层段落锚点
+ */
+function _parseAndBuildVoicePlan(rawText, mesId, promptIds = null, { preserveFromSlots = null, preserveOnlyWhenExplicitId = false, extraVoiceTarget = null } = {}) {
+    const voiceCfg = configManager.getVoiceConfig();
+    const tl = resolveEffectiveVoiceTargetLanguage(voiceCfg, voiceProfileStore.getCurrentBindingContext()?.cardKey);
+    const defaultLang = tl === 'same' ? 'auto' : tl;
+
+    let paragraphs = null;
+    if (extraVoiceTarget && typeof extraVoiceTarget === 'object') {
+        paragraphs = splitPlainTextToParagraphs(String(extraVoiceTarget.sourceText || ''));
+    } else if (typeof document !== 'undefined') {
+        const mesTextEl = document.querySelector(`#chat .mes[mesid="${CSS.escape(String(mesId))}"] .mes_text`);
+        if (mesTextEl) {
+            paragraphs = extractDomParagraphs(mesTextEl);
+        }
+    }
+    if (!paragraphs || paragraphs.length === 0) {
+        const msgText = chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '';
+        paragraphs = splitPlainTextToParagraphs(msgText);
+    }
+
+    const parsed = parseVoicePlanText(rawText, {
+        paragraphs,
+        defaultLang,
+        resolveVoiceRef: (name) => voiceProfileStore.resolveVoiceRef(name),
+    });
+
+    let finalSlots = parsed.slots;
+    let preservedAudioSlotCount = 0;
+    const canPreserve = Array.isArray(preserveFromSlots) && preserveFromSlots.length > 0
+        && (!preserveOnlyWhenExplicitId || parsed.explicitSlotIds.length > 0);
+    if (canPreserve) {
+        finalSlots = preserveAudiosOnEditedSlots(parsed.slots, preserveFromSlots, {
+            explicitSlotIds: parsed.explicitSlotIds,
+        });
+        preservedAudioSlotCount = finalSlots.filter(s => Array.isArray(s?.audios) && s.audios.length > 0).length;
+    }
+
+    const plan = normalizeVoicePlan({
+        text: rawText,
+        source: 'ai',
+        createdAt: Date.now(),
+        ...(Array.isArray(promptIds) && promptIds.length > 0 ? { promptIds } : {}),
+        slots: finalSlots,
+    }, { defaultLang });
+
+    return {
+        plan,
+        warnings: parsed.warnings,
+        errors: parsed.errors,
+        summary: formatVoicePlanSummary(plan),
+        preservedAudioSlotCount,
+    };
+}
+
+function _maybeAutoSynthesizeVoicePlan(mesId, outerSwipeId, planSwipeId) {
+    const pb = configManager.getVoiceConfig()?.playback || {};
+    if (pb.autoSynthesizeOnPlan !== true) return;
+    synthesizeFloorSlots(mesId, outerSwipeId, planSwipeId, {
+        autoPlay: pb.autoPlayOnSynthesize === true,
+    }).catch((err) => warnLog(LOG_TAG, '自动合成配音失败:', err));
+}
+
+/**
  * 创建保存回调（供调试面板"保存"按钮调用）
  * @param {Object} ctx 生成上下文
  * @param {Object} [ctx] 扩展字段
  */
 function _createSaveCallback(ctx) {
     return async (saveMode) => {
-        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs, model, extraImageTarget } = ctx;
+        const { mesId, swipeId, generatorName, isModule, extracted, text, chatKey, recordId, promptIds, floorAnchor, floorAnchorFloor, refs, externalRefs, model, extraImageTarget, extraVoiceTarget } = ctx;
         const isImage = generatorName === IMAGE_GEN_NAME;
+        const isVoice = generatorName === VOICE_GEN_NAME;
 
         // 聊天归属校验：生成时的聊天 ≠ 当前聊天 → 拒绝保存（避免写错聊天文件），不破坏 pending 可稍后重试
         if (chatKey && chatKey !== _getChatKey()) {
@@ -614,6 +697,57 @@ function _createSaveCallback(ctx) {
                     showToast(`已保存 ${built.plan.slots.length} 个槽位（${built.warnings[0]}）`, 'warning');
                 }
                 infoLog(LOG_TAG, `保存配图方案到 floor：mesId=${mesId}, target=${extraImageTarget?.genName || IMAGE_GEN_NAME}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}`);
+            } else if (isVoice) {
+                const prevVoiceSlots = mode === 'overwrite'
+                    ? (extraVoiceTarget?.genName
+                        ? (getExtraActiveVoicePlan(mesId, extraVoiceTarget.genName, extraVoiceTarget.outerSwipeId ?? oSwipe, extraVoiceTarget.extraVersionId)?.plan?.slots || null)
+                        : (getActiveVoicePlan(mesId, oSwipe)?.plan?.slots || null))
+                    : null;
+                const built = _parseAndBuildVoicePlan(rawText, mesId, promptIds?.length ? promptIds : null, {
+                    preserveFromSlots: prevVoiceSlots,
+                    preserveOnlyWhenExplicitId: false,
+                    extraVoiceTarget,
+                });
+                if (built.plan.slots.length === 0) {
+                    const msg = `保存失败：未解析到有效配音槽位（${built.errors[0] || '请检查 <ccore_voice> 与 [line|...] 标签'}）`;
+                    showToast(msg, 'error');
+                    return;
+                }
+                if (extraVoiceTarget?.genName) {
+                    targetInnerSwipe = saveExtraVoicePlan(
+                        mesId,
+                        extraVoiceTarget.genName,
+                        extraVoiceTarget.outerSwipeId ?? oSwipe,
+                        extraVoiceTarget.extraVersionId,
+                        built.plan,
+                        { mode },
+                    );
+                } else if (mode === 'overwrite') {
+                    targetInnerSwipe = getActiveGeneratorSwipe(mesId, VOICE_GEN_NAME, oSwipe);
+                    const ok = writeGeneratorVersion(mesId, VOICE_GEN_NAME, oSwipe, targetInnerSwipe, built.plan);
+                    if (!ok) {
+                        targetInnerSwipe = appendGeneratorVersion(mesId, VOICE_GEN_NAME, oSwipe, built.plan);
+                    }
+                } else {
+                    targetInnerSwipe = appendGeneratorVersion(mesId, VOICE_GEN_NAME, oSwipe, built.plan);
+                }
+                if (targetInnerSwipe < 0) {
+                    const targetDesc = extraVoiceTarget?.genName ? `番外 ${extraVoiceTarget.genName}` : VOICE_GEN_NAME;
+                    const msg = `保存失败：楼层 ${mesId} ${targetDesc} 无法写入配音方案`;
+                    errorLog(LOG_TAG, msg);
+                    showToast(msg, 'error');
+                    return;
+                }
+                if (built.preservedAudioSlotCount > 0 || built.warnings.length > 0) {
+                    const parts = [`已保存 ${built.plan.slots.length} 条配音槽位`];
+                    if (built.preservedAudioSlotCount > 0) parts.push(`已继承 ${built.preservedAudioSlotCount} 个槽位旧语音`);
+                    if (built.warnings.length > 0) parts.push(built.warnings[0]);
+                    showToast(parts.join('，'), built.warnings.length > 0 ? 'warning' : 'success');
+                }
+                infoLog(LOG_TAG, `保存配音方案到 floor：mesId=${mesId}, target=${extraVoiceTarget?.genName || VOICE_GEN_NAME}, outerSwipe=${oSwipe}, innerSwipe=${targetInnerSwipe}, slots=${built.plan.slots.length}, preserved=${built.preservedAudioSlotCount}`);
+                if (!extraVoiceTarget?.genName) {
+                    _maybeAutoSynthesizeVoicePlan(mesId, oSwipe, targetInnerSwipe);
+                }
             } else {
                 // 追加：空 promptIds 不写（清 meta）；覆盖：空 promptIds 也要写（清掉旧来源）
                 const meta = _buildVersionMeta(promptIds?.length ? promptIds : null, floorAnchor, floorAnchorFloor, refs, externalRefs, model);
@@ -704,6 +838,12 @@ function _createLoadCurrentCallback(ctx) {
             const plan = readGeneratorVersion(mesId, IMAGE_GEN_NAME, swipeId, active);
             if (!plan) return '';
             return plan.text || formatImagePlanSummary(plan);
+        }
+        if (generatorName === VOICE_GEN_NAME) {
+            const active = getActiveGeneratorSwipe(mesId, VOICE_GEN_NAME, swipeId);
+            const plan = readGeneratorVersion(mesId, VOICE_GEN_NAME, swipeId, active);
+            if (!plan) return '';
+            return plan.text || formatVoicePlanSummary(plan);
         }
         // 非模块生成内容也在 floor，读当前激活版本
         const active = getActiveGeneratorSwipe(mesId, generatorName, swipeId);
@@ -999,8 +1139,12 @@ export const moduleAiGenerator = {
 
         const isModule = generatorName === 'modules';
         const isImage = generatorName === IMAGE_GEN_NAME;
+        const isVoice = generatorName === VOICE_GEN_NAME;
         const extraImageTarget = (isImage && options.extraImageTarget && typeof options.extraImageTarget === 'object' && options.extraImageTarget.genName)
             ? options.extraImageTarget
+            : null;
+        const extraVoiceTarget = (isVoice && options.extraVoiceTarget && typeof options.extraVoiceTarget === 'object' && options.extraVoiceTarget.genName)
+            ? options.extraVoiceTarget
             : null;
         // 本次生成引用的番外坐标收集器：开始前清空（宏展开发生在 _beginGenContext 之前，不能在那里清）
         resetGenerationContextExtraRefs();
@@ -1079,7 +1223,7 @@ export const moduleAiGenerator = {
         let imageModuleFilterNames = null;
         let imageMacroCtx = null;
 
-        if (!isModule && !isImage) {
+        if (!isModule && !isImage && !isVoice) {
             // 其他生成内容：从 generator_config 查找提示词
             generator = configManager.getGeneratorByName(generatorName);
             if (!generator) {
@@ -1301,6 +1445,104 @@ export const moduleAiGenerator = {
                 moduleFilterMode: promptCfg.moduleFilterMode,
                 suppressFormalPrompt: imageSuppressFormalPrompt,
             });
+        } else if (isVoice) {
+            await Promise.all([promptLibraryStore.ready(), voiceProfileStore.ready(), imageCharacterStore.ready()]);
+            await ensureDefaultVoicePromptGroup();
+            const voiceCfg = configManager.getVoiceConfig();
+            const promptCfg = voiceCfg?.prompt || {};
+            const targetLanguage = resolveEffectiveVoiceTargetLanguage(voiceCfg, voiceProfileStore.getCurrentBindingContext()?.cardKey);
+            const includeNarration = Boolean(promptCfg.includeNarration);
+            const provider = String(voiceCfg?.provider || 'fish').trim().toLowerCase();
+            const activeVoicesRes = voiceProfileStore.getActiveVoices();
+            const hasBinding = activeVoicesRes.source === 'chat' || activeVoicesRes.source === 'card';
+            const rawCatalogVoices = hasBinding
+                ? activeVoicesRes.voices
+                : voiceProfileStore.getVoices();
+            const catalogVoices = rawCatalogVoices.filter(v => isVoiceProfileConfigured(v, provider));
+            const voiceLibText = formatVoiceLibCatalog(catalogVoices);
+
+            imageRecentFloors = Number.isFinite(Number(promptCfg.recentFloors)) ? Math.max(0, Math.trunc(Number(promptCfg.recentFloors))) : 1;
+            imageSuppressFormalPrompt = promptCfg.suppressModulePrompt !== false;
+            if (promptCfg.moduleFilterMode === 'none') {
+                imageModuleFilterNames = [];
+            } else if (promptCfg.moduleFilterMode === 'selected') {
+                imageModuleFilterNames = Array.isArray(promptCfg.selectedModules) ? [...promptCfg.selectedModules] : [];
+            } else {
+                imageModuleFilterNames = null;
+            }
+
+            const defaultCand = resolveDefaultVoicePrompt();
+            let baseTemplate = defaultCand?.content || defaultCand?.prompt || '';
+            let entryRole = defaultCand?.role || '';
+            if (!baseTemplate) {
+                const entryId = String(promptCfg.promptEntryId || '').trim();
+                if (entryId) {
+                    const hit = promptLibraryStore.findPromptInLibrary(entryId);
+                    if (hit?.prompt?.content) {
+                        baseTemplate = String(hit.prompt.content);
+                        entryRole = promptLibraryStore.resolvePromptRole(hit.prompt, hit.group) || '';
+                        promptIds = [entryId];
+                    }
+                }
+            }
+            if (!baseTemplate && String(promptCfg.systemPrompt || '').trim()) {
+                baseTemplate = String(promptCfg.systemPrompt).trim();
+            }
+            if (!baseTemplate) {
+                baseTemplate = buildDefaultVoicePlanPrompt({
+                    targetLanguage,
+                    includeNarration,
+                    voiceLibText,
+                });
+            }
+
+            if (Array.isArray(selectedPromptIds)) {
+                promptIds = selectedPromptIds.filter(Boolean);
+            } else if (defaultCand?.promptId) {
+                promptIds = [defaultCand.promptId];
+            }
+            activePostActionPrompt = Array.isArray(selectedPromptIds) && selectedPromptIds.length
+                ? (promptLibraryStore.findPromptInLibrary(selectedPromptIds[0])?.prompt || null)
+                : (defaultCand || null);
+
+            if (!hasExplicitModuleDataAnchor) {
+                effectiveModuleDataAnchor = 'current';
+            }
+
+            const targetVoiceMesId = extraVoiceTarget ? (extraVoiceTarget.mesId ?? truncateToMesId) : truncateToMesId;
+            const targetVoiceOuterSwipe = extraVoiceTarget
+                ? (extraVoiceTarget.outerSwipeId ?? (chat?.[targetVoiceMesId]?.swipe_id ?? 0))
+                : (chat?.[truncateToMesId]?.swipe_id ?? 0);
+            const activeVoicePlanHit = extraVoiceTarget
+                ? getExtraActiveVoicePlan(
+                    targetVoiceMesId,
+                    extraVoiceTarget.genName,
+                    targetVoiceOuterSwipe,
+                    extraVoiceTarget.extraVersionId,
+                )
+                : getActiveVoicePlan(truncateToMesId, targetVoiceOuterSwipe);
+            const currentPlanText = activeVoicePlanHit?.plan?.slots?.length
+                ? serializeVoicePlanToTags(activeVoicePlanHit.plan)
+                : '';
+            const expandVars = { voiceLibText, targetLanguage, includeNarration, currentPlanText };
+            if (mode === 'raw') {
+                const rawSrc = effectiveRawSystemPrompt || baseTemplate;
+                effectiveRawSystemPrompt = expandVoicePlanPlaceholders(rawSrc, expandVars);
+            } else {
+                const pipeSrc = effectivePipelineModifier || baseTemplate;
+                effectivePipelineModifier = expandVoicePlanPlaceholders(pipeSrc, expandVars);
+            }
+            if (!fallbackPromptRole) {
+                effectivePromptRole = defaultCand?.role || entryRole || 'user';
+            }
+            debugLog(LOG_TAG, '正文配音规划提示词已解析', {
+                promptId: defaultCand?.promptId || '(内置默认)',
+                targetLanguage,
+                includeNarration,
+                voicesCount: catalogVoices.length,
+                recentFloors: imageRecentFloors,
+                suppressFormalPrompt: imageSuppressFormalPrompt,
+            });
         } else {
             // 模块生成：preset 已在上方按模块 scope 解析（显式 options.presetName 优先）
             effectivePresetName = effectivePresetName || null;
@@ -1323,9 +1565,10 @@ export const moduleAiGenerator = {
                 return { success: false, text: '', debug: null, storedCount: 0 };
             }
 
-            // 用户提示词：番外配图直接发番外正文；其余走模板或楼层正文拼接
-            const userPrompt = extraImageTarget
-                ? String(extraImageTarget.sourceText || '')
+            const extraStoryTarget = extraImageTarget || extraVoiceTarget;
+            // 用户提示词：番外配图/配音直接发番外正文；其余走模板或楼层正文拼接
+            const userPrompt = extraStoryTarget
+                ? String(extraStoryTarget.sourceText || '')
                 : (rawUserPrompt
                     ? rawUserPrompt
                     : messages.map(m =>
@@ -1349,7 +1592,7 @@ export const moduleAiGenerator = {
             const expandedRawSystemPrompt = _expandPromptMacros(
                 effectiveRawSystemPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra);
             // 默认用户提示词是楼层正文拼接，正文里的宏交给模型原样看待，不在这里展开
-            const expandedRawUserPrompt = (!extraImageTarget && rawUserPrompt)
+            const expandedRawUserPrompt = (!extraImageTarget && !extraVoiceTarget && rawUserPrompt)
                 ? _expandPromptMacros(userPrompt, macroMesId, macroGenName, macroSourceSwipe, isContinueMode, true, macroExtra)
                 : userPrompt;
 
@@ -1393,10 +1636,10 @@ export const moduleAiGenerator = {
                 pushAsLastUser,
                 customApi,
                 responseLength,
-                ...(extraImageTarget
+                ...((extraImageTarget || extraVoiceTarget)
                     ? {
-                        replaceChatWithText: String(extraImageTarget.sourceText || ''),
-                        syntheticStoryName: extraImageTarget.displayName || extraImageTarget.genName || 'Assistant',
+                        replaceChatWithText: String((extraImageTarget || extraVoiceTarget).sourceText || ''),
+                        syntheticStoryName: (extraImageTarget || extraVoiceTarget).displayName || (extraImageTarget || extraVoiceTarget).genName || 'Assistant',
                     }
                     : (imageRecentFloors > 0 ? { recentFloors: imageRecentFloors } : {})),
                 // 指定 ST OpenAI 预设（dryRun 组装时临时使用；空=用当前预设）
@@ -1543,6 +1786,23 @@ export const moduleAiGenerator = {
                 };
             }
 
+            let parsedVoiceResult = null;
+            if (isVoice && result.text) {
+                const firstMesId = messages[0]?.mesId;
+                parsedVoiceResult = _parseAndBuildVoicePlan(result.text, firstMesId, promptIds?.length ? promptIds : null, {
+                    preserveFromSlots: null,
+                    preserveOnlyWhenExplicitId: false,
+                    extraVoiceTarget,
+                });
+                extracted = {
+                    summary: parsedVoiceResult.summary,
+                    slotsCount: parsedVoiceResult.plan.slots.length,
+                    preservedAudioSlotCount: parsedVoiceResult.preservedAudioSlotCount,
+                    warnings: parsedVoiceResult.warnings,
+                    errors: parsedVoiceResult.errors,
+                };
+            }
+
             // 提示词返回后动作（postAction）：仅单条有文本且非 follow 时执行；handled=true 时跳过默认落盘逻辑
             let postActionResult = null;
             const rawPa = activePostActionPrompt?.postAction;
@@ -1550,10 +1810,11 @@ export const moduleAiGenerator = {
                 postActionResult = await executePromptPostAction(rawPa, {
                     text: result.text,
                     mesId: messages[0].mesId,
-                    outerSwipeId: extraImageTarget?.outerSwipeId ?? messages[0].activeSwipeId,
+                    outerSwipeId: extraImageTarget?.outerSwipeId ?? extraVoiceTarget?.outerSwipeId ?? messages[0].activeSwipeId,
                     generatorName,
                     prompt: activePostActionPrompt,
                     extraImageTarget,
+                    extraVoiceTarget,
                 });
                 if (postActionResult?.handled) {
                     if (postActionResult.ok) {
@@ -1595,6 +1856,34 @@ export const moduleAiGenerator = {
                         hasModules = false;
                         storedCount = 0;
                         showToast(`#${msg?.mesId} 未解析到有效配图槽位，未保存（请在生成记录中查看原文）`, 'warning');
+                    }
+                } else if (isVoice) {
+                    const msg = messages[0];
+                    if (msg && parsedVoiceResult && parsedVoiceResult.plan.slots.length > 0) {
+                        const newId = extraVoiceTarget
+                            ? saveExtraVoicePlan(msg.mesId, extraVoiceTarget.genName, extraVoiceTarget.outerSwipeId ?? msg.activeSwipeId, extraVoiceTarget.extraVersionId, parsedVoiceResult.plan, { mode: 'append' })
+                            : appendGeneratorVersion(msg.mesId, VOICE_GEN_NAME, msg.activeSwipeId, parsedVoiceResult.plan);
+                        if (newId >= 0) {
+                            storedCount = 1;
+                            hasModules = true;
+                            debugLog(LOG_TAG, `楼层 ${msg.mesId} 配音方案已存储（innerSwipe=${newId}, slots=${parsedVoiceResult.plan.slots.length}）`);
+                            if (parsedVoiceResult.preservedAudioSlotCount > 0 || parsedVoiceResult.warnings.length > 0) {
+                                const parts = [`已生成 ${parsedVoiceResult.plan.slots.length} 条配音槽位`];
+                                if (parsedVoiceResult.preservedAudioSlotCount > 0) parts.push(`已继承 ${parsedVoiceResult.preservedAudioSlotCount} 个槽位旧语音`);
+                                if (parsedVoiceResult.warnings.length > 0) parts.push(parsedVoiceResult.warnings[0]);
+                                showToast(parts.join('，'), parsedVoiceResult.warnings.length > 0 ? 'warning' : 'success');
+                            }
+                            if (!extraVoiceTarget) {
+                                _maybeAutoSynthesizeVoicePlan(msg.mesId, msg.activeSwipeId, newId);
+                            }
+                        } else {
+                            errorLog(LOG_TAG, `楼层 ${msg.mesId} 配音方案写入失败`);
+                            showToast(`楼层 ${msg.mesId} 配音方案写入失败`, 'error');
+                        }
+                    } else if (result.text) {
+                        hasModules = false;
+                        storedCount = 0;
+                        showToast(`#${msg?.mesId} 未解析到有效配音槽位，未保存（请在生成记录中查看原文）`, 'warning');
                     }
                 } else {
                     // ⚠️ 2026-08-18：模块提取已注释（_extractTopLevelModules），当前直接存 AI 回复原文；
@@ -1748,6 +2037,7 @@ export const moduleAiGenerator = {
                     externalRefs,        // 本次引用的跨聊天 module_data / 角色资料
                     model: String(result?.debug?.apiUsed?.model || runningDebugData?.apiUsed?.model || '').trim(),
                     ...(extraImageTarget ? { extraImageTarget } : {}),
+                    ...(extraVoiceTarget ? { extraVoiceTarget } : {}),
                 };
                 const key = _pendingKey(generatorName, mesId);
                 const records = pendingResults.get(key) || [];

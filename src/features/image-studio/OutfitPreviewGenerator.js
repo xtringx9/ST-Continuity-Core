@@ -636,7 +636,7 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
             );
             const fmt = generated.format || 'png';
             const dataUrl = `data:image/${fmt};base64,${generated.base64}`;
-            candidates.push({ ...generated, dataUrl, savedPath: '' });
+            candidates.push({ ...generated, dataUrl, savedPath: '', tryOnCharId: (genMode === 'tryon' && selectedCharId) ? selectedCharId : '' });
             activeCandIdx = candidates.length - 1;
             setStatus('生成完成，可继续试穿/微调或存入服装图库', 'ok');
             renderPreview();
@@ -671,7 +671,7 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
                 if (!uploaded?.path) throw new Error('上传返回路径为空');
                 cand.savedPath = uploaded.path;
             }
-            await onSavePreview?.({ path: cand.savedPath, setAsActive });
+            await onSavePreview?.({ path: cand.savedPath, setAsActive, tryOnCharId: cand.tryOnCharId || '' });
             renderPreview();
             setStatus(setAsActive ? '已存入图库并设为当前图' : '已存入图库', 'ok');
         } catch (err) {

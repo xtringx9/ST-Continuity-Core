@@ -2,6 +2,7 @@
 // 共用切段与锚点定位器（零 ST 依赖，规划期算 para 与渲染期定位段落 100% 共用）。
 
 export const IMAGE_CARD_ATTR = 'data-ccore-image-card';
+export const VOICE_CARD_ATTR = 'data-ccore-voice-card';
 
 const BLOCK_LEAF_TAGS = new Set([
     'P', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'FIGURE', 'TABLE',
@@ -9,7 +10,16 @@ const BLOCK_LEAF_TAGS = new Set([
 const BLOCK_CONTAINER_TAGS = new Set([
     'DIV', 'SECTION', 'ARTICLE', 'ASIDE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'UL', 'OL', 'DETAILS',
 ]);
-const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
+
+function isHiddenDomElement(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (typeof node.hasAttribute === 'function' && node.hasAttribute('hidden')) return true;
+    const styleAttr = typeof node.getAttribute === 'function' ? String(node.getAttribute('style') || '') : '';
+    if (/display\s*:\s*none/i.test(styleAttr)) return true;
+    if (node.style && node.style.display === 'none') return true;
+    return false;
+}
 
 /**
  * 折叠空白并统一换行符，用于常规文本对比
@@ -31,6 +41,16 @@ export function normalizeFuzzyText(text) {
         .replace(/\.{3,}/g, '…')
         .replace(/[“”「」『』]/g, '"')
         .replace(/[‘’]/g, "'");
+}
+
+/**
+ * 去除行内 Markdown 样式符号（如包围心声/斜体的 *、_、`、~），避免渲染后匹配不上
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripInlineMarkdownSymbols(text) {
+    if (typeof text !== 'string') return '';
+    return text.replace(/[*_`~]+/g, '');
 }
 
 /**
@@ -101,12 +121,12 @@ export function splitPlainTextToParagraphs(rawText) {
     }));
 }
 
-function isImageCardNode(node) {
+function isInjectedCardNode(node) {
     return !!(
         node
         && node.nodeType === 1
         && typeof node.hasAttribute === 'function'
-        && node.hasAttribute(IMAGE_CARD_ATTR)
+        && (node.hasAttribute(IMAGE_CARD_ATTR) || node.hasAttribute(VOICE_CARD_ATTR))
     );
 }
 
@@ -123,9 +143,9 @@ function hasDirectBlockChildren(el) {
     const children = el?.childNodes || [];
     for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        if (child.nodeType !== 1 || isImageCardNode(child)) continue;
+        if (child.nodeType !== 1 || isInjectedCardNode(child)) continue;
         const tag = getTagName(child);
-        if (SKIP_TAGS.has(tag)) continue;
+        if (SKIP_TAGS.has(tag) || isHiddenDomElement(child)) continue;
         if (isBlockElement(child) || hasDirectBlockChildren(child)) {
             return true;
         }
@@ -149,7 +169,7 @@ export function collectPlainTextFromNode(root) {
                 acceptNode(node) {
                     if (node.nodeType === 1) {
                         const tag = getTagName(node);
-                        if (SKIP_TAGS.has(tag) || isImageCardNode(node)) {
+                        if (SKIP_TAGS.has(tag) || isInjectedCardNode(node) || isHiddenDomElement(node)) {
                             return NodeFilter.FILTER_REJECT;
                         }
                         if (tag === 'BR') return NodeFilter.FILTER_ACCEPT;
@@ -182,7 +202,7 @@ export function collectPlainTextFromNode(root) {
         }
         if (node.nodeType !== 1) return;
         const tag = getTagName(node);
-        if (SKIP_TAGS.has(tag) || isImageCardNode(node)) return;
+        if (SKIP_TAGS.has(tag) || isInjectedCardNode(node) || isHiddenDomElement(node)) return;
         if (tag === 'BR') {
             parts.push('\n');
             return;
@@ -254,10 +274,10 @@ export function extractDomParagraphs(rootEl) {
         const children = container.childNodes || [];
         for (let i = 0; i < children.length; i++) {
             const child = children[i];
-            if (isImageCardNode(child)) continue;
+            if (isInjectedCardNode(child)) continue;
             if (child.nodeType === 1) {
                 const tag = getTagName(child);
-                if (SKIP_TAGS.has(tag)) continue;
+                if (SKIP_TAGS.has(tag) || isHiddenDomElement(child)) continue;
 
                 if (tag === 'BR') {
                     flushInlineGroup(inlineNodes);
@@ -344,7 +364,24 @@ export function findAllQuoteMatches(paragraphs, quote) {
             from = idx + Math.max(1, normQuote.length);
         }
     }
-    return fuzzyHits;
+    if (fuzzyHits.length > 0) return fuzzyHits;
+
+    // Pass 3: 剥离行内 Markdown 符号（如 ）* / *心声*）后再次归一化匹配
+    const mdCleanQuote = normalizeFuzzyText(stripInlineMarkdownSymbols(rawQuote));
+    if (!mdCleanQuote) return [];
+    const mdHits = [];
+    for (let i = 0; i < list.length; i++) {
+        const mdCleanText = normalizeFuzzyText(stripInlineMarkdownSymbols(String(list[i]?.text || '')));
+        if (!mdCleanText) continue;
+        let from = 0;
+        while (from < mdCleanText.length) {
+            const idx = mdCleanText.indexOf(mdCleanQuote, from);
+            if (idx === -1) break;
+            mdHits.push({ paraIndex: i, offset: idx, fuzzy: true });
+            from = idx + Math.max(1, mdCleanQuote.length);
+        }
+    }
+    return mdHits;
 }
 
 /**
@@ -355,7 +392,8 @@ export function findAllQuoteMatches(paragraphs, quote) {
  */
 export function locateAnchorInParagraphs(paragraphs, anchor = {}) {
     const list = Array.isArray(paragraphs) ? paragraphs : [];
-    const at = anchor?.at === 'before' ? 'before' : 'after';
+    const rawAt = String(anchor?.at || '').trim().toLowerCase();
+    const at = rawAt === 'before' ? 'before' : (rawAt === 'inside' ? 'inside' : 'after');
     const rawOcc = Number(anchor?.occurrence);
     const occurrence = Number.isInteger(rawOcc) && rawOcc >= 0 ? rawOcc : 0;
 
@@ -409,7 +447,8 @@ export function locateAnchorInParagraphs(paragraphs, anchor = {}) {
 export function computeAnchorForQuote(paragraphs, quote, at = 'after', preferredOccurrence = undefined) {
     const list = Array.isArray(paragraphs) ? paragraphs : [];
     const cleanQuote = typeof quote === 'string' ? quote.trim() : '';
-    const safeAt = at === 'before' ? 'before' : 'after';
+    const rawAt = String(at || '').trim().toLowerCase();
+    const safeAt = rawAt === 'before' ? 'before' : (rawAt === 'inside' ? 'inside' : 'after');
     const hasPref = Number.isInteger(preferredOccurrence) && preferredOccurrence >= 0;
     const occ = hasPref ? preferredOccurrence : 0;
 

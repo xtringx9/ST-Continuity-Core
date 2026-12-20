@@ -2,7 +2,7 @@ import { IframeModal } from '../../shared/IframeModal.js';
 import configManager from '../../singleton/configManager.js';
 import { initModuleEditor, syncModuleTheme } from '../module-editor/ModuleEditor.js';
 import { refreshCharacterBinding } from '../module-editor/CharacterBinding.js';
-import { initImageStudio, syncNaiTheme, syncNaiPresetData } from '../image-studio/ImageStudio.js';
+import { initImageStudio, syncNaiTheme, syncNaiPresetData, switchImageStudioTab } from '../image-studio/ImageStudio.js';
 import { initChatReader, syncChatReaderTheme } from '../chat-reader/ChatReader.js';
 import { warnLog, infoLog } from '../../utils/logger.js';
 import { openContextBottomAsModal, closeContextBottomModal, isInChatPage } from '../../core/contextBottomUI.js';
@@ -131,6 +131,19 @@ export class EntryButton {
             if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
         };
         window.addEventListener('ccore-image-config-changed', this._imageConfigListener);
+        if (this._voiceConfigListener) {
+            window.removeEventListener('ccore-voice-config-changed', this._voiceConfigListener);
+        }
+        this._voiceConfigListener = () => {
+            this._updateMenuVisibility?.();
+            if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
+            if (this.naiPresetIframe?.contentDocument) {
+                syncNaiPresetData(this.naiPresetIframe.contentDocument);
+            }
+        };
+        window.addEventListener('ccore-voice-config-changed', this._voiceConfigListener);
+        window.ccoreOpenMediaStudio = (tab = '', opts = {}) => this._openNaiPresetDrawer(tab, opts);
+        window.ccoreOpenVoiceStudio = () => this._openNaiPresetDrawer('view-characters', { charTab: 'voice' });
 
         // 整插件总开关关闭时，一律不显示任何入口或独立按钮。
         if (!config.enabled) {
@@ -201,6 +214,10 @@ export class EntryButton {
         if (this._imageConfigListener) {
             window.removeEventListener('ccore-image-config-changed', this._imageConfigListener);
             this._imageConfigListener = null;
+        }
+        if (this._voiceConfigListener) {
+            window.removeEventListener('ccore-voice-config-changed', this._voiceConfigListener);
+            this._voiceConfigListener = null;
         }
         if (this._fabLayoutListener) {
             window.removeEventListener('resize', this._fabLayoutListener);
@@ -352,10 +369,10 @@ export class EntryButton {
      * 打开「智绘姬NAI预设切换」抽屉（左侧）。
      * 菜单项与独立按钮共用同一入口。
      */
-    _openNaiPresetDrawer() {
+    _openNaiPresetDrawer(targetTab = '', opts = {}) {
         this._ensureOnlyOneModal('nai-preset');
         const pageUrl = `${this.extensionPath}/src/features/image-studio/index.html`;
-        this.naiPresetModal.open(pageUrl, '文生图工作台', {
+        this.naiPresetModal.open(pageUrl, '多媒体工作台', {
             variant: 'drawer-left',
             keepAlive: true,
             onLoad: (iframe) => {
@@ -367,6 +384,7 @@ export class EntryButton {
                         closeBtn.addEventListener('click', () => this.naiPresetModal.close());
                     }
                     initImageStudio(doc);
+                    if (targetTab) switchImageStudioTab(doc, targetTab, opts);
                 }
             }
         });
@@ -374,6 +392,9 @@ export class EntryButton {
         syncNaiTheme(this.naiPresetIframe?.contentDocument);
         // 同时重读智绘姬数据层（当前预设 / 列表），让外部改动即时反映到本页
         syncNaiPresetData(this.naiPresetIframe?.contentDocument);
+        if (targetTab && this.naiPresetIframe?.contentDocument) {
+            switchImageStudioTab(this.naiPresetIframe.contentDocument, targetTab, opts);
+        }
     }
 
     /**
@@ -381,7 +402,7 @@ export class EntryButton {
      * 显示在 Cc 原嵌入式位置（#leftSendForm），点击直接打开抽屉，不带 Cc 菜单。
      */
     _createStandaloneNaiPresetButton() {
-        this._createStandaloneButton('continuity-nai-preset-standalone', 'fa-palette', '文生图工作台', () => this._openNaiPresetDrawer());
+        this._createStandaloneButton('continuity-nai-preset-standalone', 'fa-palette', '多媒体工作台', () => this._openNaiPresetDrawer());
     }
 
     /**
@@ -575,7 +596,7 @@ export class EntryButton {
             { action: 'summary', icon: 'fa-table-list', title: '模块汇总' },
             { action: 'mobile', icon: 'fa-mobile-screen', title: '手机模式' },
             { action: 'history', icon: 'fa-clock-rotate-left', title: '生成记录' },
-            { action: 'nai-preset', icon: 'fa-palette', title: '文生图工作台' },
+            { action: 'nai-preset', icon: 'fa-photo-film', title: '多媒体工作台' },
         ];
 
         items.forEach(item => {

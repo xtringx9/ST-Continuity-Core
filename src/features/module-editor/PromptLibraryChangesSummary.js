@@ -59,7 +59,15 @@ function formatPostActionSummary(value) {
     if (norm.type === 'save_generator') {
         extras.push(`目标: ${norm.targetGenerator || '当前任务'}`);
     }
-    if (norm.type === 'image_plan_merge') {
+    if (norm.type === 'image_slot_update' || norm.type === 'voice_slot_update') {
+        return label;
+    }
+    if (norm.type === 'voice_plan_merge') {
+        const modeText = norm.writeMode === 'replace_by_id'
+            ? '按槽位 ID 原地合并'
+            : (norm.writeMode === 'append_linked' ? '保留旧方案并关联共享语音' : '追加槽位');
+        extras.push(modeText);
+    } else if (norm.type === 'image_plan_merge') {
         extras.push(norm.writeMode === 'replace_by_id' ? '按槽位 ID 覆盖' : '追加槽位');
     } else if (norm.type === 'save_generator' || norm.type === 'module_update') {
         extras.push(norm.writeMode === 'overwrite' ? '覆盖' : '追加');

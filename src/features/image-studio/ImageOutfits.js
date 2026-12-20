@@ -22,6 +22,7 @@ import {
     getImageCharacterStore,
     getCurrentBindingContext,
     listKnownHostCards,
+    upsertCharacter,
     removeOutfitFromAllCharacters,
     saveImageCharacterStoreNow,
 } from '../../singleton/imageCharacterStore.js';
@@ -31,6 +32,7 @@ import {
     OUTFIT_FIELDS,
     createOutfitId,
     normalizeOutfitEntry,
+    setOutfitPreviewCharLink,
     listOutfitGroups,
     resolveActiveOutfitIds,
     inspectBindingsAgainstCards,
@@ -1395,7 +1397,7 @@ function renderOutfitDetail() {
     const fileInput = detailEl.querySelector('[data-el="preview-file"]');
     const dropBox = detailEl.querySelector('[data-act="preview-drop"]');
 
-    const addPreviewToDraft = async (newPath, setAsActive = true) => {
+    const addPreviewToDraft = async (newPath, setAsActive = true, tryOnCharId = '') => {
         if (!newPath || !draftOutfit) return;
         const wasThisItemDirty = isItemDirty(draftOutfit.id);
         const existsInStore = getImageOutfitStore().outfits.some(o => o && o.id === draftOutfit.id);
@@ -1404,6 +1406,24 @@ function renderOutfitDetail() {
         if (!nextPaths.includes(newPath)) nextPaths.push(newPath);
         draftOutfit.previewPaths = nextPaths;
         if (setAsActive || !draftOutfit.previewPath) draftOutfit.previewPath = newPath;
+
+        const cleanTryOnCharId = String(tryOnCharId || '').trim();
+        let linkedCharName = '';
+        if (cleanTryOnCharId) {
+            setOutfitPreviewCharLink(draftOutfit, newPath, cleanTryOnCharId);
+            const targetChar = (getImageCharacterStore().characters || []).find(c => c && c.id === cleanTryOnCharId);
+            if (targetChar) {
+                linkedCharName = targetChar.name || '';
+                const curOutfitIds = Array.isArray(targetChar.outfitIds) ? targetChar.outfitIds : [];
+                if (draftOutfit.id && !curOutfitIds.includes(draftOutfit.id)) {
+                    upsertCharacter({
+                        ...targetChar,
+                        outfitIds: [...curOutfitIds, draftOutfit.id],
+                    });
+                    saveImageCharacterStoreNow().catch(() => {});
+                }
+            }
+        }
 
         if (!wasThisItemDirty && existsInStore && !getImageOutfitStoreError()) {
             try {
@@ -1415,7 +1435,8 @@ function renderOutfitDetail() {
                 draftOutfit = savedClone;
                 renderOutfitList();
                 renderOutfitDetail();
-                showToast(doc, `已存入服装图库（共 ${saved.previewPaths.length} 张）`, 'success');
+                const linkTip = linkedCharName ? `，已关联试穿角色「${linkedCharName}」` : '';
+                showToast(doc, `已存入服装图库（共 ${saved.previewPaths.length} 张）${linkTip}`, 'success');
                 return;
             } catch (err) {
                 errorLog('[ImageOutfits] 自动保存预览图失败:', err);
@@ -1504,7 +1525,7 @@ function renderOutfitDetail() {
     detailEl.querySelector('[data-act="preview-generate"]')?.addEventListener('click', () => {
         openOutfitPreviewGenerator(doc, {
             outfit: draftOutfit,
-            onSavePreview: ({ path, setAsActive }) => addPreviewToDraft(path, setAsActive),
+            onSavePreview: ({ path, setAsActive, tryOnCharId }) => addPreviewToDraft(path, setAsActive, tryOnCharId),
         });
     });
 

@@ -537,6 +537,7 @@ export function normalizeCharacterEntry(rawChar) {
         group,
         extendsCharId,
         aliases,
+        imageEnabled: src.imageEnabled !== false,
         avatarPath,
         avatarPaths,
         outfitIds,

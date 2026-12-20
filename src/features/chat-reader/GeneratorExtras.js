@@ -38,6 +38,35 @@ import {
 } from '../../services/image/extraImageStore.js';
 import { renderExtraInlineImagesInContainer } from '../../services/image/extraInlineImageRenderer.js';
 import {
+    EXTRA_VOICE_UPDATED_EVENT,
+    getExtraActiveVoicePlan,
+    readExtraVoicePlanVersion,
+    saveExtraVoicePlan,
+    setActiveExtraVoicePlanSwipe,
+    writeExtraVoicePlanVersion,
+    deleteExtraVoicePlanVersion,
+    addSlotToExtraVoicePlan,
+} from '../../services/voice/extraVoiceStore.js';
+import { mergeVoicePlansAppendCore, mergeVoicePlansBySlotIdCore } from '../../services/postActionCore.js';
+import {
+    EXTRA_VOICE_STATE_EVENT,
+    deleteExtraPlanDiskAudios,
+    getExtraVoiceBatchState,
+    abortExtraVoiceBatch,
+    synthesizeEmptyExtraVoiceSlots,
+    playExtraVoicePlanSequence,
+    isExtraVoiceSequencePlaying,
+    stopExtraVoiceSequence,
+} from '../../services/voice/extraVoiceService.js';
+import { isSlotVoiceConfigured } from '../../services/voice/slotVoiceService.js';
+import { renderExtraInlineVoicesInContainer } from '../../services/voice/extraInlineVoiceRenderer.js';
+import { VOICE_PLAYBACK_EVENT } from '../../services/voice/voicePlayer.js';
+import { parseVoicePlanText, preserveAudiosOnEditedSlots } from '../../services/voice/voicePlanParser.js';
+import { openVoiceSlotEditor } from '../../ui/voiceSlotEditorModal.js';
+import voiceProfileStore from '../../singleton/voiceProfileStore.js';
+import { resolveEffectiveVoiceTargetLanguage } from '../../config/voiceConfigTemplate.js';
+import { VOICE_GEN_NAME } from '../../core/floorModuleStore.js';
+import {
     getExtraBatchGenState,
     abortExtraBatchGeneration,
     generateEmptyExtraSlots,
@@ -133,6 +162,15 @@ let imgVerNextBtn = null;
 let imgPlanBtn = null;
 let imgManageBtn = null;
 let imgGenEmptyBtn = null;
+let voiceMenuEl = null;
+let voiceVerRowEl = null;
+let voiceVerPrevBtn = null;
+let voiceVerLabelEl = null;
+let voiceVerNextBtn = null;
+let voicePlanBtn = null;
+let voiceManageBtn = null;
+let voiceGenEmptyBtn = null;
+let voiceSeqBtn = null;
 let remapBarEl = null;
 let remapLabelEl = null;
 let remapSelectEl = null;
@@ -219,6 +257,9 @@ function bindFloorUpdates() {
     window.addEventListener(FLOOR_MODULES_UPDATED_EVENT, onFloorModulesUpdated);
     window.addEventListener(EXTRA_IMAGE_UPDATED_EVENT, onExtraImageUpdated);
     window.addEventListener(IMAGE_SLOT_STATE_EVENT, onExtraImageSlotState);
+    window.addEventListener(EXTRA_VOICE_UPDATED_EVENT, onExtraVoiceUpdated);
+    window.addEventListener(EXTRA_VOICE_STATE_EVENT, onExtraVoiceStateChanged);
+    window.addEventListener(VOICE_PLAYBACK_EVENT, onExtraVoicePlaybackChanged);
 }
 
 function getActiveEntryAndVersion() {
@@ -260,6 +301,47 @@ function onExtraImageSlotState(ev) {
         && String(d.extraTarget.extraVersionId) === String(version.id)
     ) {
         rerenderActiveExtraReader();
+    }
+}
+
+function onExtraVoiceUpdated(ev) {
+    if (!doc || !isCurrentChat || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const d = ev?.detail;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version || !d) return;
+    if (d.mesId === entry.mesId && d.genName === entry.genName && String(d.extraVersionId) === String(version.id)) {
+        rerenderActiveExtraReader();
+    }
+}
+
+function onExtraVoiceStateChanged(ev) {
+    if (!doc || !isCurrentChat || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const d = ev?.detail;
+    if (!d) return;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version) return;
+    if (d.mesId === entry.mesId && d.genName === entry.genName && String(d.extraVersionId) === String(version.id)) {
+        rerenderActiveExtraReader();
+    }
+}
+
+function onExtraVoicePlaybackChanged() {
+    if (!doc || !isCurrentChat || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version) return;
+    const articleEl = bodyEl?.querySelector('.ccore-article');
+    if (articleEl && getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id)?.plan?.slots?.length) {
+        renderExtraInlineVoicesInContainer(doc, articleEl, {
+            mesId: entry.mesId,
+            genName: entry.genName,
+            outerSwipeId: entry.outer,
+            extraVersionId: version.id,
+            sourceText: version.text,
+            onPlanChanged: () => rerenderActiveExtraReader(),
+        });
     }
 }
 
@@ -325,6 +407,15 @@ function bindDom() {
     imgPlanBtn = doc.getElementById('extras-img-plan-btn');
     imgManageBtn = doc.getElementById('extras-img-manage-btn');
     imgGenEmptyBtn = doc.getElementById('extras-img-gen-empty-btn');
+    voiceMenuEl = doc.getElementById('extras-voice-menu');
+    voiceVerRowEl = doc.getElementById('extras-voice-ver-row');
+    voiceVerPrevBtn = doc.getElementById('extras-voice-ver-prev');
+    voiceVerLabelEl = doc.getElementById('extras-voice-ver-label');
+    voiceVerNextBtn = doc.getElementById('extras-voice-ver-next');
+    voicePlanBtn = doc.getElementById('extras-voice-plan-btn');
+    voiceManageBtn = doc.getElementById('extras-voice-manage-btn');
+    voiceGenEmptyBtn = doc.getElementById('extras-voice-gen-empty-btn');
+    voiceSeqBtn = doc.getElementById('extras-voice-seq-btn');
     remapBarEl = doc.getElementById('extras-remap');
     remapLabelEl = doc.getElementById('extras-remap-label');
     remapSelectEl = doc.getElementById('extras-remap-target');
@@ -371,6 +462,18 @@ function bindDom() {
     imgPlanBtn?.addEventListener('click', openExtraImagePlanDialog);
     imgManageBtn?.addEventListener('click', openExtraImageManageDialog);
     imgGenEmptyBtn?.addEventListener('click', onExtraGenerateEmptyImagesClick);
+    voiceVerPrevBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stepActiveExtraVoicePlanVersion(-1);
+    });
+    voiceVerNextBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stepActiveExtraVoicePlanVersion(1);
+    });
+    voicePlanBtn?.addEventListener('click', openExtraVoicePlanDialog);
+    voiceManageBtn?.addEventListener('click', openExtraVoiceManageDialog);
+    voiceGenEmptyBtn?.addEventListener('click', onExtraGenerateEmptyVoicesClick);
+    voiceSeqBtn?.addEventListener('click', onExtraVoiceSequenceClick);
 
     // 「⋯」更多操作菜单：点菜单内按钮后收起（版本切换按钮除外）；点外部也收起
     doc.querySelectorAll('.extras-more-menu button').forEach((btn) => {
@@ -1622,7 +1725,7 @@ function renderReader(entry) {
         if (imgVerPrevBtn) imgVerPrevBtn.disabled = !isCurrentChat || planIds.length <= 1;
         if (imgVerNextBtn) imgVerNextBtn.disabled = !isCurrentChat || planIds.length <= 1;
     }
-    setModifyBtn(imgPlanBtn, '使用「生图」提示词组为当前番外 AI 规划配图');
+    setModifyBtn(imgPlanBtn, '使用「配图」提示词组为当前番外规划配图');
     setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
     if (imgGenEmptyBtn) {
         if (batchState?.running) {
@@ -1656,6 +1759,86 @@ function renderReader(entry) {
             sourceText: version.text,
             readOnly: !isCurrentChat,
             onRefresh: () => rerenderActiveExtraReader(),
+        });
+    }
+    const activeVoicePlan = isCurrentChat
+        ? getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id)
+        : null;
+    const voiceSlots = Array.isArray(activeVoicePlan?.plan?.slots) ? activeVoicePlan.plan.slots : [];
+    const voiceCfgNow = configManager.getVoiceConfig();
+    const voiceEmptyCount = voiceSlots.filter(s => s && s.slotId && (!Array.isArray(s.audios) || s.audios.length === 0) && isSlotVoiceConfigured(s, voiceCfgNow)).length;
+    const voiceSynthCount = voiceSlots.filter(s => Array.isArray(s?.audios) && s.audios.length > 0).length;
+    const voiceBatchState = (isCurrentChat && activeVoicePlan)
+        ? getExtraVoiceBatchState(entry.mesId, entry.genName, entry.outer, version.id, activeVoicePlan.planSwipeId)
+        : null;
+    const voiceSeqActive = (isCurrentChat && activeVoicePlan)
+        ? isExtraVoiceSequencePlaying(entry.mesId, entry.genName, entry.outer, version.id, activeVoicePlan.planSwipeId)
+        : false;
+    const voiceFeatureEnabled = Boolean(configManager.isVoiceEnabled());
+    if (voiceMenuEl) {
+        voiceMenuEl.hidden = !(voiceFeatureEnabled || voiceSlots.length > 0);
+    }
+    const voiceSummaryEl = voiceMenuEl?.querySelector('summary');
+    if (voiceSummaryEl) {
+        voiceSummaryEl.textContent = voiceBatchState?.running
+            ? `配音 ${voiceBatchState.done}/${voiceBatchState.total}`
+            : '配音';
+    }
+    const voicePlanIds = Array.isArray(activeVoicePlan?.planIds) ? activeVoicePlan.planIds : [];
+    if (voiceVerRowEl) {
+        const showVoiceVer = isCurrentChat && voicePlanIds.length > 0;
+        voiceVerRowEl.hidden = !showVoiceVer;
+        if (showVoiceVer && voiceVerLabelEl) {
+            const vIdx = Math.max(0, voicePlanIds.indexOf(activeVoicePlan.planSwipeId));
+            voiceVerLabelEl.textContent = `${vIdx + 1}/${voicePlanIds.length}`;
+        }
+        if (voiceVerPrevBtn) voiceVerPrevBtn.disabled = !isCurrentChat || voicePlanIds.length <= 1;
+        if (voiceVerNextBtn) voiceVerNextBtn.disabled = !isCurrentChat || voicePlanIds.length <= 1;
+    }
+    setModifyBtn(voicePlanBtn, '使用「配音」提示词组为当前番外规划配音');
+    setModifyBtn(voiceManageBtn, '切换配音方案版本或编辑 <ccore_voice> 原始标签');
+    if (voiceGenEmptyBtn) {
+        if (voiceBatchState?.running) {
+            voiceGenEmptyBtn.hidden = false;
+            voiceGenEmptyBtn.disabled = false;
+            voiceGenEmptyBtn.textContent = `停止合成 (${voiceBatchState.done}/${voiceBatchState.total})`;
+            voiceGenEmptyBtn.title = '停止当前番外剩余未合成槽位的排队配音';
+        } else if (isCurrentChat && voiceSlots.length > 0) {
+            voiceGenEmptyBtn.hidden = false;
+            voiceGenEmptyBtn.disabled = voiceEmptyCount === 0;
+            voiceGenEmptyBtn.textContent = `全部排队生成 (${voiceEmptyCount})`;
+            voiceGenEmptyBtn.title = voiceEmptyCount > 0
+                ? `依次为当前番外 ${voiceEmptyCount} 个未合成且已配声线的槽位生成配音`
+                : '当前配音方案的已配声线槽位均已合成';
+        } else {
+            voiceGenEmptyBtn.hidden = true;
+        }
+    }
+    if (voiceSeqBtn) {
+        if (voiceSeqActive) {
+            voiceSeqBtn.hidden = false;
+            voiceSeqBtn.disabled = false;
+            voiceSeqBtn.textContent = '停止连播';
+            voiceSeqBtn.title = '停止当前番外顺序连播';
+        } else if (isCurrentChat && voiceSlots.length > 0) {
+            voiceSeqBtn.hidden = false;
+            voiceSeqBtn.disabled = voiceSynthCount === 0;
+            voiceSeqBtn.textContent = `连播配音 (${voiceSynthCount})`;
+            voiceSeqBtn.title = voiceSynthCount > 0
+                ? `按顺序连播当前番外已生成的 ${voiceSynthCount} 句配音`
+                : '当前配音方案暂无已合成的音频，请先点击「全部排队生成」或单句播放';
+        } else {
+            voiceSeqBtn.hidden = true;
+        }
+    }
+    if (articleEl && voiceSlots.length > 0 && isCurrentChat) {
+        renderExtraInlineVoicesInContainer(doc, articleEl, {
+            mesId: entry.mesId,
+            genName: entry.genName,
+            outerSwipeId: entry.outer,
+            extraVersionId: version.id,
+            sourceText: version.text,
+            onPlanChanged: () => rerenderActiveExtraReader(),
         });
     }
     bodyEl.classList.remove('extras-editing');
@@ -2672,6 +2855,400 @@ async function openExtraImagePlanDialog() {
     } catch (err) {
         errorLog(LOG_TAG, '番外 AI 配图规划失败:', err);
     }
+}
+
+function stepActiveExtraVoicePlanVersion(delta) {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const active = getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+    if (ids.length <= 1) return;
+    const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
+    const nextId = ids[(curIdx + delta + ids.length) % ids.length];
+    setActiveExtraVoicePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
+    rerenderActiveExtraReader();
+}
+
+async function openExtraVoicePlanDialog() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    if (!String(version.text || '').trim()) {
+        showToast(doc, '当前番外版本正文为空，无法规划配音', 'warning');
+        return;
+    }
+    try {
+        await generateWithPromptDialog(entry.mesId, VOICE_GEN_NAME, {
+            notify: true,
+            hostDoc: doc,
+            extraVoiceTarget: {
+                mesId: entry.mesId,
+                outerSwipeId: entry.outer,
+                genName: entry.genName,
+                extraVersionId: version.id,
+                sourceText: version.text,
+                displayName: entry.displayName,
+            },
+        });
+    } catch (err) {
+        errorLog(LOG_TAG, '番外配音规划失败:', err);
+    }
+}
+
+function openExtraVoiceManageDialog() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+
+    let active = getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    const dlg = new IframeDialog(doc);
+
+    const buildPlanOptions = (curActive) => {
+        const ids = Array.isArray(curActive?.planIds) ? curActive.planIds : [];
+        if (ids.length === 0) return '<option value="">（尚无方案，保存下方标签将自动新建）</option>';
+        return ids.map((id, idx) => `<option value="${id}" ${id === curActive.planSwipeId ? 'selected' : ''}>方案 ${idx + 1}/${ids.length}</option>`).join('');
+    };
+
+    const parseRawPreview = (rawText) => {
+        const trimmed = String(rawText || '').trim();
+        if (!trimmed) return { ok: true, count: 0, text: '标签为空（可点击「+ 新增槽位」直接添加，或粘贴 <ccore_voice> 标签）' };
+        const tl = resolveEffectiveVoiceTargetLanguage(
+            configManager.getVoiceConfig(),
+            voiceProfileStore.getCurrentBindingContext()?.cardKey,
+        );
+        const defaultLang = tl === 'same' ? 'auto' : tl;
+        const paragraphs = splitPlainTextToParagraphs(version.text);
+        const parsed = parseVoicePlanText(trimmed, {
+            paragraphs,
+            defaultLang,
+            resolveVoiceRef: (name) => voiceProfileStore.resolveVoiceRef(name),
+        });
+        if (!Array.isArray(parsed?.slots) || parsed.slots.length === 0) {
+            return { ok: false, count: 0, text: `解析失败：${parsed?.errors?.[0] || '未识别到有效的 <ccore_voice> 标签'}` };
+        }
+        const warnPart = parsed.errors?.length ? ` · 提示：${parsed.errors[0]}` : '';
+        return { ok: true, count: parsed.slots.length, text: `已识别 ${parsed.slots.length} 个配音槽位${warnPart}`, parsed };
+    };
+
+    dlg.open({
+        title: '配音编辑',
+        content: `
+            <div class="ccore-extra-plan-editor">
+                <div class="ccore-extra-plan-bar">
+                    <button type="button" class="btn-secondary" id="dlg-evp-prev" title="上一个方案">‹</button>
+                    <select id="dlg-evp-ver">${buildPlanOptions(active)}</select>
+                    <button type="button" class="btn-secondary" id="dlg-evp-next" title="下一个方案">›</button>
+                    <button type="button" class="btn-secondary" id="dlg-evp-new">+ 新建方案</button>
+                    <button type="button" class="btn-secondary" id="dlg-evp-merge" title="将另一个版本的配音槽位合并到当前方案" disabled>合并方案</button>
+                    <button type="button" class="btn-secondary" id="dlg-evp-del" ${active ? '' : 'disabled'}>删除方案</button>
+                </div>
+                <div class="ccore-extra-plan-slots" id="dlg-evp-slots"></div>
+                <textarea id="dlg-evp-raw" class="ccore-extra-plan-raw" rows="10" spellcheck="false" placeholder="在此编写 <ccore_voice> 标签，保存后解析更新槽位">${escapeHtml(active?.plan?.text || '')}</textarea>
+                <div id="dlg-evp-msg" class="ccore-extra-plan-status"></div>
+            </div>`,
+        buttons: [
+            { text: '取消', className: 'btn-secondary', onClick: () => dlg.close() },
+            {
+                text: '解析并保存',
+                className: 'btn-primary',
+                onClick: () => {
+                    const ta = dlg.dialogElement?.querySelector('#dlg-evp-raw');
+                    const msgEl = dlg.dialogElement?.querySelector('#dlg-evp-msg');
+                    const rawText = String(ta?.value || '').trim();
+                    if (!rawText) {
+                        if (msgEl) {
+                            msgEl.textContent = '标签内容为空，如要清空请点击「删除方案」';
+                            msgEl.classList.add('is-error');
+                        }
+                        return;
+                    }
+                    const check = parseRawPreview(rawText);
+                    if (!check.ok || !check.parsed) {
+                        if (msgEl) {
+                            msgEl.textContent = check.text;
+                            msgEl.classList.add('is-error');
+                        }
+                        return;
+                    }
+                    const prevSlots = Array.isArray(active?.plan?.slots) ? active.plan.slots : [];
+                    const mergedSlots = preserveAudiosOnEditedSlots(check.parsed.slots, prevSlots, {
+                        explicitSlotIds: check.parsed.explicitSlotIds,
+                    });
+                    const nextPlan = {
+                        text: rawText,
+                        source: active?.plan?.source || 'manual',
+                        createdAt: active?.plan?.createdAt || Date.now(),
+                        slots: mergedSlots,
+                    };
+                    const ok = (active && Number.isFinite(active.planSwipeId))
+                        ? writeExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, nextPlan)
+                        : saveExtraVoicePlan(entry.mesId, entry.genName, entry.outer, version.id, nextPlan, { mode: 'append' }) >= 0;
+                    if (!ok) {
+                        showToast(doc, '保存番外配音方案失败', 'error');
+                        return;
+                    }
+                    dlg.close();
+                    showToast(doc, `已保存 ${mergedSlots.length} 个配音槽位`, 'success');
+                    rerenderActiveExtraReader();
+                },
+            },
+        ],
+    });
+    dlg.dialogElement?.classList.add('ccore-extra-plan-dlg');
+
+    const prevBtn = dlg.dialogElement?.querySelector('#dlg-evp-prev');
+    const nextBtn = dlg.dialogElement?.querySelector('#dlg-evp-next');
+    const verSel = dlg.dialogElement?.querySelector('#dlg-evp-ver');
+    const newBtn = dlg.dialogElement?.querySelector('#dlg-evp-new');
+    const mergeBtn = dlg.dialogElement?.querySelector('#dlg-evp-merge');
+    const delBtn = dlg.dialogElement?.querySelector('#dlg-evp-del');
+    const slotsWrap = dlg.dialogElement?.querySelector('#dlg-evp-slots');
+    const rawTa = dlg.dialogElement?.querySelector('#dlg-evp-raw');
+    const msgEl = dlg.dialogElement?.querySelector('#dlg-evp-msg');
+
+    const updateStatus = () => {
+        if (!msgEl || !rawTa) return;
+        const res = parseRawPreview(rawTa.value);
+        msgEl.textContent = res.text;
+        msgEl.classList.toggle('is-error', !res.ok);
+    };
+
+    const renderSlots = () => {
+        if (!slotsWrap) return;
+        slotsWrap.innerHTML = '';
+        const slots = Array.isArray(active?.plan?.slots) ? active.plan.slots : [];
+        const label = doc.createElement('span');
+        label.className = 'ccore-extra-plan-slots-label';
+        label.textContent = `槽位 (${slots.length})`;
+        slotsWrap.appendChild(label);
+
+        slots.forEach((s) => {
+            const chip = doc.createElement('button');
+            chip.type = 'button';
+            chip.className = 'ccore-extra-plan-chip';
+            const audCnt = Array.isArray(s.audios) ? s.audios.length : 0;
+            chip.textContent = `${s.slotId}${audCnt > 0 ? ` (${audCnt}音)` : ''} ✎`;
+            chip.title = s.utterance?.text || `编辑槽位 ${s.slotId}`;
+            chip.addEventListener('click', () => {
+                if (!active || !Number.isFinite(active.planSwipeId)) return;
+                openVoiceSlotEditor({
+                    mesId: entry.mesId,
+                    outerSwipeId: entry.outer,
+                    planSwipeId: active.planSwipeId,
+                    slotId: s.slotId,
+                    hostDoc: doc,
+                    extraTarget: {
+                        genName: entry.genName,
+                        extraVersionId: version.id,
+                        sourceText: version.text,
+                        onChanged: () => {
+                            refreshDlg();
+                            rerenderActiveExtraReader();
+                        },
+                    },
+                });
+            });
+            slotsWrap.appendChild(chip);
+        });
+
+        const addBtn = doc.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-secondary';
+        addBtn.style.cssText = 'padding:3px 9px;font-size:12px;';
+        addBtn.textContent = '+ 新增槽位';
+        addBtn.addEventListener('click', () => {
+            const added = addSlotToExtraVoicePlan(entry.mesId, entry.genName, entry.outer, version.id, {});
+            if (!added?.slot) {
+                showToast(doc, '新增番外配音槽位失败', 'error');
+                return;
+            }
+            refreshDlg();
+            rerenderActiveExtraReader();
+            openVoiceSlotEditor({
+                mesId: entry.mesId,
+                outerSwipeId: entry.outer,
+                planSwipeId: added.planSwipeId,
+                slotId: added.slot.slotId,
+                hostDoc: doc,
+                extraTarget: {
+                    genName: entry.genName,
+                    extraVersionId: version.id,
+                    sourceText: version.text,
+                    onChanged: () => {
+                        refreshDlg();
+                        rerenderActiveExtraReader();
+                    },
+                },
+            });
+        });
+        slotsWrap.appendChild(addBtn);
+    };
+
+    const refreshDlg = () => {
+        active = getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id);
+        const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+        if (verSel) verSel.innerHTML = buildPlanOptions(active);
+        if (prevBtn) prevBtn.disabled = ids.length <= 1;
+        if (nextBtn) nextBtn.disabled = ids.length <= 1;
+        if (mergeBtn) mergeBtn.disabled = ids.length < 2;
+        if (delBtn) delBtn.disabled = !active;
+        if (rawTa) rawTa.value = active?.plan?.text || '';
+        renderSlots();
+        updateStatus();
+    };
+
+    prevBtn?.addEventListener('click', () => { stepActiveExtraVoicePlanVersion(-1); refreshDlg(); });
+    nextBtn?.addEventListener('click', () => { stepActiveExtraVoicePlanVersion(1); refreshDlg(); });
+    verSel?.addEventListener('change', () => {
+        const nextId = Number(verSel.value);
+        if (Number.isFinite(nextId)) {
+            setActiveExtraVoicePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
+            refreshDlg();
+            rerenderActiveExtraReader();
+        }
+    });
+    newBtn?.addEventListener('click', () => {
+        const newPlan = { text: '', source: 'manual', createdAt: Date.now(), slots: [] };
+        saveExtraVoicePlan(entry.mesId, entry.genName, entry.outer, version.id, newPlan, { mode: 'append' });
+        refreshDlg();
+        rerenderActiveExtraReader();
+    });
+    mergeBtn?.addEventListener('click', () => {
+        if (!active || !Number.isFinite(active.planSwipeId)) return;
+        const ids = Array.isArray(active?.planIds) ? active.planIds : [];
+        const otherEntries = ids
+            .map((sid, idx) => ({ sid, idx, plan: readExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, sid) }))
+            .filter(item => item.sid !== active.planSwipeId && item.plan);
+        if (otherEntries.length === 0) return;
+
+        const optsHtml = otherEntries.map((item) => {
+            const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
+            return `<option value="${item.sid}">方案 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）</option>`;
+        }).join('');
+
+        const mergeDlg = new IframeDialog(doc);
+        mergeDlg.open({
+            title: '合并配音方案',
+            content: `
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+                    <p style="margin:0;">将所选方案的配音槽位合并到当前方案：</p>
+                    <select id="dlg-evp-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
+                    <select id="dlg-evp-merge-mode" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
+                        <option value="append">追加不重复槽位（保留源语音，自动重编冲突 ID）</option>
+                        <option value="replace_by_id">按槽位 ID 覆盖合并（保留当前语音）</option>
+                    </select>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                        <input type="checkbox" id="dlg-evp-merge-del-src" />
+                        <span>合并后删除源方案（保留磁盘音频文件）</span>
+                    </label>
+                </div>`,
+            buttons: [
+                { text: '取消', className: 'btn-secondary', onClick: () => mergeDlg.close() },
+                {
+                    text: '确认合并',
+                    className: 'btn-primary',
+                    onClick: () => {
+                        const srcId = Number(mergeDlg.dialogElement?.querySelector('#dlg-evp-merge-src')?.value);
+                        const mergeMode = String(mergeDlg.dialogElement?.querySelector('#dlg-evp-merge-mode')?.value || 'append');
+                        const delSrc = Boolean(mergeDlg.dialogElement?.querySelector('#dlg-evp-merge-del-src')?.checked);
+                        const targetPlan = readExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+                        const sourcePlan = readExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
+                        if (!targetPlan || !sourcePlan) { mergeDlg.close(); return; }
+                        const tl = resolveEffectiveVoiceTargetLanguage(
+                            configManager.getVoiceConfig(),
+                            voiceProfileStore.getCurrentBindingContext()?.cardKey,
+                        );
+                        const defaultLang = tl === 'same' ? 'auto' : tl;
+                        let mergedPlan = null;
+                        let msg = '';
+                        if (mergeMode === 'replace_by_id') {
+                            const res = mergeVoicePlansBySlotIdCore(targetPlan, sourcePlan, { defaultLang });
+                            mergedPlan = res.plan;
+                            msg = `已按 ID 合并：更新 ${res.updatedCount} 个、新增 ${res.addedCount} 个槽位`;
+                        } else {
+                            const res = mergeVoicePlansAppendCore(targetPlan, sourcePlan, { defaultLang, preserveSourceAudios: true });
+                            mergedPlan = res.plan;
+                            const dupMsg = res.skippedCount > 0 ? `（跳过 ${res.skippedCount} 个重复）` : '';
+                            msg = `已追加合并 ${res.addedCount} 个槽位${dupMsg}`;
+                        }
+                        writeExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, mergedPlan);
+                        if (delSrc) {
+                            deleteExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, srcId);
+                        }
+                        mergeDlg.close();
+                        refreshDlg();
+                        rerenderActiveExtraReader();
+                        showToast(doc, msg, 'success');
+                    },
+                },
+            ],
+        });
+    });
+    delBtn?.addEventListener('click', async () => {
+        if (!active || !Number.isFinite(active.planSwipeId)) return;
+        const ok = await confirmWithDialog(doc, {
+            title: '删除配音方案',
+            message: '确定删除当前番外配音方案版本吗？',
+            confirmText: '删除方案',
+        });
+        if (!ok) return;
+        const oldSlots = Array.isArray(active.plan?.slots) ? active.plan.slots : [];
+        await deleteExtraPlanDiskAudios(oldSlots, {
+            mesId: entry.mesId,
+            outerSwipeId: entry.outer,
+            planSwipeId: active.planSwipeId,
+            extraGenName: entry.genName,
+            extraVersionId: version.id,
+        });
+        deleteExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        refreshDlg();
+        rerenderActiveExtraReader();
+    });
+    rawTa?.addEventListener('input', updateStatus);
+
+    refreshDlg();
+}
+
+async function onExtraGenerateEmptyVoicesClick() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const active = getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    if (!active?.plan?.slots?.length) {
+        showToast('当前番外尚无配音方案，请先执行「配音规划」', 'info');
+        return;
+    }
+    if (getExtraVoiceBatchState(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId)?.running) {
+        abortExtraVoiceBatch(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        return;
+    }
+    try {
+        await synthesizeEmptyExtraVoiceSlots(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, { sourceText: version.text });
+    } catch (err) {
+        errorLog(LOG_TAG, '番外排队配音失败:', err);
+    }
+}
+
+function onExtraVoiceSequenceClick() {
+    if (!requireCurrentChat()) return;
+    const t = writableTarget();
+    if (!t) return;
+    const { entry, version } = t;
+    const active = getExtraActiveVoicePlan(entry.mesId, entry.genName, entry.outer, version.id);
+    if (!active?.plan?.slots?.length) {
+        showToast('当前番外尚无配音方案，请先执行「配音规划」', 'info');
+        return;
+    }
+    if (isExtraVoiceSequencePlaying(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId)) {
+        stopExtraVoiceSequence();
+        return;
+    }
+    playExtraVoicePlanSequence(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, { sourceText: version.text });
 }
 
 async function onExtraGenerateEmptyImagesClick() {

@@ -12,8 +12,10 @@ import {
 } from './image/imagePlanPromptCore.js';
 import {
     DEFAULT_CHAR_AI_PROMPT_LABEL,
+    DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
     LEGACY_CHAR_AI_PROMPT_LABELS,
     buildDefaultCharacterAiPrompt,
+    buildDefaultCharOutfitComboPrompt,
 } from './image/characterAiPromptCore.js';
 import {
     DEFAULT_OUTFIT_AI_PROMPT_LABEL,
@@ -21,16 +23,38 @@ import {
     buildDefaultOutfitAiPrompt,
 } from './image/outfitAiPromptCore.js';
 import { IMAGE_GROUP_TYPE, DEFAULT_IMAGE_PRESET_GROUP_NAME } from './image/imagePresetCore.js';
+import {
+    DEFAULT_VOICE_PROMPT_LABEL,
+    DEFAULT_SUPPLEMENT_VOICE_PROMPT_LABEL,
+    DEFAULT_OPTIMIZE_VOICE_PROMPT_LABEL,
+    DEFAULT_PRONUNCIATION_VOICE_PROMPT_LABEL,
+    DEFAULT_VOICE_SLOT_EDIT_PROMPT_LABEL,
+    buildDefaultVoicePlanPromptTemplate,
+    buildDefaultSupplementVoicePlanPromptTemplate,
+    buildDefaultOptimizeVoicePlanPromptTemplate,
+    buildDefaultPronunciationVoicePlanPromptTemplate,
+    buildDefaultVoiceSlotEditPrompt,
+} from './voice/voicePlanPromptCore.js';
+import { normalizePromptPostAction } from './postActionCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
 const MIGRATION_VERSION = 3;
 const LEGACY_SIMPLE_GROUP_NAME = '通用提示词组';
-export const DEFAULT_IMAGE_PROMPT_GROUP_NAME = '生图';
+export const DEFAULT_IMAGE_PROMPT_GROUP_NAME = '配图';
+const LEGACY_IMAGE_PROMPT_GROUP_NAME = '生图';
 export const DEFAULT_IMAGE_PROMPT_LABEL = '默认配图规划';
 export const IMAGE_PROMPT_PURPOSE_TAGS = Object.freeze({
     plan: '配图规划',
     character: '角色库',
     outfit: '服装库',
+    slotEdit: '槽位修改',
+});
+export const DEFAULT_VOICE_PROMPT_GROUP_NAME = '配音';
+export { DEFAULT_VOICE_PROMPT_LABEL };
+export const VOICE_PROMPT_PURPOSE_TAGS = Object.freeze({
+    plan: '配音规划',
+    optimize: '方案优化',
+    pronunciation: '读音优化',
     slotEdit: '槽位修改',
 });
 
@@ -286,6 +310,7 @@ function isHelperOnlyPrompt(prompt) {
         || tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.outfit)
         || tags.includes(IMAGE_PROMPT_PURPOSE_TAGS.slotEdit)
         || prompt?.label === DEFAULT_CHAR_AI_PROMPT_LABEL
+        || prompt?.label === DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL
         || LEGACY_CHAR_AI_PROMPT_LABELS.includes(prompt?.label)
         || prompt?.label === DEFAULT_OUTFIT_AI_PROMPT_LABEL
         || LEGACY_OUTFIT_AI_PROMPT_LABELS.includes(prompt?.label)
@@ -379,7 +404,7 @@ export function collectImageGroupPromptCandidates({ purposeTag = '', pinnedPromp
     const preferredGroups = [];
 
     for (const g of textGroups) {
-        if (boundIds.has(g.id) || g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME) {
+        if (boundIds.has(g.id) || g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME || g.name === LEGACY_IMAGE_PROMPT_GROUP_NAME) {
             preferredGroups.push(g);
         }
     }
@@ -399,6 +424,7 @@ export function collectImageGroupPromptCandidates({ purposeTag = '', pinnedPromp
                 label: p.label || '(未命名条目)',
                 content: p.content,
                 tags,
+                postAction: p.postAction || null,
                 isPinnedDefault,
                 isPurposeMatch,
             });
@@ -453,6 +479,7 @@ function buildDefaultImagePromptSpecs(defaultSize = '832x1216') {
             tag: IMAGE_PROMPT_PURPOSE_TAGS.plan,
             defaultIdField: '',
             content: buildDefaultSupplementImagePrompt(),
+            postAction: { type: 'image_plan_merge', writeMode: 'append' },
         },
         {
             key: 'slotEdit',
@@ -461,6 +488,7 @@ function buildDefaultImagePromptSpecs(defaultSize = '832x1216') {
             tag: IMAGE_PROMPT_PURPOSE_TAGS.slotEdit,
             defaultIdField: 'slotEditDefaultPromptId',
             content: buildDefaultSlotEditPrompt(),
+            postAction: { type: 'image_slot_update', writeMode: 'overwrite' },
         },
         {
             key: 'character',
@@ -478,6 +506,14 @@ function buildDefaultImagePromptSpecs(defaultSize = '832x1216') {
             defaultIdField: 'outfitAiPromptId',
             content: buildDefaultOutfitAiPrompt(),
         },
+        {
+            key: 'charOutfitCombo',
+            label: DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
+            legacyLabels: [],
+            tags: [IMAGE_PROMPT_PURPOSE_TAGS.character, IMAGE_PROMPT_PURPOSE_TAGS.outfit],
+            defaultIdField: '',
+            content: buildDefaultCharOutfitComboPrompt(),
+        },
     ];
 }
 
@@ -486,6 +522,7 @@ function findTargetImagePromptGroup(promptCfg = {}) {
     const existingGroupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
     return existingGroupIds.map(id => textGroups.find(g => g.id === id)).find(Boolean)
         || textGroups.find(g => g.name === DEFAULT_IMAGE_PROMPT_GROUP_NAME)
+        || textGroups.find(g => g.name === LEGACY_IMAGE_PROMPT_GROUP_NAME)
         || null;
 }
 
@@ -571,23 +608,35 @@ export async function restoreDefaultImagePrompts({ overwriteExisting = false } =
 
         for (const spec of specs) {
             const match = findMatchingSpecPrompt(grp, spec);
+            const specTags = Array.isArray(spec.tags) && spec.tags.length > 0
+                ? spec.tags
+                : (spec.tag ? [spec.tag] : []);
             if (!match) {
                 const newId = store.createLibraryPromptId();
-                grp.prompts.push({
+                const entry = {
                     id: newId,
                     label: spec.label,
                     content: spec.content,
-                    tags: [spec.tag],
+                    tags: [...specTags],
                     role: '',
-                });
+                };
+                if (spec.postAction) {
+                    entry.postAction = normalizePromptPostAction(spec.postAction);
+                }
+                grp.prompts.push(entry);
                 resolvedIds[spec.key] = newId;
                 addedCount += 1;
             } else if (overwriteExisting) {
                 match.label = spec.label;
                 match.content = spec.content;
                 const tags = Array.isArray(match.tags) ? [...match.tags] : [];
-                if (!tags.includes(spec.tag)) tags.push(spec.tag);
+                for (const t of specTags) {
+                    if (!tags.includes(t)) tags.push(t);
+                }
                 match.tags = tags;
+                if (spec.postAction) {
+                    match.postAction = normalizePromptPostAction(spec.postAction);
+                }
                 resolvedIds[spec.key] = match.id;
                 updatedCount += 1;
             } else {
@@ -634,7 +683,7 @@ export async function restoreDefaultImagePrompts({ overwriteExisting = false } =
     } catch { /* 忽略 */ }
 
     const finalGroup = store.getPromptGroupById(groupId);
-    infoLog('[PromptLibrary] 已手动填入默认「生图」提示词', { groupId, createdGroup, addedCount, updatedCount, skippedCount });
+    infoLog('[PromptLibrary] 已手动填入默认「配图」提示词', { groupId, createdGroup, addedCount, updatedCount, skippedCount });
     return {
         ok: true,
         groupId,
@@ -659,6 +708,10 @@ export async function ensureDefaultCharacterAiPromptInImageGroup() {
 }
 
 export async function ensureDefaultOutfitAiPromptInImageGroup() {
+    return { seeded: false, reason: 'manual_only' };
+}
+
+export async function ensureDefaultCharOutfitComboPromptInImageGroup() {
     return { seeded: false, reason: 'manual_only' };
 }
 
@@ -805,10 +858,419 @@ export function collectPromptReferences({ groupIds = [], promptIds = [] } = {}) 
         || (Boolean(imgPromptCfg.charAiPromptId) && pidSet.has(imgPromptCfg.charAiPromptId))
         || (Boolean(imgPromptCfg.outfitAiPromptId) && pidSet.has(imgPromptCfg.outfitAiPromptId))
         || (Boolean(imgPromptCfg.slotEditDefaultPromptId) && pidSet.has(imgPromptCfg.slotEditDefaultPromptId));
-    return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, imageConfigAffected, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
+    const voiceConfig = configManager.getVoiceConfig();
+    const voicePromptCfg = voiceConfig?.prompt || {};
+    const voicePromptGroupIds = voicePromptCfg.promptGroupIds || [];
+    const voiceConfigAffected = voicePromptGroupIds.some(id => gidSet.has(id))
+        || (Boolean(voicePromptCfg.planDefaultPromptId) && pidSet.has(voicePromptCfg.planDefaultPromptId))
+        || (Boolean(voicePromptCfg.optimizeDefaultPromptId) && pidSet.has(voicePromptCfg.optimizeDefaultPromptId))
+        || (Boolean(voicePromptCfg.pronunciationDefaultPromptId) && pidSet.has(voicePromptCfg.pronunciationDefaultPromptId))
+        || (Boolean(voicePromptCfg.slotEditDefaultPromptId) && pidSet.has(voicePromptCfg.slotEditDefaultPromptId))
+        || (Boolean(voicePromptCfg.promptEntryId) && pidSet.has(voicePromptCfg.promptEntryId));
+    return { affectedGenerators, moduleAffected: moduleHits.length > 0, moduleHits, imageConfigAffected, voiceConfigAffected, deletedPromptIds: pidSet, deletedGroupIds: gidSet };
 }
 
-/** 清理生成内容与模块上指向已删除组/提示词的引用 */
+function isVoiceHelperOnlyPrompt(prompt) {
+    const tags = Array.isArray(prompt?.tags) ? prompt.tags : [];
+    if (tags.includes(VOICE_PROMPT_PURPOSE_TAGS.plan)) return false;
+    return tags.includes(VOICE_PROMPT_PURPOSE_TAGS.slotEdit)
+        || prompt?.label === DEFAULT_VOICE_SLOT_EDIT_PROMPT_LABEL;
+}
+
+/**
+ * 收集「配音」提示词组候选，按指定用途的独立默认 ID 与用途标签排序置顶。
+ */
+export function collectVoiceGroupPromptCandidates({ purposeTag = '', pinnedPromptId = '', defaultLabel = '' } = {}) {
+    const voiceCfg = configManager.getVoiceConfig();
+    const boundIds = new Set(Array.isArray(voiceCfg?.prompt?.promptGroupIds) ? voiceCfg.prompt.promptGroupIds : []);
+    const textGroups = store.getTextPromptGroups();
+    const preferredGroups = [];
+
+    for (const g of textGroups) {
+        if (boundIds.has(g.id) || g.name === DEFAULT_VOICE_PROMPT_GROUP_NAME) {
+            preferredGroups.push(g);
+        }
+    }
+
+    const pinned = String(pinnedPromptId || '').trim();
+    const candidates = [];
+    for (const g of preferredGroups) {
+        for (const p of (g.prompts || [])) {
+            if (!p || !String(p.content || '').trim()) continue;
+            const tags = Array.isArray(p.tags) ? [...p.tags] : [];
+            const isPinnedDefault = Boolean(pinned && p.id === pinned);
+            const isPurposeMatch = Boolean(purposeTag && tags.includes(purposeTag));
+            candidates.push({
+                id: p.id,
+                groupId: g.id,
+                groupName: g.name || '未命名组',
+                label: p.label || '(未命名条目)',
+                content: p.content,
+                tags,
+                postAction: p.postAction || null,
+                isPinnedDefault,
+                isPurposeMatch,
+            });
+        }
+    }
+
+    candidates.sort((a, b) => {
+        const rank = (item) => {
+            if (item.isPinnedDefault) return 0;
+            if (item.isPurposeMatch) return 1;
+            if (defaultLabel && item.label === defaultLabel) return 2;
+            return 3;
+        };
+        return rank(a) - rank(b);
+    });
+
+    return candidates;
+}
+
+/**
+ * 更新某个配音子入口绑定的独立默认提示词 ID
+ */
+export function setVoiceFeatureDefaultPromptId(slotKey, promptId) {
+    if (!['planDefaultPromptId', 'optimizeDefaultPromptId', 'pronunciationDefaultPromptId', 'slotEditDefaultPromptId'].includes(slotKey)) return;
+    const voiceCfg = configManager.getVoiceConfig();
+    const promptCfg = voiceCfg?.prompt || {};
+    configManager.setVoiceConfig({
+        ...voiceCfg,
+        prompt: {
+            ...promptCfg,
+            [slotKey]: String(promptId || '').trim(),
+        },
+    });
+}
+
+/**
+ * 弹窗候选组（正文配音）：按 voice_config.prompt.promptGroupIds 过滤文本提示词组，排除单槽修改条目，置顶 planDefaultPromptId 与「配音规划」标签条目
+ */
+export function getVoicePopupGroups() {
+    const voiceCfg = configManager.getVoiceConfig();
+    const promptCfg = voiceCfg?.prompt || {};
+    const groupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    const pinnedId = String(promptCfg.planDefaultPromptId || '').trim();
+    const out = [];
+    for (const gid of groupIds) {
+        const group = store.getPromptGroupById(gid);
+        if (!group || !store.isTextGroupType(group.type)) continue;
+        const allPrompts = (group.prompts || []).map(p => libraryPromptToCandidate(p, group));
+        const nonHelpers = allPrompts.filter(p => !isVoiceHelperOnlyPrompt(p));
+        const prompts = nonHelpers.length > 0 ? nonHelpers : allPrompts;
+        prompts.sort((a, b) => {
+            const rank = (item) => {
+                if (pinnedId && item.promptId === pinnedId) return 0;
+                if (hasPurposeTag(item, VOICE_PROMPT_PURPOSE_TAGS.plan)) return 1;
+                return 2;
+            };
+            return rank(a) - rank(b);
+        });
+        out.push({
+            id: group.id,
+            name: group.name,
+            role: group.role || 'user',
+            type: group.type,
+            prompts,
+        });
+    }
+    return out;
+}
+
+/**
+ * 正文配音默认提示词候选：
+ * planDefaultPromptId → 带「配音规划」标签 → 首个绑定组默认 → 旧字段 promptEntryId 回退 → null
+ * @returns {Object|null}
+ */
+export function resolveDefaultVoicePrompt() {
+    const voiceCfg = configManager.getVoiceConfig();
+    const promptCfg = voiceCfg?.prompt || {};
+    const groupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    const boundGroups = groupIds.map(gid => store.getPromptGroupById(gid)).filter(g => g && store.isTextGroupType(g.type));
+    const pinnedId = String(promptCfg.planDefaultPromptId || '').trim();
+
+    if (pinnedId) {
+        for (const group of boundGroups) {
+            const hit = (group.prompts || []).find(p => p && p.id === pinnedId);
+            if (hit) return libraryPromptToCandidate(hit, group);
+        }
+    }
+
+    for (const group of boundGroups) {
+        const prompts = Array.isArray(group.prompts) ? group.prompts : [];
+        const planPrompts = prompts.filter(p => p && hasPurposeTag(p, VOICE_PROMPT_PURPOSE_TAGS.plan));
+        if (planPrompts.length > 0) {
+            const def = (group.defaultPromptId && planPrompts.find(p => p.id === group.defaultPromptId)) || planPrompts[0];
+            if (def) return libraryPromptToCandidate(def, group);
+        }
+    }
+
+    for (const group of boundGroups) {
+        const cand = resolveGroupDefaultCandidate(group);
+        if (cand) return cand;
+    }
+
+    const legacyEntryId = String(promptCfg.promptEntryId || '').trim();
+    if (legacyEntryId) {
+        return findPromptCandidateById(legacyEntryId);
+    }
+    return null;
+}
+
+function buildDefaultVoicePromptSpecs() {
+    return [
+        {
+            key: 'plan',
+            label: DEFAULT_VOICE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
+            defaultIdField: 'planDefaultPromptId',
+            content: buildDefaultVoicePlanPromptTemplate(),
+        },
+        {
+            key: 'supplement',
+            label: DEFAULT_SUPPLEMENT_VOICE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
+            defaultIdField: '',
+            content: buildDefaultSupplementVoicePlanPromptTemplate(),
+            postAction: { type: 'voice_plan_merge', writeMode: 'append' },
+        },
+        {
+            key: 'optimize',
+            label: DEFAULT_OPTIMIZE_VOICE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
+            defaultIdField: 'optimizeDefaultPromptId',
+            content: buildDefaultOptimizeVoicePlanPromptTemplate(),
+            postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
+        },
+        {
+            key: 'pronunciation',
+            label: DEFAULT_PRONUNCIATION_VOICE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
+            defaultIdField: 'pronunciationDefaultPromptId',
+            content: buildDefaultPronunciationVoicePlanPromptTemplate(),
+            postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
+        },
+        {
+            key: 'slotEdit',
+            label: DEFAULT_VOICE_SLOT_EDIT_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: VOICE_PROMPT_PURPOSE_TAGS.slotEdit,
+            defaultIdField: 'slotEditDefaultPromptId',
+            content: buildDefaultVoiceSlotEditPrompt(),
+            postAction: { type: 'voice_slot_update', writeMode: 'overwrite' },
+        },
+    ];
+}
+
+export async function ensureDefaultSlotEditPromptInVoiceGroup() {
+    return { seeded: false, reason: 'manual_only' };
+}
+
+function findTargetVoicePromptGroup(promptCfg = {}) {
+    const textGroups = store.getTextPromptGroups();
+    const existingGroupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    return existingGroupIds.map(id => textGroups.find(g => g.id === id)).find(Boolean)
+        || textGroups.find(g => g.name === DEFAULT_VOICE_PROMPT_GROUP_NAME)
+        || null;
+}
+
+/**
+ * 检查默认「配音」提示词组与内置提示词的当前状态（只读，供手动恢复弹窗使用）
+ */
+export function inspectDefaultVoicePromptsStatus() {
+    const voiceCfg = configManager.getVoiceConfig() || {};
+    const promptCfg = voiceCfg.prompt || {};
+    const specs = buildDefaultVoicePromptSpecs();
+    const targetGroup = findTargetVoicePromptGroup(promptCfg);
+    if (!targetGroup) {
+        return {
+            groupExists: false,
+            groupId: '',
+            groupName: DEFAULT_VOICE_PROMPT_GROUP_NAME,
+            totalCount: specs.length,
+            existingCount: 0,
+            missingCount: specs.length,
+        };
+    }
+    let existingCount = 0;
+    for (const spec of specs) {
+        if (findMatchingSpecPrompt(targetGroup, spec)) existingCount += 1;
+    }
+    return {
+        groupExists: true,
+        groupId: targetGroup.id,
+        groupName: targetGroup.name || DEFAULT_VOICE_PROMPT_GROUP_NAME,
+        totalCount: specs.length,
+        existingCount,
+        missingCount: specs.length - existingCount,
+    };
+}
+
+/**
+ * 创建或补全默认「配音」提示词组与内置「默认配音规划」条目，并自动关联至 voice_config.prompt.promptGroupIds
+ * @param {{ overwriteExisting?: boolean }} [options]
+ */
+export async function restoreDefaultVoicePrompts({ overwriteExisting = false } = {}) {
+    await store.ready();
+    if (store.getPromptLibraryError()) {
+        return { ok: false, reason: 'store_error' };
+    }
+
+    const voiceCfg = configManager.getVoiceConfig() || {};
+    const promptCfg = voiceCfg.prompt || {};
+    const specs = buildDefaultVoicePromptSpecs();
+    const existingGroup = findTargetVoicePromptGroup(promptCfg);
+    const groupId = existingGroup?.id || store.createPromptGroupId();
+    const createdGroup = !existingGroup;
+
+    let addedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const resolvedIds = {};
+
+    store.mutatePromptLibrary((doc) => {
+        if (!Array.isArray(doc.groups)) doc.groups = [];
+        let grp = doc.groups.find(g => g.id === groupId);
+        if (!grp) {
+            grp = {
+                id: groupId,
+                name: DEFAULT_VOICE_PROMPT_GROUP_NAME,
+                type: 'simple',
+                role: 'user',
+                defaultPromptId: '',
+                quickReplyMode: 'none',
+                quickReplyClickAction: 'insert',
+                prompts: [],
+            };
+            doc.groups.push(grp);
+        }
+        if (!Array.isArray(grp.prompts)) grp.prompts = [];
+
+        for (const spec of specs) {
+            const match = findMatchingSpecPrompt(grp, spec);
+            const specTags = Array.isArray(spec.tags) && spec.tags.length > 0
+                ? spec.tags
+                : (spec.tag ? [spec.tag] : []);
+            if (!match) {
+                const newId = store.createLibraryPromptId();
+                const entry = {
+                    id: newId,
+                    label: spec.label,
+                    content: spec.content,
+                    tags: [...specTags],
+                    role: '',
+                };
+                if (spec.postAction) {
+                    entry.postAction = normalizePromptPostAction(spec.postAction);
+                }
+                grp.prompts.push(entry);
+                resolvedIds[spec.key] = newId;
+                addedCount += 1;
+            } else if (overwriteExisting) {
+                match.label = spec.label;
+                match.content = spec.content;
+                const tags = Array.isArray(match.tags) ? [...match.tags] : [];
+                for (const t of specTags) {
+                    if (!tags.includes(t)) tags.push(t);
+                }
+                match.tags = tags;
+                if (spec.postAction) {
+                    match.postAction = normalizePromptPostAction(spec.postAction);
+                }
+                resolvedIds[spec.key] = match.id;
+                updatedCount += 1;
+            } else {
+                resolvedIds[spec.key] = match.id;
+                skippedCount += 1;
+            }
+        }
+
+        if (!grp.defaultPromptId && resolvedIds.plan) {
+            grp.defaultPromptId = resolvedIds.plan;
+        }
+    });
+
+    await store.savePromptLibraryNow();
+
+    const survivingIds = new Set(store.getTextPromptGroups().map(g => g.id));
+    const prevBound = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+    const nextGroupIds = prevBound.filter(id => survivingIds.has(id));
+    if (!nextGroupIds.includes(groupId)) nextGroupIds.unshift(groupId);
+
+    const nextPromptCfg = {
+        ...promptCfg,
+        promptGroupIds: nextGroupIds,
+        defaultGroupSeeded: true,
+    };
+    for (const spec of specs) {
+        if (!spec.defaultIdField) continue;
+        const nextId = resolvedIds[spec.key] || '';
+        if (nextId && (overwriteExisting || !nextPromptCfg[spec.defaultIdField])) {
+            nextPromptCfg[spec.defaultIdField] = nextId;
+        }
+    }
+
+    configManager.setVoiceConfig({
+        ...voiceCfg,
+        prompt: nextPromptCfg,
+    });
+    try {
+        window.dispatchEvent(new CustomEvent('ccore-voice-config-changed'));
+    } catch { /* 忽略 */ }
+
+    const finalGroup = store.getPromptGroupById(groupId);
+    infoLog('[PromptLibrary] 已填入默认「配音」提示词', { groupId, createdGroup, addedCount, updatedCount, skippedCount });
+    return {
+        ok: true,
+        groupId,
+        groupName: finalGroup?.name || DEFAULT_VOICE_PROMPT_GROUP_NAME,
+        createdGroup,
+        addedCount,
+        updatedCount,
+        skippedCount,
+    };
+}
+
+let seedVoicePromptPromise = null;
+
+/**
+ * 一次性自动播种并关联默认「配音」提示词组（并发去重；用户显式删除后不重复重建）
+ * @returns {Promise<{ seeded: boolean, groupId?: string, reason?: string }>}
+ */
+export async function ensureDefaultVoicePromptGroup() {
+    if (seedVoicePromptPromise) return seedVoicePromptPromise;
+    seedVoicePromptPromise = (async () => {
+        try {
+            await store.ready();
+            if (store.getPromptLibraryError()) return { seeded: false, reason: 'store_error' };
+            const voiceCfg = configManager.getVoiceConfig() || {};
+            const promptCfg = voiceCfg.prompt || {};
+            const boundIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
+            if (promptCfg.defaultGroupSeeded || boundIds.length > 0) {
+                return { seeded: false, reason: 'already_seeded_or_bound' };
+            }
+            const res = await restoreDefaultVoicePrompts({ overwriteExisting: false });
+            if (!res?.ok) return { seeded: false, reason: res?.reason || 'restore_failed' };
+            return { seeded: true, groupId: res.groupId };
+        } catch (err) {
+            errorLog('[PromptLibrary] 初始化默认「配音」提示词组失败:', err);
+            return { seeded: false, reason: 'error' };
+        }
+    })();
+    try {
+        return await seedVoicePromptPromise;
+    } finally {
+        seedVoicePromptPromise = null;
+    }
+}
+
+/**
+ * 清理生成内容与模块上指向已删除组/提示词的引用
+ */
 export function cleanupPromptReferences({ groupIds = [], promptIds = [] } = {}) {
     const gidSet = new Set(groupIds);
     const pidSet = new Set(promptIds);
@@ -904,6 +1366,36 @@ export function cleanupPromptReferences({ groupIds = [], promptIds = [] } = {}) 
         });
         try {
             window.dispatchEvent(new CustomEvent('ccore-image-config-changed'));
+        } catch { /* 忽略 */ }
+    }
+    const voiceConfig = configManager.getVoiceConfig();
+    const voicePromptCfg = voiceConfig?.prompt || {};
+    const voiceGroupIds = Array.isArray(voicePromptCfg.promptGroupIds) ? voicePromptCfg.promptGroupIds : [];
+    const remainingValidVoiceGroupIds = voiceGroupIds.filter(id => !gidSet.has(id) && survivingTextGroupIds.has(id));
+    const hasDeletedVoiceGroup = remainingValidVoiceGroupIds.length !== voiceGroupIds.length;
+    const hasDeletedVoicePlanDef = Boolean(voicePromptCfg.planDefaultPromptId) && pidSet.has(voicePromptCfg.planDefaultPromptId);
+    const hasDeletedVoiceOptDef = Boolean(voicePromptCfg.optimizeDefaultPromptId) && pidSet.has(voicePromptCfg.optimizeDefaultPromptId);
+    const hasDeletedVoicePronDef = Boolean(voicePromptCfg.pronunciationDefaultPromptId) && pidSet.has(voicePromptCfg.pronunciationDefaultPromptId);
+    const hasDeletedVoiceSlotEditDef = Boolean(voicePromptCfg.slotEditDefaultPromptId) && pidSet.has(voicePromptCfg.slotEditDefaultPromptId);
+    const hasDeletedVoiceLegacyEntry = Boolean(voicePromptCfg.promptEntryId) && pidSet.has(voicePromptCfg.promptEntryId);
+    if (hasDeletedVoiceGroup || hasDeletedVoicePlanDef || hasDeletedVoiceOptDef || hasDeletedVoicePronDef || hasDeletedVoiceSlotEditDef || hasDeletedVoiceLegacyEntry) {
+        // 注意：删除「配音」组时保持 defaultGroupSeeded: true，避免重新打开配置页立刻自动重建
+        const nextVoicePromptPatch = {
+            ...voicePromptCfg,
+            defaultGroupSeeded: true,
+        };
+        if (hasDeletedVoiceGroup) nextVoicePromptPatch.promptGroupIds = remainingValidVoiceGroupIds;
+        if (hasDeletedVoicePlanDef) nextVoicePromptPatch.planDefaultPromptId = '';
+        if (hasDeletedVoiceOptDef) nextVoicePromptPatch.optimizeDefaultPromptId = '';
+        if (hasDeletedVoicePronDef) nextVoicePromptPatch.pronunciationDefaultPromptId = '';
+        if (hasDeletedVoiceSlotEditDef) nextVoicePromptPatch.slotEditDefaultPromptId = '';
+        if (hasDeletedVoiceLegacyEntry) nextVoicePromptPatch.promptEntryId = '';
+        configManager.setVoiceConfig({
+            ...voiceConfig,
+            prompt: nextVoicePromptPatch,
+        });
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-voice-config-changed'));
         } catch { /* 忽略 */ }
     }
 }
@@ -1425,13 +1917,18 @@ export default {
     getGeneratorPopupGroups,
     getModulePopupGroups,
     getImagePopupGroups,
+    getVoicePopupGroups,
     resolveDefaultModulePrompt,
     resolveDefaultImagePrompt,
+    resolveDefaultVoicePrompt,
     collectImageGroupPromptCandidates,
     setImageFeatureDefaultPromptId,
     inspectDefaultImagePromptsStatus,
     restoreDefaultImagePrompts,
+    inspectDefaultVoicePromptsStatus,
+    restoreDefaultVoicePrompts,
     ensureDefaultImagePromptGroup,
+    ensureDefaultVoicePromptGroup,
     ensureDefaultCharacterAiPromptInImageGroup,
     ensureDefaultOutfitAiPromptInImageGroup,
     resolveDefaultPromptGroup,

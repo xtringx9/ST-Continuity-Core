@@ -352,6 +352,88 @@ dialog.popup.ccore-slot-popup-dlg .popup-content {
     border-color: var(--ccore-host-danger-border, rgba(239, 68, 68, 0.45)) !important;
 }
 
+.ccore-slot-popup-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
+}
+
+.ccore-slot-popup-footer-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode .ccore-slot-popup-footer {
+    border-top-color: var(--border-color, rgba(128, 128, 128, 0.22));
+}
+
+.ccore-slot-popup-quick button,
+.ccore-slot-popup-footer button {
+    font-size: 12px !important;
+    padding: 4px 10px !important;
+    line-height: 1.25 !important;
+    min-height: 0 !important;
+    width: auto !important;
+    margin: 0 !important;
+    white-space: nowrap;
+}
+
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-footer:empty,
+.ccore-slot-iframe-dlg .iframe-dialog-footer:empty {
+    display: none !important;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-controls.ccore-slot-popup-controls {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    margin-top: 8px;
+    flex-wrap: wrap;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-controls.ccore-slot-popup-controls .ccore-slot-controls-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+dialog.popup.ccore-slot-popup-dlg .popup-controls.ccore-slot-popup-controls button {
+    font-size: 12px !important;
+    padding: 4px 10px !important;
+    line-height: 1.25 !important;
+    min-height: 0 !important;
+    width: auto !important;
+    margin: 0 !important;
+    white-space: nowrap;
+}
+
+.ccore-slot-iframe-dlg .iframe-dialog-footer button {
+    font-size: 12px !important;
+    padding: 4px 10px !important;
+    line-height: 1.25 !important;
+    min-height: 0 !important;
+    width: auto !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    white-space: nowrap;
+}
+
+.ccore-slot-iframe-dlg .iframe-dialog-footer button.ccore-slot-btn-danger,
+dialog.popup.ccore-slot-popup-dlg .popup-controls button.ccore-slot-btn-danger {
+    color: var(--danger-color, var(--ccore-host-danger, #ef4444)) !important;
+    border-color: color-mix(in srgb, var(--danger-color, #ef4444) 45%, transparent) !important;
+}
+
 .ccore-slot-section {
     display: flex;
     flex-direction: column;
@@ -687,17 +769,45 @@ dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-content {
     width: min(740px, 92vw);
     max-width: 92vw;
     max-height: 86vh;
+    overflow: hidden;
+}
+
+.iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-header,
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-header {
+    flex-shrink: 0;
+    gap: 8px;
+}
+
+.iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-title,
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-body,
 dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-body {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: hidden;
     padding: 12px 16px;
 }
 
+.iframe-dialog-overlay.ccore-slot-iframe-dlg .iframe-dialog-footer,
+dialog.iframe-dialog-native.ccore-slot-iframe-dlg .iframe-dialog-footer {
+    flex-shrink: 0;
+    align-items: center;
+    padding: 8px 16px;
+    gap: 8px;
+}
+
 .ccore-slot-popup-root.ccore-slot-iframe-mode {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
     color: var(--text-primary, #111827);
 }
 

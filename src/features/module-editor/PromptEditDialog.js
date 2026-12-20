@@ -317,13 +317,15 @@ export function openPromptEditDialog(doc, options) {
             <div id="dlg-prompt-pa-target-wrap" style="display:${postAction.type === 'save_generator' ? 'flex' : 'none'};flex-direction:column;gap:4px;margin-top:6px;">
                 <input type="text" id="dlg-prompt-pa-target" value="${escapeHtml(postAction.targetGenerator)}" placeholder="目标任务内部名（留空=当前任务）" style="${inputStyle}padding:4px 6px;font-size:12px;">
             </div>
-            <div id="dlg-prompt-pa-write-wrap" style="display:${['save_generator', 'module_update', 'image_plan_merge'].includes(postAction.type) ? 'flex' : 'none'};align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+            <div id="dlg-prompt-pa-write-wrap" style="display:${['save_generator', 'module_update', 'image_plan_merge', 'voice_plan_merge'].includes(postAction.type) ? 'flex' : 'none'};align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
                 <select id="dlg-prompt-pa-write-mode" style="${selectSmallStyle}flex:1 1 auto;">
-                    ${postAction.type === 'image_plan_merge'
-                        ? `<option value="append" ${postAction.writeMode !== 'replace_by_id' ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${postAction.writeMode === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 覆盖合并</option>`
-                        : `<option value="append" ${postAction.writeMode !== 'overwrite' ? 'selected' : ''}>追加新版本</option><option value="overwrite" ${postAction.writeMode === 'overwrite' ? 'selected' : ''}>覆盖当前版本</option>`}
+                    ${postAction.type === 'voice_plan_merge'
+                        ? `<option value="append" ${!['replace_by_id', 'append_linked'].includes(postAction.writeMode) ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${postAction.writeMode === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 原地合并</option><option value="append_linked" ${postAction.writeMode === 'append_linked' ? 'selected' : ''}>保留旧方案并关联共享语音</option>`
+                        : (postAction.type === 'image_plan_merge'
+                            ? `<option value="append" ${postAction.writeMode !== 'replace_by_id' ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${postAction.writeMode === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 覆盖合并</option>`
+                            : `<option value="append" ${postAction.writeMode !== 'overwrite' ? 'selected' : ''}>追加新版本</option><option value="overwrite" ${postAction.writeMode === 'overwrite' ? 'selected' : ''}>覆盖当前版本</option>`)}
                 </select>
-                <label style="display:${postAction.type === 'image_plan_merge' ? 'none' : 'inline-flex'};align-items:center;gap:4px;font-size:12px;white-space:nowrap;">
+                <label style="display:${(postAction.type === 'image_plan_merge' || postAction.type === 'voice_plan_merge') ? 'none' : 'inline-flex'};align-items:center;gap:4px;font-size:12px;white-space:nowrap;">
                     <input type="checkbox" id="dlg-prompt-pa-confirm" ${postAction.confirmBeforeApply ? 'checked' : ''}>
                     执行前确认
                 </label>
@@ -543,12 +545,14 @@ export function openPromptEditDialog(doc, options) {
     const syncPaVisibility = () => {
         const t = paTypeSel?.value || 'follow';
         if (paTargetWrap) paTargetWrap.style.display = t === 'save_generator' ? 'flex' : 'none';
-        if (paWriteWrap) paWriteWrap.style.display = ['save_generator', 'module_update', 'image_plan_merge'].includes(t) ? 'flex' : 'none';
-        if (paConfirmLabel) paConfirmLabel.style.display = t === 'image_plan_merge' ? 'none' : 'inline-flex';
+        if (paWriteWrap) paWriteWrap.style.display = ['save_generator', 'module_update', 'image_plan_merge', 'voice_plan_merge'].includes(t) ? 'flex' : 'none';
+        if (paConfirmLabel) paConfirmLabel.style.display = (t === 'image_plan_merge' || t === 'voice_plan_merge') ? 'none' : 'inline-flex';
         if (paScriptWrap) paScriptWrap.style.display = t === 'custom_script' ? 'flex' : 'none';
         if (paWriteModeSel) {
             const cur = paWriteModeSel.value;
-            if (t === 'image_plan_merge') {
+            if (t === 'voice_plan_merge') {
+                paWriteModeSel.innerHTML = `<option value="append" ${!['replace_by_id', 'append_linked'].includes(cur) ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${cur === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 原地合并</option><option value="append_linked" ${cur === 'append_linked' ? 'selected' : ''}>保留旧方案并关联共享语音</option>`;
+            } else if (t === 'image_plan_merge') {
                 paWriteModeSel.innerHTML = `<option value="append" ${cur !== 'replace_by_id' ? 'selected' : ''}>追加槽位</option><option value="replace_by_id" ${cur === 'replace_by_id' ? 'selected' : ''}>按槽位 ID 覆盖合并</option>`;
             } else {
                 paWriteModeSel.innerHTML = `<option value="append" ${cur !== 'overwrite' ? 'selected' : ''}>追加新版本</option><option value="overwrite" ${cur === 'overwrite' ? 'selected' : ''}>覆盖当前版本</option>`;

@@ -10,7 +10,7 @@ import { extensionFolderPath } from "./src/singleton/configManager.js";
 
 // 导入配置管理器
 import { default as configManager } from "./src/singleton/configManager.js";
-import { runLegacyPromptLibraryMigration, ensureDefaultImagePromptGroup, ensureDefaultCharacterAiPromptInImageGroup } from "./src/services/promptLibraryService.js";
+import { runLegacyPromptLibraryMigration, ensureDefaultImagePromptGroup, ensureDefaultCharacterAiPromptInImageGroup, ensureDefaultVoicePromptGroup } from "./src/services/promptLibraryService.js";
 
 // 导入事件处理器
 import { EventHandler } from "./src/core/eventHandler.js";
@@ -23,6 +23,9 @@ import { initTabGroup } from "./src/core/context-ui/tabGroup.js";
 // 导入消息 AI 生成按钮
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
 import { initInlineImageRenderer } from "./src/core/context-ui/inlineImageRenderer.js";
+import { initInlineVoiceRenderer } from "./src/core/context-ui/inlineVoiceRenderer.js";
+import { ready as voiceProfileStoreReady, registerActiveCharacterBridge } from "./src/singleton/voiceProfileStore.js";
+import { isImageCharacterStoreLoaded, getImageCharacterStoreError, getActiveCharacters } from "./src/singleton/imageCharacterStore.js";
 import { initImageFavoriteBridge } from "./src/services/image/imageFavoriteBridge.js";
 import { initImageCharacterResolver } from "./src/services/image/characterResolver.js";
 import { ready as imageIndexStoreReady } from "./src/singleton/imageIndexStore.js";
@@ -103,11 +106,22 @@ jQuery(async function () {
     // 初始化 M3 文生图角色库解析钩子与资产预热（工作台与正文配图共用）
     initImageCharacterResolver();
 
+    // 选项 A：配音域复用角色库的角色卡/聊天激活勾选（保持 voiceProfileStore 零跨库 import）
+    registerActiveCharacterBridge((ctx) => {
+        if (!isImageCharacterStoreLoaded() || getImageCharacterStoreError()) return null;
+        return getActiveCharacters(ctx || null);
+    });
+
     // 预热持久化媒体索引（供图片管理 / 阅读 / 孤立图片秒开与离线浏览）
     imageIndexStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
 
+    // 预热独立声线资产库
+    voiceProfileStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
+
     // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
     runLegacyPromptLibraryMigration().catch(() => { /* 失败保留旧数据回退 */ });
+    // 自动创建并关联默认「配音」提示词组（幂等，用户删除后不重复重建）
+    ensureDefaultVoicePromptGroup().catch(() => { /* 失败不影响主流程 */ });
 
     // 总是加载设置面板（即使插件禁用，也需要让用户能重新启用）
     await new SettingsPanel().load();
@@ -171,6 +185,9 @@ jQuery(async function () {
     // 初始化正文行内配图卡片渲染器并接通红心收藏持久化
     initInlineImageRenderer();
     initImageFavoriteBridge();
+
+    // 初始化正文行内配音胶囊渲染器
+    initInlineVoiceRenderer();
 
     // C 变量绑定：把角色级/聊天级配置的 ST 原生变量写入当前聊天（核心功能，随扩展启用）
     initVariableBinding();

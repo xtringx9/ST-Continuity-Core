@@ -15,7 +15,7 @@ import { showToast } from '../shared/Toast.js';
 import { IframeDialog } from '../shared/IframeDialog.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { PROMPT_FILTER_UNTAGGED, collectPromptTags, hasUntaggedPrompt, matchesPromptTag, matchesPromptKeyword } from '../shared/promptFilter.js';
-import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator, IMAGE_GEN_NAME, getGeneratorVersionIds } from '../core/floorModuleStore.js';
+import { readFloorModules, readAllGeneratorContents, getActiveGeneratorSwipe, setActiveGeneratorSwipe, writeGeneratorContent, deleteGeneratorContent, readGeneratorContent, appendGeneratorContent, overwriteGeneratorContent, deleteOuterSwipeNode, insertOuterSwipeNode, FLOOR_MODULES_UPDATED_EVENT, readGeneratorMeta, listGeneratorsAtFloor, isSpecialGenerator, IMAGE_GEN_NAME, VOICE_GEN_NAME, getGeneratorVersionIds } from '../core/floorModuleStore.js';
 import { ready as promptLibraryReady } from '../singleton/promptLibraryStore.js';
 import { buildDefaultImagePlanPrompt } from '../services/image/imagePlanPromptCore.js';
 import { resolvePreset } from '../services/image/presetResolver.js';
@@ -29,6 +29,15 @@ import { createEmptyImagePlanVersion, readImagePlanVersion, writeImagePlanVersio
 import { deletePlanDiskImages } from '../services/image/slotImageService.js';
 import { syncCurrentOpenChatToImageIndex } from '../singleton/imageIndexStore.js';
 import { ensureInlineImageCss, openImageSlotEditor } from './imageSlotEditorModal.js';
+import voiceProfileStore from '../singleton/voiceProfileStore.js';
+import { normalizeVoicePlan } from '../services/voice/voicePlanModel.js';
+import { parseVoicePlanText, serializeVoicePlanToTags, preserveAudiosOnEditedSlots } from '../services/voice/voicePlanParser.js';
+import { createEmptyVoicePlanVersion, readVoicePlanVersion, writeVoicePlanVersion, deleteVoicePlan, addSlotToPlanVersion as addVoiceSlotToPlanVersion, getActiveVoicePlan } from '../services/voice/voicePlanStore.js';
+import { deletePlanDiskAudios, isSlotVoiceConfigured, getFloorVoiceBatchState, abortFloorVoiceBatch, synthesizeEmptyFloorVoiceSlots } from '../services/voice/slotVoiceService.js';
+import { isFloorSequencePlaying, playFloorSequence, stopFloorSequence } from '../services/voice/voicePlayer.js';
+import { ensureInlineVoiceCss, openVoiceSlotEditor } from './voiceSlotEditorModal.js';
+import { buildDefaultVoicePlanPrompt } from '../services/voice/voicePlanPromptCore.js';
+import { mergeVoicePlansAppendCore, mergeVoicePlansBySlotIdCore } from '../services/postActionCore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
@@ -37,7 +46,7 @@ import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeA
 import { taskRegistry } from '../core/taskRegistry.js';
 import { CONTEXT_MSG_CONTAINER_ID, createContextContainer } from '../core/context-ui/containerManager.js';
 import { resolveAsyncConfig, isAnyAsyncScopeAvailable, isModuleAsyncEnabled } from '../services/asyncConfigResolver.js';
-import { getGeneratorPopupGroups, getModulePopupGroups, getImagePopupGroups, resolveDefaultModulePrompt, resolveDefaultImagePrompt, ensureDefaultImagePromptGroup } from '../services/promptLibraryService.js';
+import { getGeneratorPopupGroups, getModulePopupGroups, getImagePopupGroups, getVoicePopupGroups, resolveDefaultModulePrompt, resolveDefaultImagePrompt, resolveDefaultVoicePrompt, ensureDefaultImagePromptGroup, ensureDefaultVoicePromptGroup } from '../services/promptLibraryService.js';
 import { translate } from '../../../../../i18n.js';
 import { getCharMacroConfig, setActiveCharMacro } from '../core/charMacroStore.js';
 import { resolvePromptFloorRangeAnchor } from '../config/generatorConfigTemplate.js';
@@ -334,13 +343,12 @@ function fitDesktopMenuOverflow(triggerButton, menu) {
         const verKey = el.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
         return verKey !== 'modules';
     });
-    // 优先把自定义生成器放进候选末尾先收起，配图放最后
+    // 优先把自定义生成器放进候选末尾先收起，配图/配音放最后
     candidates.sort((a, b) => {
         const ka = a.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
         const kb = b.querySelector('[data-ccore-ver-switcher]')?.getAttribute('data-ccore-ver-switcher') || '';
-        if (ka === IMAGE_GEN_NAME && kb !== IMAGE_GEN_NAME) return -1;
-        if (kb === IMAGE_GEN_NAME && ka !== IMAGE_GEN_NAME) return 1;
-        return 0;
+        const rank = (k) => (k === IMAGE_GEN_NAME ? 0 : (k === VOICE_GEN_NAME ? 1 : 2));
+        return rank(ka) - rank(kb);
     });
     if (candidates.length === 0) return;
 
@@ -403,7 +411,7 @@ function createInlineMenu(triggerButton, mesId) {
         menu.append(createMenuBox(moduleActions, true, triggerButton, mesId, '模块', 'modules'));
     }
 
-    // 2. 正文配图框（对齐生成任务栏顺序：模块 → 配图 → 自定义 generator）
+    // 2. 正文配图框（对齐生成任务栏顺序：模块 → 配图 → 配音 → 自定义 generator）
     if (configManager.isImageGenerationEnabled()) {
         const imageRegenIcon = hasPendingResult(IMAGE_GEN_NAME, mesId) ? 'fa-hourglass-half' : 'fa-play';
         const imageActions = [
@@ -411,6 +419,42 @@ function createInlineMenu(triggerButton, mesId) {
             { action: `edit:${IMAGE_GEN_NAME}`, icon: 'fa-pen-to-square', title: '编辑配图方案', needAsync: false },
         ];
         menu.append(createMenuBox(imageActions, true, triggerButton, mesId, '配图', IMAGE_GEN_NAME));
+    }
+
+    // 2.5 正文配音框（生成/编辑/全部排队生成/连播已生成）
+    if (configManager.isVoiceEnabled()) {
+        const voiceRegenIcon = hasPendingResult(VOICE_GEN_NAME, mesId) ? 'fa-hourglass-half' : 'fa-play';
+        const outerSwipeId = getOuterSwipeId(mesId);
+        const activeVoice = getActiveVoicePlan(mesId, outerSwipeId);
+        const vSlots = Array.isArray(activeVoice?.plan?.slots) ? activeVoice.plan.slots : [];
+        const voiceCfg = configManager.getVoiceConfig();
+        const synthCount = vSlots.filter(s => Array.isArray(s?.audios) && s.audios.length > 0).length;
+        const pendingCount = vSlots.filter(s => (!Array.isArray(s?.audios) || s.audios.length === 0) && isSlotVoiceConfigured(s, voiceCfg)).length;
+        const batchState = activeVoice ? getFloorVoiceBatchState(mesId, outerSwipeId, activeVoice.planSwipeId) : null;
+        const seqPlaying = isFloorSequencePlaying(mesId);
+        const voiceActions = [
+            { action: `generate:${VOICE_GEN_NAME}`, icon: voiceRegenIcon, title: '生成配音规划', needAsync: false },
+            { action: `edit:${VOICE_GEN_NAME}`, icon: 'fa-pen-to-square', title: '编辑配音方案', needAsync: false },
+        ];
+        if (vSlots.length > 0) {
+            voiceActions.push({
+                action: 'voice_queue_all',
+                icon: batchState?.running ? 'fa-stop' : 'fa-layer-group',
+                title: batchState?.running
+                    ? `停止排队生成配音 (${batchState.done}/${batchState.total})`
+                    : `全部排队生成配音（未生成 ${pendingCount} 句）`,
+                needAsync: false,
+            });
+            voiceActions.push({
+                action: 'voice_seq_play',
+                icon: seqPlaying ? 'fa-stop' : 'fa-headphones',
+                title: seqPlaying
+                    ? '停止连播配音'
+                    : `连播本楼已生成配音 (${synthCount} 句)`,
+                needAsync: false,
+            });
+        }
+        menu.append(createMenuBox(voiceActions, true, triggerButton, mesId, '配音', VOICE_GEN_NAME));
     }
 
     // 3. 各自定义 generator 框：每个启用的 generator 一个生成 + 编辑 + 版本切换（带 displayName label）
@@ -746,8 +790,8 @@ function switchGeneratorVersion(mesId, genName, direction) {
         } else {
             scheduleMsgBottom('single', mesId);
         }
-    } else if (genName === IMAGE_GEN_NAME) {
-        // 正文配图：仅切激活方案指针（不写 generatedContentCache，事件会自动重渲行内卡片）
+    } else if (genName === IMAGE_GEN_NAME || genName === VOICE_GEN_NAME) {
+        // 正文配图/配音：仅切激活方案指针（不写 generatedContentCache，事件会自动重渲行内卡片/胶囊）
         setActiveGeneratorSwipe(mesId, genName, outerSwipeId, nextId);
     } else {
         // 非模块：仅切指针（不渲染 UI，只影响注入提示词），并同步内存缓存
@@ -896,6 +940,39 @@ async function onMenuAction(action, triggerButton, mesId, clickedBtn) {
         case 'relocateAfterBody':
             onRelocateAfterBodyToFloor(mesId);
             break;
+        case 'voice_queue_all': {
+            const outerSwipeId = getOuterSwipeId(mesId);
+            const activeVoice = getActiveVoicePlan(mesId, outerSwipeId);
+            if (!activeVoice) {
+                showToast('当前楼层尚无配音方案，请先执行「生成配音规划」', 'info');
+                break;
+            }
+            if (getFloorVoiceBatchState(mesId, outerSwipeId, activeVoice.planSwipeId)?.running) {
+                abortFloorVoiceBatch(mesId, outerSwipeId, activeVoice.planSwipeId);
+            } else {
+                synthesizeEmptyFloorVoiceSlots(mesId, outerSwipeId, activeVoice.planSwipeId);
+            }
+            break;
+        }
+        case 'voice_seq_play': {
+            if (isFloorSequencePlaying(mesId)) {
+                stopFloorSequence();
+                break;
+            }
+            const outerSwipeId = getOuterSwipeId(mesId);
+            const activeVoice = getActiveVoicePlan(mesId, outerSwipeId);
+            if (!activeVoice) {
+                showToast('当前楼层尚无配音方案，请先执行「生成配音规划」', 'info');
+                break;
+            }
+            playFloorSequence({
+                mesId,
+                outerSwipeId,
+                planSwipeId: activeVoice.planSwipeId,
+                ensureSynthesized: false,
+            });
+            break;
+        }
         case 'deleteOuterSwipeAll':
             onDeleteOuterSwipeAll(mesId);
             break;
@@ -2372,8 +2449,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         }
     }
 
-    // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器/配图覆写）
+    // 按 scope 解析生效的异步配置（全局默认 + 模块/生成器/配图/配音覆写）
     const isImage = generatorName === IMAGE_GEN_NAME;
+    const isVoice = generatorName === VOICE_GEN_NAME;
     const asyncConfig = resolveAsyncConfig(generatorName);
     const isModule = generatorName === 'modules';
     const useIndependentApi = asyncConfig.useIndependentApi || false;
@@ -2400,6 +2478,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     if (opts.extraImageTarget && typeof opts.extraImageTarget === 'object' && opts.extraImageTarget.genName) {
         options.extraImageTarget = opts.extraImageTarget;
     }
+    if (opts.extraVoiceTarget && typeof opts.extraVoiceTarget === 'object' && opts.extraVoiceTarget.genName) {
+        options.extraVoiceTarget = opts.extraVoiceTarget;
+    }
 
     // 模块 / 正文配图才需要预先解析默认提示词（其他生成内容从 generator_config 读）
     let moduleDefaultPromptId = '';
@@ -2422,6 +2503,25 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         options.fallbackPromptRole = (defaultCand?.role === 'system' || defaultCand?.role === 'assistant' || defaultCand?.role === 'user')
             ? defaultCand.role
             : 'user';
+    } else if (isVoice) {
+        await Promise.all([promptLibraryReady(), voiceProfileStore.ready(), imageCharacterStore.ready()]);
+        await ensureDefaultVoicePromptGroup();
+        const voiceCfg = configManager.getVoiceConfig();
+        const promptCfg = voiceCfg?.prompt || {};
+        const defaultCand = resolveDefaultVoicePrompt();
+        const rawTemplate = defaultCand?.content || defaultCand?.prompt || '';
+        const fallbackTemplate = rawTemplate
+            || String(promptCfg.systemPrompt || '').trim()
+            || buildDefaultVoicePlanPrompt({
+                targetLanguage: promptCfg.targetLanguage || 'same',
+                includeNarration: Boolean(promptCfg.includeNarration),
+            });
+        moduleDefaultPromptId = defaultCand?.promptId || '';
+        options.pipelineModifier = fallbackTemplate;
+        options.rawSystemPrompt = fallbackTemplate;
+        options.fallbackPromptRole = (defaultCand?.role === 'system' || defaultCand?.role === 'assistant' || defaultCand?.role === 'user')
+            ? defaultCand.role
+            : 'user';
     }
 
     // 生成前询问/强制弹窗（模块与 generator 均适用；raw 模式用自定义提示词，无弹窗概念）
@@ -2431,8 +2531,8 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         || (asyncConfig.askPromptBeforeGenerate && (asyncConfig.generationMode || 'pipeline') !== 'raw');
     // 「正在生成」toast 里带上本次选中的提示词标题（提示词组没有稳定 id，留空）
     let pickedPromptLabel = '';
-    if (shouldAsk && (isImage || (asyncConfig.generationMode || 'pipeline') !== 'raw')) {
-        const generator = (isModule || isImage) ? null : configManager.getGeneratorByName(generatorName);
+    if (shouldAsk && (isImage || isVoice || (asyncConfig.generationMode || 'pipeline') !== 'raw')) {
+        const generator = (isModule || isImage || isVoice) ? null : configManager.getGeneratorByName(generatorName);
         // 两级按组选：候选组来自提示词库引用（旧数据回退 promptGroups / generator.prompts）
         let promptGroups;
         if (isModule) {
@@ -2441,23 +2541,29 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             await promptLibraryReady();
             await ensureDefaultImagePromptGroup();
             promptGroups = getImagePopupGroups();
+        } else if (isVoice) {
+            await promptLibraryReady();
+            await ensureDefaultVoicePromptGroup();
+            promptGroups = getVoicePopupGroups();
         } else {
             promptGroups = getGeneratorPopupGroups(generatorName);
         }
         const edited = await _askPromptBeforeGenerate(
             options.pipelineModifier || '',
             promptGroups,
-            !isModule && !isImage,
-            (isModule || isImage) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
+            !isModule && !isImage && !isVoice,
+            (isModule || isImage || isVoice) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
             {
                 mesId,
                 title: opts.extraImageTarget?.genName
                     ? `番外配图 · ${opts.extraImageTarget.displayName || opts.extraImageTarget.genName}`
-                    : (isModule ? '模块' : (isImage ? '正文配图规划' : (generator?.displayName || generatorName))),
+                    : (opts.extraVoiceTarget?.genName
+                        ? `番外配音 · ${opts.extraVoiceTarget.displayName || opts.extraVoiceTarget.genName}`
+                        : (isModule ? '模块' : (isImage ? '正文配图规划' : (isVoice ? '正文配音规划' : (generator?.displayName || generatorName))))),
                 genName: generatorName,
                 defaultPromptId: moduleDefaultPromptId,
             },
-            // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容/配图：默认「当前」
+            // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容/配图/配音：默认「当前」
             isModule ? 'prev' : 'current',
             // iframe 宿主（番外等）传自己的 document：弹窗改用 IframeDialog 渲染
             opts.hostDoc || null,
@@ -2466,11 +2572,11 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             debugLog(LOG_TAG, `用户取消生成前提示词编辑，中止楼层 ${mesId} ${generatorName} 的生成`);
             return;
         }
-        // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块/配图留空则保留默认，避免生成指令丢失）
+        // 生成内容选「不使用提示词」时为空 → 走自身 prompts（模块/配图/配音留空则保留默认，避免生成指令丢失）
         if (edited.prompt) {
             options.pipelineModifier = edited.prompt;
-            if (isImage) options.rawSystemPrompt = edited.prompt;
-        } else if (!isModule && !isImage) options.pipelineModifier = '';
+            if (isImage || isVoice) options.rawSystemPrompt = edited.prompt;
+        } else if (!isModule && !isImage && !isVoice) options.pipelineModifier = '';
         if (edited.role) options.fallbackPromptRole = edited.role;
         // 弹窗里实际选中的提示词条目 → 记为该版本来源（否则会误记 fixed 指定的那条）
         // 选「不使用」时为 []：显式表示"本版无来源"，不再回退到模式默认值
@@ -2495,7 +2601,9 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
     if (opts.notify) {
         const label = opts.extraImageTarget?.genName
             ? `番外配图（${opts.extraImageTarget.displayName || opts.extraImageTarget.genName}）`
-            : (isModule ? '模块' : (isImage ? '正文配图' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName)));
+            : (opts.extraVoiceTarget?.genName
+                ? `番外配音（${opts.extraVoiceTarget.displayName || opts.extraVoiceTarget.genName}）`
+                : (isModule ? '模块' : (isImage ? '正文配图' : (isVoice ? '正文配音' : (configManager.getGeneratorByName(generatorName)?.displayName || generatorName)))));
         showToast.info(`正在生成 ${label}${pickedPromptLabel ? ` · ${pickedPromptLabel}` : ''}`);
     }
 
@@ -2542,6 +2650,7 @@ export async function generateWithPromptDialog(mesId, generatorName = 'modules',
         sourceInnerSwipeId: opts.sourceInnerSwipeId,
         hostDoc: opts.hostDoc || null,
         extraImageTarget: opts.extraImageTarget || null,
+        extraVoiceTarget: opts.extraVoiceTarget || null,
     });
 }
 
@@ -2858,6 +2967,7 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             $textarea.data('saved-value', '');
             $verLabel.text(`0\u200b/\u200b0`);
             $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', 'hidden');
+            $editArea.find('.ccore-voice-edit-merge').css('display', 'none');
             renderSlotChips(null, -1);
             refreshLiveParseStatus();
             scrollTextareaToBottom($textarea);
@@ -3156,6 +3266,329 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
 }
 
 /**
+ * 正文配音专用内联编辑器（镜像 renderImagePlanEditArea）
+ */
+function renderVoicePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe }) {
+    ensureInlineVoiceCss();
+    let ids = getGeneratorVersionIds(mesId, VOICE_GEN_NAME, outerSwipeId);
+    let currentIndex = ids.indexOf(getActiveGeneratorSwipe(mesId, VOICE_GEN_NAME, outerSwipeId));
+    if (currentIndex === -1) currentIndex = ids.length > 0 ? ids.length - 1 : -1;
+
+    const refreshIds = () => {
+        ids = getGeneratorVersionIds(mesId, VOICE_GEN_NAME, outerSwipeId);
+        if (ids.length === 0) {
+            currentIndex = -1;
+        } else if (currentIndex < 0 || currentIndex >= ids.length) {
+            currentIndex = ids.length - 1;
+        }
+    };
+
+    const $editArea = $(`
+        <div class="ccore-edit-area" data-ccore-gen="${VOICE_GEN_NAME}" data-ccore-mesid="${mesId}" data-ccore-old-outer="${outerSwipeId}" style="position:relative;margin:5px 0;padding:5px;border:1px solid var(--ccore-host-border);border-radius:5px;">
+            <div class="ccore-edit-versionbar" style="display:flex;align-items:center;gap:4px;margin-bottom:4px;font-size:12px;color:var(--ccore-host-text);min-height:24px;">
+                <span class="ccore-edit-ver-outer" style="opacity:0.6;margin-right:auto;">#${mesId} · ${outerSwipeDisplay} · 配音</span>
+                <span class="ccore-edit-ver-prev" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="上一个版本">‹</span>
+                <span class="ccore-edit-ver-label" data-ccore-ver-label style="padding:0 2px;min-width:20px;text-align:center;">0\u200b/\u200b0</span>
+                <span class="ccore-edit-ver-next" style="cursor:pointer;font-weight:bold;padding:0 2px;" title="下一个版本">›</span>
+                <span class="ccore-edit-ver-add menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;" title="新建配音方案版本" tabindex="0" role="button"><i class="fa-solid fa-plus"></i></span>
+                <span class="ccore-edit-ver-del menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;" title="删除当前配音方案版本" tabindex="0" role="button"><i class="fa-solid fa-trash-can"></i></span>
+                <div class="ccore-edit-actions" style="display:flex;gap:2px;margin-left:8px;">
+                    <span class="ccore-edit-save menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;background-color:var(--okGreen70a);" title="确认保存" tabindex="0" role="button"><i class="fa-solid fa-check"></i></span>
+                    <span class="ccore-edit-cancel menu_button interactable" style="cursor:pointer;font-size:11px;padding:1px 4px;line-height:1;margin:0;background-color:var(--crimson70a);" title="取消" tabindex="0" role="button"><i class="fa-solid fa-xmark"></i></span>
+                </div>
+            </div>
+            <div class="ccore-voice-edit-toolbar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:11px;">
+                <div class="ccore-voice-edit-slots" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-right:auto;"></div>
+                <button type="button" class="ccore-voice-edit-add-slot menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="在当前方案下新增一个配音槽位">+ 新增槽位</button>
+                <button type="button" class="ccore-voice-edit-merge menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;display:none;" title="将另一个版本的配音槽位合并到当前方案">合并方案</button>
+                <button type="button" class="ccore-voice-edit-sample menu_button interactable" style="cursor:pointer;font-size:11px;padding:2px 6px;line-height:1.2;margin:0;width:auto;white-space:nowrap;" title="按当前正文段落填入 <ccore_voice> 示例标签">填入示例</button>
+            </div>
+            <textarea class="edit_textarea mdHotkeys ccore-edit-textarea" placeholder="贴入或编辑 <ccore_voice> 与 [line|...] + 换行台词体；或点击上方「+ 新增槽位」" style="width:100%;min-height:110px;max-height:50vh;max-height:50dvh;resize:vertical;font-family:monospace;font-size:13px;box-sizing:border-box;"></textarea>
+            <div class="ccore-voice-edit-status" style="margin-top:4px;font-size:11px;opacity:0.78;line-height:1.35;"></div>
+        </div>
+    `);
+
+    const $textarea = $editArea.find('.ccore-edit-textarea');
+    const $verLabel = $editArea.find('.ccore-edit-ver-label');
+    const $slotsBar = $editArea.find('.ccore-voice-edit-slots');
+    const $statusLine = $editArea.find('.ccore-voice-edit-status');
+
+    const getDefaultLang = () => {
+        const tl = configManager.getVoiceConfig()?.prompt?.targetLanguage || 'same';
+        return tl === 'same' ? 'auto' : tl;
+    };
+
+    const refreshLiveParseStatus = () => {
+        const rawText = String($textarea.val() || '');
+        if (!rawText.trim()) {
+            $statusLine.text('当前文本为空（可贴入 <ccore_voice> 标签、点击「填入示例」或「+ 新增槽位」）').css('color', '');
+            return { rawText, parsed: { slots: [], warnings: [], errors: [], explicitSlotIds: [] } };
+        }
+        const parsed = parseVoicePlanText(rawText, {
+            paragraphs: getParagraphsForFloor(mesId),
+            defaultLang: getDefaultLang(),
+            resolveVoiceRef: (name) => voiceProfileStore.resolveVoiceRef(name),
+        });
+        const notes = [...(parsed.warnings || []), ...(parsed.errors || [])];
+        if (parsed.slots.length > 0) {
+            const warnText = notes.length > 0 ? ` · ⚠ ${notes.join('；')}` : '';
+            $statusLine.text(`解析预览：${parsed.slots.length} 条台词槽位${warnText}`).css('color', notes.length > 0 ? '#f59e0b' : '');
+        } else {
+            $statusLine.text(`⚠ ${parsed.errors[0] || '未解析到有效配音标签'}`).css('color', 'var(--crimson, #ef4444)');
+        }
+        return { rawText, parsed };
+    };
+
+    const renderSlotChips = (plan, planSwipeId) => {
+        $slotsBar.empty();
+        const slots = Array.isArray(plan?.slots) ? plan.slots : [];
+        if (slots.length === 0) {
+            $slotsBar.append($('<span>').css({ opacity: 0.6 }).text('暂无槽位'));
+            return;
+        }
+        for (const slot of slots) {
+            const audioCount = Array.isArray(slot.audios) ? slot.audios.length : 0;
+            const $chip = $('<button type="button">')
+                .addClass('menu_button interactable')
+                .css({ cursor: 'pointer', fontSize: '11px', padding: '2px 6px', lineHeight: '1.2', margin: 0, width: 'auto', whiteSpace: 'nowrap' })
+                .attr('title', `点击编辑槽位 ${slot.slotId}（${audioCount} 条音频）`)
+                .text(`${slot.slotId} · ${audioCount}音`);
+            $chip.on('click', (e) => {
+                e.stopPropagation();
+                if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) {
+                    showToast('文本框有未保存改动，请先点右上角 ✓ 保存或 ✕ 取消', 'warning');
+                    return;
+                }
+                openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId: slot.slotId });
+            });
+            $slotsBar.append($chip);
+        }
+    };
+
+    const loadVersion = (idx) => {
+        if (ids.length === 0) {
+            currentIndex = -1;
+            $textarea.val('');
+            $textarea.data('saved-value', '');
+            $verLabel.text(`0\u200b/\u200b0`);
+            $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', 'hidden');
+            $editArea.find('.ccore-voice-edit-merge').css('display', 'none');
+            renderSlotChips(null, -1);
+            refreshLiveParseStatus();
+            return;
+        }
+        currentIndex = Math.max(0, Math.min(ids.length - 1, idx));
+        const planSwipeId = ids[currentIndex];
+        const plan = readVoicePlanVersion(mesId, outerSwipeId, planSwipeId);
+        const text = plan ? (plan.slots?.length ? serializeVoicePlanToTags(plan) : (plan.text || '')) : '';
+        $textarea.val(text);
+        $textarea.data('saved-value', text);
+        $verLabel.text(`${currentIndex + 1}\u200b/\u200b${ids.length}`);
+        const arrowVis = ids.length > 1 ? 'visible' : 'hidden';
+        $editArea.find('.ccore-edit-ver-prev, .ccore-edit-ver-next').css('visibility', arrowVis);
+        $editArea.find('.ccore-voice-edit-merge').css('display', ids.length >= 2 ? '' : 'none');
+        renderSlotChips(plan, planSwipeId);
+        refreshLiveParseStatus();
+    };
+
+    const closeEditArea = () => {
+        $editArea.remove();
+        $iframe?.show();
+    };
+
+    $textarea.on('input', refreshLiveParseStatus);
+
+    $editArea.find('.ccore-edit-ver-prev').on('click', (e) => {
+        e.stopPropagation();
+        if (ids.length <= 1) return;
+        loadVersion((currentIndex - 1 + ids.length) % ids.length);
+    });
+    $editArea.find('.ccore-edit-ver-next').on('click', (e) => {
+        e.stopPropagation();
+        if (ids.length <= 1) return;
+        loadVersion((currentIndex + 1) % ids.length);
+    });
+
+    $editArea.find('.ccore-edit-ver-add').on('click', (e) => {
+        e.stopPropagation();
+        const newId = createEmptyVoicePlanVersion(mesId, outerSwipeId);
+        if (newId < 0) {
+            showToast('新建配音方案版本失败', 'error');
+            return;
+        }
+        refreshIds();
+        loadVersion(ids.indexOf(newId));
+    });
+
+    $editArea.find('.ccore-edit-ver-del').on('click', async (e) => {
+        e.stopPropagation();
+        if (ids.length === 0 || currentIndex < 0) return;
+        const planSwipeId = ids[currentIndex];
+        const plan = readVoicePlanVersion(mesId, outerSwipeId, planSwipeId);
+        if (!window.confirm(`确定删除配音方案版本 #${currentIndex + 1} 吗？（若存在未被其他位置引用的磁盘音频将一并清理）`)) return;
+        if (plan) {
+            await deletePlanDiskAudios(plan, { mesId, outerSwipeId, planSwipeId, extraGenName: '' });
+        }
+        deleteVoicePlan(mesId, outerSwipeId, planSwipeId);
+        refreshIds();
+        loadVersion(currentIndex);
+    });
+
+    $editArea.find('.ccore-voice-edit-merge').on('click', async (e) => {
+        e.stopPropagation();
+        if (ids.length < 2 || currentIndex < 0) return;
+        if (String($textarea.val() || '') !== String($textarea.data('saved-value') ?? '')) {
+            showToast('文本框有未保存改动，请先点右上角 ✓ 保存或 ✕ 取消', 'warning');
+            return;
+        }
+        const targetSwipe = ids[currentIndex];
+        const otherEntries = ids
+            .map((sid, idx) => ({ sid, idx, plan: readVoicePlanVersion(mesId, outerSwipeId, sid) }))
+            .filter(item => item.sid !== targetSwipe && item.plan);
+        if (otherEntries.length === 0) return;
+
+        const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left', fontSize: '13px' });
+        const $sel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' });
+        for (const item of otherEntries) {
+            const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
+            $sel.append($('<option>').val(String(item.sid)).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）`));
+        }
+        const $modeSel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' }).append(
+            $('<option>').val('append').text('追加不重复槽位（保留源语音，自动重编冲突 ID）'),
+            $('<option>').val('replace_by_id').text('按槽位 ID 覆盖合并（保留当前语音）'),
+        );
+        const $delCb = $('<input type="checkbox">');
+        $body.append(
+            $('<p>').css('margin', 0).text(`将所选配音方案合并到当前版本 ${currentIndex + 1}：`),
+            $sel,
+            $modeSel,
+            $('<label>').css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
+                .append($delCb, document.createTextNode('合并后删除源方案（保留磁盘音频文件）')),
+        );
+
+        const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
+            okButton: '确认合并',
+            cancelButton: '取消',
+        }).show();
+        if (result !== POPUP_RESULT.AFFIRMATIVE) return;
+
+        const srcSwipe = Number($sel.val());
+        const mergeMode = $modeSel.val();
+        const targetPlan = readVoicePlanVersion(mesId, outerSwipeId, targetSwipe);
+        const sourcePlan = readVoicePlanVersion(mesId, outerSwipeId, srcSwipe);
+        if (!targetPlan || !sourcePlan) return;
+
+        const defaultLang = getDefaultLang();
+        let mergedPlan = null;
+        let msg = '';
+        if (mergeMode === 'replace_by_id') {
+            const res = mergeVoicePlansBySlotIdCore(targetPlan, sourcePlan, { defaultLang });
+            mergedPlan = res.plan;
+            msg = `已按 ID 合并：更新 ${res.updatedCount} 个、新增 ${res.addedCount} 个槽位（保留 ${res.preservedAudioSlotCount} 个已配音槽位）`;
+        } else {
+            const res = mergeVoicePlansAppendCore(targetPlan, sourcePlan, { defaultLang, preserveSourceAudios: true });
+            mergedPlan = res.plan;
+            const dupMsg = res.skippedCount > 0 ? `（跳过 ${res.skippedCount} 个重复）` : '';
+            msg = `已追加合并 ${res.addedCount} 个槽位${dupMsg}到版本 ${currentIndex + 1}`;
+        }
+        writeVoicePlanVersion(mesId, outerSwipeId, targetSwipe, mergedPlan);
+        if ($delCb.prop('checked')) {
+            deleteVoicePlan(mesId, outerSwipeId, srcSwipe);
+        }
+        refreshIds();
+        const nextIdx = Math.max(0, ids.indexOf(targetSwipe));
+        loadVersion(nextIdx);
+        showToast(msg, 'success');
+    });
+
+    $editArea.find('.ccore-voice-edit-sample').on('click', (e) => {
+        e.stopPropagation();
+        const paras = getParagraphsForFloor(mesId);
+        const firstQuote = (paras[0]?.text || '示例段落片段').replace(/\s+/g, ' ').trim().slice(0, 16);
+        const sample = `<ccore_voice>\n[line|pos:${firstQuote}|at:after|speaker:角色A|emotion:sad|tags:sigh|speed:1.0|lang:${getDefaultLang()}]\n[sigh] 你终于回来了……\n</ccore_voice>`;
+        $textarea.val(sample);
+        refreshLiveParseStatus();
+    });
+
+    $editArea.find('.ccore-voice-edit-add-slot').on('click', (e) => {
+        e.stopPropagation();
+        let targetPlanId = (ids.length > 0 && currentIndex >= 0) ? ids[currentIndex] : -1;
+        if (targetPlanId < 0) {
+            targetPlanId = createEmptyVoicePlanVersion(mesId, outerSwipeId);
+            if (targetPlanId < 0) {
+                showToast('创建配音方案失败', 'error');
+                return;
+            }
+            refreshIds();
+            currentIndex = ids.indexOf(targetPlanId);
+        }
+        const paras = getParagraphsForFloor(mesId);
+        const firstQuote = (paras[0]?.text || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+        const added = addVoiceSlotToPlanVersion(mesId, outerSwipeId, targetPlanId, {
+            para: 0,
+            quote: firstQuote,
+            at: 'after',
+            lang: getDefaultLang(),
+            text: '',
+        });
+        if (!added) {
+            showToast('新增槽位失败', 'error');
+            return;
+        }
+        loadVersion(ids.indexOf(targetPlanId));
+        openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId: targetPlanId, slotId: added.slot.slotId });
+    });
+
+    $editArea.find('.ccore-edit-cancel').on('click', (e) => {
+        e.stopPropagation();
+        closeEditArea();
+    });
+
+    $editArea.find('.ccore-edit-save').on('click', (e) => {
+        e.stopPropagation();
+        const { rawText, parsed } = refreshLiveParseStatus();
+        if (!rawText.trim()) {
+            showToast('内容为空，若要清空请点删除按钮', 'warning');
+            return;
+        }
+        if (parsed.slots.length === 0) {
+            showToast(`保存失败：${parsed.errors[0] || '未解析到有效配音槽位'}`, 'error');
+            return;
+        }
+        let targetPlanId = (ids.length > 0 && currentIndex >= 0) ? ids[currentIndex] : -1;
+        if (targetPlanId < 0) {
+            targetPlanId = createEmptyVoicePlanVersion(mesId, outerSwipeId);
+            refreshIds();
+            currentIndex = ids.indexOf(targetPlanId);
+        }
+        const prevPlan = readVoicePlanVersion(mesId, outerSwipeId, targetPlanId);
+        const mergedSlots = preserveAudiosOnEditedSlots(parsed.slots, prevPlan?.slots || [], {
+            explicitSlotIds: parsed.explicitSlotIds,
+        });
+        const nextPlan = normalizeVoicePlan({
+            text: rawText,
+            source: prevPlan?.source || 'manual',
+            createdAt: prevPlan?.createdAt || Date.now(),
+            ...(prevPlan?.promptIds ? { promptIds: prevPlan.promptIds } : {}),
+            slots: mergedSlots,
+        }, { defaultLang: getDefaultLang() });
+
+        if (!writeVoicePlanVersion(mesId, outerSwipeId, targetPlanId, nextPlan)) {
+            showToast('保存配音方案失败', 'error');
+            return;
+        }
+        setActiveGeneratorSwipe(mesId, VOICE_GEN_NAME, outerSwipeId, targetPlanId);
+        showToast(`已保存 ${nextPlan.slots.length} 条配音槽位`, 'success');
+        closeEditArea();
+    });
+
+    loadVersion(currentIndex);
+    $container.append($editArea);
+    $iframe?.hide();
+    scrollEditAreaToBottom($editArea[0]);
+}
+
+/**
  * 编辑生成内容（小剧场、角色心理等）/ 模块数据（genName='modules'）
  * 支持多版本（innerSwipe）：编辑区顶部显示版本切换（‹ 当前/总数 ›），
  * 读取当前激活版本，保存写回当前编辑的版本（不自动切 active）。
@@ -3231,6 +3664,12 @@ async function onEditGeneratedContent(mesId, generatorName, opts = {}) {
     // 正文配图专用内联编辑器：版本切换 / 新建 / 删除 / + 新增槽位 / 填入示例 / <ccore_image> 标签编辑与实时解析预览
     if (generatorName === IMAGE_GEN_NAME) {
         renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe });
+        return;
+    }
+
+    // 正文配音专用内联编辑器：版本切换 / 新建 / 删除 / + 新增槽位 / 填入示例 / <ccore_voice> 标签编辑与实时解析预览
+    if (generatorName === VOICE_GEN_NAME) {
+        renderVoicePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $container, $iframe });
         return;
     }
 

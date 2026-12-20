@@ -26,7 +26,7 @@ import { applyWorldBookDetach } from '../../utils/worldBookUtils.js';
 import { renderAsyncSettings } from './AsyncSettings.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
-import { isSpecialGenerator, IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
+import { isSpecialGenerator, IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../../core/floorModuleStore.js';
 import * as promptStore from '../../singleton/promptLibraryStore.js';
 import {
     ensureDefaultImagePromptGroup,
@@ -34,6 +34,7 @@ import {
     ensureDefaultOutfitAiPromptInImageGroup,
     ensureDefaultSupplementImagePromptInImageGroup,
     ensureDefaultSlotEditPromptInImageGroup,
+    ensureDefaultVoicePromptGroup,
 } from '../../services/promptLibraryService.js';
 import { mountPromptGroupPicker } from '../../shared/PromptGroupPicker.js';
 import { mountModulePickList } from '../../shared/ModulePickList.js';
@@ -43,6 +44,8 @@ import {
     getScopeOverriddenGroups,
 } from '../../config/asyncConfigTemplate.js';
 import { normalizeImageConfig, validateImageConfig } from '../../config/imageConfigTemplate.js';
+import { normalizeVoiceConfig, validateVoiceConfig } from '../../config/voiceConfigTemplate.js';
+import { VOICE_PROFILES_EVENT } from '../../singleton/voiceProfileStore.js';
 import { listAvailablePresets } from '../../services/image/presetResolver.js';
 import { generateImageConfigChangesSummary } from '../../services/image/imageConfigDiff.js';
 import {
@@ -51,9 +54,16 @@ import {
     collectImageTaskEngineFields,
     refreshImageTaskTestPresets,
 } from './ImageTaskEnginePanel.js';
+import {
+    buildVoiceTaskEngineHtml,
+    bindVoiceTaskEnginePanel,
+    collectVoiceTaskEngineFields,
+    refreshVoiceTaskTestVoices,
+} from './VoiceTaskEnginePanel.js';
 
 const BUILTIN_MODULES_ID = '__builtin_modules__';
 const BUILTIN_IMAGES_ID = '__builtin_images__';
+const BUILTIN_VOICES_ID = '__builtin_voices__';
 const BUILTIN_PHONE_ID = '__builtin_phone__';
 
 let doc = null;
@@ -64,6 +74,7 @@ let currentModuleGlobalSettings = {};
 let currentModuleInject = {};
 let currentModuleBehavior = {};
 let currentImageTask = { enabled: false, prompt: {} };
+let currentVoiceTask = { enabled: false, fish: {}, gptsovits: {}, prompt: {}, playback: {} };
 let currentPhoneEnabled = false;
 let currentAsyncScopes = {};
 
@@ -74,6 +85,7 @@ let savedModuleGlobalSettingsJson = '{}';
 let savedModuleInjectJson = '{}';
 let savedModuleBehaviorJson = '{}';
 let savedImageTaskJson = '{}';
+let savedVoiceTaskJson = '{}';
 let savedPhoneEnabled = false;
 let savedAsyncScopesJson = '{}';
 
@@ -82,12 +94,13 @@ let genSearchTerm = '';
 const expandedFilters = new Set();
 let activeGenDetailTab = 'gen-tab-regex';
 let imageModulePicker = null;
+let voiceModulePicker = null;
 let customGenModulePicker = null;
 let _isSavingSelf = false;
 let _eventsBound = false;
 
 function isBuiltinId(id) {
-    return id === BUILTIN_MODULES_ID || id === BUILTIN_IMAGES_ID || id === BUILTIN_PHONE_ID;
+    return id === BUILTIN_MODULES_ID || id === BUILTIN_IMAGES_ID || id === BUILTIN_VOICES_ID || id === BUILTIN_PHONE_ID;
 }
 
 function getScopeKeyForCustomGen(gen) {
@@ -121,6 +134,10 @@ function loadImageTaskDraft() {
     return normalizeImageConfig(JSON.parse(JSON.stringify(configManager.getImageConfig() || {})));
 }
 
+function loadVoiceTaskDraft() {
+    return normalizeVoiceConfig(JSON.parse(JSON.stringify(configManager.getVoiceConfig() || {})));
+}
+
 function loadModuleBehaviorDraft() {
     const extCfg = configManager.getExtensionConfig() || {};
     return {
@@ -140,6 +157,7 @@ function updateSavedSnapshots() {
     savedModuleInjectJson = JSON.stringify(currentModuleInject);
     savedModuleBehaviorJson = JSON.stringify(currentModuleBehavior);
     savedImageTaskJson = JSON.stringify(currentImageTask);
+    savedVoiceTaskJson = JSON.stringify(currentVoiceTask);
     savedPhoneEnabled = Boolean(currentPhoneEnabled);
     savedAsyncScopesJson = JSON.stringify(getCleanScopesForCompare());
 }
@@ -152,6 +170,7 @@ function hasAnyUnsavedChanges() {
         || JSON.stringify(currentModuleInject) !== savedModuleInjectJson
         || JSON.stringify(currentModuleBehavior) !== savedModuleBehaviorJson
         || JSON.stringify(currentImageTask) !== savedImageTaskJson
+        || JSON.stringify(currentVoiceTask) !== savedVoiceTaskJson
         || Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled)
         || JSON.stringify(getCleanScopesForCompare()) !== savedAsyncScopesJson;
 }
@@ -183,6 +202,7 @@ export function initGeneratorSettings(iframeDocument) {
     currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig()));
     currentModuleBehavior = loadModuleBehaviorDraft();
     currentImageTask = loadImageTaskDraft();
+    currentVoiceTask = loadVoiceTaskDraft();
     currentPhoneEnabled = configManager.getPhoneConfig()?.enabled !== false;
     currentAsyncScopes = JSON.parse(JSON.stringify(configManager.getGlobalAsyncConfig().scopes || {}));
     updateSavedSnapshots();
@@ -216,6 +236,21 @@ export function initGeneratorSettings(iframeDocument) {
             if (selectedGenId === BUILTIN_IMAGES_ID) {
                 refreshImageTaskTestPresets(doc);
             }
+        });
+        window.addEventListener(VOICE_PROFILES_EVENT, () => {
+            if (!doc) return;
+            if (selectedGenId === BUILTIN_VOICES_ID) {
+                refreshVoiceTaskTestVoices(doc);
+            }
+        });
+        window.addEventListener('ccore-voice-config-changed', () => {
+            if (_isSavingSelf || !doc) return;
+            if (hasAnyUnsavedChanges()) return;
+            currentVoiceTask = loadVoiceTaskDraft();
+            savedVoiceTaskJson = JSON.stringify(currentVoiceTask);
+            renderGeneratorList();
+            if (selectedGenId === BUILTIN_VOICES_ID) renderGeneratorDetail();
+            checkForChanges();
         });
         window.addEventListener('ccore-async-config-changed', () => {
             if (_isSavingSelf || !doc) return;
@@ -349,6 +384,13 @@ function renderGeneratorList() {
             codeName: IMAGE_GEN_NAME,
             enabled: currentImageTask.enabled === true,
             onToggle: (v) => { currentImageTask.enabled = v; },
+        },
+        {
+            id: BUILTIN_VOICES_ID,
+            displayName: '配音',
+            codeName: VOICE_GEN_NAME,
+            enabled: currentVoiceTask.enabled === true,
+            onToggle: (v) => { currentVoiceTask.enabled = v; },
         },
         {
             id: BUILTIN_PHONE_ID,
@@ -552,6 +594,62 @@ function refreshImageDefaultPromptSelects() {
     }
 }
 
+function refreshVoiceDefaultPromptSelect() {
+    if (!doc || selectedGenId !== BUILTIN_VOICES_ID) return;
+    const p = currentVoiceTask.prompt = currentVoiceTask.prompt || {};
+    const textGroups = promptStore.getTextPromptGroups() || [];
+    const enabledGroupIds = Array.isArray(p.promptGroupIds) ? p.promptGroupIds : [];
+    const enabledSet = new Set(enabledGroupIds);
+
+    const enabledEntries = [];
+    const allEntryMap = new Map();
+    for (const g of textGroups) {
+        for (const pr of (g.prompts || [])) {
+            if (!pr?.id) continue;
+            const tags = Array.isArray(pr.tags) && pr.tags.length > 0 ? ` [${pr.tags.join('/')}]` : '';
+            const label = `[${g.name || '未命名组'}] ${pr.label || '(未命名)'}${tags}`;
+            const entry = { id: pr.id, label, groupId: g.id };
+            allEntryMap.set(pr.id, entry);
+            if (enabledSet.has(g.id)) enabledEntries.push(entry);
+        }
+    }
+
+    const slots = [
+        { elId: 'gen-voice-default-plan-prompt', key: 'planDefaultPromptId' },
+        { elId: 'gen-voice-default-optimize-prompt', key: 'optimizeDefaultPromptId' },
+        { elId: 'gen-voice-default-pronunciation-prompt', key: 'pronunciationDefaultPromptId' },
+        { elId: 'gen-voice-default-slot-edit-prompt', key: 'slotEditDefaultPromptId' },
+    ];
+
+    for (const slot of slots) {
+        const sel = doc.getElementById(slot.elId);
+        if (!sel) continue;
+        const curVal = String(p[slot.key] || '').trim();
+        sel.innerHTML = '';
+
+        const autoOpt = doc.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = '自动匹配（按用途标签 / 组默认）';
+        sel.appendChild(autoOpt);
+
+        for (const ent of enabledEntries) {
+            const opt = doc.createElement('option');
+            opt.value = ent.id;
+            opt.textContent = ent.label;
+            sel.appendChild(opt);
+        }
+
+        if (curVal && !enabledEntries.some(e => e.id === curVal)) {
+            const ghost = doc.createElement('option');
+            ghost.value = curVal;
+            const known = allEntryMap.get(curVal);
+            ghost.textContent = known ? `${known.label} (未在当前启用组)` : `${curVal} (已缺失)`;
+            sel.appendChild(ghost);
+        }
+        sel.value = curVal;
+    }
+}
+
 function refreshPromptPickerForCurrentSelection() {
     if (!doc) return;
     if (selectedGenId === BUILTIN_MODULES_ID) {
@@ -570,6 +668,18 @@ function refreshPromptPickerForCurrentSelection() {
             '未选择提示词组（留空则使用内置默认配图规划规则）',
         );
         refreshImageDefaultPromptSelects();
+        return;
+    }
+    if (selectedGenId === BUILTIN_VOICES_ID) {
+        mountGroupPickerInto(
+            currentVoiceTask.prompt.promptGroupIds,
+            (ids) => {
+                currentVoiceTask.prompt.promptGroupIds = ids;
+                refreshVoiceDefaultPromptSelect();
+            },
+            '未选择提示词组（留空则使用内置默认配音规划规则）',
+        );
+        refreshVoiceDefaultPromptSelect();
         return;
     }
     const gen = currentGenerators.find(g => g.id === selectedGenId);
@@ -822,7 +932,7 @@ function renderBuiltinImagesDetail(detailEl) {
         </div>
     `;
 
-    // 首次进入正文配图时确保默认「生图」提示词组与建卡默认条目存在，并在尚未保存前同步显示
+    // 首次进入正文配图时确保默认「配图」提示词组与建卡默认条目存在，并在尚未保存前同步显示
     promptStore.ready()
         .then(() => ensureDefaultImagePromptGroup())
         .then(async (res) => {
@@ -911,6 +1021,198 @@ function renderBuiltinImagesDetail(detailEl) {
     bindCommonDetailEvents(detailEl, IMAGE_GEN_NAME);
 }
 
+function renderBuiltinVoicesDetail(detailEl) {
+    const p = currentVoiceTask.prompt || {};
+    const targetLang = p.targetLanguage || 'same';
+    const filterMode = ['all', 'none', 'selected'].includes(p.moduleFilterMode) ? p.moduleFilterMode : 'all';
+
+    detailEl.innerHTML = `
+        <div class="settings-container module-detail-view">
+            <div class="detail-tabs">
+                <div class="sticky-title-group">
+                    <button id="btn-back-to-list" class="mobile-only btn-back-icon" title="${escapeHtml(translate('ccore_title_back_to_list'))}">❮</button>
+                    <span class="sticky-module-name">配音</span>
+                </div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}" data-target="gen-tab-regex">${escapeHtml(translate('ccore_gen_tab_general'))}</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-voice-engine' ? 'active' : ''}" data-target="gen-tab-voice-engine">引擎</div>
+                <div class="detail-tab-item ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}" data-target="gen-tab-async">${escapeHtml(translate('ccore_gen_tab_async'))}</div>
+            </div>
+            <div id="gen-tab-regex" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-regex' ? 'active' : ''}">
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title cc-section-head">
+                        <span>配音规划与声线库</span>
+                        <button type="button" id="btn-open-voice-profiles" class="btn-secondary" style="width:auto;">前往多媒体工作台 · 角色库（声线）</button>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-target-lang">规划目标语种</label>
+                        <select id="gen-voice-target-lang">
+                            <option value="same" ${targetLang === 'same' ? 'selected' : ''}>与正文相同语种</option>
+                            <option value="zh" ${targetLang === 'zh' ? 'selected' : ''}>中文 (zh)</option>
+                            <option value="ja" ${targetLang === 'ja' ? 'selected' : ''}>日文 (ja，支持中译日)</option>
+                            <option value="en" ${targetLang === 'en' ? 'selected' : ''}>英文 (en)</option>
+                        </select>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-voice-include-narration" ${p.includeNarration ? 'checked' : ''}>
+                            <span>包含关键旁白叙述（默认仅提取角色对话台词）</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title cc-section-head">
+                        <span>规划提示词组</span>
+                        <span class="cc-section-head-actions">
+                            <span class="variable-count" id="prompts-count"></span>
+                            <button type="button" class="btn-secondary" id="btn-open-prompt-library">打开提示词库</button>
+                        </span>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <div id="prompt-refs-container"></div>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-default-plan-prompt">配音规划默认提示词</label>
+                        <select id="gen-voice-default-plan-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-default-optimize-prompt">方案优化默认提示词</label>
+                        <select id="gen-voice-default-optimize-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-default-pronunciation-prompt">读音优化默认提示词</label>
+                        <select id="gen-voice-default-pronunciation-prompt"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-default-slot-edit-prompt">槽位修改默认提示词</label>
+                        <select id="gen-voice-default-slot-edit-prompt"></select>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">上下文与模块快照注入</div>
+                    <div class="form-group">
+                        <label for="gen-voice-recent-floors">注入正文楼层数</label>
+                        <input type="number" id="gen-voice-recent-floors" min="0" max="20" step="1" value="${escapeHtml(String(p.recentFloors ?? 1))}" title="1=仅当前目标楼层，0=全部历史">
+                    </div>
+                    <div class="form-group">
+                        <label for="gen-voice-module-filter-mode">模块快照注入</label>
+                        <select id="gen-voice-module-filter-mode">
+                            <option value="all" ${filterMode === 'all' ? 'selected' : ''}>全部模块（跟随常规配置）</option>
+                            <option value="none" ${filterMode === 'none' ? 'selected' : ''}>不注入任何模块</option>
+                            <option value="selected" ${filterMode === 'selected' ? 'selected' : ''}>仅注入指定模块</option>
+                        </select>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" id="gen-voice-suppress-module-prompt" ${p.suppressModulePrompt !== false ? 'checked' : ''}>
+                            <span>规划期屏蔽模块写作规则（推荐）</span>
+                        </label>
+                    </div>
+                    <div class="form-full-width" id="gen-voice-module-pick-wrap" style="display:${filterMode === 'selected' ? '' : 'none'};"></div>
+                </div>
+            </div>
+            <div id="gen-tab-voice-engine" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-voice-engine' ? 'active' : ''}">
+                ${buildVoiceTaskEngineHtml()}
+            </div>
+            <div id="gen-tab-async" class="detail-tab-panel ${activeGenDetailTab === 'gen-tab-async' ? 'active' : ''}"></div>
+        </div>
+    `;
+
+    // 首次进入配音时自动创建并绑定默认「配音」提示词组（已播种或用户显式删除后不重复创建）
+    promptStore.ready()
+        .then(() => ensureDefaultVoicePromptGroup())
+        .then((res) => {
+            if (selectedGenId !== BUILTIN_VOICES_ID) return;
+            const latestPrompt = configManager.getVoiceConfig()?.prompt;
+            if (!hasAnyUnsavedChanges() && latestPrompt) {
+                if (res?.seeded || (Array.isArray(latestPrompt.promptGroupIds) && latestPrompt.promptGroupIds.length > 0 && !(currentVoiceTask.prompt?.promptGroupIds || []).length)) {
+                    currentVoiceTask.prompt.promptGroupIds = [...latestPrompt.promptGroupIds];
+                }
+                if (latestPrompt.planDefaultPromptId && !currentVoiceTask.prompt.planDefaultPromptId) {
+                    currentVoiceTask.prompt.planDefaultPromptId = latestPrompt.planDefaultPromptId;
+                }
+                if (latestPrompt.optimizeDefaultPromptId && !currentVoiceTask.prompt.optimizeDefaultPromptId) {
+                    currentVoiceTask.prompt.optimizeDefaultPromptId = latestPrompt.optimizeDefaultPromptId;
+                }
+                if (latestPrompt.pronunciationDefaultPromptId && !currentVoiceTask.prompt.pronunciationDefaultPromptId) {
+                    currentVoiceTask.prompt.pronunciationDefaultPromptId = latestPrompt.pronunciationDefaultPromptId;
+                }
+                if (latestPrompt.slotEditDefaultPromptId && !currentVoiceTask.prompt.slotEditDefaultPromptId) {
+                    currentVoiceTask.prompt.slotEditDefaultPromptId = latestPrompt.slotEditDefaultPromptId;
+                }
+                if (latestPrompt.defaultGroupSeeded) {
+                    currentVoiceTask.prompt.defaultGroupSeeded = true;
+                }
+                savedVoiceTaskJson = JSON.stringify(currentVoiceTask);
+                refreshPromptPickerForCurrentSelection();
+            } else {
+                refreshVoiceDefaultPromptSelect();
+            }
+        })
+        .catch(() => { /* 忽略 */ });
+
+    mountGroupPickerInto(
+        currentVoiceTask.prompt.promptGroupIds,
+        (ids) => {
+            currentVoiceTask.prompt.promptGroupIds = ids;
+            refreshVoiceDefaultPromptSelect();
+        },
+        '未选择提示词组（留空则使用内置默认配音规划规则）',
+    );
+    refreshVoiceDefaultPromptSelect();
+
+    const filterSel = doc.getElementById('gen-voice-module-filter-mode');
+    const pickWrap = doc.getElementById('gen-voice-module-pick-wrap');
+    const modules = configManager.getModules(true) || [];
+    const selectedSet = new Set(Array.isArray(p.selectedModules) ? p.selectedModules : []);
+    const items = modules.map(m => ({
+        name: m.name,
+        displayName: m.displayName || m.name,
+        enabled: m.enabled !== false,
+        checked: selectedSet.has(m.name),
+    }));
+    for (const name of selectedSet) {
+        if (!items.some(it => it.name === name)) {
+            items.push({ name, displayName: name, enabled: false, checked: true });
+        }
+    }
+    if (pickWrap) {
+        voiceModulePicker = mountModulePickList(doc, pickWrap, {
+            title: '选择要注入的模块快照',
+            items,
+            search: true,
+            showEnabledButton: true,
+            emptyText: '当前未配置任何模块',
+        });
+        pickWrap.addEventListener('change', checkForChanges);
+        pickWrap.addEventListener('click', (e) => {
+            if (e.target.closest?.('[data-act]')) {
+                setTimeout(checkForChanges, 0);
+            }
+        });
+    }
+    filterSel?.addEventListener('change', () => {
+        if (pickWrap) pickWrap.style.display = filterSel.value === 'selected' ? '' : 'none';
+    });
+
+    detailEl.querySelector('#btn-open-voice-profiles')?.addEventListener('click', () => {
+        if (typeof window.ccoreOpenMediaStudio === 'function') {
+            window.ccoreOpenMediaStudio('view-characters', { charTab: 'voice' });
+        } else if (typeof window.ccoreOpenVoiceStudio === 'function') {
+            window.ccoreOpenVoiceStudio();
+        } else {
+            showToast(doc, '请先保存开启配音并确认插件已初始化', 'info');
+        }
+    });
+
+    bindVoiceTaskEnginePanel(doc, currentVoiceTask, {
+        hasUnsavedChanges: hasAnyUnsavedChanges,
+        onChange: checkForChanges,
+    });
+    bindCommonDetailEvents(detailEl, VOICE_GEN_NAME);
+}
+
 function renderBuiltinPhoneDetail(detailEl) {
     detailEl.innerHTML = `
         <div class="settings-container module-detail-view">
@@ -941,6 +1243,9 @@ function renderGeneratorDetail() {
     if (selectedGenId !== BUILTIN_IMAGES_ID && activeGenDetailTab === 'gen-tab-img-engine') {
         activeGenDetailTab = 'gen-tab-regex';
     }
+    if (selectedGenId !== BUILTIN_VOICES_ID && activeGenDetailTab === 'gen-tab-voice-engine') {
+        activeGenDetailTab = 'gen-tab-regex';
+    }
     if (selectedGenId !== BUILTIN_MODULES_ID && activeGenDetailTab === 'gen-tab-mod-settings') {
         activeGenDetailTab = 'gen-tab-regex';
     }
@@ -954,6 +1259,12 @@ function renderGeneratorDetail() {
     if (selectedGenId === BUILTIN_IMAGES_ID) {
         customGenModulePicker = null;
         renderBuiltinImagesDetail(detailEl);
+        return;
+    }
+    if (selectedGenId === BUILTIN_VOICES_ID) {
+        imageModulePicker = null;
+        customGenModulePicker = null;
+        renderBuiltinVoicesDetail(detailEl);
         return;
     }
     if (selectedGenId === BUILTIN_PHONE_ID) {
@@ -1274,6 +1585,37 @@ function collectCurrentDetail() {
         return;
     }
 
+    if (selectedGenId === BUILTIN_VOICES_ID) {
+        currentVoiceTask.prompt ||= {};
+        const p = currentVoiceTask.prompt;
+        const langEl = doc.getElementById('gen-voice-target-lang');
+        if (langEl) p.targetLanguage = langEl.value;
+        const planDefEl = doc.getElementById('gen-voice-default-plan-prompt');
+        const optDefEl = doc.getElementById('gen-voice-default-optimize-prompt');
+        const pronDefEl = doc.getElementById('gen-voice-default-pronunciation-prompt');
+        const slotEditDefEl = doc.getElementById('gen-voice-default-slot-edit-prompt');
+        if (planDefEl) p.planDefaultPromptId = String(planDefEl.value || '').trim();
+        if (optDefEl) p.optimizeDefaultPromptId = String(optDefEl.value || '').trim();
+        if (pronDefEl) p.pronunciationDefaultPromptId = String(pronDefEl.value || '').trim();
+        if (slotEditDefEl) p.slotEditDefaultPromptId = String(slotEditDefEl.value || '').trim();
+        const narrEl = doc.getElementById('gen-voice-include-narration');
+        if (narrEl) p.includeNarration = Boolean(narrEl.checked);
+        const recentEl = doc.getElementById('gen-voice-recent-floors');
+        if (recentEl) {
+            const n = Number(recentEl.value);
+            p.recentFloors = Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n))) : 1;
+        }
+        const filterEl = doc.getElementById('gen-voice-module-filter-mode');
+        if (filterEl) p.moduleFilterMode = filterEl.value;
+        const supEl = doc.getElementById('gen-voice-suppress-module-prompt');
+        if (supEl) p.suppressModulePrompt = Boolean(supEl.checked);
+        if (p.moduleFilterMode === 'selected' && voiceModulePicker) {
+            p.selectedModules = voiceModulePicker.getSelected();
+        }
+        collectVoiceTaskEngineFields(doc, currentVoiceTask);
+        return;
+    }
+
     if (selectedGenId === BUILTIN_PHONE_ID) {
         return;
     }
@@ -1510,6 +1852,25 @@ function buildBuiltinAndScopeSummaryHtml() {
         }
     }
 
+    if (JSON.stringify(currentVoiceTask) !== savedVoiceTaskJson) {
+        let oldV = {};
+        try { oldV = normalizeVoiceConfig(JSON.parse(savedVoiceTaskJson || '{}')); } catch { oldV = normalizeVoiceConfig({}); }
+        const newV = normalizeVoiceConfig(currentVoiceTask);
+        const changes = [];
+        if (oldV.enabled !== newV.enabled) changes.push(`启用状态：${oldV.enabled ? '开启' : '关闭'} → ${newV.enabled ? '开启' : '关闭'}`);
+        if (oldV.provider !== newV.provider) changes.push(`默认后端：${oldV.provider} → ${newV.provider}`);
+        if (oldV.fish.mode !== newV.fish.mode) changes.push(`请求模式：${oldV.fish.mode} → ${newV.fish.mode}`);
+        if (oldV.fish.endpoint !== newV.fish.endpoint) changes.push(`接口地址：${oldV.fish.endpoint} → ${newV.fish.endpoint}`);
+        if (oldV.fish.apiKey !== newV.fish.apiKey) changes.push('API Key 已更新');
+        if (oldV.fish.model !== newV.fish.model) changes.push(`模型：${oldV.fish.model} → ${newV.fish.model}`);
+        if (oldV.fish.format !== newV.fish.format) changes.push(`输出格式：${oldV.fish.format} → ${newV.fish.format}`);
+        if (oldV.fish.defaultReferenceId !== newV.fish.defaultReferenceId) changes.push('默认 reference_id 已更新');
+        if (oldV.prompt.targetLanguage !== newV.prompt.targetLanguage) changes.push(`目标语种：${oldV.prompt.targetLanguage} → ${newV.prompt.targetLanguage}`);
+        if (oldV.playback.autoSynthesizeOnPlan !== newV.playback.autoSynthesizeOnPlan) changes.push(`规划后自动合成：${newV.playback.autoSynthesizeOnPlan ? '开启' : '关闭'}`);
+        if (changes.length === 0) changes.push('配音参数或提示词已更新');
+        sections.push(`<h4>内置任务：配音 (${VOICE_GEN_NAME})</h4><ul>${changes.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`);
+    }
+
     if (Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled)) {
         sections.push(`<h4>内置任务：小手机 (phone)</h4><ul><li>启用状态：${savedPhoneEnabled ? '开启' : '关闭'} → ${currentPhoneEnabled ? '开启' : '关闭'}</li></ul>`);
     }
@@ -1538,6 +1899,10 @@ function onSaveClick() {
     const imgValidation = validateImageConfig(normalizeImageConfig(currentImageTask));
     if (!imgValidation.isValid) {
         errors.push(...imgValidation.errors.map(e => `配图: ${e}`));
+    }
+    const voiceValidation = validateVoiceConfig(normalizeVoiceConfig(currentVoiceTask));
+    if (!voiceValidation.isValid) {
+        errors.push(...voiceValidation.errors.map(e => `配音: ${e}`));
     }
     if (errors.length > 0) {
         showToast(doc, translate('ccore_gen_error_save_failed') + '\n' + errors.join('\n'), 'error');
@@ -1591,6 +1956,7 @@ function revertGenerators() {
     try { currentModuleInject = JSON.parse(savedModuleInjectJson || '{}'); } catch { currentModuleInject = JSON.parse(JSON.stringify(configManager.getMacroInjectConfig())); }
     try { currentModuleBehavior = JSON.parse(savedModuleBehaviorJson || '{}'); } catch { currentModuleBehavior = loadModuleBehaviorDraft(); }
     try { currentImageTask = JSON.parse(savedImageTaskJson || '{}'); } catch { currentImageTask = loadImageTaskDraft(); }
+    try { currentVoiceTask = JSON.parse(savedVoiceTaskJson || '{}'); } catch { currentVoiceTask = loadVoiceTaskDraft(); }
     currentPhoneEnabled = Boolean(savedPhoneEnabled);
     try { currentAsyncScopes = JSON.parse(savedAsyncScopesJson || '{}'); } catch { currentAsyncScopes = {}; }
 
@@ -1642,6 +2008,7 @@ function doSaveGenerators() {
         const behaviorChanged = JSON.stringify(oldBehavior) !== JSON.stringify(currentModuleBehavior);
 
         const imgChanged = JSON.stringify(currentImageTask) !== savedImageTaskJson;
+        const voiceChanged = JSON.stringify(currentVoiceTask) !== savedVoiceTaskJson;
         const phoneChanged = Boolean(currentPhoneEnabled) !== Boolean(savedPhoneEnabled);
         const cleanScopes = getCleanScopesForCompare();
         const scopesChanged = JSON.stringify(cleanScopes) !== savedAsyncScopesJson;
@@ -1718,6 +2085,35 @@ function doSaveGenerators() {
                 });
                 configManager.setImageConfig(mergedImg);
                 currentImageTask = normalizeImageConfig(configManager.getImageConfig());
+            }
+
+            // 3.4 配音完整配置（保留既有 fish.profiles）
+            if (voiceChanged) {
+                const latestVoice = normalizeVoiceConfig(configManager.getVoiceConfig());
+                const mergedVoice = normalizeVoiceConfig({
+                    ...latestVoice,
+                    ...currentVoiceTask,
+                    enabled: Boolean(currentVoiceTask.enabled),
+                    fish: {
+                        ...(latestVoice.fish || {}),
+                        ...(currentVoiceTask.fish || {}),
+                        profiles: Array.isArray(latestVoice.fish?.profiles) ? latestVoice.fish.profiles.map(p => ({ ...p })) : [],
+                    },
+                    gptsovits: {
+                        ...(latestVoice.gptsovits || {}),
+                        ...(currentVoiceTask.gptsovits || {}),
+                    },
+                    prompt: {
+                        ...(latestVoice.prompt || {}),
+                        ...(currentVoiceTask.prompt || {}),
+                    },
+                    playback: {
+                        ...(latestVoice.playback || {}),
+                        ...(currentVoiceTask.playback || {}),
+                    },
+                });
+                configManager.setVoiceConfig(mergedVoice);
+                currentVoiceTask = normalizeVoiceConfig(configManager.getVoiceConfig());
             }
 
             // 3.5 小手机开关

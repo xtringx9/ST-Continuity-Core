@@ -9,6 +9,7 @@ import { stripAndPoolStyles } from './stylePool.js';
 import { markFoldableDetails } from './smartFold.js';
 import { IMAGE_CARD_ATTR } from '../../services/image/paragraphAnchor.js';
 import { scheduleInlineImagesRender } from './inlineImageRenderer.js';
+import { scheduleInlineVoicesRender } from './inlineVoiceRenderer.js';
 
 /**
  * 渲染消息正文内的模块样式。
@@ -94,6 +95,7 @@ export function renderCurrentMessageContext(mesIds = null, force = false) {
                             ));
                             message.removeAttr('renderSwipe');
                             scheduleInlineImagesRender(idx);
+                            scheduleInlineVoicesRender(idx);
                         } catch (err) {
                             errorLog(`[RENDER] force 重建楼层 ${messageIndex} 失败:`, err);
                         }
@@ -285,6 +287,10 @@ export function renderSingleMessageContext(messages, container, mes, anchorIndex
         }
         if (replacedCount > 0) {
             mes.attr('renderSwipe', swipeId);
+            const mesIdNum = Number(mes.attr('mesid'));
+            if (Number.isInteger(mesIdNum) && mesIdNum >= 0) {
+                scheduleInlineVoicesRender(mesIdNum);
+            }
         }
     } catch (error) {
         errorLog('renderSingleMessageContext: 渲染单个消息上下文失败:', error);

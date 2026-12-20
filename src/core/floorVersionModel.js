@@ -43,11 +43,14 @@ export const MODULE_GEN_NAME = 'modules';
 /** 特殊 generator：正文配图方案 */
 export const IMAGE_GEN_NAME = 'images';
 
+/** 特殊 generator：正文配音方案 */
+export const VOICE_GEN_NAME = 'voices';
+
 /** 特殊 generator 名称集合（不进普通番外列表、引用候选池、生成内容配置与总览） */
-export const SPECIAL_GENERATOR_NAMES = new Set([MODULE_GEN_NAME, IMAGE_GEN_NAME]);
+export const SPECIAL_GENERATOR_NAMES = new Set([MODULE_GEN_NAME, IMAGE_GEN_NAME, VOICE_GEN_NAME]);
 
 /** 版本对象上不属于 meta 的保留键 */
-export const NON_META_VERSION_KEYS = new Set(['text', 'createdAt', 'images', 'source', 'slots']);
+export const NON_META_VERSION_KEYS = new Set(['text', 'createdAt', 'images', 'voices', 'source', 'slots']);
 
 function hasOwn(obj, key) {
     return !!obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
@@ -65,11 +68,12 @@ export function isSpecialGenerator(name) {
 /**
  * 根据 generator 名称返回变更事件 kind。
  * @param {string} genName
- * @returns {'modules'|'images'|'generator'}
+ * @returns {'modules'|'images'|'voices'|'generator'}
  */
 export function kindOfGenerator(genName) {
     if (genName === MODULE_GEN_NAME) return 'modules';
     if (genName === IMAGE_GEN_NAME) return 'images';
+    if (genName === VOICE_GEN_NAME) return 'voices';
     return 'generator';
 }
 

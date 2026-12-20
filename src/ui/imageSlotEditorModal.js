@@ -60,7 +60,7 @@ export function ensureInlineImageCss(targetDoc = null) {
     link.id = INLINE_IMAGE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css?v=2`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css?v=3`, baseHref).href;
     d.head.appendChild(link);
 }
 
@@ -140,9 +140,8 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         <div class="ccore-slot-popup-head">
             <h3>${isExtra ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}` : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`}</h3>
             <div class="ccore-slot-popup-quick">
-                <button type="button" class="${btnCls}" data-act="ai-edit-slot" title="使用 LLM 根据要求修改当前槽位提示词">✨ AI 修改</button>
+                <button type="button" class="${btnCls}" data-act="ai-edit-slot" title="根据要求改写当前槽位提示词">✎ 改写</button>
                 <button type="button" class="${btnCls}" data-act="save-generate" title="保存设置并立即重新生图">🎨 保存并重绘</button>
-                <button type="button" class="${btnCls} ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
             </div>
         </div>
         <div class="ccore-slot-popup-scroll">
@@ -1046,121 +1045,15 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         }
     };
 
-    if (isIframeMode) {
-        iframeDlg = new IframeDialog(d);
-        iframeDlg.open({
-            title: isExtra
-                ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}`
-                : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`,
-            content: '<div data-ccore-slot-mount="1" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;"></div>',
-            buttons: [
-                {
-                    text: '取消',
-                    className: 'btn-secondary',
-                    onClick: (dlg) => dlg.close(),
-                },
-                {
-                    text: '保存',
-                    className: 'btn-primary',
-                    onClick: (dlg) => {
-                        if (persistDraft()) {
-                            handledExternally = true;
-                            notify(`已保存槽位 ${slotId}`, 'success');
-                            dlg.close();
-                        }
-                    },
-                },
-            ],
-        });
-        iframeDlg.dialogElement?.classList.add('ccore-slot-iframe-dlg');
-        const dlgHeader = iframeDlg.dialogElement?.querySelector('.iframe-dialog-header');
-        const quickActions = root.querySelector('.ccore-slot-popup-quick');
-        const headWrap = root.querySelector('.ccore-slot-popup-head');
-        if (dlgHeader && quickActions) {
-            const closeBtn = dlgHeader.querySelector('.iframe-dialog-close');
-            if (closeBtn) closeBtn.replaceWith(quickActions);
-            else dlgHeader.appendChild(quickActions);
+    const handleSaveSlot = () => {
+        if (persistDraft()) {
+            handledExternally = true;
+            notify(`已保存槽位 ${slotId}`, 'success');
+            closeModal();
         }
-        headWrap?.remove();
-        const mountPoint = iframeDlg.dialogElement?.querySelector('[data-ccore-slot-mount="1"]');
-        if (mountPoint) mountPoint.appendChild(root);
-    } else {
-        popup = new Popup(root, POPUP_TYPE.CONFIRM, '', {
-            okButton: '保存',
-            cancelButton: '取消',
-        });
-        popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
-    }
-
-    const actionScope = isIframeMode ? (iframeDlg?.dialogElement || root) : root;
-
-    const applyAiEditedSlot = (nextSlot, { keepAnchor = true } = {}) => {
-        if (!nextSlot?.prompt) return;
-        const nextPrompt = nextSlot.prompt;
-        draft.prompt.size = nextPrompt.size || draft.prompt.size;
-        draft.prompt.scene = nextPrompt.scene ?? draft.prompt.scene;
-        draft.prompt.neg = nextPrompt.neg ?? draft.prompt.neg;
-        if (nextPrompt.presetId !== undefined) draft.prompt.presetId = nextPrompt.presetId;
-        draft.prompt.characters = Array.isArray(nextPrompt.characters)
-            ? JSON.parse(JSON.stringify(nextPrompt.characters))
-            : [];
-        if (!keepAnchor && nextSlot.anchor) {
-            draft.anchor = { ...draft.anchor, ...nextSlot.anchor };
-            const atSel = $q('[data-field="at"]');
-            const quoteInp = $q('[data-field="quote"]');
-            const occInp = $q('[data-field="occurrence"]');
-            if (atSel) atSel.value = draft.anchor.at === 'before' ? 'before' : 'after';
-            if (quoteInp) quoteInp.value = draft.anchor.quote || '';
-            if (occInp) occInp.value = String(draft.anchor.occurrence ?? 0);
-            if (paraSel) paraSel.value = String(Math.max(0, Math.min(draft.anchor.para || 0, Math.max(0, paragraphs.length - 1))));
-        }
-
-        const isKnownSz = NAI_SIZE_PRESETS.some(s => s.value === draft.prompt.size);
-        sizeSel.value = isKnownSz ? draft.prompt.size : '__CUSTOM__';
-        const customWrap = $q('[data-wrap="size-custom"]');
-        const customInp = $q('[data-field="size-custom"]');
-        if (customWrap) customWrap.style.display = isKnownSz ? 'none' : '';
-        if (customInp) customInp.value = isKnownSz ? '' : draft.prompt.size;
-        presetSel.closest('.ccore-slot-field')?.classList.toggle('full', isKnownSz);
-        if (draft.prompt.presetId) presetSel.value = draft.prompt.presetId;
-        const sceneTa = $q('[data-field="scene"]');
-        const negTa = $q('[data-field="neg"]');
-        if (sceneTa) sceneTa.value = draft.prompt.scene || '';
-        if (negTa) negTa.value = draft.prompt.neg || '';
-
-        renderCharList();
-        refreshPreview();
-        notify('已将 AI 修改应用到草稿，点击「保存」或「保存并重绘」生效', 'success');
     };
 
-    actionScope.querySelector('[data-act="ai-edit-slot"]')?.addEventListener('click', () => {
-        syncDraftFromTopFields();
-        const contextText = (isExtra && typeof extraTarget?.sourceText === 'string')
-            ? extraTarget.sourceText
-            : String(chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '');
-        openSlotAiEditDialog({
-            doc: d,
-            isIframeMode,
-            slot: JSON.parse(JSON.stringify(draft)),
-            paragraphs,
-            contextText,
-            defaultSize,
-            onApply: applyAiEditedSlot,
-        });
-    });
-
-    actionScope.querySelector('[data-act="save-generate"]')?.addEventListener('click', () => {
-        if (!persistDraft()) return;
-        handledExternally = true;
-        closeModal();
-        if (isExtra) {
-            generateExtraSlotImage(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId);
-        } else {
-            generateSlotImage(mesId, outerSwipeId, planSwipeId, slotId);
-        }
-    });
-
-    actionScope.querySelector('[data-act="delete-slot"]')?.addEventListener('click', async () => {
+    const handleDeleteSlot = async () => {
         const latestPlan = readTargetPlan();
         const latestSlot = latestPlan?.slots?.find(s => s && s.slotId === slotId);
         const imgCount = latestSlot?.images?.length || 0;
@@ -1248,6 +1141,148 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
             closeModal();
         } else {
             notify('删除槽位失败', 'error');
+        }
+    };
+
+    if (isIframeMode) {
+        iframeDlg = new IframeDialog(d);
+        iframeDlg.open({
+            title: isExtra
+                ? `编辑番外配图槽位「${escapeHtml(extraTarget.genName)}」· ${escapeHtml(slotId)}`
+                : `编辑配图槽位 #${escapeHtml(String(mesId))} · ${escapeHtml(slotId)}`,
+            content: '<div data-ccore-slot-mount="1" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;"></div>',
+            buttons: [
+                {
+                    text: '🗑 删除槽位',
+                    className: 'btn-secondary ccore-slot-btn-danger',
+                    align: 'left',
+                    onClick: handleDeleteSlot,
+                },
+                {
+                    text: '取消',
+                    className: 'btn-secondary',
+                    onClick: () => closeModal(),
+                },
+                {
+                    text: '保存',
+                    className: 'btn-primary',
+                    onClick: handleSaveSlot,
+                },
+            ],
+        });
+        iframeDlg.dialogElement?.classList.add('ccore-slot-iframe-dlg');
+        const dlgHeader = iframeDlg.dialogElement?.querySelector('.iframe-dialog-header');
+        const quickActions = root.querySelector('.ccore-slot-popup-quick');
+        const headWrap = root.querySelector('.ccore-slot-popup-head');
+        if (dlgHeader && quickActions) {
+            const closeBtn = dlgHeader.querySelector('.iframe-dialog-close');
+            if (closeBtn) closeBtn.replaceWith(quickActions);
+            else dlgHeader.appendChild(quickActions);
+        }
+        headWrap?.remove();
+        const mountPoint = iframeDlg.dialogElement?.querySelector('[data-ccore-slot-mount="1"]');
+        if (mountPoint) mountPoint.appendChild(root);
+    } else {
+        popup = new Popup(root, POPUP_TYPE.TEXT, '', {
+            okButton: false,
+            cancelButton: false,
+        });
+        popup.dlg?.classList.add('ccore-st-popup', 'ccore-slot-popup-dlg');
+        const controls = popup.dlg?.querySelector('.popup-controls');
+        if (controls) {
+            controls.classList.add('ccore-slot-popup-controls');
+            controls.innerHTML = `
+                <button type="button" class="menu_button interactable ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
+                <div class="ccore-slot-controls-right">
+                    <button type="button" class="menu_button interactable" data-act="cancel">取消</button>
+                    <button type="button" class="menu_button interactable" data-act="save">保存</button>
+                </div>
+            `;
+            controls.querySelector('[data-act="delete-slot"]')?.addEventListener('click', handleDeleteSlot);
+            controls.querySelector('[data-act="cancel"]')?.addEventListener('click', () => { handledExternally = true; closeModal(); });
+            controls.querySelector('[data-act="save"]')?.addEventListener('click', handleSaveSlot);
+        } else {
+            const fallbackFooter = d.createElement('div');
+            fallbackFooter.className = 'ccore-slot-popup-footer';
+            fallbackFooter.innerHTML = `
+                <button type="button" class="${btnCls} ccore-slot-btn-danger" data-act="delete-slot" title="删除此配图槽位">🗑 删除槽位</button>
+                <div class="ccore-slot-popup-footer-right">
+                    <button type="button" class="${btnCls}" data-act="cancel">取消</button>
+                    <button type="button" class="${btnCls}" data-act="save">保存</button>
+                </div>
+            `;
+            fallbackFooter.querySelector('[data-act="delete-slot"]')?.addEventListener('click', handleDeleteSlot);
+            fallbackFooter.querySelector('[data-act="cancel"]')?.addEventListener('click', () => { handledExternally = true; closeModal(); });
+            fallbackFooter.querySelector('[data-act="save"]')?.addEventListener('click', handleSaveSlot);
+            root.appendChild(fallbackFooter);
+        }
+    }
+
+    const actionScope = isIframeMode ? (iframeDlg?.dialogElement || root) : root;
+
+    const applyAiEditedSlot = (nextSlot, { keepAnchor = true } = {}) => {
+        if (!nextSlot?.prompt) return;
+        const nextPrompt = nextSlot.prompt;
+        draft.prompt.size = nextPrompt.size || draft.prompt.size;
+        draft.prompt.scene = nextPrompt.scene ?? draft.prompt.scene;
+        draft.prompt.neg = nextPrompt.neg ?? draft.prompt.neg;
+        if (nextPrompt.presetId !== undefined) draft.prompt.presetId = nextPrompt.presetId;
+        draft.prompt.characters = Array.isArray(nextPrompt.characters)
+            ? JSON.parse(JSON.stringify(nextPrompt.characters))
+            : [];
+        if (!keepAnchor && nextSlot.anchor) {
+            draft.anchor = { ...draft.anchor, ...nextSlot.anchor };
+            const atSel = $q('[data-field="at"]');
+            const quoteInp = $q('[data-field="quote"]');
+            const occInp = $q('[data-field="occurrence"]');
+            if (atSel) atSel.value = draft.anchor.at === 'before' ? 'before' : 'after';
+            if (quoteInp) quoteInp.value = draft.anchor.quote || '';
+            if (occInp) occInp.value = String(draft.anchor.occurrence ?? 0);
+            if (paraSel) paraSel.value = String(Math.max(0, Math.min(draft.anchor.para || 0, Math.max(0, paragraphs.length - 1))));
+        }
+
+        const isKnownSz = NAI_SIZE_PRESETS.some(s => s.value === draft.prompt.size);
+        sizeSel.value = isKnownSz ? draft.prompt.size : '__CUSTOM__';
+        const customWrap = $q('[data-wrap="size-custom"]');
+        const customInp = $q('[data-field="size-custom"]');
+        if (customWrap) customWrap.style.display = isKnownSz ? 'none' : '';
+        if (customInp) customInp.value = isKnownSz ? '' : draft.prompt.size;
+        presetSel.closest('.ccore-slot-field')?.classList.toggle('full', isKnownSz);
+        if (draft.prompt.presetId) presetSel.value = draft.prompt.presetId;
+        const sceneTa = $q('[data-field="scene"]');
+        const negTa = $q('[data-field="neg"]');
+        if (sceneTa) sceneTa.value = draft.prompt.scene || '';
+        if (negTa) negTa.value = draft.prompt.neg || '';
+
+        renderCharList();
+        refreshPreview();
+        notify('已将改写应用到草稿，点击「保存」或「保存并重绘」生效', 'success');
+    };
+
+    actionScope.querySelector('[data-act="ai-edit-slot"]')?.addEventListener('click', () => {
+        syncDraftFromTopFields();
+        const contextText = (isExtra && typeof extraTarget?.sourceText === 'string')
+            ? extraTarget.sourceText
+            : String(chat?.[mesId]?.extra?.display_text || chat?.[mesId]?.mes || '');
+        openSlotAiEditDialog({
+            doc: d,
+            isIframeMode,
+            slot: JSON.parse(JSON.stringify(draft)),
+            paragraphs,
+            contextText,
+            defaultSize,
+            onApply: applyAiEditedSlot,
+        });
+    });
+
+    actionScope.querySelector('[data-act="save-generate"]')?.addEventListener('click', () => {
+        if (!persistDraft()) return;
+        handledExternally = true;
+        closeModal();
+        if (isExtra) {
+            generateExtraSlotImage(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId);
+        } else {
+            generateSlotImage(mesId, outerSwipeId, planSwipeId, slotId);
         }
     });
 

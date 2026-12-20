@@ -4305,6 +4305,22 @@ dialog.np-char-ai-dialog .np-char-ai-run-bar {
     font-size: 12px;
 }
 
+#view-voice-manager .manage-chat-select {
+    width: auto;
+    max-width: 200px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+    flex: 0 1 auto;
+}
+
+#view-voice-manager .np-search {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+    box-sizing: border-box;
+}
+
 .np-img-view-modes {
     display: inline-flex;
     align-items: center;
@@ -4383,4 +4399,43 @@ dialog.np-char-ai-dialog .np-char-ai-run-bar {
 
 #np-outfit-list .module-item-name {
     font-size: 12px;
+}
+
+/* ============ 多媒体工作台 · 角色库详情子 Tab（外貌/生图 & 声线/配音） ============ */
+#view-characters .np-char-detail-panel {
+    padding: 0;
+}
+
+#view-characters .np-char-detail-inner {
+    padding: 12px 14px 14px;
+}
+
+.np-char-empty-detail {
+    padding: 24px 14px;
+}
+
+.np-char-detail-tabs {
+    margin: 0;
+    padding: 0 14px;
+    background: var(--bg-app, var(--bg-card));
+    border-bottom: 1px solid var(--border-color);
+}
+
+.np-char-detail-panel .detail-tab-panel {
+    padding: 0;
+    overflow: visible;
+    flex: none;
+}
+
+.np-char-detail-panel .detail-tab-panel.active {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.np-char-voice-badge {
+    font-size: 11px;
+    line-height: 1;
+    opacity: 0.85;
+    flex-shrink: 0;
 }

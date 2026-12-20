@@ -3,7 +3,7 @@
 // 并完整接入生成记录面板（capturedPrompt / response / apiUsed / endInfo）。
 
 import { chat } from '../../../../../../../script.js';
-import { IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
+import { IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../../core/floorModuleStore.js';
 import { beginGenerationContextScope, endGenerationContextScope } from '../../core/generationContext.js';
 import configManager from '../../singleton/configManager.js';
 import { resolveAsyncConfig } from '../asyncConfigResolver.js';
@@ -14,8 +14,11 @@ import {
     finishExternalGenerationRecord,
 } from '../moduleAiGenerator.js';
 
-function readImageContextPolicy() {
-    const promptCfg = configManager.getImageConfig()?.prompt || {};
+function readTaskContextPolicy(genName) {
+    const cfg = genName === VOICE_GEN_NAME
+        ? configManager.getVoiceConfig()
+        : configManager.getImageConfig();
+    const promptCfg = cfg?.prompt || {};
     const recentFloors = Number.isFinite(Number(promptCfg.recentFloors))
         ? Math.max(0, Math.trunc(Number(promptCfg.recentFloors)))
         : 1;
@@ -69,9 +72,9 @@ function buildRawChatContextText(targetMesId, recentFloors) {
  * @param {(text: string) => void} [params.onStream]
  * @returns {Promise<{ text: string, debug: Object, runId: string }>}
  */
-export async function callImageTaskLlm({
+async function callScopedTaskLlm(genName, {
     promptText,
-    sourceLabel = '工作台::文生图',
+    sourceLabel = '工作台::任务',
     mesId = null,
     swipeId = null,
     promptRole = '',
@@ -81,17 +84,17 @@ export async function callImageTaskLlm({
     onStream,
 } = {}) {
     const safePrompt = String(promptText ?? '');
-    const asyncCfg = resolveAsyncConfig(IMAGE_GEN_NAME);
+    const asyncCfg = resolveAsyncConfig(genName);
     const mode = asyncCfg.generationMode === 'raw' ? 'raw' : 'pipeline';
     const customApi = (asyncCfg.useIndependentApi && asyncCfg.customApi?.apiurl)
         ? { ...asyncCfg.customApi }
         : null;
     const effectiveRole = String(promptRole || asyncCfg.fallbackPromptRole || 'user').trim() || 'user';
-    const policy = readImageContextPolicy();
+    const policy = readTaskContextPolicy(genName);
     const targetMesId = resolveTargetChatMesId(mesId);
 
     const runId = beginExternalGenerationRecord({
-        generatorName: IMAGE_GEN_NAME,
+        generatorName: genName,
         mesId,
         swipeId,
         sourceLabel,
@@ -202,4 +205,18 @@ export async function callImageTaskLlm({
     } finally {
         releaseGenCtx();
     }
+}
+
+export function callImageTaskLlm(params = {}) {
+    return callScopedTaskLlm(IMAGE_GEN_NAME, {
+        sourceLabel: '工作台::配图',
+        ...params,
+    });
+}
+
+export function callVoiceTaskLlm(params = {}) {
+    return callScopedTaskLlm(VOICE_GEN_NAME, {
+        sourceLabel: '工作台::配音',
+        ...params,
+    });
 }

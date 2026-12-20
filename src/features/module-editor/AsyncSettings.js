@@ -11,7 +11,7 @@ import configManager from '../../singleton/configManager.js';
 import { SECRET_KEYS, secret_state, readSecretState } from '../../../../../../secrets.js';
 import { getRequestHeaders } from '../../../../../../../script.js';
 import { rotateSecretQuiet } from '../../services/secretRotator.js';
-import { IMAGE_GEN_NAME } from '../../core/floorModuleStore.js';
+import { IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../../core/floorModuleStore.js';
 import {
     DEFAULT_CUSTOM_API,
     normalizeAsyncConfig,
@@ -575,6 +575,7 @@ function collectTaskListForOverview() {
     const list = [
         { scopeName: 'modules', displayName: '模块', builtin: true },
         { scopeName: IMAGE_GEN_NAME, displayName: '配图', builtin: true },
+        { scopeName: VOICE_GEN_NAME, displayName: '配音', builtin: true },
     ];
     try {
         const gens = configManager.getGenerators(true) || [];

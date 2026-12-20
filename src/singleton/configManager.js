@@ -19,6 +19,7 @@ import { normalizePhoneConfig, DEFAULT_PHONE_CONFIG_VALUES } from '../config/pho
 import { normalizeCharacterBindingConfig, DEFAULT_CHARACTER_BINDING_VALUES } from '../config/characterBindingTemplate.js';
 import { normalizeNaiPresetConfig, DEFAULT_NAI_PRESET_CONFIG } from '../config/naiPresetConfigTemplate.js';
 import { IMAGE_CONFIG_KEY, createDefaultImageConfig, normalizeImageConfig } from '../config/imageConfigTemplate.js';
+import { VOICE_CONFIG_KEY, createDefaultVoiceConfig, normalizeVoiceConfig } from '../config/voiceConfigTemplate.js';
 import { normalizeChatToolsConfig, DEFAULT_CHAT_TOOLS_VALUES, CHAT_TOOLS_KEY, normalizeTextMemo } from '../config/chatToolsConfigTemplate.js';
 
 // 扩展基本信息
@@ -144,6 +145,8 @@ class ConfigManager {
         this.isNaiPresetConfigLoaded = false;
         this.imageConfig = null; // 文生图配置缓存（独立顶层键 image_config）
         this.isImageConfigLoaded = false;
+        this.voiceConfig = null; // 配音配置缓存（独立顶层键 voice_config）
+        this.isVoiceConfigLoaded = false;
         this.chatToolsConfig = null; // 聊天/阅读工具配置缓存（独立顶层键 chat_tools）
         this.isChatToolsConfigLoaded = false;
         this.autoSaveTimeout = null; // 自动保存的超时ID
@@ -673,6 +676,7 @@ class ConfigManager {
         this.loadChatToolsConfig();
         this.loadNaiPresetConfig();
         this.loadImageConfig();
+        this.loadVoiceConfig();
         this.isLoaded = true;
 
         // 执行所有注册的加载完成回调
@@ -827,6 +831,7 @@ class ConfigManager {
     isImageStudioAvailable() {
         if (!this.isExtensionEnabled()) return false;
         if (this.isImageGenerationEnabled()) return true;
+        if (this.isVoiceEnabled()) return true;
         return this.isNaiPresetSwitcherEnabled() && this.isChatu8Present();
     }
 
@@ -2063,6 +2068,7 @@ class ConfigManager {
     getImageConfig() {
         if (!this.isImageConfigLoaded) {
             this.loadImageConfig();
+        this.loadVoiceConfig();
         }
         return this.imageConfig || createDefaultImageConfig();
     }
@@ -2107,6 +2113,7 @@ class ConfigManager {
         try {
             if (!this.isImageConfigLoaded) {
                 this.loadImageConfig();
+        this.loadVoiceConfig();
             }
             this.imageConfig = normalizeImageConfig(this.imageConfig);
             if (!extension_settings[extensionName]) {
@@ -2118,6 +2125,98 @@ class ConfigManager {
             return true;
         } catch (error) {
             errorLog('保存文生图配置失败:', error);
+            return false;
+        }
+    }
+
+    // ===== 配音配置（voice_config）=====
+
+    /**
+     * 加载配音配置到内存缓存
+     */
+    loadVoiceConfig() {
+        try {
+            debugLog(`开始加载配音配置，配置键名: ${VOICE_CONFIG_KEY}`);
+            const node = extension_settings[extensionName];
+            if (node && node[VOICE_CONFIG_KEY] && typeof node[VOICE_CONFIG_KEY] === 'object') {
+                this.voiceConfig = normalizeVoiceConfig(node[VOICE_CONFIG_KEY]);
+                this.isVoiceConfigLoaded = true;
+                return;
+            }
+            this.voiceConfig = createDefaultVoiceConfig();
+            this.isVoiceConfigLoaded = true;
+        } catch (error) {
+            errorLog('加载配音配置失败:', error);
+            this.voiceConfig = createDefaultVoiceConfig();
+            this.isVoiceConfigLoaded = true;
+        }
+    }
+
+    /**
+     * 获取配音配置
+     * @returns {Object}
+     */
+    getVoiceConfig() {
+        if (!this.isVoiceConfigLoaded) {
+            this.loadVoiceConfig();
+        }
+        return this.voiceConfig || createDefaultVoiceConfig();
+    }
+
+    /**
+     * 判断配音功能总开关是否开启
+     * @returns {boolean}
+     */
+    isVoiceEnabled() {
+        return this.getVoiceConfig()?.enabled === true;
+    }
+
+    /**
+     * 写入并立即落盘配音配置
+     * @param {Object} newConfig
+     * @returns {boolean}
+     */
+    setVoiceConfig(newConfig) {
+        if (!ENABLE_DEV_SAVE_GUARD) {
+            infoLog('[DEV_GUARD] 当前为开发模式，setVoiceConfig 阻止保存。');
+            return false;
+        }
+        this.voiceConfig = normalizeVoiceConfig(newConfig || {});
+        const saved = this.saveVoiceConfigNow();
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-voice-config-changed'));
+        } catch (e) {
+            debugLog('广播配音配置变更事件失败:', e);
+        }
+        try {
+            window.ccoreRefreshAiButtons?.();
+        } catch { /* 忽略 */ }
+        return saved;
+    }
+
+    /**
+     * 立即保存配音配置到存储
+     * @returns {boolean}
+     */
+    saveVoiceConfigNow() {
+        if (!ENABLE_DEV_SAVE_GUARD) {
+            infoLog('[DEV_GUARD] 当前为开发模式，已阻止配音配置保存。');
+            return false;
+        }
+        try {
+            if (!this.isVoiceConfigLoaded) {
+                this.loadVoiceConfig();
+            }
+            this.voiceConfig = normalizeVoiceConfig(this.voiceConfig);
+            if (!extension_settings[extensionName]) {
+                extension_settings[extensionName] = {};
+            }
+            extension_settings[extensionName][VOICE_CONFIG_KEY] = this.voiceConfig;
+            this._commitSettingsSave();
+            debugLog('配音配置已保存');
+            return true;
+        } catch (error) {
+            errorLog('保存配音配置失败:', error);
             return false;
         }
     }

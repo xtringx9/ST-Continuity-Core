@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>文生图工作台</title>
+    <title>多媒体工作台</title>
     <link rel="stylesheet" href="../../shared/styles/themes.css">
     <link rel="stylesheet" href="../../shared/styles/editor-shell.css">
     <link rel="stylesheet" href="styles/layout.css">
@@ -13,7 +13,7 @@
 
 <body>
     <header class="app-header">
-        <div class="header-title" data-i18n="ccore_nai_preset_title">文生图工作台</div>
+        <div class="header-title" data-i18n="ccore_nai_preset_title">多媒体工作台</div>
         <div class="header-actions">
             <!-- 顶栏按钮按当前 tab 切换显隐：data-nav 标记所属页面 -->
             <button id="np-preset-source-toggle" class="btn-secondary" data-nav="preset" title="切换画风预设管理数据源" style="display:none;">源：提示词库</button>
@@ -35,33 +35,56 @@
     </header>
 
     <div class="app-container">
-        <!-- 左侧主导航栏 -->
-        <nav class="main-nav">
-            <div class="nav-item active" data-target="view-preset">
-                <span class="nav-text" data-i18n="ccore_nai_tab_preset">预设管理</span>
+        <!-- 左侧主导航栏（分组折叠：配图组 / 音声管理 / 设定组 / 工具箱） -->
+        <nav class="main-nav has-groups">
+            <div class="nav-group expanded active" data-group="image">
+                <div class="nav-group-head" title="配图">
+                    <span class="nav-group-label">配图</span>
+                    <span class="nav-group-chevron">▸</span>
+                </div>
+                <div class="nav-sub">
+                    <div class="nav-item active" data-target="view-preset">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_preset">预设管理</span>
+                    </div>
+                    <div class="nav-item" data-target="view-vibe">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_images">图片管理</span>
+                    </div>
+                    <div class="nav-item" data-target="view-read">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_read">阅读</span>
+                    </div>
+                    <div class="nav-item" data-target="view-fav">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_image_fav">图片收藏</span>
+                    </div>
+                    <div class="nav-item" data-target="view-parse">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_parse">解析</span>
+                    </div>
+                </div>
             </div>
-            <div class="nav-item" data-target="view-vibe">
-                <span class="nav-text" data-i18n="ccore_nai_tab_images">图片管理</span>
+            <div class="nav-item" data-target="view-voice-manager">
+                <span class="nav-text">音声管理</span>
             </div>
-            <div class="nav-item" data-target="view-read">
-                <span class="nav-text" data-i18n="ccore_nai_tab_read">阅读</span>
-            </div>
-            <div class="nav-item" data-target="view-fav">
-                <span class="nav-text" data-i18n="ccore_nai_tab_image_fav">图片收藏</span>
-            </div>
-            <div class="nav-item" data-target="view-parse">
-                <span class="nav-text" data-i18n="ccore_nai_tab_parse">解析</span>
-            </div>
-            <div class="nav-item" data-target="view-characters">
-                <span class="nav-text" data-i18n="ccore_nai_tab_characters">角色库</span>
-            </div>
-            <div class="nav-item" data-target="view-outfits">
-                <span class="nav-text">服装库</span>
+            <div class="nav-divider"></div>
+            <div class="nav-group expanded" data-group="settings">
+                <div class="nav-group-head" title="设定">
+                    <span class="nav-group-label">设定</span>
+                    <span class="nav-group-chevron">▸</span>
+                </div>
+                <div class="nav-sub">
+                    <div class="nav-item" data-target="view-characters">
+                        <span class="nav-text" data-i18n="ccore_nai_tab_characters">角色库</span>
+                    </div>
+                    <div class="nav-item" data-target="view-outfits">
+                        <span class="nav-text">服装库</span>
+                    </div>
+                </div>
             </div>
             <div class="nav-item" data-target="view-tools">
                 <span class="nav-text" data-i18n="ccore_nai_tab_tools">工具箱</span>
             </div>
         </nav>
+
+        <!-- 移动端：当前分组子 tab 横条（桌面隐藏；由 ImageStudio 渲染） -->
+        <div id="nav-mobile-subbar" class="nav-mobile-subbar"></div>
 
         <!-- 内容区域 -->
         <main class="content-area">
@@ -233,6 +256,7 @@
                             <button type="button" class="btn-back-icon md-aside-toggle" id="np-char-card-aside-toggle" title="收起/展开角色卡栏">❮</button>
                             <span class="md-sub-label" id="np-char-scope-label">全局角色库</span>
                             <select class="manage-chat-select" id="np-char-chat-select" hidden></select>
+                            <select class="manage-chat-select" id="np-char-voice-lang-select" hidden title="当前角色卡的配音目标语种"></select>
                             <button type="button" class="btn-secondary np-char-head-btn" id="np-char-clear-chat-override" hidden title="清除当前聊天独立覆盖，恢复继承角色卡默认激活">恢复默认</button>
                             <span class="np-char-bind-pill" id="np-char-active-pill"></span>
                             <button type="button" class="btn-secondary np-char-head-btn" id="np-char-preview-lib" title="预览当前激活角色的 [charlib] 注入目录">预览目录</button>
@@ -302,6 +326,36 @@
                 </div>
             </div>
 
+            <!-- 视图：音声管理（统一左侧可折叠角色栏 + 多引用音声索引浏览、试听、未关联音频显式删除） -->
+            <div id="view-voice-manager" class="view-section">
+                <div class="md-split np-img-split" id="vm-split">
+                    <aside class="md-aside" id="vm-aside">
+                        <div class="md-toolbar">
+                            <input type="search" class="reader-char-search" id="vm-aside-search" placeholder="搜索角色…" />
+                        </div>
+                        <div class="md-list" id="vm-aside-list"></div>
+                    </aside>
+                    <section class="md-main" id="vm-main">
+                        <div class="np-img-toolbar" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="btn-back-icon mobile-only" id="vm-mobile-back" title="返回角色列表">❮</button>
+                            <button type="button" class="btn-back-icon md-aside-toggle" id="vm-aside-toggle" title="收起/展开角色栏">❮</button>
+                            <select class="manage-chat-select" id="vm-chat-select" title="筛选聊天会话" style="display:none;">
+                                <option value="">全部聊天</option>
+                            </select>
+                            <input type="text" id="vm-search" class="np-search" placeholder="搜索角色、台词、路径…" style="flex:1 1 160px;min-width:120px;" />
+                            <div id="vm-filters" style="display:flex;gap:4px;">
+                                <button type="button" class="btn-secondary active" data-filter="all" style="padding:4px 9px;font-size:12px;">全部</button>
+                                <button type="button" class="btn-secondary" data-filter="linked" style="padding:4px 9px;font-size:12px;">已关联</button>
+                                <button type="button" class="btn-secondary" data-filter="orphan" style="padding:4px 9px;font-size:12px;">未关联</button>
+                            </div>
+                            <button type="button" id="vm-scan-all" class="btn-secondary" style="padding:4px 10px;font-size:12px;white-space:nowrap;">重建全局索引</button>
+                            <span id="vm-count" style="font-size:12px;opacity:0.75;margin-left:auto;white-space:nowrap;"></span>
+                        </div>
+                        <div id="vm-list" style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill, minmax(300px, 1fr));gap:10px;padding:12px;overflow-y:auto;align-content:start;"></div>
+                    </section>
+                </div>
+            </div>
+
             <!-- 视图：工具箱 -->
             <div id="view-tools" class="view-section">
                 <div class="detail-content">
@@ -309,6 +363,8 @@
                         <div class="form-section-title" data-i18n="ccore_nai_tools_title">数据工具</div>
                         <div class="toolbox-actions">
                             <button id="np-rebuild-media-index" class="btn-secondary">扫描重建媒体索引</button>
+                            <button id="np-rebuild-voice-index" class="btn-secondary">扫描重建全局音声索引</button>
+                            <button id="np-map-outfit-tryon" class="btn-secondary">映射服装试穿角色</button>
                             <button id="np-upgrade-ccore-image-tag-current" class="btn-secondary">升级当前聊天 &lt;ccore_image&gt; 标签</button>
                             <button id="np-upgrade-ccore-image-tag" class="btn-secondary">升级全部聊天 &lt;ccore_image&gt; 标签</button>
                             <button id="np-print-config" class="btn-secondary" data-i18n="ccore_nai_print_config">打印配置</button>
@@ -460,6 +516,22 @@
 
             <div class="np-modal-actions">
                 <button id="np-tag-close" class="btn-secondary">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 从角色库一次性复制名片弹层（声线库） -->
+    <div class="vs-modal-backdrop" id="vs-char-import-modal" style="display:none;">
+        <div class="vs-modal-panel">
+            <div class="vs-modal-header">
+                <span>从角色库复制名片</span>
+                <button type="button" id="vs-char-import-close" class="btn-secondary">✕</button>
+            </div>
+            <div class="vs-hint" style="padding:0 14px 8px;">仅一次性复制「名称 / 别名 / 头像路径」，保存后与角色库完全独立、无运行期依赖。</div>
+            <div class="vs-modal-list" id="vs-char-import-list"></div>
+            <div class="vs-modal-footer">
+                <button type="button" id="vs-char-import-cancel" class="btn-secondary">取消</button>
+                <button type="button" id="vs-char-import-confirm" class="btn-primary">导入勾选名片</button>
             </div>
         </div>
     </div>

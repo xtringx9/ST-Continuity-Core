@@ -14,6 +14,7 @@ import {
     collectImageGroupPromptCandidates,
     setImageFeatureDefaultPromptId,
     ensureDefaultCharacterAiPromptInImageGroup,
+    ensureDefaultCharOutfitComboPromptInImageGroup,
 } from '../../services/promptLibraryService.js';
 import {
     FIELD_GROUP_LABELS,
@@ -30,14 +31,19 @@ import {
     parseCharacterAiOutput,
     planCharacterAiApply,
     buildOutfitCompanionPromptAddon,
-    parseCharacterAndOutfitAiOutput,
+    parseMixedCharacterAndOutfitAiOutput,
 } from '../../services/image/characterAiPromptCore.js';
+import {
+    buildOutfitFieldSchemaText,
+    planOutfitAiApply,
+} from '../../services/image/outfitAiPromptCore.js';
 import {
     createOutfitId,
     normalizeOutfitEntry,
 } from '../../services/image/imageOutfitModel.js';
 import {
     ready as outfitStoreReady,
+    getImageOutfitStore,
     getImageOutfitStoreError,
     upsertOutfit,
     saveImageOutfitStoreNow,
@@ -76,6 +82,7 @@ const sessionState = {
     statusText: '',
     rawReply: '',
     parsedResult: null,
+    batchItems: [],
     selectionState: {},
     applyMetaState: null,
     companionOutfitState: { enabled: true, name: '' },
@@ -86,6 +93,7 @@ function resetSessionResult({ clearRequest = false } = {}) {
     sessionState.statusText = '';
     sessionState.rawReply = '';
     sessionState.parsedResult = null;
+    sessionState.batchItems = [];
     sessionState.selectionState = {};
     sessionState.applyMetaState = null;
     sessionState.companionOutfitState = { enabled: true, name: '' };
@@ -96,28 +104,106 @@ function resetSessionResult({ clearRequest = false } = {}) {
     }
 }
 
-function storeParsedOutput(rawReply, { fields, baseFields = {}, wantsOutfit = false, onlyEmpty = false }) {
+function findMatchingEntryId(list, name, aliases = [], fallbackId = '') {
+    const candidates = [String(name || '').trim(), ...(Array.isArray(aliases) ? aliases.map(a => String(a || '').trim()) : [])]
+        .filter(Boolean)
+        .map(s => s.toLowerCase());
+    if (candidates.length > 0) {
+        for (const item of (Array.isArray(list) ? list : [])) {
+            if (!item?.id) continue;
+            const itemName = String(item.name || '').trim().toLowerCase();
+            if (itemName && candidates.includes(itemName)) return item.id;
+            const itemAliases = Array.isArray(item.aliases) ? item.aliases.map(a => String(a || '').trim().toLowerCase()) : [];
+            if (itemAliases.some(a => a && candidates.includes(a))) return item.id;
+        }
+    }
+    if (fallbackId && (Array.isArray(list) ? list : []).some(item => item?.id === fallbackId)) {
+        return fallbackId;
+    }
+    return '';
+}
+
+function buildOutfitDraftFromParsed(firstOutfit, fallbackCharName = '', fallbackGroup = '') {
+    if (!firstOutfit) return null;
+    const fieldsObj = firstOutfit.fields || {};
+    if (!firstOutfit.meta?.name && Object.keys(fieldsObj).length === 0) return null;
+    return {
+        name: firstOutfit.meta?.name || (fallbackCharName ? `${fallbackCharName}默认服装` : '默认服装'),
+        aliases: firstOutfit.meta?.aliases || [],
+        group: firstOutfit.meta?.group || fallbackGroup || '',
+        fields: fieldsObj,
+    };
+}
+
+function storeParsedOutput(rawReply, { fields, baseFields = {}, wantsOutfit = false, onlyEmpty = false, currentMode = 'create', targetCharId = '' }) {
     const safeRaw = String(rawReply || '');
     sessionState.rawReply = safeRaw;
-    const parsed = wantsOutfit
-        ? parseCharacterAndOutfitAiOutput(safeRaw, fields)
-        : { ...parseCharacterAiOutput(safeRaw, fields), outfitDraft: null };
-    sessionState.parsedResult = parsed;
-    sessionState.companionOutfitState = {
-        enabled: Boolean(parsed.outfitDraft),
-        name: parsed.outfitDraft?.name || '',
-    };
-    const nextSel = {};
-    for (const sug of parsed.fieldSuggestions) {
-        const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
-        nextSel[sug.fieldId] = {
-            selected: !(onlyEmpty && alreadyFilled),
-            mode: sug.mode,
-            tags: sug.tags,
+    const mixed = parseMixedCharacterAndOutfitAiOutput(safeRaw, fields, { defaultKind: 'character' });
+    const charCount = mixed.characters.length;
+    const outfitCount = mixed.outfits.length;
+
+    const useSingleMode = (charCount === 1 && outfitCount <= 1) || (charCount === 0 && outfitCount === 0);
+    if (useSingleMode) {
+        const firstChar = mixed.characters[0] || parseCharacterAiOutput('', fields);
+        const outfitDraft = (wantsOutfit || outfitCount === 1)
+            ? buildOutfitDraftFromParsed(mixed.outfits[0], firstChar.meta?.name || '', firstChar.meta?.group || '')
+            : null;
+        const parsed = { ...firstChar, outfitDraft };
+        sessionState.parsedResult = parsed;
+        sessionState.batchItems = [];
+        sessionState.companionOutfitState = {
+            enabled: Boolean(parsed.outfitDraft),
+            name: parsed.outfitDraft?.name || '',
         };
+        const nextSel = {};
+        for (const sug of parsed.fieldSuggestions) {
+            const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
+            nextSel[sug.fieldId] = {
+                selected: !(onlyEmpty && alreadyFilled),
+                mode: sug.mode,
+                tags: sug.tags,
+            };
+        }
+        sessionState.selectionState = nextSel;
+        sessionState.statusText = `已完成解析（识别 ${parsed.fieldSuggestions.length} 个字段${outfitDraft ? ' + 1 套服装' : ''}）`;
+        return parsed;
     }
-    sessionState.selectionState = nextSel;
-    sessionState.statusText = `已完成解析（识别 ${parsed.fieldSuggestions.length} 个字段）`;
+
+    const existingChars = Array.isArray(getImageCharacterStore()?.characters) ? getImageCharacterStore().characters : [];
+    const existingOutfits = Array.isArray(getImageOutfitStore()?.outfits) ? getImageOutfitStore().outfits : [];
+    const batchItems = [];
+    mixed.characters.forEach((c, idx) => {
+        const fallbackId = (currentMode === 'edit' && idx === 0) ? targetCharId : '';
+        batchItems.push({
+            key: `char_${idx}`,
+            kind: 'character',
+            selected: true,
+            name: String(c.meta?.name || '').trim() || `AI 新建角色 ${idx + 1}`,
+            targetId: findMatchingEntryId(existingChars, c.meta?.name, c.meta?.aliases, fallbackId),
+            raw: c,
+        });
+    });
+    mixed.outfits.forEach((o, idx) => {
+        batchItems.push({
+            key: `outfit_${idx}`,
+            kind: 'outfit',
+            selected: true,
+            name: String(o.meta?.name || '').trim() || `AI 新建服装 ${idx + 1}`,
+            targetId: findMatchingEntryId(existingOutfits, o.meta?.name, o.meta?.aliases),
+            raw: o,
+        });
+    });
+    const parsed = {
+        isBatch: true,
+        characters: mixed.characters,
+        outfits: mixed.outfits,
+        fieldSuggestions: [],
+    };
+    sessionState.parsedResult = parsed;
+    sessionState.batchItems = batchItems;
+    sessionState.selectionState = {};
+    sessionState.companionOutfitState = { enabled: false, name: '' };
+    sessionState.statusText = `已解析 ${charCount} 个角色、${outfitCount} 套服装`;
     return parsed;
 }
 
@@ -162,7 +248,9 @@ export async function openCharacterAiAssistant(doc, {
     }
 
     await promptLibraryReady().catch(() => {});
+    await outfitStoreReady().catch(() => {});
     await ensureDefaultCharacterAiPromptInImageGroup().catch(() => {});
+    await ensureDefaultCharOutfitComboPromptInImageGroup().catch(() => {});
 
     doc.querySelector('dialog.np-char-ai-dialog')?.remove();
 
@@ -407,8 +495,84 @@ export async function openCharacterAiAssistant(doc, {
         return val === '__NEW__' ? String(groupCustom?.value || '').trim() : val;
     };
 
+    const renderBatchPreview = () => {
+        if (!diffWrap || !parsedResult?.isBatch) return;
+        const items = Array.isArray(sessionState.batchItems) ? sessionState.batchItems : [];
+        const latestChars = Array.isArray(getImageCharacterStore()?.characters) ? getImageCharacterStore().characters : [];
+        const latestOutfits = Array.isArray(getImageOutfitStore()?.outfits) ? getImageOutfitStore().outfits : [];
+        const charCount = items.filter(it => it.kind === 'character').length;
+        const outfitCount = items.filter(it => it.kind === 'outfit').length;
+
+        const rowsHtml = items.map(it => {
+            const isChar = it.kind === 'character';
+            const pool = isChar ? latestChars : latestOutfits;
+            const badgeText = isChar ? '角色' : '服装';
+            const badgeCls = isChar ? 'is-added' : 'is-changed';
+            const fieldEntries = (it.raw?.fieldSuggestions || []).filter(s => s.tags);
+            const targetOpts = [
+                `<option value=""${!it.targetId ? ' selected' : ''}>新建${badgeText}</option>`,
+                ...pool.map(p => `<option value="${escapeHtml(p.id)}"${it.targetId === p.id ? ' selected' : ''}>更新：${escapeHtml(p.name || p.id)}</option>`),
+            ].join('');
+            const summaryText = fieldEntries.map(s => `${s.fieldId}: ${s.tags}`).join('\n');
+            return `
+                <div class="np-chatu8-import-item np-char-ai-diff-row" data-batch-key="${escapeHtml(it.key)}">
+                    <input type="checkbox" data-batch-check="${escapeHtml(it.key)}" ${it.selected ? 'checked' : ''} style="margin-top:6px;" />
+                    <div class="np-chatu8-import-main" style="display:flex;flex-direction:column;gap:6px;">
+                        <div class="np-chatu8-import-head" style="gap:6px;flex-wrap:wrap;">
+                            <span class="np-bind-badge ${badgeCls}">${badgeText}</span>
+                            <input type="text" class="np-char-field-input" data-batch-name="${escapeHtml(it.key)}" value="${escapeHtml(it.name)}" placeholder="${badgeText}名称…" style="flex:1 1 140px;min-width:120px;font-size:12px;height:26px;" />
+                            <select data-batch-target="${escapeHtml(it.key)}" style="font-size:11px;padding:2px 6px;height:26px;">${targetOpts}</select>
+                            <span class="np-bind-badge">${fieldEntries.length} 字段</span>
+                        </div>
+                        <details>
+                            <summary style="font-size:11px;opacity:0.8;cursor:pointer;">查看字段明细（${fieldEntries.length}）</summary>
+                            <pre style="margin:4px 0 0;padding:6px 8px;font-size:11px;white-space:pre-wrap;word-break:break-word;opacity:0.88;border-radius:4px;background:rgba(128,128,128,0.08);max-height:120px;overflow:auto;">${escapeHtml(summaryText || '（无有效字段）')}</pre>
+                        </details>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        diffWrap.style.display = '';
+        diffWrap.innerHTML = `
+            <div class="np-char-ai-note"><b>批量 / 混合入库预览：</b>识别到 ${charCount} 个角色、${outfitCount} 套服装，可分别勾选并选择「新建」或「更新」已有条目。</div>
+            <div class="np-chatu8-import-list">${rowsHtml}</div>
+        `;
+
+        diffWrap.querySelectorAll('[data-batch-check]').forEach(cb => {
+            cb.addEventListener('change', () => {
+                const key = cb.getAttribute('data-batch-check');
+                const item = sessionState.batchItems.find(x => x.key === key);
+                if (item) item.selected = Boolean(cb.checked);
+                updateApplySummary();
+            });
+        });
+        diffWrap.querySelectorAll('[data-batch-name]').forEach(inp => {
+            inp.addEventListener('input', () => {
+                const key = inp.getAttribute('data-batch-name');
+                const item = sessionState.batchItems.find(x => x.key === key);
+                if (item) item.name = String(inp.value || '');
+                updateApplySummary();
+            });
+        });
+        diffWrap.querySelectorAll('[data-batch-target]').forEach(sel => {
+            sel.addEventListener('change', () => {
+                const key = sel.getAttribute('data-batch-target');
+                const item = sessionState.batchItems.find(x => x.key === key);
+                if (item) item.targetId = String(sel.value || '');
+                updateApplySummary();
+            });
+        });
+
+        updateApplySummary();
+    };
+
     const renderDiffPreview = () => {
         if (!diffWrap || !parsedResult) return;
+        if (parsedResult.isBatch) {
+            renderBatchPreview();
+            return;
+        }
         const baseChar = getWorkingBaseChar();
         const plan = planCharacterAiApply(baseChar, parsedResult, selectionState, {
             fields,
@@ -540,6 +704,18 @@ export async function openCharacterAiAssistant(doc, {
             if (applyBtn) applyBtn.disabled = true;
             return;
         }
+        if (parsedResult.isBatch) {
+            const picked = (sessionState.batchItems || []).filter(it => it.selected && String(it.name || '').trim());
+            const cCnt = picked.filter(it => it.kind === 'character').length;
+            const oCnt = picked.filter(it => it.kind === 'outfit').length;
+            if (summaryEl) summaryEl.textContent = `批量模式：已勾选 ${cCnt} 个角色、${oCnt} 套服装`;
+            if (applyBtn) {
+                applyBtn.disabled = picked.length === 0;
+                applyBtn.textContent = picked.length > 0 ? `确认入库（${picked.length} 项）` : '确认入库';
+            }
+            return;
+        }
+        if (applyBtn) applyBtn.textContent = '确认写入角色库';
         const plan = planCharacterAiApply(getWorkingBaseChar(), parsedResult, selectionState, {
             fields,
             applyMeta: applyMetaState,
@@ -619,10 +795,14 @@ export async function openCharacterAiAssistant(doc, {
             baseFields: getWorkingBaseChar()?.fields || {},
             wantsOutfit,
             onlyEmpty: Boolean(onlyEmptyCb?.checked),
+            currentMode,
+            targetCharId: currentMode === 'edit' ? (character?.id || '') : '',
         });
         if (pastePanel) pastePanel.style.display = 'none';
         syncFromSession();
-        if (parsed.fieldSuggestions.length === 0) {
+        if (parsed.isBatch) {
+            showToast(doc, `已解析 ${parsed.characters.length} 个角色、${parsed.outfits.length} 套服装`, 'success');
+        } else if (parsed.fieldSuggestions.length === 0) {
             showToast(doc, '未解析出有效角色字段，可展开下方「查看原始输出」排查', 'warning');
         } else {
             showToast(doc, `已解析 ${parsed.fieldSuggestions.length} 个字段`, 'success');
@@ -774,7 +954,7 @@ export async function openCharacterAiAssistant(doc, {
 
     onlyEmptyCb?.addEventListener('change', () => {
         sessionState.onlyEmpty = onlyEmptyCb.checked;
-        if (!parsedResult) return;
+        if (!parsedResult || parsedResult.isBatch) return;
         const baseFields = getWorkingBaseChar()?.fields || {};
         for (const sug of parsedResult.fieldSuggestions) {
             const alreadyFilled = Boolean(String(baseFields[sug.fieldId] || '').trim());
@@ -810,10 +990,12 @@ export async function openCharacterAiAssistant(doc, {
             : baseChar;
 
         const schemaText = buildCharacterFieldSchemaText(fields);
+        const outfitSchemaText = buildOutfitFieldSchemaText();
         const currentText = buildCharacterCurrentContextText(effectiveBaseForCreate, fields, allChars);
         const wantsOutfit = Boolean(withOutfitCb?.checked);
-        const basePrompt = expandCharacterAiPrompt(chosenTpl, { schemaText, currentText, requestText: requestWithConstraint });
-        const finalPrompt = wantsOutfit ? `${basePrompt}\n${buildOutfitCompanionPromptAddon()}` : basePrompt;
+        const tplAlreadyCoversOutfit = /<ccore_outfit>|outfit_schema/i.test(String(chosenTpl || ''));
+        const basePrompt = expandCharacterAiPrompt(chosenTpl, { schemaText, outfitSchemaText, currentText, requestText: requestWithConstraint });
+        const finalPrompt = (wantsOutfit && !tplAlreadyCoversOutfit) ? `${basePrompt}\n${buildOutfitCompanionPromptAddon()}` : basePrompt;
 
         sessionState.running = true;
         sessionState.mode = currentMode;
@@ -841,12 +1023,17 @@ export async function openCharacterAiAssistant(doc, {
                 baseFields: runBaseFields,
                 wantsOutfit,
                 onlyEmpty: sessionState.onlyEmpty,
+                currentMode: sessionState.mode,
+                targetCharId: sessionState.targetId,
             });
             sessionState.running = false;
             if (sessionState.activeView?.isConnected()) {
                 sessionState.activeView.syncFromSession();
             } else {
-                notifySafe(null, `角色字段已生成完毕（识别 ${parsed.fieldSuggestions.length} 个字段），重新打开「生成角色」即可查看并入库`, 'success');
+                const msg = parsed.isBatch
+                    ? `已解析 ${parsed.characters.length} 个角色、${parsed.outfits.length} 套服装，重新打开「生成角色」即可查看并入库`
+                    : `角色字段已生成完毕（识别 ${parsed.fieldSuggestions.length} 个字段），重新打开「生成角色」即可查看并入库`;
+                notifySafe(null, msg, 'success');
             }
         } catch (err) {
             errorLog('[CharacterAiAssistant]', err);
@@ -874,6 +1061,95 @@ export async function openCharacterAiAssistant(doc, {
 
     applyBtn?.addEventListener('click', async () => {
         if (!parsedResult) return;
+        if (parsedResult.isBatch) {
+            const picked = (sessionState.batchItems || []).filter(it => it.selected && String(it.name || '').trim());
+            if (picked.length === 0) {
+                showToast(doc, '请至少勾选一项并填写名称', 'warning');
+                return;
+            }
+            const charItems = picked.filter(it => it.kind === 'character');
+            const outfitItems = picked.filter(it => it.kind === 'outfit');
+            const onlyEmpty = Boolean(onlyEmptyCb?.checked);
+            const chosenGroup = getChosenGroupName();
+            try {
+                const latestChars = Array.isArray(getImageCharacterStore()?.characters) ? getImageCharacterStore().characters : [];
+                let savedOutfits = [];
+                let outfitStoreTouched = false;
+                if (outfitItems.length > 0) {
+                    await outfitStoreReady().catch(() => {});
+                    if (getImageOutfitStoreError()) {
+                        showToast(doc, '服装库读取失败，无法写入服装条目', 'error');
+                        return;
+                    }
+                    const latestOutfits = Array.isArray(getImageOutfitStore()?.outfits) ? getImageOutfitStore().outfits : [];
+                    for (const it of outfitItems) {
+                        const base = it.targetId ? (latestOutfits.find(o => o.id === it.targetId) || null) : null;
+                        const selMap = {};
+                        for (const s of (it.raw?.fieldSuggestions || [])) {
+                            const filled = Boolean(String(base?.fields?.[s.fieldId] || '').trim());
+                            selMap[s.fieldId] = { selected: !(onlyEmpty && filled), mode: s.mode, tags: s.tags };
+                        }
+                        const rawWithName = { ...it.raw, meta: { ...(it.raw?.meta || {}), name: it.name.trim() } };
+                        const plan = planOutfitAiApply(base, rawWithName, selMap, {
+                            applyMeta: { name: true, aliases: true, group: false },
+                            fallbackGroup: chosenGroup,
+                            createIdFn: createOutfitId,
+                        });
+                        const toSave = normalizeOutfitEntry({ ...plan.nextOutfit, name: it.name.trim() });
+                        const saved = upsertOutfit(toSave);
+                        savedOutfits.push({ saved, isNew: !base });
+                        outfitStoreTouched = true;
+                        if (!base && activeCardKey) {
+                            const binds = getOutfitBindings();
+                            const prevIds = Array.isArray(binds?.cardDefaults?.[activeCardKey]) ? binds.cardDefaults[activeCardKey] : [];
+                            if (!prevIds.includes(saved.id)) {
+                                setOutfitCardDefaultBinding(activeCardKey, [...prevIds, saved.id]);
+                            }
+                        }
+                    }
+                    if (outfitStoreTouched) await saveImageOutfitStoreNow();
+                }
+
+                let savedChars = [];
+                let charStoreTouched = false;
+                const linkOutfitsToSingleChar = charItems.length === 1 && savedOutfits.length > 0;
+                for (const it of charItems) {
+                    const base = it.targetId ? (latestChars.find(c => c.id === it.targetId) || null) : null;
+                    const selMap = {};
+                    for (const s of (it.raw?.fieldSuggestions || [])) {
+                        const filled = Boolean(String(base?.fields?.[s.fieldId] || '').trim());
+                        selMap[s.fieldId] = { selected: !(onlyEmpty && filled), mode: s.mode, tags: s.tags };
+                    }
+                    const rawWithName = { ...it.raw, meta: { ...(it.raw?.meta || {}), name: it.name.trim() } };
+                    const plan = planCharacterAiApply(base, rawWithName, selMap, {
+                        fields,
+                        applyMeta: { name: true, aliases: true, group: false },
+                        fallbackGroup: chosenGroup,
+                        fallbackExtendsCharId: !base && currentMode === 'create' ? (extendsSel?.value || '') : '',
+                        createIdFn: createCharacterId,
+                    });
+                    const toSave = normalizeCharacterEntry({ ...plan.nextChar, name: it.name.trim() });
+                    if (linkOutfitsToSingleChar) {
+                        const ids = new Set(Array.isArray(toSave.outfitIds) ? toSave.outfitIds : []);
+                        for (const entry of savedOutfits) ids.add(entry.saved.id);
+                        toSave.outfitIds = [...ids];
+                        if (!toSave.defaultOutfitId) toSave.defaultOutfitId = savedOutfits[0].saved.id;
+                    }
+                    const saved = upsertCharacter(toSave);
+                    savedChars.push(saved);
+                    charStoreTouched = true;
+                }
+                if (charStoreTouched) await saveImageCharacterStoreNow();
+
+                showToast(doc, `已入库 ${savedChars.length} 个角色、${savedOutfits.length} 套服装`, 'success');
+                resetSessionResult({ clearRequest: true });
+                onApplied?.(savedChars[savedChars.length - 1] || savedOutfits[savedOutfits.length - 1]?.saved || null);
+                close();
+            } catch (err) {
+                showToast(doc, `保存失败：${err?.message || err}`, 'error');
+            }
+            return;
+        }
         const plan = planCharacterAiApply(getWorkingBaseChar(), parsedResult, selectionState, {
             fields,
             applyMeta: applyMetaState,

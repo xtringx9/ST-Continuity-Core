@@ -71,6 +71,17 @@ import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+import configManager from '../../singleton/configManager.js';
+import { resolveEffectiveVoiceTargetLanguage } from '../../config/voiceConfigTemplate.js';
+import voiceProfileStore, { VOICE_PROFILES_EVENT } from '../../singleton/voiceProfileStore.js';
+import {
+    createVoiceId,
+    normalizeVoiceEntry,
+    formatVoiceLibCatalog,
+    resolveVoicesFromActiveCharacters,
+} from '../../services/voice/voiceProfileModel.js';
+import { synthesizeAndSaveVoice } from '../../services/voice/voiceProvider.js';
+import { toAudioFetchUrl, deleteAudio } from '../../shared/audioBridge.js';
 
 const AVATAR_MAX_EDGE = 512;
 const AVATAR_QUALITY = 0.86;
@@ -115,8 +126,89 @@ let draftChar = null;
 const draftMap = new Map();
 const baselineMap = new Map();
 const draftUploadedAvatarPathsById = new Map();
+let activeCharDetailTab = 'appearance'; // 'appearance' | 'voice'
+const voiceDraftMap = new Map();
+const voiceBaselineMap = new Map();
+let voicePreviewAudioPath = '';
 let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
 let previewOutfitOverride = ''; // '' = 跟随默认 | 'none' | outfitId
+
+/**
+ * 切换角色库详情子 tab（'appearance' | 'voice'），供外部入口直达声线配置页
+ * @param {'appearance'|'voice'} tab
+ */
+export function setImageCharacterDetailTab(tab) {
+    activeCharDetailTab = tab === 'voice' ? 'voice' : 'appearance';
+    if (doc && draftChar) {
+        renderCharacterDetail();
+    }
+}
+
+function buildVoiceDraftFromEntry(existing, charObj) {
+    const base = existing && typeof existing === 'object' ? existing : {};
+    return {
+        id: String(base.id || '').trim(),
+        charId: String(charObj?.id || base.charId || '').trim(),
+        name: String(charObj?.name || base.name || '').trim(),
+        nameReading: String(base.nameReading || '').trim(),
+        enabled: base.enabled !== false,
+        aliases: Array.isArray(charObj?.aliases) ? [...charObj.aliases] : (Array.isArray(base.aliases) ? [...base.aliases] : []),
+        avatarPath: String(base.avatarPath || charObj?.avatarPath || '').trim(),
+        hint: String(base.hint || '').trim(),
+        fish: {
+            referenceId: String(base.fish?.referenceId || '').trim(),
+            modelOverride: String(base.fish?.modelOverride || '').trim(),
+            speed: Number.isFinite(Number(base.fish?.speed)) ? Math.max(0.5, Math.min(2.0, Math.round(Number(base.fish.speed) * 100) / 100)) : 1.0,
+        },
+        gptsovits: {
+            defaultRef: {
+                refAudioPath: String(base.gptsovits?.defaultRef?.refAudioPath || '').trim(),
+                promptText: String(base.gptsovits?.defaultRef?.promptText || '').trim(),
+                promptLang: String(base.gptsovits?.defaultRef?.promptLang || 'zh').trim() || 'zh',
+            },
+            emotionRefs: base.gptsovits?.emotionRefs && typeof base.gptsovits.emotionRefs === 'object'
+                ? JSON.parse(JSON.stringify(base.gptsovits.emotionRefs))
+                : {},
+        },
+    };
+}
+
+function ensureVoiceDraftForChar(charObj) {
+    if (!charObj?.id) return null;
+    if (voiceDraftMap.has(charObj.id)) {
+        return voiceDraftMap.get(charObj.id);
+    }
+    const existing = voiceProfileStore.getVoiceForCharacter(charObj);
+    const draft = buildVoiceDraftFromEntry(existing, charObj);
+    voiceDraftMap.set(charObj.id, draft);
+    voiceBaselineMap.set(charObj.id, JSON.stringify(draft));
+    return draft;
+}
+
+function isVoiceDraftDirty(charId) {
+    if (!charId || !voiceDraftMap.has(charId)) return false;
+    const draft = voiceDraftMap.get(charId);
+    const baseline = voiceBaselineMap.get(charId);
+    if (!draft || baseline === undefined) return false;
+    return JSON.stringify(draft) !== baseline;
+}
+
+function isCharOnlyDirty(charId) {
+    if (!charId || !draftMap.has(charId)) return false;
+    const draft = draftMap.get(charId);
+    const baseline = baselineMap.get(charId);
+    if (!draft || !baseline) return false;
+    return JSON.stringify(normalizeCharacterEntry(draft)) !== baseline;
+}
+
+function hasConfiguredVoiceRef(charObj) {
+    if (!charObj?.id) return false;
+    if (voiceDraftMap.has(charObj.id)) {
+        return Boolean(String(voiceDraftMap.get(charObj.id)?.fish?.referenceId || '').trim());
+    }
+    const existing = voiceProfileStore.getVoiceForCharacter(charObj);
+    return Boolean(String(existing?.fish?.referenceId || '').trim());
+}
 
 function addDraftUploadedPath(charId, path) {
     if (!charId || !path) return;
@@ -198,19 +290,18 @@ function cloneCharDraft(ch) {
 }
 
 function isItemDirty(charId) {
-    if (!charId || !draftMap.has(charId)) return false;
-    const draft = draftMap.get(charId);
-    const baseline = baselineMap.get(charId);
-    if (!draft || !baseline) return false;
-    return JSON.stringify(normalizeCharacterEntry(draft)) !== baseline;
+    return isCharOnlyDirty(charId) || isVoiceDraftDirty(charId);
 }
 
 function getDirtyIds() {
-    const ids = [];
+    const ids = new Set();
     for (const id of draftMap.keys()) {
-        if (isItemDirty(id)) ids.push(id);
+        if (isCharOnlyDirty(id)) ids.add(id);
     }
-    return ids;
+    for (const id of voiceDraftMap.keys()) {
+        if (isVoiceDraftDirty(id)) ids.add(id);
+    }
+    return [...ids];
 }
 
 function isDraftDirty() {
@@ -624,6 +715,7 @@ function renderScopeHeader() {
     const chatSel = $('np-char-chat-select');
     const clearBtn = $('np-char-clear-chat-override');
     const pillEl = $('np-char-active-pill');
+    const langSel = $('np-char-voice-lang-select');
     if (!labelEl || !chatSel || !pillEl) return;
 
     const { store, isGlobal, ctx, liveCtx, matchedCard, active, chatOverrideExists, editingIds } = getBindingEditingState();
@@ -632,6 +724,7 @@ function renderScopeHeader() {
         labelEl.textContent = '全局角色库';
         labelEl.title = '全局角色库';
         chatSel.hidden = true;
+        if (langSel) langSel.hidden = true;
         if (clearBtn) clearBtn.hidden = true;
         pillEl.textContent = `全库 ${store.characters.length} 人`;
         return;
@@ -673,6 +766,26 @@ function renderScopeHeader() {
 
     if (clearBtn) {
         clearBtn.hidden = !(ctx.chatId && chatOverrideExists);
+    }
+
+    if (langSel) {
+        const showLang = Boolean(ctx.cardKey && configManager.isVoiceEnabled());
+        langSel.hidden = !showLang;
+        if (showLang) {
+            const voiceCfg = configManager.getVoiceConfig();
+            const cardMap = voiceCfg?.prompt?.cardTargetLanguages || {};
+            const ownVal = Object.prototype.hasOwnProperty.call(cardMap, ctx.cardKey) ? cardMap[ctx.cardKey] : '';
+            const globalVal = voiceCfg?.prompt?.targetLanguage || 'same';
+            const langName = { same: '跟随原文', zh: '中文', ja: '日语', en: '英语' };
+            langSel.innerHTML = [
+                `<option value="">配音语种：跟随全局（${langName[globalVal] || globalVal}）</option>`,
+                `<option value="same">配音语种：跟随原文</option>`,
+                `<option value="zh">配音语种：中文 (zh)</option>`,
+                `<option value="ja">配音语种：日语 (ja)</option>`,
+                `<option value="en">配音语种：英语 (en)</option>`,
+            ].join('');
+            langSel.value = ownVal || '';
+        }
     }
 
     if (ctx.chatId) {
@@ -920,6 +1033,7 @@ function renderCharacterList() {
                 : '';
 
             const isChecked = checkedSet.has(ch.id);
+            const showVoiceBadge = configManager.isVoiceEnabled() && hasConfiguredVoiceRef(ch);
             item.innerHTML = `
                 ${showCheckboxes ? `
                     <label class="np-char-check-wrap" title="${canToggleBinding ? '勾选以在当前范围激活该角色' : '当前只读'}">
@@ -930,6 +1044,7 @@ function renderCharacterList() {
                 <div class="module-item-content">
                     <div class="module-item-header">
                         <span class="module-item-name">${escapeHtml(ch.name)}</span>
+                        ${showVoiceBadge ? '<span class="np-char-voice-badge" title="已配置声线">🔊</span>' : ''}
                         <span class="np-char-dirty-dot" title="有未保存修改"></span>
                         <small class="np-char-item-sub">${
                             baseTagText ? `${escapeHtml(baseTagText)} · ` : ''
@@ -1265,12 +1380,39 @@ function renderCharacterDetail() {
         }).join('')
         : '<span style="font-size:12px;opacity:0.7;">暂无服装</span>';
 
+    const showVoiceTab = configManager.isVoiceEnabled();
+    const activeTab = (showVoiceTab && activeCharDetailTab === 'voice') ? 'voice' : 'appearance';
+    const voiceDraft = ensureVoiceDraftForChar(draftChar);
+    const { isGlobal: isGlobalScope, ctx: scopeCtx } = getBindingEditingState();
+    const targetLang = resolveEffectiveVoiceTargetLanguage(
+        configManager.getVoiceConfig(),
+        !isGlobalScope ? scopeCtx.cardKey : '',
+    );
+    const buildDefaultVoicePreviewText = (charName, lang) => {
+        const n = String(charName || '').trim();
+        if (lang === 'ja') return `[sigh] ${n || '私'}だよ。ようやく会えたね。`;
+        if (lang === 'en') return `[sigh] Hello, I'm ${n || 'here'}. Glad you finally made it.`;
+        return `[sigh] 你好，我是${n || '角色'}。`;
+    };
+
     detailEl.innerHTML = `
+        <div class="detail-tabs np-char-detail-tabs">
+            <div class="sticky-title-group">
+                <span class="sticky-module-name">${escapeHtml(draftChar.name || '未命名角色')}</span>
+            </div>
+            <div class="detail-tab-item${activeTab === 'appearance' ? ' active' : ''}" data-char-tab="appearance">配图</div>
+            ${showVoiceTab ? `<div class="detail-tab-item${activeTab === 'voice' ? ' active' : ''}" data-char-tab="voice">配音</div>` : ''}
+        </div>
         <div class="np-char-detail-inner">
+            <div class="detail-tab-panel${activeTab === 'appearance' ? ' active' : ''}" data-char-panel="appearance">
             <div class="cc-form-section">
                 <div class="form-section-title cc-section-head">
                     <span>基础信息</span>
                     <div class="cc-section-head-actions">
+                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:normal;margin:0;cursor:pointer;white-space:nowrap;" title="关闭后此角色不会出现在 [charlib] 配图目录中">
+                            <input type="checkbox" data-base="image-enabled" ${draftChar.imageEnabled !== false ? 'checked' : ''} style="margin:0;width:auto;" />
+                            参与配图
+                        </label>
                         <span class="np-char-id-pill">ID: ${escapeHtml(draftChar.id)}</span>
                         <button type="button" class="btn-secondary" data-act="create-variant" title="以当前角色为基底创建变体（仅填需要覆盖的字段）">创建变体</button>
                         <button type="button" class="btn-secondary" data-act="duplicate-char">复制角色</button>
@@ -1361,12 +1503,304 @@ function renderCharacterDetail() {
                     <code data-el="char-lib-pre"></code>
                 </div>
             </details>
+            </div>
+
+            ${showVoiceTab && voiceDraft ? `
+            <div class="detail-tab-panel${activeTab === 'voice' ? ' active' : ''}" data-char-panel="voice">
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title cc-section-head form-full-width">
+                        <span>声线配置</span>
+                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:normal;margin:0;cursor:pointer;white-space:nowrap;" title="关闭后此角色不会出现在 [voicelib] 目录中，也不允许调用 TTS">
+                            <input type="checkbox" data-voice="enabled" ${voiceDraft.enabled !== false ? 'checked' : ''} style="margin:0;width:auto;" />
+                            参与配音
+                        </label>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label>声线提示词</label>
+                        <input type="text" data-voice="hint" value="${escapeHtml(voiceDraft.hint || '')}" placeholder="清冷女声，语速偏慢" />
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label>名称读音（可选）</label>
+                        <input type="text" data-voice="name-reading" value="${escapeHtml(voiceDraft.nameReading || '')}" placeholder="如平假名或 <|phoneme_start|>...<|phoneme_end|>，非空时自动写入 voicelib 供规划 AI 参考" />
+                    </div>
+                    <div class="form-group form-full-width">
+                        <label>Fish reference_id</label>
+                        <input type="text" data-voice="fish-ref" value="${escapeHtml(voiceDraft.fish?.referenceId || '')}" placeholder="留空回退全局默认" />
+                    </div>
+                    <div class="form-group">
+                        <label>模型覆写</label>
+                        <input type="text" data-voice="fish-model" value="${escapeHtml(voiceDraft.fish?.modelOverride || '')}" placeholder="留空跟随全局" />
+                    </div>
+                    <div class="form-group">
+                        <label>默认语速 (0.5 ~ 2.0)</label>
+                        <input type="number" data-voice="fish-speed" min="0.5" max="2.0" step="0.05" value="${escapeHtml(String(voiceDraft.fish?.speed ?? 1.0))}" />
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">声线试听</div>
+                    <div class="form-group form-stacked form-full-width">
+                        <label>试听台词</label>
+                        <input type="text" data-voice="preview-text" value="${escapeHtml(buildDefaultVoicePreviewText(draftChar.name, targetLang))}" />
+                    </div>
+                    <div class="form-group form-full-width" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn-secondary" data-act="voice-preview" style="width:auto;">试听此声线</button>
+                        <a class="btn-secondary" data-voice="preview-download" style="display:none;width:auto;text-decoration:none;" download>下载</a>
+                        <span class="prompts-hint" data-voice="preview-status" style="margin:0;"></span>
+                    </div>
+                    <div class="form-group form-full-width">
+                        <audio data-voice="preview-audio" controls preload="metadata" style="width:100%;height:34px;display:none;"></audio>
+                    </div>
+                </div>
+
+                <details class="cc-form-section">
+                    <summary class="form-section-title" style="cursor:pointer;">GPT-SoVITS 配置</summary>
+                    <div class="form-grid" style="margin-top:8px;">
+                        <div class="form-group form-full-width">
+                            <label>默认参考音频路径</label>
+                            <input type="text" data-voice="gpt-ref-path" value="${escapeHtml(voiceDraft.gptsovits?.defaultRef?.refAudioPath || '')}" placeholder="本地 GPT-SoVITS 可访问的音频路径" />
+                        </div>
+                        <div class="form-group">
+                            <label>参考文本</label>
+                            <input type="text" data-voice="gpt-ref-text" value="${escapeHtml(voiceDraft.gptsovits?.defaultRef?.promptText || '')}" />
+                        </div>
+                        <div class="form-group">
+                            <label>参考语种</label>
+                            <input type="text" data-voice="gpt-ref-lang" value="${escapeHtml(voiceDraft.gptsovits?.defaultRef?.promptLang || 'zh')}" placeholder="zh / ja / en" />
+                        </div>
+                        <div class="form-group form-full-width" style="margin-top:4px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                                <label style="margin:0;font-weight:600;">情绪参考音频映射表（emotionRefs）</label>
+                                <button type="button" class="btn-secondary" data-act="gpt-emo-add" style="padding:2px 8px;font-size:11px;width:auto;">+ 添加情绪参考</button>
+                            </div>
+                            <div data-voice="gpt-emo-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+                        </div>
+                    </div>
+                </details>
+            </div>
+            ` : ''}
         </div>
     `;
 
+    // 子 tab 切换（配图 <-> 配音，不丢未保存草稿）
+    detailEl.querySelectorAll('[data-char-tab]').forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+            const nextTab = tabBtn.getAttribute('data-char-tab') === 'voice' ? 'voice' : 'appearance';
+            activeCharDetailTab = nextTab;
+            detailEl.querySelectorAll('[data-char-tab]').forEach(el => {
+                el.classList.toggle('active', el.getAttribute('data-char-tab') === nextTab);
+            });
+            detailEl.querySelectorAll('[data-char-panel]').forEach(panel => {
+                panel.classList.toggle('active', panel.getAttribute('data-char-panel') === nextTab);
+            });
+        });
+    });
+
+    // 声线输入绑定
+    if (showVoiceTab && voiceDraft) {
+        detailEl.querySelector('[data-voice="enabled"]')?.addEventListener('change', (e) => {
+            voiceDraft.enabled = Boolean(e.target.checked);
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="hint"]')?.addEventListener('input', (e) => {
+            voiceDraft.hint = e.target.value;
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="name-reading"]')?.addEventListener('input', (e) => {
+            voiceDraft.nameReading = e.target.value.trim();
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="fish-ref"]')?.addEventListener('input', (e) => {
+            voiceDraft.fish.referenceId = e.target.value.trim();
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="fish-model"]')?.addEventListener('input', (e) => {
+            voiceDraft.fish.modelOverride = e.target.value.trim();
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="fish-speed"]')?.addEventListener('input', (e) => {
+            const raw = String(e.target.value ?? '').trim();
+            voiceDraft.fish.speed = raw === '' ? 1.0 : Math.max(0.5, Math.min(2.0, Number(raw)));
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="gpt-ref-path"]')?.addEventListener('input', (e) => {
+            voiceDraft.gptsovits.defaultRef.refAudioPath = e.target.value.trim();
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="gpt-ref-text"]')?.addEventListener('input', (e) => {
+            voiceDraft.gptsovits.defaultRef.promptText = e.target.value;
+            updateSaveButtonState();
+        });
+        detailEl.querySelector('[data-voice="gpt-ref-lang"]')?.addEventListener('input', (e) => {
+            voiceDraft.gptsovits.defaultRef.promptLang = e.target.value.trim() || 'zh';
+            updateSaveButtonState();
+        });
+
+        const emoListEl = detailEl.querySelector('[data-voice="gpt-emo-list"]');
+        const renderEmotionRefs = () => {
+            if (!emoListEl) return;
+            const map = voiceDraft.gptsovits?.emotionRefs && typeof voiceDraft.gptsovits.emotionRefs === 'object'
+                ? voiceDraft.gptsovits.emotionRefs
+                : {};
+            const keys = Object.keys(map);
+            if (keys.length === 0) {
+                emoListEl.innerHTML = '<div style="font-size:12px;opacity:0.65;">暂无情绪映射，合成时默认回退上方 defaultRef。</div>';
+                return;
+            }
+            emoListEl.innerHTML = keys.map((emoKey) => {
+                const entry = map[emoKey] || {};
+                return `
+                    <div data-emo-row="${escapeHtml(emoKey)}" style="display:grid;grid-template-columns:90px 1.2fr 1.2fr 64px auto;gap:6px;align-items:center;">
+                        <input type="text" data-emo-field="key" value="${escapeHtml(emoKey)}" placeholder="sad" title="情绪名（小写）" />
+                        <input type="text" data-emo-field="refAudioPath" value="${escapeHtml(entry.refAudioPath || '')}" placeholder="参考音频路径" />
+                        <input type="text" data-emo-field="promptText" value="${escapeHtml(entry.promptText || '')}" placeholder="参考文本" />
+                        <input type="text" data-emo-field="promptLang" value="${escapeHtml(entry.promptLang || 'zh')}" placeholder="zh" title="参考语种" />
+                        <button type="button" class="btn-danger" data-emo-del="${escapeHtml(emoKey)}" style="padding:2px 6px;font-size:11px;">删</button>
+                    </div>
+                `;
+            }).join('');
+
+            emoListEl.querySelectorAll('[data-emo-row]').forEach((row) => {
+                let currentKey = row.getAttribute('data-emo-row') || '';
+                const keyInp = row.querySelector('[data-emo-field="key"]');
+                const pathInp = row.querySelector('[data-emo-field="refAudioPath"]');
+                const textInp = row.querySelector('[data-emo-field="promptText"]');
+                const langInp = row.querySelector('[data-emo-field="promptLang"]');
+                const delBtn = row.querySelector('[data-emo-del]');
+
+                keyInp?.addEventListener('change', () => {
+                    const nextKey = keyInp.value.trim().toLowerCase();
+                    if (!nextKey || nextKey === currentKey) {
+                        keyInp.value = currentKey;
+                        return;
+                    }
+                    const oldVal = voiceDraft.gptsovits.emotionRefs[currentKey] || { refAudioPath: '', promptText: '', promptLang: 'zh' };
+                    delete voiceDraft.gptsovits.emotionRefs[currentKey];
+                    voiceDraft.gptsovits.emotionRefs[nextKey] = oldVal;
+                    currentKey = nextKey;
+                    row.setAttribute('data-emo-row', nextKey);
+                    if (delBtn) delBtn.setAttribute('data-emo-del', nextKey);
+                    updateSaveButtonState();
+                });
+                pathInp?.addEventListener('input', () => {
+                    if (voiceDraft.gptsovits.emotionRefs[currentKey]) {
+                        voiceDraft.gptsovits.emotionRefs[currentKey].refAudioPath = pathInp.value.trim();
+                        updateSaveButtonState();
+                    }
+                });
+                textInp?.addEventListener('input', () => {
+                    if (voiceDraft.gptsovits.emotionRefs[currentKey]) {
+                        voiceDraft.gptsovits.emotionRefs[currentKey].promptText = textInp.value;
+                        updateSaveButtonState();
+                    }
+                });
+                langInp?.addEventListener('input', () => {
+                    if (voiceDraft.gptsovits.emotionRefs[currentKey]) {
+                        voiceDraft.gptsovits.emotionRefs[currentKey].promptLang = langInp.value.trim() || 'zh';
+                        updateSaveButtonState();
+                    }
+                });
+                delBtn?.addEventListener('click', () => {
+                    delete voiceDraft.gptsovits.emotionRefs[currentKey];
+                    updateSaveButtonState();
+                    renderEmotionRefs();
+                });
+            });
+        };
+        renderEmotionRefs();
+        detailEl.querySelector('[data-act="gpt-emo-add"]')?.addEventListener('click', () => {
+            voiceDraft.gptsovits.emotionRefs ||= {};
+            const candidates = ['happy', 'sad', 'angry', 'excited', 'whisper', 'calm', 'nervous', 'shy'];
+            let pick = candidates.find(k => !Object.prototype.hasOwnProperty.call(voiceDraft.gptsovits.emotionRefs, k));
+            if (!pick) {
+                let n = 1;
+                while (Object.prototype.hasOwnProperty.call(voiceDraft.gptsovits.emotionRefs, `emo_${n}`)) n += 1;
+                pick = `emo_${n}`;
+            }
+            voiceDraft.gptsovits.emotionRefs[pick] = { refAudioPath: '', promptText: '', promptLang: voiceDraft.gptsovits.defaultRef.promptLang || 'zh' };
+            updateSaveButtonState();
+            renderEmotionRefs();
+        });
+
+        detailEl.querySelector('[data-act="voice-preview"]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            const statusEl = detailEl.querySelector('[data-voice="preview-status"]');
+            const audioEl = detailEl.querySelector('[data-voice="preview-audio"]');
+            const dlLink = detailEl.querySelector('[data-voice="preview-download"]');
+            const cfg = configManager.getVoiceConfig();
+            if (!cfg?.fish?.apiKey) {
+                showToast(doc, '请先在「生成任务 → 配音 → 引擎」填写 Fish Audio API Key', 'warning');
+                return;
+            }
+            const text = String(detailEl.querySelector('[data-voice="preview-text"]')?.value || '').trim();
+            if (!text) {
+                showToast(doc, '请先输入试听台词', 'warning');
+                return;
+            }
+            btn.disabled = true;
+            if (statusEl) statusEl.textContent = '正在合成试听音频…';
+            try {
+                if (voicePreviewAudioPath) {
+                    await deleteAudio(voicePreviewAudioPath).catch(() => {});
+                    voicePreviewAudioPath = '';
+                }
+                const saved = await synthesizeAndSaveVoice(
+                    {
+                        text,
+                        referenceId: voiceDraft.fish?.referenceId || '',
+                        model: voiceDraft.fish?.modelOverride || '',
+                        speed: voiceDraft.fish?.speed ?? 1.0,
+                        provider: 'fish',
+                    },
+                    {
+                        voiceConfig: cfg,
+                        recordMeta: { sourceLabel: `角色库试听 · ${draftChar.name || '角色'}` },
+                    },
+                );
+                voicePreviewAudioPath = saved.path;
+                const fetchUrl = toAudioFetchUrl(saved.path);
+                if (dlLink) {
+                    dlLink.href = fetchUrl;
+                    dlLink.download = saved.path.split('/').pop() || `ccore_preview.${saved.format || 'mp3'}`;
+                    dlLink.style.display = '';
+                }
+                let playNotice = '';
+                if (audioEl) {
+                    audioEl.style.display = '';
+                    audioEl.muted = false;
+                    const rawVol = Number(cfg.playback?.volume ?? 1.0);
+                    audioEl.volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 1.0;
+                    audioEl.src = fetchUrl;
+                    audioEl.load();
+                    try {
+                        await audioEl.play();
+                    } catch (playErr) {
+                        playNotice = playErr?.name === 'NotAllowedError'
+                            ? '（浏览器拦截了延迟自动播放，请点 ▶ 试听）'
+                            : `（自动播放失败：${playErr?.message || playErr}）`;
+                    }
+                }
+                const durStr = saved.durationMs > 0 ? `${(saved.durationMs / 1000).toFixed(2)}s` : '未知';
+                const sizeKb = ((saved.bytesLength || 0) / 1024).toFixed(1);
+                if (statusEl) statusEl.textContent = `完成 · ${durStr} · ${sizeKb} KB · ${saved.model}${playNotice}`;
+            } catch (err) {
+                if (statusEl) statusEl.textContent = `失败：${err?.message || err}`;
+                showToast(doc, `试听失败：${err?.message || err}`, 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    }
+
     // 基础输入绑定
+    detailEl.querySelector('[data-base="image-enabled"]')?.addEventListener('change', (e) => {
+        draftChar.imageEnabled = Boolean(e.target.checked);
+        updateSaveButtonState();
+    });
     detailEl.querySelector('[data-base="name"]')?.addEventListener('input', (e) => {
         draftChar.name = e.target.value;
+        const stickyName = detailEl.querySelector('.sticky-module-name');
+        if (stickyName) stickyName.textContent = draftChar.name || '未命名角色';
         updateSaveButtonState();
         renderCharacterDetailPreview(detailEl);
     });
@@ -1667,9 +2101,18 @@ function renderCharacterDetail() {
         ];
         draftMap.delete(targetId);
         baselineMap.delete(targetId);
+        voiceDraftMap.delete(targetId);
+        voiceBaselineMap.delete(targetId);
         draftUploadedAvatarPathsById.delete(targetId);
         deleteCharacter(targetId);
         await saveImageCharacterStoreNow().catch(() => {});
+        const linkedVoice = voiceProfileStore.getVoiceForCharacter(prevSaved || draftChar);
+        if (linkedVoice && (linkedVoice.charId === targetId || linkedVoice.name === (prevSaved?.name || draftChar?.name))) {
+            try {
+                voiceProfileStore.deleteVoice(linkedVoice.id);
+                await voiceProfileStore.saveVoiceProfileStoreNow().catch(() => {});
+            } catch { /* 忽略 */ }
+        }
         await cleanupOrphanAvatars(cleanupCandidates);
         selectedCharId = '';
         draftChar = null;
@@ -1735,6 +2178,8 @@ function selectCharacter(charId) {
     if (selectedCharId && selectedCharId !== charId && !isItemDirty(selectedCharId)) {
         draftMap.delete(selectedCharId);
         baselineMap.delete(selectedCharId);
+        voiceDraftMap.delete(selectedCharId);
+        voiceBaselineMap.delete(selectedCharId);
     }
 
     if (!charId) {
@@ -1779,21 +2224,52 @@ async function handleSaveCharacter() {
     try {
         const storeChars = getImageCharacterStore().characters || [];
         const cleanupCandidates = [...getAllDraftUploadedPaths()];
-        for (const id of dirtyIds) {
-            const prevSaved = storeChars.find(c => c && c.id === id);
-            cleanupCandidates.push(...collectCharacterAvatarPaths(prevSaved));
-        }
+        let anyCharSaved = false;
+        let anyVoiceSaved = false;
 
         for (const id of dirtyIds) {
-            const draft = draftMap.get(id);
-            if (!draft) continue;
-            upsertCharacter(normalizeCharacterEntry(draft));
+            const charDirty = isCharOnlyDirty(id);
+            const voiceDirty = isVoiceDraftDirty(id);
+            const prevSaved = storeChars.find(c => c && c.id === id);
+            const charDraft = draftMap.get(id) || prevSaved;
+            if (!charDraft) continue;
+
+            if (charDirty) {
+                cleanupCandidates.push(...collectCharacterAvatarPaths(prevSaved));
+                upsertCharacter(normalizeCharacterEntry(charDraft));
+                anyCharSaved = true;
+            }
+
+            const existingVoice = voiceProfileStore.getVoiceForCharacter(charDraft) || voiceProfileStore.getVoiceForCharacter(prevSaved);
+            if (voiceDirty || (charDirty && existingVoice)) {
+                const vDraft = voiceDraftMap.get(id) || buildVoiceDraftFromEntry(existingVoice, charDraft);
+                const nextVoice = normalizeVoiceEntry({
+                    ...vDraft,
+                    id: vDraft.id || existingVoice?.id || createVoiceId(),
+                    charId: id,
+                    name: charDraft.name,
+                    aliases: Array.isArray(charDraft.aliases) ? charDraft.aliases : [],
+                    avatarPath: String(vDraft.avatarPath || charDraft.avatarPath || '').trim(),
+                });
+                voiceProfileStore.upsertVoice(nextVoice);
+                anyVoiceSaved = true;
+            }
         }
-        await saveImageCharacterStoreNow();
+
+        if (anyCharSaved) {
+            await saveImageCharacterStoreNow();
+        }
+        if (anyVoiceSaved) {
+            await voiceProfileStore.saveVoiceProfileStoreNow();
+        }
         draftMap.clear();
         baselineMap.clear();
+        voiceDraftMap.clear();
+        voiceBaselineMap.clear();
         draftUploadedAvatarPathsById.clear();
-        await cleanupOrphanAvatars(cleanupCandidates);
+        if (anyCharSaved) {
+            await cleanupOrphanAvatars(cleanupCandidates);
+        }
 
         if (selectedCharId) {
             const fresh = (getImageCharacterStore().characters || []).find(c => c && c.id === selectedCharId);
@@ -1896,6 +2372,14 @@ function openCharLibPreviewDialog() {
     );
     const outfitDir = buildOutfitLibDirectory(outfitLive.outfits);
     const dirText = [charDir, outfitDir].filter(Boolean).join('\n');
+    const showVoicePreview = configManager.isVoiceEnabled();
+    const voiceMapped = showVoicePreview
+        ? resolveVoicesFromActiveCharacters(voiceProfileStore.getVoiceProfileStore(), {
+            characters,
+            source: (isGlobal ? 'card' : (scopeActive.source === 'chat' ? 'chat' : 'card')),
+        })
+        : null;
+    const voiceDirText = voiceMapped?.voices?.length ? formatVoiceLibCatalog(voiceMapped.voices) : '';
 
     const dialog = doc.createElement('dialog');
     dialog.className = 'np-charlib-dialog';
@@ -1903,13 +2387,19 @@ function openCharLibPreviewDialog() {
     dialog.innerHTML = `
         <div class="np-field-dialog-head">
             <div>
-                <h3>规划 AI 角色目录预览 (<code>{{ccore_image::charlib}}</code>)</h3>
+                <h3>规划 AI 角色目录预览 (<code>{{ccore_image::charlib}}</code>${showVoicePreview ? ` / <code>{{ccore_voice::voicelib}}</code>` : ''})</h3>
                 <div class="np-field-dialog-sub">当前生效来源：${escapeHtml(sourceText)} · 激活角色 ${characters.length} 人 · 激活服装 ${outfitLive.outfits.length} 套</div>
             </div>
             <button type="button" class="header-close-btn" data-act="close">✕</button>
         </div>
         <div class="np-field-dialog-body">
             <pre class="np-charlib-preview-pre">${escapeHtml(dirText || '（当前上下文未激活任何角色，规划提示词中 {{ccore_image::charlib}} 为空）')}</pre>
+            ${showVoicePreview ? `
+                <div style="margin-top:12px;">
+                    <div class="np-field-dialog-sub" style="margin-bottom:4px;">配音目录 (<code>{{ccore_voice::voicelib}}</code>)</div>
+                    <pre class="np-charlib-preview-pre">${escapeHtml(voiceDirText || '（当前上下文未激活任何角色，将回退全库或默认音色）')}</pre>
+                </div>
+            ` : ''}
         </div>
         <div class="np-field-dialog-foot">
             <div class="np-field-dialog-foot-left">
@@ -2280,6 +2770,33 @@ function bindEventsOnce() {
         renderCharacterList();
     });
 
+    $('np-char-voice-lang-select')?.addEventListener('change', async (e) => {
+        const { isGlobal, ctx } = getBindingEditingState();
+        if (isGlobal || !ctx.cardKey) return;
+        const val = String(e.target.value || '').trim();
+        const voiceCfg = configManager.getVoiceConfig();
+        const nextMap = { ...(voiceCfg?.prompt?.cardTargetLanguages || {}) };
+        if (val) {
+            nextMap[ctx.cardKey] = val;
+        } else {
+            delete nextMap[ctx.cardKey];
+        }
+        const nextCfg = {
+            ...voiceCfg,
+            prompt: {
+                ...(voiceCfg?.prompt || {}),
+                cardTargetLanguages: nextMap,
+            },
+        };
+        await configManager.setVoiceConfig(nextCfg);
+        window.dispatchEvent(new CustomEvent('ccore-voice-config-changed'));
+        if (draftChar && activeCharDetailTab === 'voice') {
+            renderCharacterDetail();
+        }
+        const desc = val ? `已将当前角色卡配音语种设为 ${val}` : '已恢复当前角色卡配音语种跟随全局';
+        showToast(doc, desc, 'success');
+    });
+
     $('np-char-clear-chat-override')?.addEventListener('click', () => {
         const { isGlobal, ctx } = getBindingEditingState();
         if (isGlobal || !ctx.chatId) return;
@@ -2339,6 +2856,32 @@ function bindEventsOnce() {
         }
     });
 
+    window.addEventListener(VOICE_PROFILES_EVENT, () => {
+        if (!doc) return;
+        for (const id of [...voiceDraftMap.keys()]) {
+            if (!isVoiceDraftDirty(id)) {
+                voiceDraftMap.delete(id);
+                voiceBaselineMap.delete(id);
+            }
+        }
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-characters') {
+            renderCharacterList();
+            if (draftChar && !isVoiceDraftDirty(draftChar.id)) {
+                renderCharacterDetail();
+            }
+        }
+    });
+
+    window.addEventListener('ccore-voice-config-changed', () => {
+        if (!doc) return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-characters') {
+            renderCharacterList();
+            if (draftChar) renderCharacterDetail();
+        }
+    });
+
     window.addEventListener(IMAGE_CHARACTERS_EVENT, () => {
         if (!doc) return;
         const chars = getImageCharacterStore().characters || [];
@@ -2386,6 +2929,7 @@ export async function refreshImageCharacters(iframeDocument) {
     if (!isImageOutfitStoreLoaded()) {
         await outfitStoreReady().catch(() => {});
     }
+    await voiceProfileStore.ready().catch(() => {});
 
     renderStoreErrorBanner();
     renderHostCardTree();

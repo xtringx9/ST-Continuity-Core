@@ -3,7 +3,7 @@
 // 生成内容没有独立异步开关（是否出现沿用 generator.enabled）；模块开关取 module_config.async.enabled。
 
 import configManager from '../singleton/configManager.js';
-import { IMAGE_GEN_NAME } from '../core/floorModuleStore.js';
+import { IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../core/floorModuleStore.js';
 import { resolveScopeAsyncConfigCore } from '../config/asyncConfigTemplate.js';
 import { resolveDefaultPromptGroup as resolveDefaultPromptGroupFromLibrary } from './promptLibraryService.js';
 
@@ -15,6 +15,7 @@ import { resolveDefaultPromptGroup as resolveDefaultPromptGroupFromLibrary } fro
 export function getScopeAsyncBlock(scope) {
     if (!scope || scope === 'modules') return configManager.getModuleAsyncConfig();
     if (scope === IMAGE_GEN_NAME) return configManager.getImageConfig()?.async || null;
+    if (scope === VOICE_GEN_NAME) return configManager.getVoiceConfig()?.async || null;
     const gen = configManager.getGeneratorByName(scope);
     return gen?.async || null;
 }
@@ -30,6 +31,7 @@ export function resolveAsyncConfig(scope) {
     return resolveScopeAsyncConfigCore(globalCfg, scopeName, {
         moduleAsync: scopeName === 'modules' ? configManager.getModuleAsyncConfig() : null,
         imageConfig: scopeName === IMAGE_GEN_NAME ? configManager.getImageConfig() : null,
+        voiceConfig: scopeName === VOICE_GEN_NAME ? configManager.getVoiceConfig() : null,
     });
 }
 
@@ -76,5 +78,6 @@ export function isAnyAsyncScopeAvailable() {
     if (!configManager.isExtensionEnabled()) return false;
     return isModuleAsyncEnabled()
         || configManager.isImageGenerationEnabled()
+        || configManager.isVoiceEnabled()
         || configManager.getGenerators().length > 0;
 }

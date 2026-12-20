@@ -1,0 +1,236 @@
+/* assets/css/inline-voice-cards.css */
+/* 正文句末直插紧凑线框配音胶囊与槽位编辑弹窗（零 backdrop-filter，不改正文排版与下划线） */
+
+#chat .mes_text .ccore-voice-inline-pill.ccore-cc-pill,
+.ccore-voice-inline-pill.ccore-cc-pill {
+    display: inline-flex !important;
+    align-items: center !important;
+    vertical-align: middle !important;
+    margin: 0 3px !important;
+    padding: 0 3px !important;
+    gap: 2px !important;
+    min-height: 19px !important;
+    height: 19px !important;
+    border: 2px solid var(--ccore-host-cc-border, rgba(136, 136, 136, 0.42)) !important;
+    border-radius: 5px !important;
+    background: transparent;
+    color: var(--ccore-host-cc-text, inherit);
+    font-style: normal;
+    font-weight: normal;
+    font-size: 9px !important;
+    line-height: 1 !important;
+    opacity: 0.78;
+    white-space: nowrap;
+    box-sizing: border-box !important;
+    transition: opacity 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+#chat .mes_text .ccore-voice-inline-pill.ccore-voice-block-pill,
+.ccore-voice-inline-pill.ccore-voice-block-pill {
+    display: flex !important;
+    width: fit-content !important;
+    margin: 4px 0 !important;
+}
+
+.ccore-voice-inline-pill.ccore-cc-pill:hover,
+.ccore-voice-inline-pill.ccore-cc-pill.is-playing,
+.ccore-voice-inline-pill.ccore-cc-pill.is-synthesizing,
+.ccore-voice-inline-pill.ccore-cc-pill.is-error {
+    opacity: 1;
+}
+
+.ccore-voice-inline-pill.ccore-cc-pill.is-playing,
+.ccore-voice-inline-pill.ccore-cc-pill.is-paused {
+    border-color: var(--ccore-host-accent, #60a5fa) !important;
+    background: color-mix(in srgb, var(--ccore-host-accent, #60a5fa) 10%, transparent);
+}
+
+.ccore-voice-inline-pill.ccore-cc-pill.is-synthesizing {
+    border-style: dashed !important;
+    border-color: var(--ccore-host-accent, #60a5fa) !important;
+}
+
+.ccore-voice-inline-pill.ccore-cc-pill.is-error {
+    border-color: var(--ccore-host-danger, var(--crimson, #ef4444)) !important;
+}
+
+#chat .mes_text .ccore-voice-inline-pill .ccore-cc-btn,
+.ccore-voice-inline-pill .ccore-cc-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 12px !important;
+    min-width: 12px !important;
+    max-width: 12px !important;
+    height: 12px !important;
+    min-height: 12px !important;
+    max-height: 12px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    font-size: 8.5px !important;
+    line-height: 1 !important;
+    border-radius: 3px !important;
+    flex: 0 0 12px !important;
+}
+
+#chat .mes_text .ccore-voice-inline-pill .ccore-cc-btn i,
+.ccore-voice-inline-pill .ccore-cc-btn i {
+    display: inline-block !important;
+    width: 100% !important;
+    text-align: center !important;
+    font-size: inherit !important;
+    line-height: 1 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+.ccore-voice-inline-pill .ccore-cc-btn.is-playing {
+    color: var(--ccore-host-accent, #60a5fa);
+    opacity: 1;
+}
+
+.ccore-voice-ver-wrap {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 1px !important;
+}
+
+#chat .mes_text .ccore-voice-ver-wrap .ccore-cc-btn,
+.ccore-voice-ver-wrap .ccore-cc-btn {
+    width: 10px !important;
+    min-width: 10px !important;
+    max-width: 10px !important;
+    flex: 0 0 10px !important;
+    font-size: 8px !important;
+}
+
+#chat .mes_text .ccore-voice-ver-counter,
+.ccore-voice-ver-counter {
+    font-size: 9px !important;
+    height: 12px !important;
+    line-height: 12px !important;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.82;
+    padding: 0 1px !important;
+    white-space: nowrap;
+}
+
+/* 槽位编辑弹窗 */
+.ccore-voice-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+    font-size: 13px;
+}
+
+.ccore-voice-editor-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ccore-voice-editor-full {
+    grid-column: span 2;
+}
+
+.ccore-voice-editor label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+}
+
+.ccore-voice-editor input,
+.ccore-voice-editor select,
+.ccore-voice-editor textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    background: var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.25));
+    color: var(--SmartThemeBodyColor, inherit);
+    font-size: 13px;
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor label {
+    color: var(--text-primary, inherit);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor input,
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor select,
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor textarea {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, transparent);
+    color: var(--text-input, var(--text-primary, inherit));
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor input:focus,
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor select:focus,
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor textarea:focus {
+    outline: none;
+    border-color: var(--accent-color, #2563eb);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor .ccore-voice-tag-chip {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-input, transparent);
+    color: var(--text-primary, inherit);
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor .ccore-voice-editor-hint {
+    color: var(--text-secondary, inherit);
+    opacity: 0.88;
+}
+
+.ccore-voice-tag-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+}
+
+.ccore-voice-tag-chip {
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.ccore-voice-tag-chip:hover {
+    border-color: var(--SmartThemeQuoteColor, #60a5fa);
+}
+
+.ccore-voice-editor-hint {
+    font-size: 11px;
+    opacity: 0.72;
+    line-height: 1.4;
+}
+
+.ccore-voice-editor-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.ccore-voice-editor-footer-right {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+    .ccore-voice-editor-grid {
+        grid-template-columns: 1fr;
+    }
+    .ccore-voice-editor-full {
+        grid-column: span 1;
+    }
+}

@@ -221,6 +221,17 @@ export function normalizeOutfitEntry(rawOutfit) {
     }
 
     const { previewPath, previewPaths } = normalizePreviewPathsList(src.previewPaths, src.previewPath || '');
+    const previewPathSet = new Set(previewPaths);
+    const previewCharMap = {};
+    if (src.previewCharMap && typeof src.previewCharMap === 'object' && !Array.isArray(src.previewCharMap)) {
+        for (const [rawP, rawCid] of Object.entries(src.previewCharMap)) {
+            const p = normalizePreviewPath(rawP);
+            const cid = String(rawCid ?? '').trim();
+            if (p && cid && previewPathSet.has(p)) {
+                previewCharMap[p] = cid;
+            }
+        }
+    }
 
     const fields = {};
     if (src.fields && typeof src.fields === 'object' && !Array.isArray(src.fields)) {
@@ -240,9 +251,33 @@ export function normalizeOutfitEntry(rawOutfit) {
         aliases,
         previewPath,
         previewPaths,
+        previewCharMap,
         fields,
         updatedAt,
     };
+}
+
+/**
+ * 设置或清除服装预览图与试穿角色的关联映射（零 ST 依赖）
+ * @param {Object} outfit
+ * @param {string} rawPath
+ * @param {string} charId
+ * @returns {Object}
+ */
+export function setOutfitPreviewCharLink(outfit, rawPath, charId) {
+    if (!outfit || typeof outfit !== 'object') return outfit;
+    const cleanPath = normalizePreviewPath(rawPath);
+    if (!cleanPath) return outfit;
+    if (!outfit.previewCharMap || typeof outfit.previewCharMap !== 'object' || Array.isArray(outfit.previewCharMap)) {
+        outfit.previewCharMap = {};
+    }
+    const cid = String(charId ?? '').trim();
+    if (cid) {
+        outfit.previewCharMap[cleanPath] = cid;
+    } else {
+        delete outfit.previewCharMap[cleanPath];
+    }
+    return outfit;
 }
 
 /**

@@ -280,9 +280,46 @@ export function collectOutfitPreviewAssets(outfitStore) {
                 group: o.group || '未分组',
                 path: clean,
                 isCurrentPreview: clean === activeClean,
+                tryOnCharId: String(o.previewCharMap?.[clean] || '').trim(),
                 createdAt: Number(o.updatedAt) || 0,
             });
         }
+    }
+
+    return results;
+}
+
+/**
+ * 收集已关联试穿角色的服装预览图资产（供图片管理「服装试穿」分类按角色展示）
+ * @param {Object} outfitStore
+ * @param {Object} characterStore
+ * @returns {Array<Object>}
+ */
+export function collectOutfitTryOnAssets(outfitStore, characterStore) {
+    const outfitAssets = collectOutfitPreviewAssets(outfitStore);
+    const chars = Array.isArray(characterStore?.characters) ? characterStore.characters : [];
+    const charById = new Map(chars.filter(c => c && c.id).map(c => [c.id, c]));
+    const results = [];
+
+    for (const a of outfitAssets) {
+        const cid = String(a?.tryOnCharId || '').trim();
+        if (!cid) continue;
+        const ch = charById.get(cid);
+        results.push({
+            key: a.key,
+            source: 'ccore',
+            cat: 'ccore_outfit_tryon',
+            charId: cid,
+            charName: ch?.name || cid,
+            charGroup: ch?.group || '未分组',
+            charAvatarPath: String(ch?.avatarPath || '').trim(),
+            outfitId: a.outfitId,
+            outfitName: a.outfitName,
+            outfitGroup: a.group,
+            path: a.path,
+            isCurrentPreview: a.isCurrentPreview,
+            createdAt: a.createdAt || 0,
+        });
     }
 
     return results;

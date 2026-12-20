@@ -19,6 +19,7 @@ import { getAllPendingRecords, getPendingCount, buildRecordCallbacks, clearHandl
 import { taskRegistry } from '../../core/taskRegistry.js';
 import configManager from '../../singleton/configManager.js';
 import { findPromptCandidateById } from '../../services/promptLibraryService.js';
+import { toAudioFetchUrl } from '../../shared/audioBridge.js';
 
 const PANEL_HTML_URL = new URL('generationRecordsPanel.html', import.meta.url).href;
 
@@ -40,7 +41,7 @@ const STATUS_LABELS = {
  * @param {object} r 记录 { status, note }
  */
 function statusLabelFor(r) {
-    if (r?.context?.kind === 'image' && r?.status === 'saved') {
+    if ((r?.context?.kind === 'image' || r?.context?.kind === 'voice') && r?.status === 'saved') {
         return '已完成';
     }
     const base = STATUS_LABELS[r?.status] || r?.status || '';
@@ -108,7 +109,7 @@ let detailTokenSeq = 0;
  * @param {object} record 记录
  */
 async function fillSectionTokens(container, record) {
-    if (!container || record?.context?.kind === 'image') return;
+    if (!container || record?.context?.kind === 'image' || record?.context?.kind === 'voice') return;
     const seq = ++detailTokenSeq;
     const d = record?.debugData || {};
     const pairs = [
@@ -804,7 +805,7 @@ export function updateRunningRecord(taskKey, debugData) {
     if (panelDoc && state.running?.taskKey === taskKey) {
         const bodyEl = panelDoc.getElementById('ccore-records-detail-body');
         // 只更新「完整响应」section 的 pre（不触碰其他 section 的 DOM/折叠状态）
-        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
+        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要') || _findSection(bodyEl, '合成结果摘要');
         const pre = sec?.querySelector('pre');
         if (pre && pre.textContent !== String(debugData?.response ?? '')) {
             pre.textContent = debugData?.response || '(空)';
@@ -839,7 +840,7 @@ function _findSection(bodyEl, target) {
  */
 function _makeStickyHandler(bodyEl) {
     return () => {
-        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
+        const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要') || _findSection(bodyEl, '合成结果摘要');
         const pre = sec?.querySelector('pre');
         stickyBottom = _isAtBottom(bodyEl) && (!pre || _isAtBottom(pre));
     };
@@ -858,7 +859,7 @@ function _bindStickyScroll(bodyEl) {
         _stickyBound.add(bodyEl);
         bodyEl.addEventListener('scroll', _makeStickyHandler(bodyEl));
     }
-    const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要');
+    const sec = _findSection(bodyEl, '完整响应') || _findSection(bodyEl, '生成结果摘要') || _findSection(bodyEl, '合成结果摘要');
     const pre = sec?.querySelector('pre');
     if (pre && !pre.dataset.ccStickyBound) {
         pre.dataset.ccStickyBound = '1';
@@ -918,25 +919,32 @@ function buildDetailBody(record) {
     const d = record.debugData || {};
     const sections = [];
     const isImage = record?.context?.kind === 'image';
+    const isVoice = record?.context?.kind === 'voice';
     const hasError = !!d.error;
 
-    // 发送内容（文本默认折叠、出错展开；图片生图展示实际脱敏 NAI 请求 JSON 且默认展开）
+    // 发送内容（文本默认折叠、出错展开；图片生图 / 配音合成展示脱敏请求 JSON 且默认展开）
     const sentText = sentTextOf(d);
     const sentMeta = sentText === '(未捕获到)' ? '' : `${sentText.length} 字符`;
-    sections.push(section(isImage ? 'NAI 请求体 (JSON)' : '发送内容', sentText, {
-        collapsed: isImage ? false : !hasError,
+    const reqTitle = isImage ? 'NAI 请求体 (JSON)' : (isVoice ? 'TTS 请求体 (JSON)' : '发送内容');
+    sections.push(section(reqTitle, sentText, {
+        collapsed: (isImage || isVoice) ? false : !hasError,
         meta: sentMeta,
         tokenKey: 'sent',
     }));
 
-    // 完整响应 / 生成结果摘要（默认展开）
+    // 完整响应 / 生成结果摘要 / 合成结果摘要（默认展开）
     const respText = d.response || '';
     const respMeta = d.response ? `${String(d.response).length} 字符` : '';
-    sections.push(section(isImage ? '生成结果摘要' : '完整响应', respText || '(空)', {
+    const respTitle = isImage ? '生成结果摘要' : (isVoice ? '合成结果摘要' : '完整响应');
+    sections.push(section(respTitle, respText || '(空)', {
         collapsed: false,
         meta: respMeta,
         tokenKey: 'response',
     }));
+
+    if (isVoice && d.audioPath) {
+        sections.push(`<div class="ccore-records-section" data-collapsed="0"><div class="ccore-records-sec-title"><span class="ccore-records-sec-title-text">音频试听</span></div><div style="padding:8px 10px;"><audio controls preload="metadata" src="${escapeHtml(toAudioFetchUrl(d.audioPath))}" style="width:100%;height:36px;"></audio></div></div>`);
+    }
 
     return sections.join('');
 }
@@ -981,6 +989,11 @@ function buildDetailBottom(record) {
     if (api.noiseSchedule) apiLines.push(`噪点调度: ${api.noiseSchedule}`);
     if (api.preset) apiLines.push(`画风预设: ${api.preset}`);
     if (api.seed !== undefined && api.seed !== null) apiLines.push(`Seed: ${api.seed}`);
+    if (api.format) apiLines.push(`格式: ${api.format}`);
+    if (api.latency) apiLines.push(`延迟策略: ${api.latency}`);
+    if (api.referenceId) apiLines.push(`音色 ID: ${api.referenceId}`);
+    if (api.speed !== undefined && api.speed !== null) apiLines.push(`语速: ${api.speed}`);
+    if (typeof api.bytesLength === 'number' && api.bytesLength > 0) apiLines.push(`大小: ${(api.bytesLength / 1024).toFixed(1)} KB`);
     if (apiLines.length === 0) apiLines.push('(无)');
     sections.push(section('API 信息', apiLines.join('\n'), { collapsed: false }));
 

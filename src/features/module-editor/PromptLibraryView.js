@@ -10,6 +10,8 @@ import {
     cleanupPromptReferences,
     inspectDefaultImagePromptsStatus,
     restoreDefaultImagePrompts,
+    inspectDefaultVoicePromptsStatus,
+    restoreDefaultVoicePrompts,
 } from '../../services/promptLibraryService.js';
 import {
     handlePromptLibraryExport,
@@ -1464,37 +1466,43 @@ async function handleFillDefaultImagePrompts() {
 
     const runRestore = async (overwriteExisting) => {
         try {
-            const res = await restoreDefaultImagePrompts({ overwriteExisting });
-            if (!res?.ok) {
+            const imgRes = await restoreDefaultImagePrompts({ overwriteExisting });
+            const voiceRes = await restoreDefaultVoicePrompts({ overwriteExisting });
+            if (!imgRes?.ok && !voiceRes?.ok) {
                 showToast('填入默认提示词失败，请查看控制台', 'error');
                 return;
             }
             loadDraftFromStore();
-            selectedGroupId = res.groupId || selectedGroupId;
+            selectedGroupId = imgRes?.groupId || voiceRes?.groupId || selectedGroupId;
             renderAll();
-            const parts = [];
-            if (res.createdGroup) parts.push(`新建「${res.groupName}」组`);
-            if (res.addedCount) parts.push(`新增 ${res.addedCount} 条`);
-            if (res.updatedCount) parts.push(`更新 ${res.updatedCount} 条`);
-            if (res.skippedCount) parts.push(`保留 ${res.skippedCount} 条`);
-            showToast(parts.length ? `已填入默认提示词：${parts.join('，')}` : '默认提示词均已存在，未做改动', 'success');
+            const fmtSummary = (res) => {
+                if (!res?.ok) return `${res?.groupName || ''}失败`;
+                const segs = [];
+                if (res.createdGroup) segs.push(`新建「${res.groupName}」`);
+                if (res.addedCount) segs.push(`+${res.addedCount}`);
+                if (res.updatedCount) segs.push(`更新${res.updatedCount}`);
+                if (res.skippedCount) segs.push(`保留${res.skippedCount}`);
+                return segs.length ? `${res.groupName}(${segs.join('，')})` : `${res.groupName}(无改动)`;
+            };
+            showToast(`已填入默认提示词：${fmtSummary(imgRes)}；${fmtSummary(voiceRes)}`, 'success');
         } catch (err) {
             showToast(`填入默认提示词失败：${err?.message || err}`, 'error');
         }
     };
 
-    const status = inspectDefaultImagePromptsStatus();
-    if (status.existingCount === 0) {
+    const imgStatus = inspectDefaultImagePromptsStatus();
+    const voiceStatus = inspectDefaultVoicePromptsStatus();
+    if (imgStatus.existingCount === 0 && voiceStatus.existingCount === 0) {
         await runRestore(false);
         return;
     }
 
     const dlg = new IframeDialog(doc);
     dlg.open({
-        title: '填入默认生图提示词',
+        title: '填入默认生图 / 配音提示词',
         content: `<div style="line-height:1.6;">
-            <p style="margin:0 0 8px;">目标提示词组：<strong>${escapeHtml(status.groupName)}</strong></p>
-            <p style="margin:0;color:var(--text-secondary);">共 ${status.totalCount} 条内置默认提示词，当前已存在 ${status.existingCount} 条，缺失 ${status.missingCount} 条。</p>
+            <p style="margin:0 0 6px;"><strong>${escapeHtml(imgStatus.groupName)}</strong>：共 ${imgStatus.totalCount} 条，已存在 ${imgStatus.existingCount} 条，缺失 ${imgStatus.missingCount} 条。</p>
+            <p style="margin:0;"><strong>${escapeHtml(voiceStatus.groupName)}</strong>：共 ${voiceStatus.totalCount} 条，已存在 ${voiceStatus.existingCount} 条，缺失 ${voiceStatus.missingCount} 条。</p>
         </div>`,
         buttons: [
             { text: translate('ccore_btn_cancel') || '取消', className: 'btn-secondary', onClick: (d) => d.close() },

@@ -23,8 +23,10 @@ import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/them
 import { initImageManager, renderImageManagerOnDemand, syncImageManager } from './ImageManager.js';
 import { initImageFavorites, refreshImageFavorites } from './ImageFavorites.js';
 import { initReadMode, refreshReadMode } from './ReadMode.js';
-import { initImageCharacters, refreshImageCharacters } from './ImageCharacters.js';
+import { initImageCharacters, refreshImageCharacters, setImageCharacterDetailTab } from './ImageCharacters.js';
 import { initImageOutfits, refreshImageOutfits } from './ImageOutfits.js';
+import { initVoiceManager, refreshVoiceManager } from './VoiceManager.js';
+import voiceIndexStore from '../../singleton/voiceIndexStore.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
@@ -33,6 +35,7 @@ import { openChatu8DuplicateCleaner } from './Chatu8DuplicateCleaner.js';
 import { openChatu8RemainingArchiver } from './Chatu8RemainingArchiver.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
 import { openMediaIndexRebuilder } from './MediaIndexRebuilder.js';
+import { openOutfitTryOnMapper } from './OutfitTryOnMapper.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
 import {
     listRealCharacters,
@@ -142,6 +145,7 @@ export function initImageStudio(iframeDocument) {
     initReadMode(doc);
     initImageCharacters(doc);
     initImageOutfits(doc);
+    initVoiceManager(doc);
     // 跨 tab 联动：图片管理红心切换 → 刷新收藏 tab；收藏 tab 取消 → 刷新图片管理红心
     window.__refreshImageFavTab = () => refreshImageFavorites(doc);
     window.__refreshImageManagerFavs = () => {
@@ -189,6 +193,10 @@ export function syncNaiPresetData(iframeDocument) {
     promptLibraryReady().then(() => { if (presetSource === 'library') renderAll(); });
     try { refreshImageCharacters(doc); } catch (e) { /* 忽略 */ }
     try { refreshImageOutfits(doc); } catch (e) { /* 忽略 */ }
+    try {
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-voice-manager') refreshVoiceManager();
+    } catch (e) { /* 忽略 */ }
     // 若抽屉上次停在「图片管理」tab（keepAlive 保持激活状态），打开抽屉时也要刷新一次，
     // 否则用户需手动再点一次 tab 才看到新图。refreshImageManagerIfActive 内部会判定
     // 当前激活 tab 不是 view-vibe 就直接跳过——非图片 tab 仍不渲染，不影响其他功能。
@@ -243,51 +251,194 @@ function applyNavVisibility() {
     });
 }
 
-function bindNavTabs() {
-    const items = doc.querySelectorAll('.main-nav .nav-item');
-    const sections = doc.querySelectorAll('.content-area .view-section');
-    if (!items.length) return;
+const NAV_EXPANDED_KEY = 'ccore_studio_nav_expanded';
+const NAV_GROUP_LAST_KEY = 'ccore_studio_group_last';
+const STUDIO_MOBILE_NAV_BREAKPOINT = 768;
 
-    items.forEach(item => {
-        item.addEventListener('click', () => {
-            const target = item.getAttribute('data-target');
-            items.forEach(i => i.classList.toggle('active', i === item));
-            sections.forEach(s => s.classList.toggle('active', s.id === target));
-            applyNavVisibility();
-            // 仅当用户实际切到「图片管理」tab 时才渲染图片（避免影响预设等其他功能）
-            if (target === 'view-vibe') {
-                try { renderImageManagerOnDemand(doc); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 图片管理渲染失败:', e);
-                }
+function isMobileNavLayout() {
+    const win = doc?.defaultView || window;
+    return win.innerWidth <= STUDIO_MOBILE_NAV_BREAKPOINT;
+}
+
+function readNavStore(key, fallback) {
+    try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function writeNavStore(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch { /* 忽略 */ }
+}
+
+function getNavEntries() {
+    return [...doc.querySelectorAll('.main-nav .nav-item[data-target]')].map(item => ({
+        viewId: item.getAttribute('data-target'),
+        item,
+        group: item.closest('.nav-group'),
+    }));
+}
+
+function getNavGroups() {
+    return [...doc.querySelectorAll('.main-nav .nav-group')].map(group => ({
+        group,
+        id: group.getAttribute('data-group') || '',
+        head: group.querySelector('.nav-group-head'),
+        items: [...group.querySelectorAll('.nav-item[data-target]')],
+    }));
+}
+
+function setGroupExpanded(group, expanded) {
+    group.classList.toggle('expanded', expanded);
+    const id = group.getAttribute('data-group');
+    if (!id) return;
+    const stored = readNavStore(NAV_EXPANDED_KEY, {});
+    stored[id] = expanded;
+    writeNavStore(NAV_EXPANDED_KEY, stored);
+}
+
+function rememberGroupLastView(groupId, viewId) {
+    if (!groupId || !viewId) return;
+    const stored = readNavStore(NAV_GROUP_LAST_KEY, {});
+    stored[groupId] = viewId;
+    writeNavStore(NAV_GROUP_LAST_KEY, stored);
+}
+
+function getGroupLastView(groupEntry) {
+    const stored = readNavStore(NAV_GROUP_LAST_KEY, {});
+    const remembered = groupEntry.id ? stored[groupEntry.id] : null;
+    if (remembered && groupEntry.items.some(i => i.getAttribute('data-target') === remembered)) {
+        return remembered;
+    }
+    const first = groupEntry.items[0];
+    return first ? first.getAttribute('data-target') : null;
+}
+
+function restoreNavState() {
+    if (!doc) return;
+    const stored = readNavStore(NAV_EXPANDED_KEY, null);
+    getNavGroups().forEach(entry => {
+        const saved = stored && typeof stored[entry.id] === 'boolean' ? stored[entry.id] : true;
+        entry.group.classList.toggle('expanded', saved);
+    });
+}
+
+function renderMobileSubbar(viewId) {
+    const bar = doc.getElementById('nav-mobile-subbar');
+    if (!bar) return;
+
+    const entry = getNavEntries().find(e => e.viewId === viewId);
+    const group = entry?.group;
+    bar.innerHTML = '';
+
+    if (!group || !isMobileNavLayout()) {
+        bar.classList.remove('visible');
+        return;
+    }
+
+    group.querySelectorAll('.nav-item[data-target]').forEach(item => {
+        if (item.style.display === 'none') return;
+        const itemViewId = item.getAttribute('data-target');
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nav-subbar-item';
+        if (itemViewId === viewId) btn.classList.add('active');
+        const label = item.querySelector('.nav-text');
+        btn.textContent = label ? label.textContent : itemViewId;
+        btn.addEventListener('click', () => activateStudioView(itemViewId));
+        bar.appendChild(btn);
+    });
+    bar.classList.add('visible');
+}
+
+function activateStudioView(viewId, { skipRefresh = false } = {}) {
+    if (!doc) return;
+    const entries = getNavEntries();
+    let target = entries.find(e => e.viewId === viewId);
+    let section = doc.getElementById(viewId);
+    if (!target || !section) {
+        target = entries[0];
+        if (!target) return;
+        viewId = target.viewId;
+        section = doc.getElementById(viewId);
+        if (!section) return;
+    }
+
+    entries.forEach(e => e.item.classList.toggle('active', e.item === target.item));
+    doc.querySelectorAll('.main-nav .nav-group').forEach(g => g.classList.remove('active'));
+    if (target.group) {
+        target.group.classList.add('active');
+        setGroupExpanded(target.group, true);
+        rememberGroupLastView(target.group.getAttribute('data-group'), viewId);
+    }
+
+    doc.querySelectorAll('.content-area .view-section').forEach(s => s.classList.toggle('active', s === section));
+    applyNavVisibility();
+    renderMobileSubbar(viewId);
+
+    if (skipRefresh) return;
+    if (viewId === 'view-vibe') {
+        try { renderImageManagerOnDemand(doc); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 图片管理渲染失败:', e);
+        }
+    } else if (viewId === 'view-fav') {
+        try { refreshImageFavorites(doc); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 图片收藏渲染失败:', e);
+        }
+    } else if (viewId === 'view-read') {
+        try { refreshReadMode(); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 阅读模式渲染失败:', e);
+        }
+    } else if (viewId === 'view-characters') {
+        try { refreshImageCharacters(doc); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 角色库刷新失败:', e);
+        }
+    } else if (viewId === 'view-outfits') {
+        try { refreshImageOutfits(doc); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 服装库刷新失败:', e);
+        }
+    } else if (viewId === 'view-voice-manager') {
+        try { refreshVoiceManager(); } catch (e) {
+            errorLog('[智绘姬NAI预设切换] 音声管理刷新失败:', e);
+        }
+    }
+}
+
+function bindNavTabs() {
+    const entries = getNavEntries();
+    if (!entries.length) return;
+
+    restoreNavState();
+
+    getNavGroups().forEach(entry => {
+        entry.head?.addEventListener('click', () => {
+            if (isMobileNavLayout()) {
+                const targetView = getGroupLastView(entry);
+                if (targetView) activateStudioView(targetView);
+                return;
             }
-            // 切到「图片收藏」tab 时刷新（数据可能已在别处变更）
-            if (target === 'view-fav') {
-                try { refreshImageFavorites(doc); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 图片收藏渲染失败:', e);
-                }
-            }
-            // 切到「阅读」tab 时刷新
-            if (target === 'view-read') {
-                try { refreshReadMode(); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 阅读模式渲染失败:', e);
-                }
-            }
-            // 切到「角色库」tab 时刷新激活上下文与角色列表
-            if (target === 'view-characters') {
-                try { refreshImageCharacters(doc); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 角色库刷新失败:', e);
-                }
-            }
-            // 切到「服装库」tab 时刷新服装列表与详情
-            if (target === 'view-outfits') {
-                try { refreshImageOutfits(doc); } catch (e) {
-                    errorLog('[智绘姬NAI预设切换] 服装库刷新失败:', e);
-                }
-            }
+            setGroupExpanded(entry.group, !entry.group.classList.contains('expanded'));
         });
     });
-    // 初始按默认激活的 tab 显隐顶栏按钮
+
+    entries.forEach(({ item, viewId }) => {
+        item.addEventListener('click', () => activateStudioView(viewId));
+    });
+
+    const win = doc.defaultView || window;
+    win.addEventListener('resize', () => {
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id) renderMobileSubbar(active.id);
+    });
+
     applyNavVisibility();
+    const active = doc.querySelector('.content-area .view-section.active');
+    if (active?.id) renderMobileSubbar(active.id);
 }
 
 function bindStaticControls() {
@@ -2347,6 +2498,35 @@ function wirePresetSourceSyncEvents() {
     });
 }
 
+export function switchImageStudioTab(iframeDocument, targetView, opts = {}) {
+    const d = iframeDocument || doc;
+    if (!d || !targetView) return;
+    let resolvedView = targetView;
+    let resolvedOpts = opts && typeof opts === 'object' ? { ...opts } : {};
+    if (resolvedView === 'view-voices') {
+        resolvedView = 'view-characters';
+        resolvedOpts.charTab = 'voice';
+    }
+    if (d === doc) {
+        if (resolvedView === 'view-characters' && resolvedOpts.charTab) {
+            setImageCharacterDetailTab(resolvedOpts.charTab);
+        }
+        activateStudioView(resolvedView);
+        return;
+    }
+    const navItem = d.querySelector(`.main-nav .nav-item[data-target="${resolvedView}"]`);
+    const section = d.getElementById(resolvedView);
+    if (!navItem || !section) return;
+    d.querySelectorAll('.main-nav .nav-item').forEach(i => i.classList.toggle('active', i === navItem));
+    d.querySelectorAll('.main-nav .nav-group').forEach(g => g.classList.remove('active'));
+    const grp = navItem.closest('.nav-group');
+    if (grp) {
+        grp.classList.add('active');
+        grp.classList.add('expanded');
+    }
+    d.querySelectorAll('.content-area .view-section').forEach(s => s.classList.toggle('active', s === section));
+}
+
 function applyNavVisibilityWithSource() {
     const showReadTab = hasChatu8MediaSource() && getMediaSource() === 'chatu8';
     const readNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-read"]');
@@ -2355,10 +2535,8 @@ function applyNavVisibilityWithSource() {
     }
     let activeSection = doc.querySelector('.content-area .view-section.active');
     if (!showReadTab && activeSection?.id === 'view-read') {
-        doc.querySelectorAll('.main-nav .nav-item').forEach(i => i.classList.toggle('active', i.getAttribute('data-target') === 'view-vibe'));
-        doc.querySelectorAll('.content-area .view-section').forEach(s => s.classList.toggle('active', s.id === 'view-vibe'));
-        activeSection = doc.getElementById('view-vibe');
-        try { renderImageManagerOnDemand(doc); } catch { /* 忽略 */ }
+        activateStudioView('view-vibe');
+        return;
     }
     const target = activeSection ? activeSection.id.replace(/^view-/, '') : 'preset';
     const hasChatu8 = hasChatu8PresetSource();
@@ -2481,6 +2659,68 @@ function bindChatu8PresetImporterButton() {
                         const active = doc.querySelector('.content-area .view-section.active');
                         if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
                         if (active?.id === 'view-read') refreshReadMode();
+                    } catch { /* 忽略 */ }
+                },
+            });
+        });
+    }
+
+    const rebuildVoiceIdxBtn = doc.getElementById('np-rebuild-voice-index');
+    if (rebuildVoiceIdxBtn) {
+        let voiceScanAbort = null;
+        rebuildVoiceIdxBtn.addEventListener('click', async () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            if (voiceScanAbort) {
+                voiceScanAbort.abort();
+                rebuildVoiceIdxBtn.textContent = '正在停止…';
+                return;
+            }
+            const controller = new AbortController();
+            voiceScanAbort = controller;
+            const oldText = rebuildVoiceIdxBtn.textContent;
+            rebuildVoiceIdxBtn.textContent = '停止扫描';
+            try {
+                const res = await voiceIndexStore.syncAllChatsVoices({
+                    signal: controller.signal,
+                    onProgress: (p) => {
+                        if (!controller.signal.aborted) {
+                            rebuildVoiceIdxBtn.textContent = `停止扫描 (${p.charIndex}/${p.charTotal})`;
+                        }
+                    },
+                });
+                const msg = res.aborted
+                    ? `已停止扫描（已同步 ${res.scannedChats} 个聊天，索引共 ${res.totalItems} 条）`
+                    : (`全局音声索引重建完成：扫描 ${res.scannedChars} 角色 / ${res.scannedChats} 聊天，新增引用 ${res.addedRefs}，移除失效引用 ${res.removedRefs}，索引共 ${res.totalItems} 条`
+                        + (res.failedChats > 0 ? `（失败 ${res.failedChats} 个）` : ''));
+                if (resultEl) showToolsResult(resultEl, msg, !res.aborted && res.failedChats > 0);
+                showToast(doc, msg, res.aborted ? 'info' : (res.failedChats > 0 ? 'warning' : 'success'));
+                const active = doc.querySelector('.content-area .view-section.active');
+                if (active?.id === 'view-voice-manager') refreshVoiceManager();
+            } catch (err) {
+                const msg = `全局音声索引重建失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, msg, true);
+                showToast(doc, msg, 'error');
+            } finally {
+                voiceScanAbort = null;
+                rebuildVoiceIdxBtn.textContent = oldText;
+            }
+        });
+    }
+
+    const mapOutfitTryOnBtn = doc.getElementById('np-map-outfit-tryon');
+    if (mapOutfitTryOnBtn) {
+        mapOutfitTryOnBtn.addEventListener('click', () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            openOutfitTryOnMapper(doc, {
+                onSummary: (msg, isErr) => {
+                    if (resultEl) showToolsResult(resultEl, msg, Boolean(isErr));
+                },
+                onSaved: () => {
+                    try { refreshImageOutfits(doc); } catch { /* 忽略 */ }
+                    try { refreshImageCharacters(doc); } catch { /* 忽略 */ }
+                    try {
+                        const active = doc.querySelector('.content-area .view-section.active');
+                        if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
                     } catch { /* 忽略 */ }
                 },
             });

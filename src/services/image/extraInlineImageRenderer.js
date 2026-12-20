@@ -91,7 +91,7 @@ function extractFontAwesomeFontFaces() {
     return faces;
 }
 
-function ensureFontAwesomeInDoc(doc) {
+export function ensureFontAwesomeInDoc(doc) {
     if (!doc?.head || typeof document === 'undefined' || doc === document) return;
     const clonedHrefs = new Set(
         Array.from(doc.head.querySelectorAll(`link[${FA_CLONE_ATTR}="1"]`))
@@ -145,6 +145,12 @@ ${fontFaces.join('\n')}
 .fa-image::before { content: "\\f03e"; }
 .fa-pen-to-square::before { content: "\\f044"; }
 .fa-play::before { content: "\\f04b"; }
+.fa-pause::before { content: "\\f04c"; }
+.fa-stop::before { content: "\\f04d"; }
+.fa-rotate-right::before { content: "\\f2f9"; }
+.fa-chevron-left::before { content: "\\f053"; }
+.fa-chevron-right::before { content: "\\f054"; }
+.fa-volume-high::before { content: "\\f028"; }
 .fa-spinner::before { content: "\\f110"; }
 .fa-triangle-exclamation::before { content: "\\f071"; }
 .fa-expand::before { content: "\\f065"; }

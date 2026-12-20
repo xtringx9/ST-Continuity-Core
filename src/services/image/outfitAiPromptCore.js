@@ -104,9 +104,11 @@ export function buildDefaultOutfitAiPrompt() {
         '4. 分组由用户手动管理：不要在 `[outfit_meta|...]` 中输出 `group` 字段。',
         '5. 若背面与正面视觉完全一致且用户未要求补充背面细节，可省略 `back_upper` / `back_lower`（渲染时会自动回退复用正面）。',
         '',
-        '【严格输出格式（逐行输出，不要输出多余寒暄或 JSON）】',
+        '【严格输出格式（每套服装用 <ccore_outfit>...</ccore_outfit> 包裹；可一次输出多套服装块，若需附带角色也可用 <ccore_character>...</ccore_character> 混合输出；不要输出多余寒暄或 JSON）】',
+        '<ccore_outfit>',
         '[outfit_meta|name:服装名|aliases:别名1,别名2|notes:一句话说明本次改动]',
         '[field|id:字段id|mode:replace|tags:tag1, tag2, tag3]',
+        '</ccore_outfit>',
         '（注：若仅想在原有字段基础上补充标签，可将 `mode:replace` 改为 `mode:append`；`tags:` 必须放在每行最后一列。）',
         '',
         '【服装字段 Schema】',
@@ -123,22 +125,27 @@ export function buildDefaultOutfitAiPrompt() {
 /**
  * 展开服装 AI 模板占位符（缺失占位符时自动补全在末尾）
  * @param {string} template
- * @param {{ schemaText?: string, currentText?: string, requestText?: string }} vars
+ * @param {{ schemaText?: string, charSchemaText?: string, currentText?: string, requestText?: string }} vars
  * @returns {string}
  */
-export function expandOutfitAiPrompt(template, { schemaText = '', currentText = '', requestText = '' } = {}) {
+export function expandOutfitAiPrompt(template, { schemaText = '', charSchemaText = '', currentText = '', requestText = '' } = {}) {
     let text = String(template ?? '').trim() || buildDefaultOutfitAiPrompt();
     const hasSchema = /\{\{\s*(?:ccore_image::outfit_schema|ccore_outfit_schema)\s*\}\}/i.test(text);
+    const hasCharSchema = /\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/i.test(text);
     const hasCurrent = /\{\{\s*(?:ccore_image::outfit_current|ccore_outfit_current)\s*\}\}/i.test(text);
-    const hasRequest = /\{\{\s*(?:ccore_image::outfit_request|ccore_outfit_request)\s*\}\}/i.test(text);
+    const hasRequest = /\{\{\s*(?:ccore_image::(?:outfit_request|char_request)|ccore_(?:outfit|char)_request)\s*\}\}/i.test(text);
 
     text = text
         .replace(/\{\{\s*(?:ccore_image::outfit_schema|ccore_outfit_schema)\s*\}\}/gi, () => schemaText)
+        .replace(/\{\{\s*(?:ccore_image::char_schema|ccore_char_schema)\s*\}\}/gi, () => charSchemaText)
         .replace(/\{\{\s*(?:ccore_image::outfit_current|ccore_outfit_current)\s*\}\}/gi, () => currentText)
-        .replace(/\{\{\s*(?:ccore_image::outfit_request|ccore_outfit_request)\s*\}\}/gi, () => requestText);
+        .replace(/\{\{\s*(?:ccore_image::(?:outfit_request|char_request)|ccore_(?:outfit|char)_request)\s*\}\}/gi, () => requestText);
 
     const extras = [];
     if (!hasSchema && schemaText) extras.push(`【服装字段 Schema】\n${schemaText}`);
+    if (!hasCharSchema && charSchemaText && /<ccore_character>/i.test(String(template ?? ''))) {
+        extras.push(`【角色字段 Schema】\n${charSchemaText}`);
+    }
     if (!hasCurrent && currentText) extras.push(`【当前服装状态】\n${currentText}`);
     if (!hasRequest && requestText) extras.push(`【用户需求 / 参考资料】\n${requestText}`);
     if (extras.length) {
@@ -185,7 +192,8 @@ function parsePipeAttrs(body, knownKeys) {
 export function parseOutfitAiOutput(rawText) {
     const cleaned = String(rawText ?? '')
         .replace(/```[a-zA-Z]*\r?\n?/g, '')
-        .replace(/```/g, '');
+        .replace(/```/g, '')
+        .replace(/<\/?ccore_outfit\b[^>]*>/gi, '');
 
     const fieldById = new Map();
     const fieldByKey = new Map();
@@ -226,7 +234,7 @@ export function parseOutfitAiOutput(rawText) {
     const fieldMap = new Map();
     const unmapped = [];
 
-    const bracketPattern = /\[(outfit_meta|field)\|([^\]]+)\]/gi;
+    const bracketPattern = /\[(outfit_meta|outfit_field|field)\|([^\]]+)\]/gi;
     let match;
     while ((match = bracketPattern.exec(cleaned)) !== null) {
         const tagType = match[1].toLowerCase();
@@ -243,7 +251,7 @@ export function parseOutfitAiOutput(rawText) {
             continue;
         }
 
-        if (tagType === 'field') {
+        if (tagType === 'field' || tagType === 'outfit_field') {
             const attrs = parsePipeAttrs(body, ['id', 'key', 'field', 'mode', 'tags', 'tag', 'value']);
             const rawId = attrs.id || attrs.key || attrs.field || '';
             const mode = String(attrs.mode || 'replace').trim().toLowerCase() === 'append' ? 'append' : 'replace';

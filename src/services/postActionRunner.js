@@ -20,6 +20,18 @@ import {
     saveExtraImagePlan,
 } from './image/extraImageStore.js';
 import {
+    getActiveVoicePlan,
+    saveVoicePlan,
+} from './voice/voicePlanStore.js';
+import {
+    getExtraActiveVoicePlan,
+    saveExtraVoicePlan,
+} from './voice/extraVoiceStore.js';
+import { parseVoicePlanText } from './voice/voicePlanParser.js';
+import { normalizeVoicePlan } from './voice/voicePlanModel.js';
+import voiceProfileStore from '../singleton/voiceProfileStore.js';
+import { resolveEffectiveVoiceTargetLanguage } from '../config/voiceConfigTemplate.js';
+import {
     parseImagePlanText,
     mergeImagePlansCore,
 } from './image/imagePlanParser.js';
@@ -37,6 +49,9 @@ import {
     normalizePromptPostAction,
     isPostActionScriptTrusted,
     mergeImagePlansBySlotIdCore,
+    mergeVoicePlansBySlotIdCore,
+    mergeVoicePlansAppendCore,
+    buildLinkedVoicePlanPairCore,
 } from './postActionCore.js';
 import { showToast } from '../shared/Toast.js';
 import { errorLog, infoLog } from '../utils/logger.js';
@@ -119,6 +134,75 @@ async function applyImagePlanMerge({ text, mesId, outerSwipeId, writeMode, extra
     return { ok: savedId >= 0, summary: savedId >= 0 ? summary : '写回合并配图方案失败' };
 }
 
+async function applyVoicePlanMerge({ text, mesId, outerSwipeId, writeMode, extraVoiceTarget }) {
+    const tl = resolveEffectiveVoiceTargetLanguage(
+        configManager.getVoiceConfig(),
+        voiceProfileStore.getCurrentBindingContext()?.cardKey,
+    );
+    const defaultLang = tl === 'same' ? 'auto' : tl;
+    const parsed = parseVoicePlanText(String(text || ''), {
+        defaultLang,
+        resolveVoiceRef: (name) => voiceProfileStore.resolveVoiceRef(name),
+    });
+    if (!parsed.slots || parsed.slots.length === 0) {
+        return { ok: false, summary: '未解析到有效 <ccore_voice> 槽位' };
+    }
+    const sourcePlan = normalizeVoicePlan({
+        text,
+        source: 'ai',
+        createdAt: Date.now(),
+        slots: parsed.slots,
+    }, { defaultLang });
+
+    const existing = extraVoiceTarget
+        ? getExtraActiveVoicePlan(mesId, extraVoiceTarget.genName, outerSwipeId, extraVoiceTarget.extraVersionId)
+        : getActiveVoicePlan(mesId, outerSwipeId);
+
+    if (!existing) {
+        const newId = extraVoiceTarget
+            ? saveExtraVoicePlan(mesId, extraVoiceTarget.genName, outerSwipeId, extraVoiceTarget.extraVersionId, sourcePlan, { mode: 'append' })
+            : saveVoicePlan(mesId, outerSwipeId, sourcePlan, { mode: 'append' });
+        return { ok: newId >= 0, summary: newId >= 0 ? `已新建配音方案（${sourcePlan.slots.length} 槽位）` : '写入配音方案失败' };
+    }
+
+    if (writeMode === 'append_linked') {
+        const pair = buildLinkedVoicePlanPairCore(existing.plan, sourcePlan, { defaultLang });
+        const updOk = extraVoiceTarget
+            ? saveExtraVoicePlan(mesId, extraVoiceTarget.genName, outerSwipeId, extraVoiceTarget.extraVersionId, pair.updatedTargetPlan, { mode: 'overwrite' })
+            : saveVoicePlan(mesId, outerSwipeId, pair.updatedTargetPlan, { mode: 'overwrite' });
+        const newId = extraVoiceTarget
+            ? saveExtraVoicePlan(mesId, extraVoiceTarget.genName, outerSwipeId, extraVoiceTarget.extraVersionId, pair.linkedNewPlan, { mode: 'append' })
+            : saveVoicePlan(mesId, outerSwipeId, pair.linkedNewPlan, { mode: 'append' });
+        const ok = updOk >= 0 && newId >= 0;
+        const sum = pair.inheritedAudioSlotCount > 0
+            ? `已新建关联配音方案（${pair.linkedNewPlan.slots.length} 槽位，共享 ${pair.inheritedAudioSlotCount} 个旧语音）`
+            : `已新建关联配音方案（${pair.linkedNewPlan.slots.length} 槽位，新旧方案已绑定共享语音组）`;
+        return { ok, summary: ok ? sum : '创建关联配音方案失败' };
+    }
+
+    let mergedPlan;
+    let summary;
+    if (writeMode === 'replace_by_id') {
+        const res = mergeVoicePlansBySlotIdCore(existing.plan, sourcePlan, { defaultLang });
+        mergedPlan = res.plan;
+        const parts = [`更新 ${res.updatedCount} 个`];
+        if (res.addedCount > 0) parts.push(`追加 ${res.addedCount} 个`);
+        if (res.preservedAudioSlotCount > 0) parts.push(`保留 ${res.preservedAudioSlotCount} 个旧语音`);
+        summary = `已原地按 ID 合并配音方案（${parts.join('、')}）`;
+    } else {
+        const res = mergeVoicePlansAppendCore(existing.plan, sourcePlan, { defaultLang });
+        mergedPlan = res.plan;
+        summary = res.skippedCount > 0
+            ? `已追加合并 ${res.addedCount} 个配音槽位（跳过 ${res.skippedCount} 个重复）`
+            : `已追加合并 ${res.addedCount} 个配音槽位`;
+    }
+
+    const savedId = extraVoiceTarget
+        ? saveExtraVoicePlan(mesId, extraVoiceTarget.genName, outerSwipeId, extraVoiceTarget.extraVersionId, mergedPlan, { mode: 'overwrite' })
+        : saveVoicePlan(mesId, outerSwipeId, mergedPlan, { mode: 'overwrite' });
+    return { ok: savedId >= 0, summary: savedId >= 0 ? summary : '写回合并配音方案失败' };
+}
+
 /**
  * 执行提示词绑定的后置动作
  * @param {Object} rawPostAction
@@ -136,6 +220,7 @@ export async function executePromptPostAction(rawPostAction, runtimeCtx = {}) {
         generatorName = '',
         prompt = null,
         extraImageTarget = null,
+        extraVoiceTarget = null,
     } = runtimeCtx;
 
     try {
@@ -201,6 +286,60 @@ export async function executePromptPostAction(rawPostAction, runtimeCtx = {}) {
             return { handled: true, ok: res.ok, summary: res.summary };
         }
 
+        if (action.type === 'image_slot_update') {
+            if (typeof runtimeCtx.onSlotParsed !== 'function') {
+                const msg = '该后置动作（更新当前配图槽位）仅适用于单槽位改写弹窗';
+                showToast(msg, 'info');
+                return { handled: true, ok: false, summary: msg };
+            }
+            const defaultSize = runtimeCtx.defaultSize || configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
+            const parsed = parseImagePlanText(String(text || ''), {
+                paragraphs: Array.isArray(runtimeCtx.paragraphs) ? runtimeCtx.paragraphs : undefined,
+                defaultSize,
+                resolvePresetId: (nameOrId) => resolvePreset(nameOrId, { fallbackToDefault: false }),
+                resolveCharacterRef: resolveCharacterRefForParser,
+                resolveOutfitRef: resolveOutfitRefForParser,
+            });
+            await runtimeCtx.onSlotParsed(parsed);
+            const ok = Array.isArray(parsed?.slots) && parsed.slots.length > 0;
+            const summary = ok ? `已解析更新槽位（${parsed.slots.length} 个）` : `未解析到有效 <ccore_image> 槽位`;
+            return { handled: true, ok, parsed, summary };
+        }
+
+        if (action.type === 'voice_plan_merge') {
+            const res = await applyVoicePlanMerge({
+                text,
+                mesId,
+                outerSwipeId,
+                writeMode: action.writeMode,
+                extraVoiceTarget,
+            });
+            showToast(res.summary, res.ok ? 'success' : 'warning');
+            return { handled: true, ok: res.ok, summary: res.summary };
+        }
+
+        if (action.type === 'voice_slot_update') {
+            if (typeof runtimeCtx.onSlotParsed !== 'function') {
+                const msg = '该后置动作（更新当前配音槽位）仅适用于单槽位改写弹窗';
+                showToast(msg, 'info');
+                return { handled: true, ok: false, summary: msg };
+            }
+            const tl = resolveEffectiveVoiceTargetLanguage(
+                configManager.getVoiceConfig(),
+                voiceProfileStore.getCurrentBindingContext()?.cardKey,
+            );
+            const defaultLang = runtimeCtx.defaultLang || (tl === 'same' ? 'auto' : tl);
+            const parsed = parseVoicePlanText(String(text || ''), {
+                paragraphs: Array.isArray(runtimeCtx.paragraphs) ? runtimeCtx.paragraphs : undefined,
+                defaultLang,
+                resolveVoiceRef: (name) => voiceProfileStore.resolveVoiceRef(name),
+            });
+            await runtimeCtx.onSlotParsed(parsed);
+            const ok = Array.isArray(parsed?.slots) && parsed.slots.length > 0;
+            const summary = ok ? `已解析更新配音槽位（${parsed.slots.length} 个）` : `未解析到有效 <ccore_voice> 槽位`;
+            return { handled: true, ok, parsed, summary };
+        }
+
         if (action.type === 'custom_script') {
             await postActionStoreReady().catch(() => {});
             const scriptObj = getPostActionById(action.actionId);
@@ -244,6 +383,13 @@ export async function executePromptPostAction(rawPostAction, runtimeCtx = {}) {
                     outerSwipeId: opts.outerSwipeId ?? outerSwipeId,
                     writeMode: opts.writeMode || 'replace_by_id',
                     extraImageTarget,
+                }),
+                mergeVoicePlan: (raw, opts = {}) => applyVoicePlanMerge({
+                    text: String(raw ?? text),
+                    mesId: opts.mesId ?? mesId,
+                    outerSwipeId: opts.outerSwipeId ?? outerSwipeId,
+                    writeMode: opts.writeMode || 'replace_by_id',
+                    extraVoiceTarget,
                 }),
                 copyText: copyTextToClipboard,
                 toast: (msg, kind = 'info') => showToast(String(msg ?? ''), kind),

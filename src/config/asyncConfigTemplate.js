@@ -159,10 +159,10 @@ export function setScopeGroupOverride(scopeEntry, groupKey, overridden, globalCf
  * 零 ST 依赖核心：按「全局默认 + async_config.scopes 按项覆写 + 领域开关」解析生效异步配置
  * @param {Object} globalCfg
  * @param {string} [scopeName='modules']
- * @param {{ moduleAsync?: Object|null, imageConfig?: Object|null }} [domainConfigs]
+ * @param {{ moduleAsync?: Object|null, imageConfig?: Object|null, voiceConfig?: Object|null }} [domainConfigs]
  * @returns {Object}
  */
-export function resolveScopeAsyncConfigCore(globalCfg, scopeName = 'modules', { moduleAsync = null, imageConfig = null } = {}) {
+export function resolveScopeAsyncConfigCore(globalCfg, scopeName = 'modules', { moduleAsync = null, imageConfig = null, voiceConfig = null } = {}) {
     const normGlobal = normalizeAsyncConfig(globalCfg);
     const { scopes, scopesMigrated, ...flatGlobal } = normGlobal;
     const resolved = {
@@ -208,6 +208,10 @@ export function resolveScopeAsyncConfigCore(globalCfg, scopeName = 'modules', { 
         resolved.autoGenerateTrigger = ['always', 'tailCheck'].includes(imageConfig?.prompt?.autoGenerateTrigger)
             ? imageConfig.prompt.autoGenerateTrigger
             : 'always';
+    } else if (scopeKey === 'voices') {
+        resolved.enabled = voiceConfig?.enabled === true;
+        resolved.autoGenerateOnMessageEnd = false;
+        resolved.autoGenerateTrigger = 'always';
     }
 
     return resolved;

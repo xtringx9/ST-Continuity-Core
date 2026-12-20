@@ -7,6 +7,8 @@ import generatedContentCache from "../singleton/generatedContentCache.js";
 import { eventSource, event_types, getCurrentChatDetails, chat } from "../../../../../../script.js";
 import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageContext, isInChatPage, updateUItoMsgBottom } from "./contextBottomUI.js"
 import { renderInlineImagesForAllMessages, scheduleInlineImagesRender } from "./context-ui/inlineImageRenderer.js";
+import { renderInlineVoicesForAllMessages } from "./context-ui/inlineVoiceRenderer.js";
+import { stopPlayback } from "../services/voice/voicePlayer.js";
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
@@ -666,6 +668,7 @@ export class EventHandler {
         // - CHAT_COMPLETION_PROMPT_READY 移除：生成前触发、缓存已 warm、立即被后续事件覆盖，纯浪费
         this.registerEvent(event_types.CHAT_CHANGED, () => {
             beginChatEpoch();
+            stopPlayback();
             moduleCacheManager.clearAllCache();
             const tasks = [];
             if (configManager.isModulesEnabled()) {
@@ -683,6 +686,7 @@ export class EventHandler {
                 run: () => {
                     if (configManager.isModulesEnabled()) checkRenderCurrentMessageContext(null);
                     renderInlineImagesForAllMessages();
+                    renderInlineVoicesForAllMessages();
                 },
             });
             runChatLoadTasks(tasks);
