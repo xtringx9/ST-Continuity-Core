@@ -150,6 +150,11 @@ function countGroupReferences(groupId) {
     if (imgPromptGroups.includes(groupId)) n++;
     if (imageEntryId && (g?.prompts || []).some(p => p.id === imageEntryId)) n++;
     if (defaultPresetId && (g?.prompts || []).some(p => p.id === defaultPresetId)) n++;
+    const voiceCfg = configManager.getVoiceConfig?.() || {};
+    const voicePromptGroups = Array.isArray(voiceCfg?.prompt?.promptGroupIds) ? voiceCfg.prompt.promptGroupIds : [];
+    const voiceEntryId = voiceCfg?.prompt?.promptEntryId || '';
+    if (voicePromptGroups.includes(groupId)) n++;
+    else if (voiceEntryId && (g?.prompts || []).some(p => p.id === voiceEntryId)) n++;
     return n;
 }
 
