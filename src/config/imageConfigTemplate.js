@@ -66,6 +66,8 @@ export const DEFAULT_IMAGE_CONFIG = {
     },
     prompt: {
         promptGroupIds: [],
+        prefixPrompt: '',
+        suffixPrompt: '',
         defaultGroupSeeded: false,
         charAiPromptSeeded: false,
         outfitAiPromptSeeded: false,
@@ -266,6 +268,8 @@ export function normalizeImageConfig(raw) {
         },
         prompt: {
             promptGroupIds: normalizeStringList(rawPrompt.promptGroupIds),
+            prefixPrompt: typeof rawPrompt.prefixPrompt === 'string' ? rawPrompt.prefixPrompt : '',
+            suffixPrompt: typeof rawPrompt.suffixPrompt === 'string' ? rawPrompt.suffixPrompt : '',
             defaultGroupSeeded: typeof rawPrompt.defaultGroupSeeded === 'boolean'
                 ? rawPrompt.defaultGroupSeeded
                 : defaults.prompt.defaultGroupSeeded,

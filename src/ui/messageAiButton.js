@@ -1150,8 +1150,8 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         : [];
     const allEntries = [];
     for (const g of candidateGroups) {
-        // generator 类型组（原生成内容自身 prompts）套生成内容前后置提示词；simple 组（原提示词组）原样填入
-        const compose = g.type === 'generator';
+        // generator 类型组（或显式启用 alwaysApplyAffixes 的配图/配音任务）套前后置提示词
+        const compose = g.type === 'generator' || Boolean(meta?.alwaysApplyAffixes);
         for (const p of g.prompts) {
             const entryId = p.promptId || p.id || `${g.id}:${allEntries.length}`;
             allEntries.push({
@@ -2497,9 +2497,13 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         const defaultCand = resolveDefaultImagePrompt();
         const rawTemplate = defaultCand?.content || defaultCand?.prompt || '';
         const fallbackTemplate = rawTemplate || buildDefaultImagePlanPrompt({ includeCharLibGuide: true });
+        const imgPromptCfg = configManager.getImageConfig()?.prompt || {};
+        const wrappedTemplate = [imgPromptCfg.prefixPrompt, fallbackTemplate, imgPromptCfg.suffixPrompt]
+            .filter(s => typeof s === 'string' && s.trim())
+            .join('\n\n');
         moduleDefaultPromptId = defaultCand?.promptId || '';
-        options.pipelineModifier = fallbackTemplate;
-        options.rawSystemPrompt = fallbackTemplate;
+        options.pipelineModifier = wrappedTemplate;
+        options.rawSystemPrompt = wrappedTemplate;
         options.fallbackPromptRole = (defaultCand?.role === 'system' || defaultCand?.role === 'assistant' || defaultCand?.role === 'user')
             ? defaultCand.role
             : 'user';
@@ -2516,9 +2520,12 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
                 targetLanguage: promptCfg.targetLanguage || 'same',
                 includeNarration: Boolean(promptCfg.includeNarration),
             });
+        const wrappedTemplate = [promptCfg.prefixPrompt, fallbackTemplate, promptCfg.suffixPrompt]
+            .filter(s => typeof s === 'string' && s.trim())
+            .join('\n\n');
         moduleDefaultPromptId = defaultCand?.promptId || '';
-        options.pipelineModifier = fallbackTemplate;
-        options.rawSystemPrompt = fallbackTemplate;
+        options.pipelineModifier = wrappedTemplate;
+        options.rawSystemPrompt = wrappedTemplate;
         options.fallbackPromptRole = (defaultCand?.role === 'system' || defaultCand?.role === 'assistant' || defaultCand?.role === 'user')
             ? defaultCand.role
             : 'user';
@@ -2552,7 +2559,13 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
             options.pipelineModifier || '',
             promptGroups,
             !isModule && !isImage && !isVoice,
-            (isModule || isImage || isVoice) ? null : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' },
+            isModule
+                ? null
+                : (isImage
+                    ? { prefix: configManager.getImageConfig()?.prompt?.prefixPrompt || '', suffix: configManager.getImageConfig()?.prompt?.suffixPrompt || '' }
+                    : (isVoice
+                        ? { prefix: configManager.getVoiceConfig()?.prompt?.prefixPrompt || '', suffix: configManager.getVoiceConfig()?.prompt?.suffixPrompt || '' }
+                        : { prefix: generator?.prefixPrompt || '', suffix: generator?.suffixPrompt || '' })),
             {
                 mesId,
                 title: opts.extraImageTarget?.genName
@@ -2562,6 +2575,7 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
                         : (isModule ? '模块' : (isImage ? '正文配图规划' : (isVoice ? '正文配音规划' : (generator?.displayName || generatorName))))),
                 genName: generatorName,
                 defaultPromptId: moduleDefaultPromptId,
+                alwaysApplyAffixes: isImage || isVoice,
             },
             // 模块：默认「默认」项 = 原逻辑（目标层前一楼）；生成内容/配图/配音：默认「当前」
             isModule ? 'prev' : 'current',

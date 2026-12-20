@@ -874,6 +874,18 @@ function renderBuiltinImagesDetail(detailEl) {
                 </div>
 
                 <div class="form-grid cc-form-section">
+                    <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_wrappers'))}</div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label for="gen-img-prefix-prompt">${escapeHtml(translate('ccore_gen_label_prefix_prompt'))}</label>
+                        <textarea id="gen-img-prefix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_prefix_prompt_ph'))}">${escapeHtml(p.prefixPrompt || '')}</textarea>
+                    </div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label for="gen-img-suffix-prompt">${escapeHtml(translate('ccore_gen_label_suffix_prompt'))}</label>
+                        <textarea id="gen-img-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(p.suffixPrompt || '')}</textarea>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
                     <div class="form-section-title cc-section-head">
                         <span>规划提示词组</span>
                         <span class="cc-section-head-actions">
@@ -1057,6 +1069,18 @@ function renderBuiltinVoicesDetail(detailEl) {
                             <input type="checkbox" id="gen-voice-include-narration" ${p.includeNarration ? 'checked' : ''}>
                             <span>包含关键旁白叙述（默认仅提取角色对话台词）</span>
                         </label>
+                    </div>
+                </div>
+
+                <div class="form-grid cc-form-section">
+                    <div class="form-section-title">${escapeHtml(translate('ccore_gen_title_wrappers'))}</div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label for="gen-voice-prefix-prompt">${escapeHtml(translate('ccore_gen_label_prefix_prompt'))}</label>
+                        <textarea id="gen-voice-prefix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_prefix_prompt_ph'))}">${escapeHtml(p.prefixPrompt || '')}</textarea>
+                    </div>
+                    <div class="form-group form-full-width form-stacked">
+                        <label for="gen-voice-suffix-prompt">${escapeHtml(translate('ccore_gen_label_suffix_prompt'))}</label>
+                        <textarea id="gen-voice-suffix-prompt" rows="3" placeholder="${escapeHtml(translate('ccore_gen_suffix_prompt_ph'))}">${escapeHtml(p.suffixPrompt || '')}</textarea>
                     </div>
                 </div>
 
@@ -1561,11 +1585,15 @@ function collectCurrentDetail() {
         const modeEl = doc.getElementById('gen-img-module-filter-mode');
         const suppressEl = doc.getElementById('gen-img-suppress-module-prompt');
         const planDefEl = doc.getElementById('gen-img-default-plan-prompt');
+        const prefixEl = doc.getElementById('gen-img-prefix-prompt');
+        const suffixEl = doc.getElementById('gen-img-suffix-prompt');
         const charDefEl = doc.getElementById('gen-img-default-char-prompt');
         const outfitDefEl = doc.getElementById('gen-img-default-outfit-prompt');
         const slotEditDefEl = doc.getElementById('gen-img-default-slot-edit-prompt');
         if (autoCb) p.autoGenerateOnMessageEnd = autoCb.checked;
         if (trigSel) p.autoGenerateTrigger = trigSel.value === 'tailCheck' ? 'tailCheck' : 'always';
+        if (prefixEl) p.prefixPrompt = prefixEl.value;
+        if (suffixEl) p.suffixPrompt = suffixEl.value;
         if (planDefEl) p.planDefaultPromptId = String(planDefEl.value || '').trim();
         if (charDefEl) p.charAiPromptId = String(charDefEl.value || '').trim();
         if (outfitDefEl) p.outfitAiPromptId = String(outfitDefEl.value || '').trim();
@@ -1591,9 +1619,13 @@ function collectCurrentDetail() {
         const langEl = doc.getElementById('gen-voice-target-lang');
         if (langEl) p.targetLanguage = langEl.value;
         const planDefEl = doc.getElementById('gen-voice-default-plan-prompt');
+        const prefixEl = doc.getElementById('gen-voice-prefix-prompt');
+        const suffixEl = doc.getElementById('gen-voice-suffix-prompt');
         const optDefEl = doc.getElementById('gen-voice-default-optimize-prompt');
         const pronDefEl = doc.getElementById('gen-voice-default-pronunciation-prompt');
         const slotEditDefEl = doc.getElementById('gen-voice-default-slot-edit-prompt');
+        if (prefixEl) p.prefixPrompt = prefixEl.value;
+        if (suffixEl) p.suffixPrompt = suffixEl.value;
         if (planDefEl) p.planDefaultPromptId = String(planDefEl.value || '').trim();
         if (optDefEl) p.optimizeDefaultPromptId = String(optDefEl.value || '').trim();
         if (pronDefEl) p.pronunciationDefaultPromptId = String(pronDefEl.value || '').trim();

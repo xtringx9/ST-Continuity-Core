@@ -1427,11 +1427,14 @@ export const moduleAiGenerator = {
                 effectiveModuleDataAnchor = 'current';
             }
 
+            const wrappedPlanPrompt = [promptCfg.prefixPrompt, resolvedPlanPrompt.prompt, promptCfg.suffixPrompt]
+                .filter(s => typeof s === 'string' && s.trim())
+                .join('\n\n');
             if (mode === 'raw') {
-                const rawSrc = effectiveRawSystemPrompt || resolvedPlanPrompt.prompt;
+                const rawSrc = effectiveRawSystemPrompt || wrappedPlanPrompt;
                 effectiveRawSystemPrompt = expandImagePlanPlaceholders(rawSrc, { defaultSize, charLibText, charsOnlyText, outfitsOnlyText, currentPlanText });
             } else {
-                const pipeSrc = effectivePipelineModifier || resolvedPlanPrompt.prompt;
+                const pipeSrc = effectivePipelineModifier || wrappedPlanPrompt;
                 effectivePipelineModifier = expandImagePlanPlaceholders(pipeSrc, { defaultSize, charLibText, charsOnlyText, outfitsOnlyText, currentPlanText });
             }
             if (!fallbackPromptRole) {
@@ -1525,11 +1528,14 @@ export const moduleAiGenerator = {
                 ? serializeVoicePlanToTags(activeVoicePlanHit.plan)
                 : '';
             const expandVars = { voiceLibText, targetLanguage, includeNarration, currentPlanText };
+            const wrappedVoicePrompt = [promptCfg.prefixPrompt, baseTemplate, promptCfg.suffixPrompt]
+                .filter(s => typeof s === 'string' && s.trim())
+                .join('\n\n');
             if (mode === 'raw') {
-                const rawSrc = effectiveRawSystemPrompt || baseTemplate;
+                const rawSrc = effectiveRawSystemPrompt || wrappedVoicePrompt;
                 effectiveRawSystemPrompt = expandVoicePlanPlaceholders(rawSrc, expandVars);
             } else {
-                const pipeSrc = effectivePipelineModifier || baseTemplate;
+                const pipeSrc = effectivePipelineModifier || wrappedVoicePrompt;
                 effectivePipelineModifier = expandVoicePlanPlaceholders(pipeSrc, expandVars);
             }
             if (!fallbackPromptRole) {

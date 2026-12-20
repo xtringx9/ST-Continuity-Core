@@ -36,7 +36,7 @@ export function ensureInlineVoiceCss(targetDoc = null) {
     link.id = INLINE_VOICE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=5`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=6`, baseHref).href;
     d.head.appendChild(link);
 }
 

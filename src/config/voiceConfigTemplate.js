@@ -53,6 +53,8 @@ export const DEFAULT_VOICE_CONFIG = {
     prompt: {
         promptGroupIds: [],
         planDefaultPromptId: '',
+        prefixPrompt: '',
+        suffixPrompt: '',
         optimizeDefaultPromptId: '',
         pronunciationDefaultPromptId: '',
         slotEditDefaultPromptId: '',
@@ -211,6 +213,8 @@ export function normalizeVoiceConfig(raw) {
         prompt: {
             promptGroupIds: normalizeStringList(rawPrompt.promptGroupIds),
             planDefaultPromptId: String(rawPrompt.planDefaultPromptId ?? '').trim(),
+            prefixPrompt: typeof rawPrompt.prefixPrompt === 'string' ? rawPrompt.prefixPrompt : '',
+            suffixPrompt: typeof rawPrompt.suffixPrompt === 'string' ? rawPrompt.suffixPrompt : '',
             optimizeDefaultPromptId: String(rawPrompt.optimizeDefaultPromptId ?? '').trim(),
             pronunciationDefaultPromptId: String(rawPrompt.pronunciationDefaultPromptId ?? '').trim(),
             slotEditDefaultPromptId: String(rawPrompt.slotEditDefaultPromptId ?? '').trim(),
