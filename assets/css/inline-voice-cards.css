@@ -3,6 +3,8 @@
 
 #chat .mes_text .ccore-voice-inline-pill.ccore-cc-pill,
 .ccore-voice-inline-pill.ccore-cc-pill {
+    position: relative !important;
+    top: -0.12em !important;
     display: inline-flex !important;
     align-items: center !important;
     vertical-align: middle !important;
@@ -27,6 +29,7 @@
 
 #chat .mes_text .ccore-voice-inline-pill.ccore-voice-block-pill,
 .ccore-voice-inline-pill.ccore-voice-block-pill {
+    top: 0 !important;
     display: flex !important;
     width: fit-content !important;
     margin: 4px 0 !important;
@@ -75,8 +78,11 @@
 
 #chat .mes_text .ccore-voice-inline-pill .ccore-cc-btn i,
 .ccore-voice-inline-pill .ccore-cc-btn i {
-    display: inline-block !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     width: 100% !important;
+    height: 100% !important;
     text-align: center !important;
     font-size: inherit !important;
     line-height: 1 !important;

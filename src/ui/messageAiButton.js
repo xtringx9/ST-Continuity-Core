@@ -3124,18 +3124,41 @@ function renderImagePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             .filter(item => item.sid !== targetSwipe && item.plan);
         if (otherEntries.length === 0) return;
 
+        const targetPlanNow = readImagePlanVersion(mesId, outerSwipeId, targetSwipe);
+        const curSlotCnt = Array.isArray(targetPlanNow?.slots) ? targetPlanNow.slots.length : 0;
+        const curImgCnt = (targetPlanNow?.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.images) ? s.images.length : 0), 0);
+        const targetLabel = `版本 ${currentIndex + 1}/${ids.length}`;
+
         const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left', fontSize: '13px' });
+        const $targetBox = $('<div>').css({
+            padding: '6px 8px',
+            borderRadius: '6px',
+            border: '1px solid var(--ccore-host-border, rgba(128,128,128,0.35))',
+            background: 'rgba(128,128,128,0.08)',
+            fontSize: '12px',
+        }).text(`保留当前方案：${targetLabel}（${curSlotCnt} 个槽位，${curImgCnt} 张图）`);
         const $sel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' });
         for (const item of otherEntries) {
             const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
-            $sel.append($('<option>').val(String(item.sid)).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）`));
+            const imgCnt = (item.plan.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.images) ? s.images.length : 0), 0);
+            $sel.append($('<option>').val(String(item.sid)).attr('data-ver-label', `版本 ${item.idx + 1}/${ids.length}`).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位，${imgCnt} 张图）`));
         }
         const $delCb = $('<input type="checkbox">');
+        const $delText = $('<span>');
+        const syncDelText = () => {
+            const srcLabel = $sel.find('option:selected').attr('data-ver-label') || '所选源方案';
+            $delText.text(`合并后删除源方案「${srcLabel}」（保留「${targetLabel}」及磁盘图片文件）`);
+        };
+        $sel.on('change', syncDelText);
+        syncDelText();
         $body.append(
-            $('<p>').css('margin', 0).text(`将所选版本的全部槽位与已生成图片追加合并到当前版本 ${currentIndex + 1}（slotId 自动重编避免冲突）：`),
-            $sel,
+            $targetBox,
+            $('<label>').css({ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' })
+                .append($('<span>').text('选择要并入的源方案：'), $sel),
+            $('<p>').css({ margin: 0, fontSize: '12px', opacity: 0.85 })
+                .text(`规则：保留「${targetLabel}」原有全部槽位与图片，把所选源方案中不重复的槽位与图片追加合并到「${targetLabel}」（重复项跳过，冲突 ID 自动顺延）。`),
             $('<label>').css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
-                .append($delCb, document.createTextNode('合并后删除源方案（保留磁盘图片文件）')),
+                .append($delCb, $delText),
         );
 
         const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {
@@ -3447,23 +3470,45 @@ function renderVoicePlanEditArea({ mesId, outerSwipeId, outerSwipeDisplay, $cont
             .filter(item => item.sid !== targetSwipe && item.plan);
         if (otherEntries.length === 0) return;
 
+        const targetPlanNow = readVoicePlanVersion(mesId, outerSwipeId, targetSwipe);
+        const curSlotCnt = Array.isArray(targetPlanNow?.slots) ? targetPlanNow.slots.length : 0;
+        const curAudCnt = (targetPlanNow?.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.audios) ? s.audios.length : 0), 0);
+        const targetLabel = `版本 ${currentIndex + 1}/${ids.length}`;
+
         const $body = $('<div>').css({ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left', fontSize: '13px' });
+        const $targetBox = $('<div>').css({
+            padding: '6px 8px',
+            borderRadius: '6px',
+            border: '1px solid var(--ccore-host-border, rgba(128,128,128,0.35))',
+            background: 'rgba(128,128,128,0.08)',
+            fontSize: '12px',
+        }).text(`保留当前方案：${targetLabel}（${curSlotCnt} 个槽位，${curAudCnt} 条音）`);
         const $sel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' });
         for (const item of otherEntries) {
             const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
-            $sel.append($('<option>').val(String(item.sid)).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）`));
+            const audCnt = (item.plan.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.audios) ? s.audios.length : 0), 0);
+            $sel.append($('<option>').val(String(item.sid)).attr('data-ver-label', `版本 ${item.idx + 1}/${ids.length}`).text(`版本 ${item.idx + 1}/${ids.length}（${cnt} 个槽位，${audCnt} 条音）`));
         }
         const $modeSel = $('<select>').css({ width: '100%', padding: '6px 8px', borderRadius: '6px' }).append(
-            $('<option>').val('append').text('追加不重复槽位（保留源语音，自动重编冲突 ID）'),
-            $('<option>').val('replace_by_id').text('按槽位 ID 覆盖合并（保留当前语音）'),
+            $('<option>').val('append').text(`追加不重复槽位：保留「${targetLabel}」现有槽位与语音，追加源方案新槽位及源语音`),
+            $('<option>').val('replace_by_id').text(`按槽位 ID 覆盖合并：同 ID 槽位用源方案内容更新「${targetLabel}」，保留「${targetLabel}」已合成语音`),
         );
         const $delCb = $('<input type="checkbox">');
+        const $delText = $('<span>');
+        const syncDelText = () => {
+            const srcLabel = $sel.find('option:selected').attr('data-ver-label') || '所选源方案';
+            $delText.text(`合并后删除源方案「${srcLabel}」（保留「${targetLabel}」及磁盘音频文件）`);
+        };
+        $sel.on('change', syncDelText);
+        syncDelText();
         $body.append(
-            $('<p>').css('margin', 0).text(`将所选配音方案合并到当前版本 ${currentIndex + 1}：`),
-            $sel,
-            $modeSel,
+            $targetBox,
+            $('<label>').css({ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' })
+                .append($('<span>').text('选择要并入的源方案：'), $sel),
+            $('<label>').css({ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' })
+                .append($('<span>').text('合并方式：'), $modeSel),
             $('<label>').css({ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' })
-                .append($delCb, document.createTextNode('合并后删除源方案（保留磁盘音频文件）')),
+                .append($delCb, $delText),
         );
 
         const result = await createStyledPopup($body, POPUP_TYPE.CONFIRM, '', {

@@ -3125,9 +3125,17 @@ function openExtraVoiceManageDialog() {
             .filter(item => item.sid !== active.planSwipeId && item.plan);
         if (otherEntries.length === 0) return;
 
+        const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
+        const targetLabel = `方案 ${curIdx + 1}/${ids.length}`;
+        const curPlanNow = readExtraVoicePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        const curSlotCnt = Array.isArray(curPlanNow?.slots) ? curPlanNow.slots.length : 0;
+        const curAudCnt = (curPlanNow?.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.audios) ? s.audios.length : 0), 0);
+
         const optsHtml = otherEntries.map((item) => {
             const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
-            return `<option value="${item.sid}">方案 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）</option>`;
+            const audCnt = (item.plan.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.audios) ? s.audios.length : 0), 0);
+            const label = `方案 ${item.idx + 1}/${ids.length}`;
+            return `<option value="${item.sid}" data-ver-label="${label}">${label}（${cnt} 个槽位，${audCnt} 条音）</option>`;
         }).join('');
 
         const mergeDlg = new IframeDialog(doc);
@@ -3135,15 +3143,21 @@ function openExtraVoiceManageDialog() {
             title: '合并配音方案',
             content: `
                 <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
-                    <p style="margin:0;">将所选方案的配音槽位合并到当前方案：</p>
-                    <select id="dlg-evp-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
-                    <select id="dlg-evp-merge-mode" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
-                        <option value="append">追加不重复槽位（保留源语音，自动重编冲突 ID）</option>
-                        <option value="replace_by_id">按槽位 ID 覆盖合并（保留当前语音）</option>
-                    </select>
+                    <div style="padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-panel,rgba(128,128,128,0.08));font-size:12px;">保留当前方案：${targetLabel}（${curSlotCnt} 个槽位，${curAudCnt} 条音）</div>
+                    <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+                        <span>选择要并入的源方案：</span>
+                        <select id="dlg-evp-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
+                    </label>
+                    <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+                        <span>合并方式：</span>
+                        <select id="dlg-evp-merge-mode" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">
+                            <option value="append">追加不重复槽位：保留「${targetLabel}」现有槽位与语音，追加源方案新槽位及源语音</option>
+                            <option value="replace_by_id">按槽位 ID 覆盖合并：同 ID 槽位用源方案内容更新「${targetLabel}」，保留「${targetLabel}」已合成语音</option>
+                        </select>
+                    </label>
                     <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
                         <input type="checkbox" id="dlg-evp-merge-del-src" />
-                        <span>合并后删除源方案（保留磁盘音频文件）</span>
+                        <span id="dlg-evp-merge-del-text">合并后删除源方案（保留「${targetLabel}」及磁盘音频文件）</span>
                     </label>
                 </div>`,
             buttons: [
@@ -3187,6 +3201,14 @@ function openExtraVoiceManageDialog() {
                 },
             ],
         });
+        const evpSrcSel = mergeDlg.dialogElement?.querySelector('#dlg-evp-merge-src');
+        const evpDelText = mergeDlg.dialogElement?.querySelector('#dlg-evp-merge-del-text');
+        const syncEvpDelText = () => {
+            const srcLabel = evpSrcSel?.selectedOptions?.[0]?.getAttribute('data-ver-label') || '所选源方案';
+            if (evpDelText) evpDelText.textContent = `合并后删除源方案「${srcLabel}」（保留「${targetLabel}」及磁盘音频文件）`;
+        };
+        evpSrcSel?.addEventListener('change', syncEvpDelText);
+        syncEvpDelText();
     });
     delBtn?.addEventListener('click', async () => {
         if (!active || !Number.isFinite(active.planSwipeId)) return;
@@ -3526,9 +3548,17 @@ function openExtraImageManageDialog() {
             .filter(item => item.sid !== active.planSwipeId && item.plan);
         if (otherEntries.length === 0) return;
 
+        const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
+        const targetLabel = `方案 ${curIdx + 1}/${ids.length}`;
+        const curPlanNow = readExtraImagePlanVersion(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId);
+        const curSlotCnt = Array.isArray(curPlanNow?.slots) ? curPlanNow.slots.length : 0;
+        const curImgCnt = (curPlanNow?.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.images) ? s.images.length : 0), 0);
+
         const optsHtml = otherEntries.map((item) => {
             const cnt = Array.isArray(item.plan.slots) ? item.plan.slots.length : 0;
-            return `<option value="${item.sid}">方案 ${item.idx + 1}/${ids.length}（${cnt} 个槽位）</option>`;
+            const imgCnt = (item.plan.slots || []).reduce((sum, s) => sum + (Array.isArray(s?.images) ? s.images.length : 0), 0);
+            const label = `方案 ${item.idx + 1}/${ids.length}`;
+            return `<option value="${item.sid}" data-ver-label="${label}">${label}（${cnt} 个槽位，${imgCnt} 张图）</option>`;
         }).join('');
 
         const mergeDlg = new IframeDialog(doc);
@@ -3536,11 +3566,15 @@ function openExtraImageManageDialog() {
             title: '合并配图方案',
             content: `
                 <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
-                    <p style="margin:0;">将所选方案的槽位与图片追加合并到当前方案（slotId 自动重编避免冲突）：</p>
-                    <select id="dlg-extra-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
+                    <div style="padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-panel,rgba(128,128,128,0.08));font-size:12px;">保留当前方案：${targetLabel}（${curSlotCnt} 个槽位，${curImgCnt} 张图）</div>
+                    <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+                        <span>选择要并入的源方案：</span>
+                        <select id="dlg-extra-merge-src" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-input);">${optsHtml}</select>
+                    </label>
+                    <p style="margin:0;font-size:12px;opacity:0.85;">规则：保留「${targetLabel}」原有全部槽位与图片，把所选源方案中不重复的槽位与图片追加合并到「${targetLabel}」（重复项跳过，冲突 ID 自动顺延）。</p>
                     <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
                         <input type="checkbox" id="dlg-extra-merge-del-src" />
-                        <span>合并后删除源方案（保留磁盘图片文件）</span>
+                        <span id="dlg-extra-merge-del-text">合并后删除源方案（保留「${targetLabel}」及磁盘图片文件）</span>
                     </label>
                 </div>`,
             buttons: [
@@ -3570,6 +3604,14 @@ function openExtraImageManageDialog() {
                 },
             ],
         });
+        const imgSrcSel = mergeDlg.dialogElement?.querySelector('#dlg-extra-merge-src');
+        const imgDelText = mergeDlg.dialogElement?.querySelector('#dlg-extra-merge-del-text');
+        const syncImgDelText = () => {
+            const srcLabel = imgSrcSel?.selectedOptions?.[0]?.getAttribute('data-ver-label') || '所选源方案';
+            if (imgDelText) imgDelText.textContent = `合并后删除源方案「${srcLabel}」（保留「${targetLabel}」及磁盘图片文件）`;
+        };
+        imgSrcSel?.addEventListener('change', syncImgDelText);
+        syncImgDelText();
     });
 
     delPlanBtn?.addEventListener('click', async () => {
