@@ -36,7 +36,7 @@ export const DEFAULT_VOICE_CONFIG = {
         endpoint: FISH_DEFAULT_ENDPOINT,
         apiKey: '',
         profiles: [],
-        model: 's2-pro',
+        model: 's3-pro-free',
         format: 'mp3',
         mp3Bitrate: 128,
         latency: 'normal',
@@ -149,7 +149,7 @@ function normalizeFishProfiles(rawProfiles) {
             mode: FISH_MODES.includes(item.mode) ? item.mode : 'direct',
             endpoint: String(item.endpoint ?? '').trim() || FISH_DEFAULT_ENDPOINT,
             apiKey: String(item.apiKey ?? '').trim(),
-            model: String(item.model ?? '').trim() || 's2-pro',
+            model: String(item.model ?? '').trim() || 's3-pro-free',
             defaultReferenceId: String(item.defaultReferenceId ?? '').trim(),
         });
     }

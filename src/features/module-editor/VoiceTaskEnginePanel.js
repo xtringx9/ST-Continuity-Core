@@ -251,9 +251,9 @@ export function collectVoiceTaskEngineFields(doc, draft) {
     const modelCustom = $('gen-voice-model-custom');
     if (modelSel) {
         if (modelSel.value === CUSTOM_VALUE) {
-            draft.fish.model = String(modelCustom?.value || '').trim() || 's2-pro';
+            draft.fish.model = String(modelCustom?.value || '').trim() || 's3-pro-free';
         } else {
-            draft.fish.model = modelSel.value || 's2-pro';
+            draft.fish.model = modelSel.value || 's3-pro-free';
         }
     }
 

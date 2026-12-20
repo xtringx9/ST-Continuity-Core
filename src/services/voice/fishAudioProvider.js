@@ -88,8 +88,8 @@ async function synthesize(request = {}, options = {}) {
         request.model
         || voiceProfile?.fish?.modelOverride
         || fishCfg.model
-        || 's2-pro',
-    ).trim() || 's2-pro';
+        || 's3-pro-free',
+    ).trim() || 's3-pro-free';
 
     const format = String(request.format || fishCfg.format || 'mp3').trim().toLowerCase();
     const mp3Bitrate = Number(request.mp3Bitrate || fishCfg.mp3Bitrate || 128);

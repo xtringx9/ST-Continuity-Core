@@ -18,10 +18,10 @@ export function isLegacyFishTagModel(model) {
 /**
  * 检测文本中是否已包含内联情绪/副语言标签
  * @param {string} text
- * @param {string} [model='s2-pro']
+ * @param {string} [model='s3-pro-free']
  * @returns {boolean}
  */
-export function hasInlineFishTags(text, model = 's2-pro') {
+export function hasInlineFishTags(text, model = 's3-pro-free') {
     const str = String(text || '');
     if (!str) return false;
     if (isLegacyFishTagModel(model)) {
@@ -38,10 +38,10 @@ export function hasInlineFishTags(text, model = 's2-pro') {
  * @param {string} params.text
  * @param {string} [params.emotion='neutral']
  * @param {string[]} [params.tags=[]]
- * @param {string} [params.model='s2-pro']
+ * @param {string} [params.model='s3-pro-free']
  * @returns {string}
  */
-export function formatFishUtteranceText({ text = '', emotion = 'neutral', tags = [], model = 's2-pro' } = {}) {
+export function formatFishUtteranceText({ text = '', emotion = 'neutral', tags = [], model = 's3-pro-free' } = {}) {
     let clean = String(text ?? '').trim();
     if (!clean) return '';
 
@@ -104,7 +104,7 @@ export function buildFishCorsProxyUrl(endpoint) {
 export function buildFishTtsRequest({
     text = '',
     referenceId = '',
-    model = 's2-pro',
+    model = 's3-pro-free',
     format = 'mp3',
     mp3Bitrate = 128,
     latency = 'normal',
@@ -112,7 +112,7 @@ export function buildFishTtsRequest({
     language = '',
     normalize = true,
 } = {}) {
-    const safeModel = String(model || 's2-pro').trim() || 's2-pro';
+    const safeModel = String(model || 's3-pro-free').trim() || 's3-pro-free';
     const safeFormat = ['mp3', 'wav', 'opus'].includes(format) ? format : 'mp3';
     const safeLatency = ['normal', 'balanced'].includes(latency) ? latency : 'normal';
     const rawSpeed = Number(speed);

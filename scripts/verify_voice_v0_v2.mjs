@@ -222,7 +222,7 @@ test('voiceConfigTemplate 默认值、夹紧与校验', () => {
     const def = createDefaultVoiceConfig();
     assert.equal(def.enabled, false);
     assert.equal(def.provider, 'fish');
-    assert.equal(def.fish.model, 's2-pro');
+    assert.equal(def.fish.model, 's3-pro-free');
     assert.equal(def.playback.autoSynthesizeOnPlan, false);
     assert.equal(def.playback.autoPlayOnSynthesize, false);
     assert.deepEqual(def.prompt.promptGroupIds, []);
