@@ -4433,6 +4433,19 @@ dialog.np-char-ai-dialog .np-char-ai-run-bar {
     gap: 12px;
 }
 
+.np-char-item-title-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.np-char-item-title-row .module-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .np-char-voice-badge {
     font-size: 11px;
     line-height: 1;

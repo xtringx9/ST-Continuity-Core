@@ -1043,9 +1043,11 @@ function renderCharacterList() {
                 ${avatarHtml}
                 <div class="module-item-content">
                     <div class="module-item-header">
-                        <span class="module-item-name">${escapeHtml(ch.name)}</span>
-                        ${showVoiceBadge ? '<span class="np-char-voice-badge" title="已配置声线">🔊</span>' : ''}
-                        <span class="np-char-dirty-dot" title="有未保存修改"></span>
+                        <div class="np-char-item-title-row">
+                            <span class="module-item-name">${escapeHtml(ch.name)}</span>
+                            ${showVoiceBadge ? '<span class="np-char-voice-badge" title="已配置声线">🔊</span>' : ''}
+                            <span class="np-char-dirty-dot" title="有未保存修改"></span>
+                        </div>
                         <small class="np-char-item-sub">${
                             baseTagText ? `${escapeHtml(baseTagText)} · ` : ''
                         }${
