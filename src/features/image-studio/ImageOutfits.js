@@ -1414,14 +1414,6 @@ function renderOutfitDetail() {
             const targetChar = (getImageCharacterStore().characters || []).find(c => c && c.id === cleanTryOnCharId);
             if (targetChar) {
                 linkedCharName = targetChar.name || '';
-                const curOutfitIds = Array.isArray(targetChar.outfitIds) ? targetChar.outfitIds : [];
-                if (draftOutfit.id && !curOutfitIds.includes(draftOutfit.id)) {
-                    upsertCharacter({
-                        ...targetChar,
-                        outfitIds: [...curOutfitIds, draftOutfit.id],
-                    });
-                    saveImageCharacterStoreNow().catch(() => {});
-                }
             }
         }
 
@@ -1435,7 +1427,7 @@ function renderOutfitDetail() {
                 draftOutfit = savedClone;
                 renderOutfitList();
                 renderOutfitDetail();
-                const linkTip = linkedCharName ? `，已关联试穿角色「${linkedCharName}」` : '';
+                const linkTip = linkedCharName ? `，已记录试穿角色「${linkedCharName}」` : '';
                 showToast(doc, `已存入服装图库（共 ${saved.previewPaths.length} 张）${linkTip}`, 'success');
                 return;
             } catch (err) {

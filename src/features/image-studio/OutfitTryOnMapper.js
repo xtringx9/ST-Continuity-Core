@@ -114,7 +114,7 @@ export async function openOutfitTryOnMapper(doc, { onSaved, onSummary } = {}) {
                 </select>
                 <select data-el="outfit-filter" style="height:28px;font-size:12px;max-width:220px;">${outfitFilterOpts}</select>
                 <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;margin-left:auto;cursor:pointer;">
-                    <input type="checkbox" data-el="sync-char-outfits" checked />
+                    <input type="checkbox" data-el="sync-char-outfits" />
                     <span>同步加入角色服装列表</span>
                 </label>
             </div>
