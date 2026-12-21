@@ -593,3 +593,78 @@ export function insertCombinedStylesToDetails(moduleData, options = {}) {
         errorLog(`模块${moduleData.moduleConfig.name}插入组合样式失败:`, error);
     }
 }
+
+/**
+ * 汇总弹窗专用：异步分片版 {@link insertCombinedStylesToDetails}。
+ *
+ * 与同步版产出等价，但按条目批次让出主线程（汇总条目多时单个模块的全量变量替换也会卡住主线程），
+ * 并在批次间响应取消。额外把「尚未注入 customStyles 的容器壳」记到 moduleData.containerShell，
+ * 供汇总渲染按条目分片解析插入 DOM，避免一次性解析整模块巨型 HTML。
+ *
+ * @param {Object} moduleData 模块数据副本（createStyledModuleCopy 的返回）
+ * @param {Object} [options] 同 insertCombinedStylesToDetails
+ * @param {Object} [hooks]
+ * @param {() => boolean} [hooks.shouldCancel] 返回 true 时中止并返回 null
+ * @param {() => Promise<void>|void} [hooks.yieldFn] 让出主线程
+ * @param {number} [hooks.batchSize] 每批条目数
+ * @returns {Promise<Object|null>} 成功返回 moduleData，取消返回 null
+ */
+export async function insertCombinedStylesToDetailsAsync(moduleData, options = {}, hooks = {}) {
+    const { shouldCancel, yieldFn, batchSize = 12 } = hooks;
+    try {
+        if (!moduleData?.moduleConfig) {
+            errorLog('[CUSTOM STYLES]异步插入组合样式失败：模块配置为空');
+            return moduleData;
+        }
+        // 与同步版一致：无条目模块不生成容器样式（汇总走默认兜底卡片）
+        if (moduleData.data?.length === 0) return moduleData;
+        if (options.skipContainerStyles) {
+            // 汇总路径不用此分支；保留等价语义（不分片）
+            generateStylesForModuleEntries(moduleData, { ...options, skipCombinedStyles: true });
+            return moduleData;
+        }
+
+        const moduleConfig = moduleData.moduleConfig;
+        const onlyMesIds = options.onlyMesIds || null;
+        const template = resolveModuleTemplate(moduleConfig);
+        const data = Array.isArray(moduleData.data) ? moduleData.data : [];
+        const allStyles = [];
+        moduleData.customStyles = '';
+
+        for (let i = 0; i < data.length; i += batchSize) {
+            if (shouldCancel?.()) return null;
+            const end = Math.min(data.length, i + batchSize);
+            for (let j = i; j < end; j++) {
+                const entry = data[j];
+                if (!isEntryInScope(entry, onlyMesIds)) continue;
+                if (options.skipHiddenStyles && entry.shouldHide) continue;
+                getCombinedCustomStyles(moduleConfig, entry, template, onlyMesIds);
+                if (entry.customStyles && !entry.shouldHide) allStyles.push(entry.customStyles);
+            }
+            if (yieldFn) await yieldFn();
+        }
+        if (shouldCancel?.()) return null;
+
+        moduleData.customStyles = allStyles.join('\n');
+        moduleData.containerStyles = moduleConfig.containerStyles || '';
+        if (moduleData.containerStyles) {
+            moduleData.containerStyles = resolveNestedCustomStyles(moduleData.containerStyles, moduleConfig);
+            moduleData.containerStyles = replaceVariablesInStyles(moduleData.containerStyles, moduleConfig, moduleData, true);
+        }
+        // 保留未注入条目 HTML 的容器壳（含 ${customStyles} 占位），供汇总分片渲染复用
+        moduleData.containerShell = moduleData.containerStyles;
+
+        let finalStyles = '';
+        if (moduleData.containerStyles.includes('${customStyles}')) {
+            finalStyles = moduleData.containerStyles.replace('${customStyles}', () => moduleData.customStyles);
+        } else {
+            finalStyles = moduleData.containerStyles;
+            if (moduleData.customStyles) finalStyles += '\n' + moduleData.customStyles;
+        }
+        moduleData.containerStyles = finalStyles;
+        return moduleData;
+    } catch (error) {
+        errorLog('[CUSTOM STYLES]异步插入组合样式失败:', error);
+        return moduleData;
+    }
+}

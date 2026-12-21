@@ -9,7 +9,7 @@ import {
     replaceNestedLazy,
     replaceNestedInDomLazy,
 } from '../../core/context-ui/nestedModuleAnchors.js';
-import { SMART_FOLD_SCRIPT } from '../../core/context-ui/smartFold.js';
+import { SMART_FOLD_SCRIPT, markFoldableDetails } from '../../core/context-ui/smartFold.js';
 import { TAB_GROUP_SCRIPT } from '../../core/context-ui/tabGroup.js';
 import { groupProcessResultByMessageIndex } from '../../core/pipeline/groupByMessage.js';
 import { readFloorModules } from '../../core/floorModuleStore.js';
@@ -52,6 +52,7 @@ function getOrCreateState(doc) {
             selectedFloor: null,
             selectedModule: '',
             rawMode: 'json',
+            progressTimer: null,
         };
         docStateMap.set(doc, state);
     }
@@ -92,6 +93,11 @@ function injectIframeRuntime(doc, state) {
 }
 
 function setProgress(doc, visible, percent = 0) {
+    const state = getOrCreateState(doc);
+    if (state.progressTimer) {
+        clearTimeout(state.progressTimer);
+        state.progressTimer = null;
+    }
     const barWrap = doc.getElementById('ms-progress');
     const bar = doc.getElementById('ms-progress-bar');
     if (!barWrap || !bar) return;
@@ -100,7 +106,8 @@ function setProgress(doc, visible, percent = 0) {
         bar.style.width = `${Math.max(4, Math.min(100, Math.round(percent)))}%`;
     } else {
         bar.style.width = '100%';
-        setTimeout(() => {
+        state.progressTimer = setTimeout(() => {
+            state.progressTimer = null;
             barWrap.classList.remove('active');
             bar.style.width = '0%';
         }, 160);
@@ -142,15 +149,21 @@ function applyOverviewFilter(doc) {
     if (!host) return;
     const kw = (input?.value || '').trim().toLowerCase();
     const blocks = [...host.querySelectorAll('.ms-summary-block')];
+    if (!kw) {
+        // 无关键词时不要读 block.textContent（超大汇总 DOM 全量取文本会卡住主线程）
+        for (const block of blocks) block.hidden = false;
+        if (countEl) countEl.textContent = `${blocks.length} 模块`;
+        return;
+    }
     let shown = 0;
     for (const block of blocks) {
         const hay = `${block.dataset.moduleName || ''} ${block.textContent || ''}`.toLowerCase();
-        const match = !kw || hay.includes(kw);
+        const match = hay.includes(kw);
         block.hidden = !match;
         if (match) shown++;
     }
     if (countEl) {
-        countEl.textContent = kw ? `${shown}/${blocks.length} 模块` : `${blocks.length} 模块`;
+        countEl.textContent = `${shown}/${blocks.length} 模块`;
     }
 }
 
@@ -400,6 +413,121 @@ function renderRawDetail(doc, state) {
     });
 }
 
+const SUMMARY_MOUNT_MARK = 'ccore-summary-mount';
+const SUMMARY_BATCH_MAX_ENTRIES = 24;
+const SUMMARY_BATCH_TARGET_CHARS = 180000;
+
+/** 按原顺序重建脚本节点以触发执行（模板/片段里解析出的 script 不会自动运行）。 */
+function activateSummaryScripts(scripts) {
+    for (const oldScript of scripts) {
+        if (!oldScript.isConnected) continue;
+        const doc = oldScript.ownerDocument;
+        const script = doc.createElement('script');
+        for (const attr of Array.from(oldScript.attributes)) {
+            script.setAttribute(attr.name, attr.value);
+        }
+        script.textContent = oldScript.textContent;
+        oldScript.replaceWith(script);
+    }
+}
+
+function findSummaryMountComment(root) {
+    const doc = root.ownerDocument || root;
+    if (root.nodeType === 8 && root.nodeValue === SUMMARY_MOUNT_MARK) return root;
+    if (typeof doc.createTreeWalker !== 'function') return null;
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    while (walker.nextNode()) {
+        if (walker.currentNode.nodeValue === SUMMARY_MOUNT_MARK) return walker.currentNode;
+    }
+    return null;
+}
+
+/**
+ * 汇总单个模块的分片 DOM 渲染：
+ * 先插入已处理变量的容器壳，再按条目批次解析/插入/执行脚本，批间让出主线程并响应取消。
+ * 避免把整模块巨型 HTML（每条目都带一份模板 CSS/脚本）一次性 parse 成不可中断的长任务。
+ * @returns {Promise<boolean|null>} true=完成；false=已取消；null=不适用（交给旧整块路径）
+ */
+async function renderModuleSummaryChunked(doc, mod, moduleName, nestedIndex, host, shouldCancel, onProgress) {
+    const shellSource = typeof mod.containerShell === 'string' ? mod.containerShell : '';
+    const data = Array.isArray(mod.data) ? mod.data : [];
+    const entries = [];
+    for (const entry of data) {
+        if (!entry || entry.shouldHide) continue;
+        if (typeof entry.customStyles === 'string' && entry.customStyles) entries.push(entry.customStyles);
+    }
+    if (!shellSource && entries.length === 0) return null;
+
+    const wrap = doc.createElement('div');
+    wrap.className = 'ms-summary-block';
+    wrap.dataset.moduleName = `${moduleName} ${mod?.moduleConfig?.displayName || ''}`.trim();
+
+    let shellScripts = [];
+    let mountComment = null;
+    if (shellSource) {
+        let shellHtml = shellSource.includes('${customStyles}')
+            ? shellSource.replace('${customStyles}', `<!--${SUMMARY_MOUNT_MARK}-->`)
+            : shellSource;
+        shellHtml = markFoldableDetails(replaceNestedLazy(shellHtml, nestedIndex));
+        const shellTemplate = doc.createElement('template');
+        shellTemplate.innerHTML = shellHtml;
+        mountComment = findSummaryMountComment(shellTemplate.content);
+        shellScripts = Array.from(shellTemplate.content.querySelectorAll('script'));
+        wrap.appendChild(shellTemplate.content);
+    }
+    if (!mountComment) {
+        mountComment = doc.createComment(SUMMARY_MOUNT_MARK);
+        wrap.appendChild(mountComment);
+    }
+    host.appendChild(wrap);
+
+    const insertBatch = (batch) => {
+        let html = batch.join('\n');
+        html = replaceNestedLazy(html, nestedIndex);
+        html = markFoldableDetails(html);
+        const tpl = doc.createElement('template');
+        tpl.innerHTML = html;
+        const scripts = Array.from(tpl.content.querySelectorAll('script'));
+        if (mountComment.parentNode) {
+            mountComment.parentNode.insertBefore(tpl.content, mountComment);
+        } else {
+            wrap.appendChild(tpl.content);
+        }
+        activateSummaryScripts(scripts);
+    };
+
+    let batch = [];
+    let batchChars = 0;
+    let processed = 0;
+    for (const entryHtml of entries) {
+        if (shouldCancel()) return false;
+        batch.push(entryHtml);
+        batchChars += entryHtml.length;
+        processed++;
+        if (batch.length >= SUMMARY_BATCH_MAX_ENTRIES || batchChars >= SUMMARY_BATCH_TARGET_CHARS) {
+            insertBatch(batch);
+            batch = [];
+            batchChars = 0;
+            onProgress?.(processed / entries.length);
+            await yieldToMain();
+            if (shouldCancel()) return false;
+        }
+    }
+    if (batch.length) {
+        if (shouldCancel()) return false;
+        insertBatch(batch);
+        onProgress?.(1);
+    }
+    if (shouldCancel()) return false;
+
+    if (mountComment.parentNode) mountComment.remove();
+    activateSummaryScripts(shellScripts);
+    try {
+        doc.defaultView?.ccoreTabsScan?.(wrap);
+    } catch { /* 运行时未注入时忽略 */ }
+    return true;
+}
+
 export async function refreshModuleSummary(doc) {
     if (!doc) return;
     const state = getOrCreateState(doc);
@@ -420,6 +548,11 @@ export async function refreshModuleSummary(doc) {
             moduleFilters: getContextBottomUIFilteredModuleConfigs(),
         };
         const shouldCancel = () => token !== state.renderToken;
+
+        // 先让出一次主线程：让加载态真正画出来，也让期间点击关闭能立即取消
+        await yieldToMain();
+        if (shouldCancel()) return;
+
         const processResult = await buildStyledProcessResultAsync(extractParams, {
             onModule: (_name, idx, total) => {
                 if (shouldCancel()) return;
@@ -432,7 +565,7 @@ export async function refreshModuleSummary(doc) {
         state.processResult = processResult;
         state.floorMap = groupProcessResultByMessageIndex(processResult) || {};
 
-        // Tab 1: 模块总览（分片插入）
+        // Tab 1: 模块总览（按模块/条目分片插入，批间让出主线程并响应取消）
         if (host) {
             host.innerHTML = '';
             const nestedIndex = buildLazyNestedIndex(processResult);
@@ -444,32 +577,55 @@ export async function refreshModuleSummary(doc) {
                     if (shouldCancel()) return;
                     const name = moduleNames[i];
                     const mod = processResult.content[name];
-                    let chunk = state.buildModuleSummaryHtml(mod);
-                    if (chunk) {
-                        chunk = replaceNestedLazy(chunk, nestedIndex);
-                        const wrap = doc.createElement('div');
-                        wrap.className = 'ms-summary-block';
-                        wrap.dataset.moduleName = `${name} ${mod?.moduleConfig?.displayName || ''}`.trim();
-                        const holder = doc.createElement('div');
-                        wrap.appendChild(holder);
-                        host.appendChild(wrap);
-                        if (typeof state.insertSummaryChunk === 'function') {
-                            state.insertSummaryChunk(holder, chunk);
-                        } else {
-                            wrap.innerHTML = chunk;
+                    let handled = false;
+                    if (mod && typeof mod.containerShell === 'string') {
+                        const result = await renderModuleSummaryChunked(
+                            doc,
+                            mod,
+                            name,
+                            nestedIndex,
+                            host,
+                            shouldCancel,
+                            (frac) => {
+                                if (shouldCancel()) return;
+                                setProgress(doc, true, 60 + ((i + frac) / Math.max(1, moduleNames.length)) * 35);
+                            },
+                        );
+                        if (result === false) return;
+                        handled = result === true;
+                    }
+                    if (!handled) {
+                        let chunk = state.buildModuleSummaryHtml(mod);
+                        if (chunk) {
+                            chunk = replaceNestedLazy(chunk, nestedIndex);
+                            const wrap = doc.createElement('div');
+                            wrap.className = 'ms-summary-block';
+                            wrap.dataset.moduleName = `${name} ${mod?.moduleConfig?.displayName || ''}`.trim();
+                            const holder = doc.createElement('div');
+                            wrap.appendChild(holder);
+                            host.appendChild(wrap);
+                            if (typeof state.insertSummaryChunk === 'function') {
+                                state.insertSummaryChunk(holder, chunk);
+                            } else {
+                                wrap.innerHTML = chunk;
+                            }
+                            holder.remove();
                         }
-                        holder.remove();
                     }
                     setProgress(doc, true, 60 + ((i + 1) / Math.max(1, moduleNames.length)) * 35);
                     await yieldToMain();
                 }
+                if (shouldCancel()) return;
                 replaceNestedInDomLazy(host, nestedIndex);
             }
+            if (shouldCancel()) return;
             applyOverviewFilter(doc);
         }
 
         // Tab 2 & Tab 3
+        if (shouldCancel()) return;
         renderFloorList(doc, state);
+        if (shouldCancel()) return;
         renderRawModuleList(doc, state);
         setProgress(doc, false);
     } catch (err) {
@@ -479,6 +635,18 @@ export async function refreshModuleSummary(doc) {
         }
         setProgress(doc, false);
     }
+}
+
+/**
+ * 取消进行中的汇总渲染（关闭/隐藏抽屉时调用）。
+ * 通过递增 renderToken 让 refreshModuleSummary 在下一个模块边界中止，
+ * 避免隐藏后的 iframe 继续在后台拼样式、执行模块脚本占用主线程。
+ */
+export function cancelModuleSummary(doc) {
+    if (!doc) return;
+    const state = getOrCreateState(doc);
+    state.renderToken++;
+    setProgress(doc, false);
 }
 
 export function initModuleSummary(doc, options = {}) {

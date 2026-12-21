@@ -45,7 +45,7 @@ import { withProgress, setProgressLabel } from '../shared/progressOverlay.js';
 import { yieldToMain } from './heavyTaskQueue.js';
 import { renderMarkdownToSafeHtml } from '../shared/messageRenderer.js';
 import { splitHtmlDocument, buildDocumentFrame } from '../shared/htmlDocument.js';
-import { initModuleSummary, refreshModuleSummary, syncModuleSummaryTheme } from '../features/module-summary/ModuleSummary.js';
+import { initModuleSummary, refreshModuleSummary, syncModuleSummaryTheme, cancelModuleSummary } from '../features/module-summary/ModuleSummary.js';
 // context-bottom-ui.css 路径（与原底部汇总一致，复用同一套样式）
 const contextBottomCssUrl = new URL('../../assets/css/context-bottom-ui.css', import.meta.url).href;
 
@@ -1055,9 +1055,16 @@ export function insertSummaryChunk(holderEl, html) {
     }
 }
 
+/** 取消模块汇总抽屉内进行中的渲染（关闭 / 切换抽屉时调用，防止隐藏后后台继续占用主线程）。 */
+function cancelSummaryRender() {
+    const doc = summaryIframe?.contentDocument;
+    if (doc) cancelModuleSummary(doc);
+}
+
 /** 关闭模块汇总抽屉并取消进行中的分片渲染。 */
 export function closeContextBottomModal() {
     summaryRenderToken++;
+    cancelSummaryRender();
     summaryModal?.close();
 }
 
@@ -1076,6 +1083,7 @@ export function openContextBottomAsModal() {
     summaryModal.open(pageUrl, '模块汇总', {
         variant: 'drawer-left',
         keepAlive: true,
+        onClose: cancelSummaryRender,
         onLoad: (iframe) => {
             summaryIframe = iframe;
             const doc = iframe.contentDocument;
@@ -1085,11 +1093,13 @@ export function openContextBottomAsModal() {
                 buildModuleSummaryHtml,
                 insertSummaryChunk,
             });
+            // 加载完成前抽屉已被关闭：不启动渲染，等重开时再刷新
+            if (!summaryModal?.isOpen?.()) return;
             refreshModuleSummary(doc);
         },
     });
     const reopenDoc = summaryIframe?.contentDocument;
-    if (reopenDoc) {
+    if (reopenDoc && summaryModal?.isOpen?.()) {
         syncModuleSummaryTheme(reopenDoc);
         refreshModuleSummary(reopenDoc);
     }

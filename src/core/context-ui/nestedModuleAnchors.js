@@ -325,6 +325,8 @@ function resolveFragmentStyle(frag, index) {
 export function replaceNestedLazy(html, index) {
     if (!html || !index) return html;
     if (index.exact.size === 0 && index.versionsByModule.size === 0) return html;
+    // 索引判定没有任何嵌套数据时直接跳过：属性保护正则会扫描整段 HTML，超大汇总块下开销很高
+    if (index.hasNested === false) return html;
 
     const { protected_, restore } = protectAttrs(html);
     let result = protected_;

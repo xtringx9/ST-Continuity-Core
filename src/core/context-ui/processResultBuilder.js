@@ -1,5 +1,5 @@
 import { debugLog, errorLog } from '../../utils/logger.js';
-import { insertCombinedStylesToDetails, createStyledModuleCopy } from '../../modules/styleCombiner.js';
+import { insertCombinedStylesToDetails, insertCombinedStylesToDetailsAsync, createStyledModuleCopy } from '../../modules/styleCombiner.js';
 import { runModulePipeline } from '../pipeline/runModulePipeline.js';
 import { yieldToMain } from '../heavyTaskQueue.js';
 
@@ -30,6 +30,20 @@ function styleOneModule(processResult, styledResult, moduleName, styleOptions) {
     }
     styledResult.content[moduleName] = createStyledModuleCopy(moduleData, styleOptions.onlyMesIds);
     insertCombinedStylesToDetails(styledResult.content[moduleName], styleOptions);
+}
+
+/** 异步分片版：模块内按条目批次合成样式并让出主线程/响应取消。取得模块副本写入 styledResult。 */
+async function styleOneModuleAsync(processResult, styledResult, moduleName, styleOptions, hooks) {
+    const moduleData = processResult.content[moduleName];
+    const moduleConfig = moduleData?.moduleConfig;
+    if (!moduleConfig) {
+        debugLog(`[CUSTOM STYLES] 模块 ${moduleName} 没有配置`);
+        return true;
+    }
+    const styledCopy = createStyledModuleCopy(moduleData, styleOptions.onlyMesIds);
+    styledResult.content[moduleName] = styledCopy;
+    const styled = await insertCombinedStylesToDetailsAsync(styledCopy, styleOptions, hooks);
+    return styled !== null;
 }
 
 /**
@@ -88,7 +102,11 @@ export async function buildStyledProcessResultAsync(extractParams, { onModule, s
 
         for (let i = 0; i < moduleNames.length; i++) {
             if (shouldCancel?.()) return null;
-            styleOneModule(processResult, styledResult, moduleNames[i], styleOptions);
+            const styled = await styleOneModuleAsync(processResult, styledResult, moduleNames[i], styleOptions, {
+                shouldCancel,
+                yieldFn: yieldToMain,
+            });
+            if (!styled) return null;
             onModule?.(moduleNames[i], i, moduleNames.length);
             await yieldToMain();
         }

@@ -15,6 +15,10 @@ export class IframeModal {
         // 面板是否继承 ST 主题（仅显式传 inheritStTheme 的面板开启，默认关闭）
         this.inheritStTheme = false;
         this._themeDispose = null;
+        this._hideTimer = null;
+        this._removeTimer = null;
+        this._isOpen = false;
+        this.onClose = null;
     }
 
     /**
@@ -26,18 +30,30 @@ export class IframeModal {
      * @param {function} options.onLoad - iframe 加载完成回调，参数为 iframe 元素
      * @param {string} options.srcdoc - HTML 字符串，用于 srcdoc 模式（与 url 二选一）
      * @param {boolean} options.inheritStTheme - 面板内部是否继承 ST 主题变量（默认 false）
+     * @param {function} options.onClose - 关闭回调（点击遮罩 / close() / destroy() 时触发）
      */
     open(url, title = 'Continuity Editor', options = {}) {
         this.keepAlive = !!options.keepAlive;
         this.inheritStTheme = !!options.inheritStTheme;
+        this.onClose = typeof options.onClose === 'function' ? options.onClose : null;
         // 同实例已存在：隐藏态则恢复显示（保留未保存编辑），否则不重复打开
         if (this.backdrop) {
+            // 取消上一次关闭留下的隐藏/移除定时器，避免重开后又被定时器隐藏
+            clearTimeout(this._hideTimer);
+            clearTimeout(this._removeTimer);
+            this._hideTimer = null;
+            this._removeTimer = null;
+            this._isOpen = true;
             this.backdrop.style.display = '';
-            requestAnimationFrame(() => this.backdrop.classList.add('open'));
+            this.backdrop.style.pointerEvents = '';
+            // 强制一次回流让 transition 从隐藏态起跑；直接加 open 避免 rAF 被同步重活拖住导致抽屉停在不可见态
+            void this.backdrop.offsetWidth;
+            this.backdrop.classList.add('open');
             // keepAlive 重开不会重新 onLoad，补一次主题同步
             this._applyPanelTheme();
             return;
         }
+        this._isOpen = true;
 
         // 1. 创建遮罩层 (Backdrop)
         this.backdrop = document.createElement('div');
@@ -152,26 +168,51 @@ export class IframeModal {
     }
 
     /**
+     * 当前是否处于打开状态。
+     */
+    isOpen() {
+        return !!(this.backdrop && this._isOpen);
+    }
+
+    /**
      * 关闭模态窗口
      *
      * keepAlive 模式：仅临时隐藏（display:none）而非销毁 iframe，
      * 以保留未保存的编辑状态；真正清理请用 destroy()。
      */
     close() {
-        if (!this.backdrop) return;
+        if (!this.backdrop || !this._isOpen) return;
+        this._isOpen = false;
+
+        clearTimeout(this._hideTimer);
+        clearTimeout(this._removeTimer);
+        this._hideTimer = null;
+        this._removeTimer = null;
 
         this.backdrop.classList.remove('open');
+        // 立即放开遮罩命中：淡出期间或主线程忙导致隐藏定时器延迟时，也不会挡住整页点击
+        this.backdrop.style.pointerEvents = 'none';
+
+        if (this.onClose) {
+            try {
+                this.onClose();
+            } catch (e) {
+                // 关闭回调异常不应阻断隐藏动画
+            }
+        }
 
         if (this.keepAlive) {
             // 临时隐藏而非销毁：保留 iframe DOM 与未保存编辑
-            setTimeout(() => {
+            this._hideTimer = setTimeout(() => {
+                this._hideTimer = null;
                 if (this.backdrop) this.backdrop.style.display = 'none';
             }, 300); // 对应 transition 时间
             return;
         }
 
         // 等待动画结束后移除 DOM
-        setTimeout(() => {
+        this._removeTimer = setTimeout(() => {
+            this._removeTimer = null;
             if (this.backdrop && this.backdrop.parentNode) {
                 this.backdrop.parentNode.removeChild(this.backdrop);
             }
@@ -206,6 +247,20 @@ export class IframeModal {
      * 彻底销毁模态窗口（移除 DOM + 解绑监听），用于按钮类型切换等需要 GC 的场景。
      */
     destroy() {
+        const wasOpen = this._isOpen;
+        this._isOpen = false;
+        clearTimeout(this._hideTimer);
+        clearTimeout(this._removeTimer);
+        this._hideTimer = null;
+        this._removeTimer = null;
+        if (wasOpen && this.onClose) {
+            try {
+                this.onClose();
+            } catch (e) {
+                // 忽略关闭回调异常
+            }
+        }
+        this.onClose = null;
         window.removeEventListener('message', this._handleMessage);
         this._disposePanelTheme();
         if (this.backdrop) {
