@@ -381,11 +381,11 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         });
         dlg.querySelector('[data-lb="prev"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (currentIdx > 0) { currentIdx -= 1; renderLb(); }
+            switchTo(currentIdx - 1);
         });
         dlg.querySelector('[data-lb="next"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (currentIdx < images.length - 1) { currentIdx += 1; renderLb(); }
+            switchTo(currentIdx + 1);
         });
         dlg.querySelector('[data-lb="inpaint"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -428,17 +428,33 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         });
     };
 
+    // 切图：先加载目标图，加载完成后再替换显示（旧图保留到新图就绪，避免黑闪）
+    let lbSwitchToken = 0;
+    const switchTo = (nextIdx) => {
+        if (nextIdx < 0 || nextIdx >= images.length) return;
+        const target = images[nextIdx];
+        const token = ++lbSwitchToken;
+        const url = getExtraImageUrl(target.path);
+        const loader = new Image();
+        const apply = () => {
+            if (token !== lbSwitchToken) return;
+            currentIdx = nextIdx;
+            renderLb();
+        };
+        loader.onload = apply;
+        loader.onerror = apply;
+        loader.src = url;
+    };
+
     dlg.addEventListener('cancel', (e) => {
         e.preventDefault();
         closeLb();
     });
     dlg.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowLeft' && currentIdx > 0) {
-            currentIdx -= 1;
-            renderLb();
-        } else if (e.key === 'ArrowRight' && currentIdx < images.length - 1) {
-            currentIdx += 1;
-            renderLb();
+        if (e.key === 'ArrowLeft') {
+            switchTo(currentIdx - 1);
+        } else if (e.key === 'ArrowRight') {
+            switchTo(currentIdx + 1);
         }
     });
     dlg.addEventListener('click', (e) => {
