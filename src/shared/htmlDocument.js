@@ -459,6 +459,7 @@ function makeExtraImageBridgeScript(docId) {
                     el.className = 'ccore-xb-wrap' + (s.status === 'generating' ? ' gen' : '') + (s.status === 'error' ? ' err' : '');
                     var img = document.createElement('img');
                     img.className = 'ccore-xb-img';
+                    img.decoding = 'async';
                     img.alt = s.desc || s.slotId;
                     var imgKey = s.slotId + ':' + imgInfo.imageId;
                     img.src = dataUrlMap[imgKey] || imgInfo.url;

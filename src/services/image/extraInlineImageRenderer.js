@@ -764,7 +764,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             const getResolvedSlot = (slotId) => {
                 const s = bridgeSlots.find(x => x.slotId === slotId);
                 if (!s) return null;
-                if (readOnly && localActiveIdx.has(slotId)) {
+                if (localActiveIdx.has(slotId)) {
                     const imgs = Array.isArray(s.images) ? s.images : [];
                     const idx = localActiveIdx.get(slotId);
                     if (imgs[idx]) return { ...s, activeImageId: imgs[idx].imageId };
@@ -796,19 +796,24 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                     const im = s?.images?.find(x => x.imageId === imageId);
                     return im?.path || '';
                 },
-                pushSwitch: (slotId, imageId) => {
+                pushSwitch: async (slotId, imageId) => {
                     const s = bridgeSlots.find(x => x.slotId === slotId);
                     const imgs = Array.isArray(s?.images) ? s.images : [];
                     const idx = imgs.findIndex(im => im.imageId === imageId);
                     const im = idx >= 0 ? imgs[idx] : null;
                     if (!im) { ctrl.pushSlots(); return; }
+                    let url = toAbsoluteFetchUrl(im.path);
+                    try {
+                        const dataUrl = await fetchImageAsDataUrl(im.path);
+                        if (dataUrl) url = dataUrl;
+                    } catch { /* 用绝对 URL 兜底 */ }
                     try {
                         f.contentWindow?.postMessage({
                             __ccore: 'ccExtraImgSwitch',
                             id: docId,
                             slotId,
                             imageId,
-                            url: toAbsoluteFetchUrl(im.path),
+                            url,
                             activeIndex: idx,
                             totalImages: imgs.length,
                             favorited: isCcoreImageFavorited(im.path),
@@ -862,12 +867,12 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                     } else if (action === 'prev' || action === 'next') {
                         const delta = action === 'prev' ? -1 : 1;
                         if (imgs.length > 1) {
-                            const nextIdx = (curIdx + delta + imgs.length) % imgs.length;
+                            const baseIdx = localActiveIdx.has(slotId) ? localActiveIdx.get(slotId) : curIdx;
+                            const nextIdx = (baseIdx + delta + imgs.length) % imgs.length;
                             const nextImg = imgs[nextIdx];
                             if (nextImg) {
-                                if (readOnly) {
-                                    localActiveIdx.set(slotId, nextIdx);
-                                } else {
+                                localActiveIdx.set(slotId, nextIdx);
+                                if (!readOnly) {
                                     switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, nextImg.imageId, { silent: true });
                                 }
                                 ctrl.pushSwitch(slotId, nextImg.imageId);
