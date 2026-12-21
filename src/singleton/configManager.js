@@ -1689,6 +1689,7 @@ class ConfigManager {
                 CHARACTER_BINDING_KEY,
                 NAI_PRESET_CONFIG_KEY,
                 IMAGE_CONFIG_KEY,
+                VOICE_CONFIG_KEY,
                 CHAT_TOOLS_KEY,
             ]);
 
