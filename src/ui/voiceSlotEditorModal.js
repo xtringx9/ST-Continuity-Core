@@ -6,18 +6,22 @@ import { chat } from '../../../../../../script.js';
 import { Popup, POPUP_TYPE, POPUP_RESULT } from '../../../../../popup.js';
 import { extensionFolderPath } from '../singleton/configManager.js';
 import voiceProfileStore from '../singleton/voiceProfileStore.js';
+import voiceIndexStore from '../singleton/voiceIndexStore.js';
 import { extractDomParagraphs, splitPlainTextToParagraphs } from '../services/image/paragraphAnchor.js';
-import { readVoicePlanVersion, updateSlotInPlan, removeSlotFromPlan } from '../services/voice/voicePlanStore.js';
+import { readVoicePlanVersion, updateSlotInPlan, removeSlotFromPlan, appendAudioToSlot } from '../services/voice/voicePlanStore.js';
 import { synthesizeSlotVoice, deletePlanDiskAudios } from '../services/voice/slotVoiceService.js';
 import {
     readExtraVoicePlanVersion,
     updateExtraVoiceSlot,
     removeSlotFromExtraVoicePlan,
+    appendAudioToExtraVoiceSlot,
 } from '../services/voice/extraVoiceStore.js';
 import {
     synthesizeExtraSlotVoice,
     deleteExtraPlanDiskAudios,
 } from '../services/voice/extraVoiceService.js';
+import { generateAudioId } from '../services/voice/audioPathCore.js';
+import { toAudioFetchUrl } from '../shared/audioBridge.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { IframeDialog, confirmWithDialog } from '../shared/IframeDialog.js';
 import { showToast } from '../shared/Toast.js';
@@ -36,7 +40,7 @@ export function ensureInlineVoiceCss(targetDoc = null) {
     link.id = INLINE_VOICE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=6`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=7`, baseHref).href;
     d.head.appendChild(link);
 }
 
@@ -81,7 +85,12 @@ export async function openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, sl
 
     ensureInlineImageCss(d);
     ensureInlineVoiceCss(d);
-    await voiceProfileStore.ready().catch(() => {});
+    await Promise.all([
+        voiceProfileStore.ready().catch(() => {}),
+        voiceIndexStore.ready().catch(() => {}),
+    ]);
+    // 同步当前聊天音声引用：旧引用若已失效，对应音频才能进入「未关联」候选供重新关联
+    await voiceIndexStore.syncCurrentChatVoices({ silent: true }).catch(() => {});
 
     const isExtra = Boolean(extraTarget && extraTarget.genName && extraTarget.extraVersionId !== undefined && extraTarget.extraVersionId !== null);
     const readTargetPlan = () => (isExtra
@@ -199,6 +208,20 @@ export async function openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, sl
                     </select>
                 </label>
             </div>
+            <div class="ccore-voice-audio-section">
+                <div class="ccore-voice-audio-head">
+                    <span class="ccore-voice-audio-title">已关联音频 <span data-role="linked-count"></span></span>
+                </div>
+                <div class="ccore-voice-audio-list" data-role="linked-list"></div>
+            </div>
+            <div class="ccore-voice-audio-section">
+                <div class="ccore-voice-audio-head">
+                    <span class="ccore-voice-audio-title">从「未关联」音声关联（可多选）</span>
+                    <input type="search" class="ccore-voice-audio-search" data-role="orphan-search" placeholder="搜索角色 / 文本 / 文件名">
+                    <button type="button" class="${btnCls}" data-act="link-audio" disabled>关联所选</button>
+                </div>
+                <div class="ccore-voice-audio-list" data-role="orphan-list"></div>
+            </div>
             <div class="ccore-voice-editor-hint">提示：跨语种配音时，<code>quote</code> 保持原语言用于定位正文，台词框可自由修改目标语种内容后点「保存并重合成」。</div>
         </div>
     `;
@@ -240,12 +263,14 @@ export async function openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, sl
             extraGenName: isExtra ? extraTarget.genName : '',
             ...(isExtra ? { extraVersionId: extraTarget.extraVersionId } : {}),
         };
+        // 兜底用最新槽位数据（弹窗打开期间可能已手动关联新音频）
+        const liveSlot = readTargetPlan()?.slots?.find(s => s && s.slotId === slotId) || slot;
         if (isExtra) {
-            await deleteExtraPlanDiskAudios([slot], excludeScope);
+            await deleteExtraPlanDiskAudios([liveSlot], excludeScope);
             removeSlotFromExtraVoicePlan(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId);
             extraTarget.onChanged?.();
         } else {
-            await deletePlanDiskAudios([slot], excludeScope);
+            await deletePlanDiskAudios([liveSlot], excludeScope);
             removeSlotFromPlan(mesId, outerSwipeId, planSwipeId, slotId);
         }
         notify(`已删除槽位 ${slotId}`, 'info');
@@ -349,6 +374,186 @@ export async function openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, sl
             ta.setSelectionRange(pos, pos);
         });
     });
+
+    // ── 音频关联：查看已关联音频 + 从「未关联」音声多选关联到当前槽位 ──
+    const linkedListEl = $q('[data-role="linked-list"]');
+    const linkedCountEl = $q('[data-role="linked-count"]');
+    const orphanListEl = $q('[data-role="orphan-list"]');
+    const orphanSearchEl = $q('[data-role="orphan-search"]');
+    const linkAudioBtn = $q('[data-act="link-audio"]');
+    const selectedOrphanPaths = new Set();
+    let orphanItemsByPath = new Map();
+
+    const readLiveSlot = () => readTargetPlan()?.slots?.find(s => s && s.slotId === slotId) || null;
+    const formatAudioDuration = (ms) => {
+        const n = Number(ms) || 0;
+        return n > 0 ? `${(n / 1000).toFixed(1)}s` : '时长未知';
+    };
+    const formatAudioTime = (ts) => {
+        const n = Number(ts) || 0;
+        if (n <= 0) return '';
+        try {
+            const dt = new Date(n);
+            const pad = (v) => String(v).padStart(2, '0');
+            return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+        } catch {
+            return '';
+        }
+    };
+
+    const renderLinkedAudios = () => {
+        if (!linkedListEl) return;
+        const live = readLiveSlot();
+        const audios = Array.isArray(live?.audios) ? live.audios : [];
+        if (linkedCountEl) linkedCountEl.textContent = `(${audios.length})`;
+        if (audios.length === 0) {
+            linkedListEl.innerHTML = '<div class="ccore-voice-audio-empty">该槽位尚未关联音频</div>';
+            return;
+        }
+        const activeId = String(live?.activeAudioId || '');
+        linkedListEl.innerHTML = audios.map((a) => {
+            const url = toAudioFetchUrl(a?.path || '');
+            const meta = `${a?.provider || 'fish'} · ${a?.format || 'mp3'} · ${formatAudioDuration(a?.durationMs)}`;
+            const activeBadge = a?.audioId === activeId ? ' · <b>当前激活</b>' : '';
+            return `
+                <div class="ccore-voice-audio-row">
+                    <div class="ccore-voice-audio-row-head">
+                        <span class="ccore-voice-audio-name">${escapeHtml(a?.audioId || '')}</span>
+                        <span class="ccore-voice-audio-meta">${escapeHtml(meta)}${activeBadge}</span>
+                    </div>
+                    ${url ? `<audio controls preload="none" src="${escapeHtml(url)}"></audio>` : ''}
+                    <div class="ccore-voice-audio-path">${escapeHtml(a?.path || '')}</div>
+                </div>
+            `;
+        }).join('');
+    };
+
+    const updateLinkAudioBtn = () => {
+        if (!linkAudioBtn) return;
+        const n = selectedOrphanPaths.size;
+        linkAudioBtn.disabled = n === 0;
+        linkAudioBtn.textContent = n > 0 ? `关联所选 (${n})` : '关联所选';
+    };
+
+    const renderOrphanList = () => {
+        if (!orphanListEl) return;
+        const allItems = voiceIndexStore.getAllVoiceIndexItems();
+        const orphans = allItems.filter(it => it && it.path && (!Array.isArray(it.refs) || it.refs.length === 0));
+        orphanItemsByPath = new Map(orphans.map(it => [it.path, it]));
+        for (const p of [...selectedOrphanPaths]) {
+            if (!orphanItemsByPath.has(p)) selectedOrphanPaths.delete(p);
+        }
+        const kw = String(orphanSearchEl?.value || '').trim().toLowerCase();
+        const filtered = kw
+            ? orphans.filter((it) => [it.voiceName, it.textPreview, it.path, it.provider, it.format].join(' ').toLowerCase().includes(kw))
+            : orphans;
+        if (orphans.length === 0) {
+            orphanListEl.innerHTML = '<div class="ccore-voice-audio-empty">暂无未关联音频（音声索引中的音频都已有归属）</div>';
+        } else if (filtered.length === 0) {
+            orphanListEl.innerHTML = '<div class="ccore-voice-audio-empty">没有匹配的未关联音频</div>';
+        } else {
+            orphanListEl.innerHTML = filtered.map((it) => {
+                const checked = selectedOrphanPaths.has(it.path) ? ' checked' : '';
+                const url = toAudioFetchUrl(it.path);
+                const created = formatAudioTime(it.createdAt);
+                const meta = `${it.provider || 'fish'} · ${it.format || 'mp3'} · ${formatAudioDuration(it.durationMs)}${created ? ` · ${created}` : ''}`;
+                return `
+                    <div class="ccore-voice-audio-row ccore-voice-audio-orphan">
+                        <div class="ccore-voice-audio-row-head">
+                            <input type="checkbox" class="ccore-voice-audio-check" data-path="${escapeHtml(it.path)}"${checked}>
+                            <span class="ccore-voice-audio-name">${escapeHtml(it.voiceName || '未标注角色')}</span>
+                            <span class="ccore-voice-audio-meta">${escapeHtml(meta)}</span>
+                        </div>
+                        ${it.textPreview ? `<div class="ccore-voice-audio-text">${escapeHtml(it.textPreview)}</div>` : ''}
+                        ${url ? `<audio controls preload="none" src="${escapeHtml(url)}"></audio>` : ''}
+                        <div class="ccore-voice-audio-path">${escapeHtml(it.path)}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+        updateLinkAudioBtn();
+    };
+
+    orphanListEl?.addEventListener('change', (e) => {
+        const target = e.target;
+        if (!target || typeof target.matches !== 'function' || !target.matches('input.ccore-voice-audio-check')) return;
+        const p = target.getAttribute('data-path') || '';
+        if (!p) return;
+        if (target.checked) selectedOrphanPaths.add(p);
+        else selectedOrphanPaths.delete(p);
+        updateLinkAudioBtn();
+    });
+    orphanSearchEl?.addEventListener('input', () => renderOrphanList());
+
+    linkAudioBtn?.addEventListener('click', async () => {
+        const paths = [...selectedOrphanPaths];
+        if (paths.length === 0) return;
+        const liveSlot = readLiveSlot();
+        if (!liveSlot) {
+            notify('未找到配音槽位，无法关联音频', 'error');
+            return;
+        }
+        const existingAudios = Array.isArray(liveSlot.audios) ? liveSlot.audios : [];
+        const existingPaths = new Set(existingAudios.map(a => String(a?.path || '')));
+        const existingIds = new Set(existingAudios.map(a => String(a?.audioId || '')));
+        const items = paths
+            .map(p => orphanItemsByPath.get(p))
+            .filter(it => it && it.path && !existingPaths.has(it.path));
+        if (items.length === 0) {
+            notify('所选音频已关联到该槽位或已失效', 'info');
+            renderOrphanList();
+            return;
+        }
+        if (linkAudioBtn) linkAudioBtn.disabled = true;
+        let linked = 0;
+        for (const it of items) {
+            let audioId = String(it.audioId || '').trim();
+            if (!audioId || existingIds.has(audioId)) audioId = generateAudioId('aud');
+            const record = {
+                audioId,
+                path: it.path,
+                format: it.format || 'mp3',
+                durationMs: Number(it.durationMs) > 0 ? Math.round(Number(it.durationMs)) : 0,
+                provider: it.provider || 'fish',
+                createdAt: Number(it.createdAt) > 0 ? Number(it.createdAt) : Date.now(),
+            };
+            const res = isExtra
+                ? appendAudioToExtraVoiceSlot(mesId, extraTarget.genName, outerSwipeId, extraTarget.extraVersionId, planSwipeId, slotId, record)
+                : appendAudioToSlot(mesId, outerSwipeId, planSwipeId, slotId, record);
+            if (!res) continue;
+            existingIds.add(audioId);
+            existingPaths.add(it.path);
+            selectedOrphanPaths.delete(it.path);
+            linked += 1;
+            await voiceIndexStore.recordSynthesizedAudio({
+                audioId,
+                path: it.path,
+                format: record.format,
+                durationMs: record.durationMs,
+                provider: record.provider,
+                voiceName: it.voiceName || '',
+                textPreview: it.textPreview || '',
+                createdAt: record.createdAt,
+            }, {
+                mesId,
+                outerSwipeId,
+                planSwipeId,
+                extraGenName: isExtra ? extraTarget.genName : '',
+                extraVersionId: isExtra ? extraTarget.extraVersionId : null,
+                slotId,
+                audioId,
+            }).catch(() => {});
+        }
+        if (isExtra && linked > 0) extraTarget.onChanged?.();
+        renderLinkedAudios();
+        renderOrphanList();
+        updateLinkAudioBtn();
+        if (linked > 0) notify(`已关联 ${linked} 条音频到槽位 ${slotId}`, 'success');
+        else notify('关联音频失败（槽位可能已被删除）', 'error');
+    });
+
+    renderLinkedAudios();
+    renderOrphanList();
 
     const readDraftFromForm = () => {
         const nextVoiceId = String(voiceSel?.value || '').trim();

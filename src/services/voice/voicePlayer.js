@@ -234,14 +234,13 @@ function waitGap(ms, myToken) {
 
 /**
  * 视口跟读：决定下一个要播放的句子下标。
- * - 起始（lastPlayed<0）：只等自然目标 i 可见，不重锚；
- * - 顺序继续：自然下一句 i 可见 → 返回 i；
+ * - 顺序继续：自然目标 i 在视口内可见 → 返回 i；
  * - 往下滚过 i（视口第一条 > i）→ 重锚到视口第一条；
  * - 相对「上一句开播时视口第一条 baselineTop」往上滚动（top < baselineTop）→ 重锚到视口第一条；
  * - 其余（视口没动）→ 继续等 i 可见，绝不重读已播过的句子。
  * 取消返回 -1。
  */
-function resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken) {
+function resolveNextTarget(probe, slotIds, i, baselineTop, myToken) {
     return new Promise((resolve) => {
         if (myToken !== sequenceToken) {
             resolve(-1);
@@ -263,8 +262,8 @@ function resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken) 
                 return;
             }
             const top = probe.findFirstVisibleIndex(0);
-            if (lastPlayed >= 0 && top >= 0) {
-                // 往下滚过自然下一句 → 重锚到新视口第一条
+            if (top >= 0) {
+                // 往下滚过自然目标 → 重锚到新视口第一条
                 if (top > i) {
                     finish(top);
                     return;
@@ -300,12 +299,15 @@ function enterViewportWait(myToken, waitingSlotId) {
 }
 
 /**
- * 等待番外生成状态变化（合成完成/批次结束等）；取消时立即 resolve(false)。
+ * 等待番外生成状态变化（合成完成/批次结束等）或视口滚动到其他槽位；
+ * 取消时立即 resolve(false)。
  * @param {(cb: Function) => Function} subscribeStateFn 订阅生成状态事件，返回取消订阅
  * @param {number} myToken
+ * @param {Object|null} [probe] 视口探针（仅在视口跟读启用且探针可用时传入）
+ * @param {number} [currentIndex] 当前等待的槽位下标
  * @returns {Promise<boolean>}
  */
-function waitForExtraGenChange(subscribeStateFn, myToken) {
+function waitForExtraGenChange(subscribeStateFn, myToken, probe = null, currentIndex = -1) {
     return new Promise((resolve) => {
         if (myToken !== sequenceToken || typeof subscribeStateFn !== 'function') {
             resolve(false);
@@ -313,15 +315,29 @@ function waitForExtraGenChange(subscribeStateFn, myToken) {
         }
         let settled = false;
         let unsubscribe = () => {};
+        let unsubViewport = () => {};
         const entry = {};
         const finish = (ok) => {
             if (settled) return;
             settled = true;
             try { unsubscribe(); } catch { /* 忽略 */ }
+            try { unsubViewport(); } catch { /* 忽略 */ }
             generationWaiters.delete(entry);
             resolve(ok);
         };
         unsubscribe = subscribeStateFn(() => finish(true));
+        if (probe && typeof probe.onChange === 'function') {
+            // 用户滚去别的句子：不再死等当前句合成，交给主循环重新按视口选目标
+            unsubViewport = probe.onChange(() => {
+                if (settled) return;
+                if (myToken !== sequenceToken) {
+                    finish(false);
+                    return;
+                }
+                const top = probe.findFirstVisibleIndex(0);
+                if (top >= 0 && top !== Number(currentIndex)) finish(true);
+            });
+        }
         entry.cancel = () => finish(false);
         generationWaiters.add(entry);
         if (myToken !== sequenceToken) finish(false);
@@ -509,14 +525,13 @@ export async function playFloorSequence({
 
     try {
         let i = startIdx;
-        let lastPlayed = -1;
         let baselineTop = -1;
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
             // 视口跟读：默认按视口决定下一句；关闭或探针不可用时连续顺序播放
             if (viewportFollow && probe.canProbe()) {
-                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken);
+                const resolved = await resolveNextTarget(probe, slotIds, i, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
                 const topAtPlay = probe.findFirstVisibleIndex(0);
@@ -579,7 +594,6 @@ export async function playFloorSequence({
                 const okWait = await waitGap(gapMs, myToken);
                 if (!okWait) return false;
             }
-            lastPlayed = i;
             i += 1;
         }
         return true;
@@ -591,7 +605,7 @@ export async function playFloorSequence({
 }
 
 /**
- * 番外按视口连播：仅顺序播放已生成的配音（不触发 TTS 消耗）；视口外等待滚动。
+ * 番外按视口连播：仅播放已生成的配音（不触发 TTS 消耗）；未生成且正在排队生成时等待生成后继续，视口外等待滚动。
  */
 export async function playExtraVoiceSequence({
     mesId,
@@ -666,13 +680,12 @@ export async function playExtraVoiceSequence({
 
     try {
         let i = startIdx;
-        let lastPlayed = -1;
         let baselineTop = -1;
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
             if (viewportFollow && probe.canProbe()) {
-                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken);
+                const resolved = await resolveNextTarget(probe, slotIds, i, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
                 const topAtPlay = probe.findFirstVisibleIndex(0);
@@ -686,12 +699,13 @@ export async function playExtraVoiceSequence({
             const audios = Array.isArray(slot.audios) ? slot.audios : [];
             const activeAudio = audios.find(a => a.audioId === slot.activeAudioId) || audios[audios.length - 1] || null;
             if (!activeAudio?.path) {
-                // 该句尚未生成：合成失败直接跳过；若该番外正在排队生成，则等待生成状态变化后重试；否则跳过
+                // 该句尚未生成：合成失败直接跳过；若该番外正在排队生成，则等待生成状态变化（或用户滚到其他句子）后重试；否则跳过
                 const slotState = typeof getSlotStateFn === 'function' ? getSlotStateFn(slot.slotId) : null;
                 if (slotState?.status === 'error') { i += 1; continue; }
                 const batchRunning = typeof getBatchStateFn === 'function' && Boolean(getBatchStateFn()?.running);
                 if (batchRunning && typeof subscribeStateFn === 'function') {
-                    await waitForExtraGenChange(subscribeStateFn, myToken);
+                    const waitProbe = (viewportFollow && probe.canProbe()) ? probe : null;
+                    await waitForExtraGenChange(subscribeStateFn, myToken, waitProbe, i);
                     if (myToken !== sequenceToken) return false;
                     continue;
                 }
@@ -744,7 +758,6 @@ export async function playExtraVoiceSequence({
                 const okWait = await waitGap(gapMs, myToken);
                 if (!okWait) return false;
             }
-            lastPlayed = i;
             i += 1;
         }
         return true;
