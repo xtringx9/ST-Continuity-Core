@@ -12,12 +12,12 @@ import { resolveSlotsToParagraphTargets } from './sentenceMatcherCore.js';
 import {
     getExtraActiveVoicePlan,
     switchExtraVoiceSlotActiveAudio,
-    readExtraVoicePlanVersion,
 } from './extraVoiceStore.js';
 import {
     getExtraVoiceSlotRuntimeState,
     abortExtraVoiceSlotSynthesis,
     synthesizeExtraSlotVoice,
+    buildExtraVoiceSequenceHooks,
 } from './extraVoiceService.js';
 import { isSlotVoiceConfigured } from './slotVoiceService.js';
 import {
@@ -125,9 +125,9 @@ function buildExtraSlotPill({ targetDoc, slot, ctx, runtime, pbState, onPlanChan
                 planSwipeId,
                 slotId,
                 audio: activeAudio,
-                readPlanFn: () => readExtraVoicePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
                 sourceText,
                 viewport: { targetDoc, containerEl },
+                ...buildExtraVoiceSequenceHooks(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
             });
         }, isPlaying ? 'is-playing' : ''));
 

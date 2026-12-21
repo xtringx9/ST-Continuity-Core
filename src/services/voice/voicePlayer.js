@@ -24,6 +24,7 @@ let sequenceToken = 0;
 let gapTimer = null;
 let volumeListenerBound = false;
 const viewportWaiters = new Set();
+const generationWaiters = new Set();
 
 let sequenceState = {
     active: false,
@@ -155,6 +156,10 @@ export function stopPlayback() {
         try { waiter.cancel(); } catch { /* 忽略 */ }
     }
     viewportWaiters.clear();
+    for (const waiter of [...generationWaiters]) {
+        try { waiter.cancel(); } catch { /* 忽略 */ }
+    }
+    generationWaiters.clear();
     sequenceState = {
         active: false,
         mesId: null,
@@ -229,13 +234,14 @@ function waitGap(ms, myToken) {
 
 /**
  * 视口跟读：决定下一个要播放的句子下标。
- * - 自然下一句 i 可见 → 返回 i（顺序继续）；
- * - 起始（lastPlayed<0）只等 i 可见，不重锚到别处；
- * - 已播过 lastPlayed 后：视口第一条若跳到 i 之后（往下滚过头）或 lastPlayed 之前（往上滚回头），
- *   重锚到该视口第一条；否则继续等 i 可见。
+ * - 起始（lastPlayed<0）：只等自然目标 i 可见，不重锚；
+ * - 顺序继续：自然下一句 i 可见 → 返回 i；
+ * - 往下滚过 i（视口第一条 > i）→ 重锚到视口第一条；
+ * - 相对「上一句开播时视口第一条 baselineTop」往上滚动（top < baselineTop）→ 重锚到视口第一条；
+ * - 其余（视口没动）→ 继续等 i 可见，绝不重读已播过的句子。
  * 取消返回 -1。
  */
-function resolveNextTarget(probe, slotIds, i, lastPlayed, myToken) {
+function resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken) {
     return new Promise((resolve) => {
         if (myToken !== sequenceToken) {
             resolve(-1);
@@ -256,25 +262,21 @@ function resolveNextTarget(probe, slotIds, i, lastPlayed, myToken) {
                 finish(-1);
                 return;
             }
+            const top = probe.findFirstVisibleIndex(0);
+            if (lastPlayed >= 0 && top >= 0) {
+                // 往下滚过自然下一句 → 重锚到新视口第一条
+                if (top > i) {
+                    finish(top);
+                    return;
+                }
+                // 相对上一句开播时向上滚动切换了视口 → 从新视口第一条重读
+                if (baselineTop >= 0 && top < baselineTop) {
+                    finish(top);
+                    return;
+                }
+            }
             if (probe.isVisible(i)) {
                 finish(i);
-                return;
-            }
-            const top = probe.findFirstVisibleIndex(0);
-            if (top < 0) {
-                enterViewportWait(myToken, slotIds[i]);
-                return;
-            }
-            if (lastPlayed < 0) {
-                enterViewportWait(myToken, slotIds[i]);
-                return;
-            }
-            if (top > i) {
-                finish(top);
-                return;
-            }
-            if (top < lastPlayed) {
-                finish(top);
                 return;
             }
             enterViewportWait(myToken, slotIds[i]);
@@ -295,6 +297,35 @@ function enterViewportWait(myToken, waitingSlotId) {
         waitingSlotId: String(waitingSlotId || ''),
     };
     emitPlaybackChanged();
+}
+
+/**
+ * 等待番外生成状态变化（合成完成/批次结束等）；取消时立即 resolve(false)。
+ * @param {(cb: Function) => Function} subscribeStateFn 订阅生成状态事件，返回取消订阅
+ * @param {number} myToken
+ * @returns {Promise<boolean>}
+ */
+function waitForExtraGenChange(subscribeStateFn, myToken) {
+    return new Promise((resolve) => {
+        if (myToken !== sequenceToken || typeof subscribeStateFn !== 'function') {
+            resolve(false);
+            return;
+        }
+        let settled = false;
+        let unsubscribe = () => {};
+        const entry = {};
+        const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            try { unsubscribe(); } catch { /* 忽略 */ }
+            generationWaiters.delete(entry);
+            resolve(ok);
+        };
+        unsubscribe = subscribeStateFn(() => finish(true));
+        entry.cancel = () => finish(false);
+        generationWaiters.add(entry);
+        if (myToken !== sequenceToken) finish(false);
+    });
 }
 
 /**
@@ -382,6 +413,10 @@ export async function toggleExtraPlayback({
     readPlanFn,
     sourceText = '',
     viewport = null,
+    getBatchStateFn = null,
+    subscribeStateFn = null,
+    isSlotConfiguredFn = null,
+    getSlotStateFn = null,
 }) {
     if (!audio?.path || !audio?.audioId) return false;
     const targetKey = makePlaybackKey({ mesId, outerSwipeId, planSwipeId, slotId, audioId: audio.audioId, extraGenName: genName, extraVersionId });
@@ -398,6 +433,10 @@ export async function toggleExtraPlayback({
         readPlanFn,
         sourceText,
         viewport,
+        getBatchStateFn,
+        subscribeStateFn,
+        isSlotConfiguredFn,
+        getSlotStateFn,
     });
 }
 
@@ -471,14 +510,17 @@ export async function playFloorSequence({
     try {
         let i = startIdx;
         let lastPlayed = -1;
+        let baselineTop = -1;
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
             // 视口跟读：默认按视口决定下一句；关闭或探针不可用时连续顺序播放
             if (viewportFollow && probe.canProbe()) {
-                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, myToken);
+                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
+                const topAtPlay = probe.findFirstVisibleIndex(0);
+                if (topAtPlay >= 0) baselineTop = topAtPlay;
             }
 
             const latestPlan = readVoicePlanVersion(mesId, outerSwipeId, planSwipeId);
@@ -562,6 +604,10 @@ export async function playExtraVoiceSequence({
     paragraphs = null,
     startSlotId = '',
     viewport = null,
+    isSlotConfiguredFn = null,
+    getBatchStateFn = null,
+    subscribeStateFn = null,
+    getSlotStateFn = null,
 } = {}) {
     const plan = typeof readPlanFn === 'function' ? readPlanFn() : null;
     const allSlots = Array.isArray(plan?.slots) ? plan.slots : [];
@@ -569,8 +615,19 @@ export async function playExtraVoiceSequence({
         ? paragraphs
         : splitPlainTextToParagraphs(String(sourceText || ''));
     const orderedSlots = sortVoiceSlotsByReadingOrder(allSlots, resolvedParas);
-    const slots = orderedSlots.filter(s => Array.isArray(s?.audios) && s.audios.length > 0);
+    // 连播序列 = 已有音频的槽位 + 已配声线但尚未生成的槽位（便于边生成边连播；未配声线的槽位不在序列内）
+    const slots = orderedSlots.filter(s => {
+        if (!s) return false;
+        if (Array.isArray(s.audios) && s.audios.length > 0) return true;
+        return typeof isSlotConfiguredFn === 'function' ? Boolean(isSlotConfiguredFn(s)) : false;
+    });
     if (slots.length === 0) {
+        showToast('当前番外尚无已合成的配音，可先点击「全部排队生成」或单句播放合成', 'info');
+        return false;
+    }
+    const hasAnyAudio = slots.some(s => Array.isArray(s.audios) && s.audios.length > 0);
+    const batchRunningAtStart = typeof getBatchStateFn === 'function' && Boolean(getBatchStateFn()?.running);
+    if (!hasAnyAudio && !batchRunningAtStart) {
         showToast('当前番外尚无已合成的配音，可先点击「全部排队生成」或单句播放合成', 'info');
         return false;
     }
@@ -610,13 +667,16 @@ export async function playExtraVoiceSequence({
     try {
         let i = startIdx;
         let lastPlayed = -1;
+        let baselineTop = -1;
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
             if (viewportFollow && probe.canProbe()) {
-                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, myToken);
+                const resolved = await resolveNextTarget(probe, slotIds, i, lastPlayed, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
+                const topAtPlay = probe.findFirstVisibleIndex(0);
+                if (topAtPlay >= 0) baselineTop = topAtPlay;
             }
 
             const latestPlan = typeof readPlanFn === 'function' ? readPlanFn() : plan;
@@ -625,7 +685,19 @@ export async function playExtraVoiceSequence({
 
             const audios = Array.isArray(slot.audios) ? slot.audios : [];
             const activeAudio = audios.find(a => a.audioId === slot.activeAudioId) || audios[audios.length - 1] || null;
-            if (!activeAudio?.path) { i += 1; continue; }
+            if (!activeAudio?.path) {
+                // 该句尚未生成：合成失败直接跳过；若该番外正在排队生成，则等待生成状态变化后重试；否则跳过
+                const slotState = typeof getSlotStateFn === 'function' ? getSlotStateFn(slot.slotId) : null;
+                if (slotState?.status === 'error') { i += 1; continue; }
+                const batchRunning = typeof getBatchStateFn === 'function' && Boolean(getBatchStateFn()?.running);
+                if (batchRunning && typeof subscribeStateFn === 'function') {
+                    await waitForExtraGenChange(subscribeStateFn, myToken);
+                    if (myToken !== sequenceToken) return false;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
             const url = toAudioFetchUrl(activeAudio.path);
             if (!url) { i += 1; continue; }
 

@@ -78,7 +78,34 @@ export function stopExtraVoiceSequence() {
     emitExtraVoiceState({ type: 'sequence-stop' });
 }
 
-export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, { sourceText = '', viewport = null } = {}) {
+/**
+ * 构建番外连播的动态数据钩子：读最新方案、批量生成状态、生成状态事件订阅（边生成边连播等待）、
+ * 以及「槽位是否已配声线」判定（用于把未生成的已配声线槽位纳入连播序列）。
+ */
+export function buildExtraVoiceSequenceHooks(mesId, genName, outerSwipeId, extraVersionId, planSwipeId) {
+    return {
+        readPlanFn: () => readExtraVoicePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
+        getBatchStateFn: () => getExtraVoiceBatchState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
+        subscribeStateFn: (cb) => {
+            const handler = (ev) => {
+                const d = ev?.detail;
+                if (!d || d.type === 'sequence-stop') return;
+                if (Number(d.mesId) !== Number(mesId)) return;
+                if (String(d.genName || '') !== String(genName || '')) return;
+                if (String(d.outerSwipeId ?? '') !== String(outerSwipeId ?? '')) return;
+                if (String(d.extraVersionId ?? '') !== String(extraVersionId ?? '')) return;
+                if (d.planSwipeId !== undefined && d.planSwipeId !== null && Number(d.planSwipeId) !== Number(planSwipeId)) return;
+                cb();
+            };
+            window.addEventListener(EXTRA_VOICE_STATE_EVENT, handler);
+            return () => window.removeEventListener(EXTRA_VOICE_STATE_EVENT, handler);
+        },
+        isSlotConfiguredFn: (slot) => isSlotVoiceConfigured(slot, configManager.getVoiceConfig()),
+        getSlotStateFn: (slotId) => getExtraVoiceSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId),
+    };
+}
+
+export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, { sourceText = '', viewport = null, startSlotId = '' } = {}) {
     return playExtraVoiceSequence({
         mesId,
         genName,
@@ -87,7 +114,8 @@ export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVe
         planSwipeId,
         sourceText,
         viewport,
-        readPlanFn: () => readExtraVoicePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
+        startSlotId,
+        ...buildExtraVoiceSequenceHooks(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
     });
 }
 
