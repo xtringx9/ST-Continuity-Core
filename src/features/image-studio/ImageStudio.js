@@ -27,6 +27,7 @@ import { initImageCharacters, refreshImageCharacters, setImageCharacterDetailTab
 import { initImageOutfits, refreshImageOutfits } from './ImageOutfits.js';
 import { initVoiceManager, refreshVoiceManager } from './VoiceManager.js';
 import voiceIndexStore from '../../singleton/voiceIndexStore.js';
+import { deleteAudio, listAudioFilesOnDisk } from '../../shared/audioBridge.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
@@ -629,6 +630,7 @@ function bindToolbox() {
     }
 
     bindEditorDropzone();
+    bindVoiceMaintenanceTools();
 }
 
 /* ============ 解析结果 → 添加为预设 ============ */
@@ -1359,6 +1361,105 @@ function showToolsResult(el, message, isError) {
     if (!el) return;
     el.textContent = message;
     el.className = 'np-tools-result' + (isError ? ' error' : '');
+}
+
+/**
+ * 绑定「音声维护」工具按钮：补录音声索引角色ID / 扫描并清理磁盘未关联音声。
+ */
+function bindVoiceMaintenanceTools() {
+    const backfillBtn = doc.getElementById('np-voice-backfill-charid');
+    if (backfillBtn) {
+        backfillBtn.addEventListener('click', async () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            try {
+                const res = await voiceIndexStore.backfillVoiceIndexCharIds();
+                const msg = `已补录音声索引角色ID：更新 ${res.filled} 条引用（共 ${res.total} 条）。`;
+                if (resultEl) showToolsResult(resultEl, msg, false);
+                showToast(doc, msg, 'success');
+            } catch (err) {
+                const msg = `补录失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, msg, true);
+                showToast(doc, msg, 'error');
+            }
+        });
+    }
+
+    const scanBtn = doc.getElementById('np-voice-scan-orphans');
+    if (scanBtn) {
+        let scanAbort = null;
+        const defaultLabel = scanBtn.textContent || '扫描未关联音声（磁盘）';
+        scanBtn.addEventListener('click', async () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            // 扫描进行中再次点击 = 停止
+            if (scanAbort) {
+                const controllerToStop = scanAbort;
+                scanAbort = null;
+                scanBtn.textContent = defaultLabel;
+                controllerToStop.abort();
+                return;
+            }
+            const controller = new AbortController();
+            scanAbort = controller;
+            scanBtn.textContent = '停止扫描';
+            try {
+                if (resultEl) showToolsResult(resultEl, '正在扫描 user/files 下的音声文件（ST Data Maid 需遍历聊天，可再次点击按钮停止）…', false);
+                const diskFiles = await listAudioFilesOnDisk({ signal: controller.signal });
+                if (controller.signal.aborted) return;
+                const indexedItems = voiceIndexStore.getAllVoiceIndexItems();
+                const indexed = new Set(indexedItems.map(it => String(it?.path || '').split('/').pop()));
+                const orphans = diskFiles.filter(f => !indexed.has(String(f)));
+                if (diskFiles.length === 0) {
+                    const msg = `未从 ST Data Maid 获取到 ccore_aud_* 文件（该接口返回了空的文件列表）；音声索引现有 ${indexedItems.length} 条。`;
+                    if (resultEl) showToolsResult(resultEl, msg, true);
+                    showToast(doc, '未获取到磁盘音声列表', 'warning');
+                    return;
+                }
+                const summary = `磁盘 ccore_aud_* 共 ${diskFiles.length} 个，音声索引 ${indexedItems.length} 条`;
+                if (orphans.length === 0) {
+                    const msg = `${summary}；未发现磁盘未关联音声（磁盘文件均已在索引内）。`;
+                    if (resultEl) showToolsResult(resultEl, msg, false);
+                    showToast(doc, '未发现未关联音声', 'info');
+                    return;
+                }
+                const list = orphans.map(f => `user/files/${f}`).join('；');
+                if (resultEl) showToolsResult(resultEl, `${summary}，发现 ${orphans.length} 个未关联音声：${list}`, false);
+                const ok = await confirmWithDialog(doc, {
+                    title: '删除未关联音声',
+                    message: `${summary}。发现 ${orphans.length} 个未关联（磁盘上有但音声索引未记录）音频，是否全部删除？`,
+                    hint: list,
+                    confirmText: '全部删除',
+                });
+                if (!ok) return;
+                let deleted = 0;
+                for (const f of orphans) {
+                    try {
+                        await deleteAudio(`user/files/${f}`);
+                        deleted += 1;
+                    } catch { /* 忽略 */ }
+                }
+                const msg = `已删除 ${deleted}/${orphans.length} 个未关联音声。`;
+                if (resultEl) showToolsResult(resultEl, msg, deleted < orphans.length);
+                showToast(doc, msg, deleted === orphans.length ? 'success' : 'warning');
+            } catch (err) {
+                if (err?.name === 'AbortError') {
+                    // 已有新扫描在跑时忽略旧的中断回调，避免覆盖新结果
+                    if (scanAbort) return;
+                    const msg = '已停止扫描。';
+                    if (resultEl) showToolsResult(resultEl, msg, false);
+                    showToast(doc, '已停止扫描', 'info');
+                    return;
+                }
+                const msg = `扫描失败：${err?.message || err}`;
+                if (resultEl) showToolsResult(resultEl, msg, true);
+                showToast(doc, msg, 'error');
+            } finally {
+                if (scanAbort === controller) {
+                    scanAbort = null;
+                    scanBtn.textContent = defaultLabel;
+                }
+            }
+        });
+    }
 }
 
 /* ============ 渲染 ============ */

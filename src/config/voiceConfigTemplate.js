@@ -76,6 +76,7 @@ export const DEFAULT_VOICE_CONFIG = {
         volume: 1.0,
         gapMs: 250,
         autoRender: true,
+        viewportFollow: true,
     },
 };
 
@@ -263,6 +264,9 @@ export function normalizeVoiceConfig(raw) {
             autoRender: typeof rawPlayback.autoRender === 'boolean'
                 ? rawPlayback.autoRender
                 : d.playback.autoRender,
+            viewportFollow: typeof rawPlayback.viewportFollow === 'boolean'
+                ? rawPlayback.viewportFollow
+                : d.playback.viewportFollow,
         },
     };
 }

@@ -171,6 +171,29 @@ export async function verifyAudios(paths = []) {
 }
 
 /**
+ * 通过 SillyTavern 原生 Data Maid 报告列出 user/files 下的配音音频文件名（ccore_aud_*）。
+ * 说明：Data Maid 会把未被 ST 自身引用的 user/files 文件视为 loose 文件，因此可拿到磁盘上全部 ccore_aud_* 文件名；
+ * 不依赖本扩展的服务端插件。返回文件名（basename）数组。
+ * @returns {Promise<string[]>}
+ */
+export async function listAudioFilesOnDisk({ signal } = {}) {
+    const response = await fetch('/api/data-maid/report', {
+        method: 'POST',
+        headers: getRequestHeaders(),
+        body: JSON.stringify({}),
+        signal,
+    });
+    if (!response.ok) {
+        throw new Error(`ST Data Maid 接口不可用（HTTP ${response.status}）`);
+    }
+    const data = await response.json().catch(() => ({}));
+    const files = Array.isArray(data?.report?.files) ? data.report.files : [];
+    return files
+        .map((it) => String(it?.name || '').trim())
+        .filter((name) => name && name.startsWith(AUDIO_FILE_PREFIX));
+}
+
+/**
  * 从 ST 服务端读取已落盘音频原始 Blob
  * @param {string} rawPath
  * @returns {Promise<{ blob: Blob, size: number, type: string }>}

@@ -450,7 +450,7 @@ function createInlineMenu(triggerButton, mesId) {
                 icon: seqPlaying ? 'fa-stop' : 'fa-headphones',
                 title: seqPlaying
                     ? '停止连播配音'
-                    : `连播本楼已生成配音 (${synthCount} 句)`,
+                    : `按视口连播本楼配音 (${synthCount} 句，滚动到对应段落自动继续)`,
                 needAsync: false,
             });
         }

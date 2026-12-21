@@ -12,6 +12,7 @@ import { resolveSlotsToParagraphTargets } from './sentenceMatcherCore.js';
 import {
     getExtraActiveVoicePlan,
     switchExtraVoiceSlotActiveAudio,
+    readExtraVoicePlanVersion,
 } from './extraVoiceStore.js';
 import {
     getExtraVoiceSlotRuntimeState,
@@ -22,7 +23,7 @@ import { isSlotVoiceConfigured } from './slotVoiceService.js';
 import {
     getPlaybackState,
     makePlaybackKey,
-    togglePlaySlotAudio,
+    toggleExtraPlayback,
 } from './voicePlayer.js';
 import { ensureInlineImageCss } from '../../ui/imageSlotEditorModal.js';
 import { ensureInlineVoiceCss, openVoiceSlotEditor } from '../../ui/voiceSlotEditorModal.js';
@@ -50,7 +51,7 @@ function makeBtn(targetDoc, iconClass, title, onClick, extraClass = '') {
 }
 
 function buildExtraSlotPill({ targetDoc, slot, ctx, runtime, pbState, onPlanChanged }) {
-    const { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, sourceText } = ctx;
+    const { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, sourceText, containerEl } = ctx;
     const slotId = slot.slotId;
     const audios = Array.isArray(slot.audios) ? slot.audios : [];
     const activeAudio = audios.length > 0
@@ -116,7 +117,18 @@ function buildExtraSlotPill({ targetDoc, slot, ctx, runtime, pbState, onPlanChan
     } else if (activeAudio) {
         const durText = activeAudio.durationMs > 0 ? ` (${(activeAudio.durationMs / 1000).toFixed(1)}s)` : '';
         pill.appendChild(makeBtn(targetDoc, isPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play', isPlaying ? `${speakerPrefix}暂停` : `${speakerPrefix}播放${durText}`, () => {
-            togglePlaySlotAudio({ mesId, outerSwipeId, planSwipeId, slotId, audio: activeAudio, extraGenName: genName, extraVersionId });
+            toggleExtraPlayback({
+                mesId,
+                genName,
+                outerSwipeId,
+                extraVersionId,
+                planSwipeId,
+                slotId,
+                audio: activeAudio,
+                readPlanFn: () => readExtraVoicePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
+                sourceText,
+                viewport: { targetDoc, containerEl },
+            });
         }, isPlaying ? 'is-playing' : ''));
 
         if (audios.length > 1) {
@@ -276,7 +288,12 @@ export function renderExtraInlineVoicesInContainer(targetDoc, containerEl, {
         grouped.get(t.paraIndex).push(t);
     }
 
-    const ctx = { mesId, genName, outerSwipeId, extraVersionId, planSwipeId: active.planSwipeId, sourceText };
+    // 视口容器必须是滚动容器（#extras-reader-body），而不是内容根 (.ccore-article)，
+    // 否则 article rect 覆盖全部内容，视口相交判断会失效。
+    const scrollViewportEl = containerEl.closest?.('.extras-body-scroll')
+        || targetDoc.getElementById?.('extras-reader-body')
+        || containerEl;
+    const ctx = { mesId, genName, outerSwipeId, extraVersionId, planSwipeId: active.planSwipeId, sourceText, containerEl: scrollViewportEl };
     for (const [pIdx, entries] of grouped.entries()) {
         const paragraph = paraByIndex.get(pIdx) || null;
         entries.sort((a, b) => ((b.range?.end ?? -1) - (a.range?.end ?? -1)));

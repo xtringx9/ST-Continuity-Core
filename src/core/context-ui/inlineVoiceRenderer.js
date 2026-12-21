@@ -33,7 +33,7 @@ import {
     VOICE_PLAYBACK_EVENT,
     getPlaybackState,
     makePlaybackKey,
-    togglePlaySlotAudio,
+    toggleFloorPlayback,
 } from '../../services/voice/voicePlayer.js';
 import { ensureInlineVoiceCss, openVoiceSlotEditor } from '../../ui/voiceSlotEditorModal.js';
 import { debugLog } from '../../utils/logger.js';
@@ -242,7 +242,7 @@ function buildInlineSlotPill({ slot, slotMeta, runtime, pbState }) {
             ? `${speakerPrefix}暂停`
             : (isPaused ? `${speakerPrefix}继续播放${durText}` : `${speakerPrefix}播放${durText}`);
         pill.appendChild(makeVoiceIconBtn(icon, playTitle, () => {
-            togglePlaySlotAudio({ mesId, outerSwipeId, planSwipeId, slotId, audio: activeAudio });
+            toggleFloorPlayback({ mesId, outerSwipeId, planSwipeId, slotId, audio: activeAudio });
         }, isPlaying ? 'is-playing' : ''));
 
         if (audios.length > 1) {

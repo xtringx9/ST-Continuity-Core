@@ -78,7 +78,7 @@ export function stopExtraVoiceSequence() {
     emitExtraVoiceState({ type: 'sequence-stop' });
 }
 
-export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, { sourceText = '' } = {}) {
+export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, { sourceText = '', viewport = null } = {}) {
     return playExtraVoiceSequence({
         mesId,
         genName,
@@ -86,6 +86,7 @@ export function playExtraVoicePlanSequence(mesId, genName, outerSwipeId, extraVe
         extraVersionId,
         planSwipeId,
         sourceText,
+        viewport,
         readPlanFn: () => readExtraVoicePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId),
     });
 }

@@ -1584,6 +1584,7 @@ function pruneScrollMap() {
 function selectEntry(key, versionIndex = null) {
     const entry = entries.find((e) => e.key === key);
     if (!entry) return;
+    stopExtraVoiceSequence();
     saveScrollPos();
     if (versionIndex !== null) entry.index = versionIndex;
     selectedKey = key;
@@ -1823,9 +1824,9 @@ function renderReader(entry) {
         } else if (isCurrentChat && voiceSlots.length > 0) {
             voiceSeqBtn.hidden = false;
             voiceSeqBtn.disabled = voiceSynthCount === 0;
-            voiceSeqBtn.textContent = `连播配音 (${voiceSynthCount})`;
+            voiceSeqBtn.textContent = `视口连播 (${voiceSynthCount})`;
             voiceSeqBtn.title = voiceSynthCount > 0
-                ? `按顺序连播当前番外已生成的 ${voiceSynthCount} 句配音`
+                ? `按视口连播当前番外已生成的 ${voiceSynthCount} 句配音（滚动到对应段落自动继续）`
                 : '当前配音方案暂无已合成的音频，请先点击「全部排队生成」或单句播放';
         } else {
             voiceSeqBtn.hidden = true;
@@ -2651,6 +2652,7 @@ function runFilterTest() {
 function switchVersion(delta) {
     const entry = getCurrentEntry();
     if (!entry) return;
+    stopExtraVoiceSequence();
     const next = entry.index + delta;
     if (next < 0 || next >= entry.versions.length) return;
     saveScrollPos();
@@ -3270,7 +3272,10 @@ function onExtraVoiceSequenceClick() {
         stopExtraVoiceSequence();
         return;
     }
-    playExtraVoicePlanSequence(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, { sourceText: version.text });
+    playExtraVoicePlanSequence(entry.mesId, entry.genName, entry.outer, version.id, active.planSwipeId, {
+        sourceText: version.text,
+        viewport: { targetDoc: doc, containerEl: bodyEl },
+    });
 }
 
 async function onExtraGenerateEmptyImagesClick() {

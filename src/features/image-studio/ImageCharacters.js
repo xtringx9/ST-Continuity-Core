@@ -75,6 +75,7 @@ import { errorLog } from '../../utils/logger.js';
 import configManager from '../../singleton/configManager.js';
 import { resolveEffectiveVoiceTargetLanguage } from '../../config/voiceConfigTemplate.js';
 import voiceProfileStore, { VOICE_PROFILES_EVENT } from '../../singleton/voiceProfileStore.js';
+import voiceIndexStore from '../../singleton/voiceIndexStore.js';
 import {
     createVoiceId,
     normalizeVoiceEntry,
@@ -1511,6 +1512,7 @@ function renderCharacterDetail() {
                     <div class="form-group form-full-width" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <button type="button" class="btn-secondary" data-act="voice-preview" style="width:auto;">试听此声线</button>
                         <a class="btn-secondary" data-voice="preview-download" style="display:none;width:auto;text-decoration:none;" download>下载</a>
+                        <button type="button" class="btn-secondary" data-act="voice-preview-delete" style="display:none;width:auto;">删除测试音频</button>
                         <span class="prompts-hint" data-voice="preview-status" style="margin:0;"></span>
                     </div>
                     <div class="form-group form-full-width">
@@ -1692,6 +1694,7 @@ function renderCharacterDetail() {
             const statusEl = detailEl.querySelector('[data-voice="preview-status"]');
             const audioEl = detailEl.querySelector('[data-voice="preview-audio"]');
             const dlLink = detailEl.querySelector('[data-voice="preview-download"]');
+            const delBtn = detailEl.querySelector('[data-act="voice-preview-delete"]');
             const cfg = configManager.getVoiceConfig();
             if (!cfg?.fish?.apiKey) {
                 showToast(doc, '请先在「生成任务 → 配音 → 引擎」填写 Fish Audio API Key', 'warning');
@@ -1706,7 +1709,9 @@ function renderCharacterDetail() {
             if (statusEl) statusEl.textContent = '正在合成试听音频…';
             try {
                 if (voicePreviewAudioPath) {
-                    await deleteAudio(voicePreviewAudioPath).catch(() => {});
+                    const prevPreviewPath = voicePreviewAudioPath;
+                    await deleteAudio(prevPreviewPath).catch(() => {});
+                    await voiceIndexStore.deleteIndexEntry(prevPreviewPath).catch(() => {});
                     voicePreviewAudioPath = '';
                 }
                 const saved = await synthesizeAndSaveVoice(
@@ -1723,12 +1728,24 @@ function renderCharacterDetail() {
                     },
                 );
                 voicePreviewAudioPath = saved.path;
+                await voiceIndexStore.recordOrphanVoice({
+                    path: saved.path,
+                    audioId: saved.audioId,
+                    format: saved.format,
+                    durationMs: saved.durationMs,
+                    provider: saved.provider,
+                    voiceName: draftChar.name || '',
+                    charId: draftChar.id || '',
+                    textPreview: text,
+                    createdAt: saved.createdAt,
+                }).catch(() => {});
                 const fetchUrl = toAudioFetchUrl(saved.path);
                 if (dlLink) {
                     dlLink.href = fetchUrl;
                     dlLink.download = saved.path.split('/').pop() || `ccore_preview.${saved.format || 'mp3'}`;
                     dlLink.style.display = '';
                 }
+                if (delBtn) delBtn.style.display = '';
                 let playNotice = '';
                 if (audioEl) {
                     audioEl.style.display = '';
@@ -1753,6 +1770,38 @@ function renderCharacterDetail() {
                 showToast(doc, `试听失败：${err?.message || err}`, 'error');
             } finally {
                 btn.disabled = false;
+            }
+        });
+
+        detailEl.querySelector('[data-act="voice-preview-delete"]')?.addEventListener('click', async () => {
+            const delBtn = detailEl.querySelector('[data-act="voice-preview-delete"]');
+            const statusEl = detailEl.querySelector('[data-voice="preview-status"]');
+            const audioEl = detailEl.querySelector('[data-voice="preview-audio"]');
+            const dlLink = detailEl.querySelector('[data-voice="preview-download"]');
+            if (!voicePreviewAudioPath) {
+                showToast(doc, '当前没有可删除的测试音频', 'info');
+                return;
+            }
+            const path = voicePreviewAudioPath;
+            try {
+                if (audioEl) {
+                    audioEl.pause();
+                    audioEl.removeAttribute('src');
+                    audioEl.load();
+                    audioEl.style.display = 'none';
+                }
+                await deleteAudio(path);
+                await voiceIndexStore.deleteIndexEntry(path).catch(() => {});
+                voicePreviewAudioPath = '';
+                if (dlLink) {
+                    dlLink.removeAttribute('href');
+                    dlLink.style.display = 'none';
+                }
+                if (delBtn) delBtn.style.display = 'none';
+                if (statusEl) statusEl.textContent = '已删除测试音频';
+                showToast(doc, '已删除测试音频', 'success');
+            } catch (err) {
+                showToast(doc, `删除失败：${err?.message || err}`, 'error');
             }
         });
     }

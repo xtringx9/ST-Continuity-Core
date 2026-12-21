@@ -136,6 +136,13 @@ export function buildVoiceTaskEngineHtml() {
                 <label for="gen-voice-gap">连播句间停顿 (ms)</label>
                 <input type="number" id="gen-voice-gap" min="0" max="5000" step="50" />
             </div>
+            <div class="form-group gen-imgcfg-switch-row">
+                <label for="gen-voice-viewport-follow">按视口连播（默认开启，跟随滚动；关闭则从头连续播放）</label>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="gen-voice-viewport-follow" />
+                    <span class="slider"></span>
+                </label>
+            </div>
         </div>
 
         <div class="form-grid cc-form-section">
@@ -273,6 +280,8 @@ export function collectVoiceTaskEngineFields(doc, draft) {
     if (autoSynthEl) draft.playback.autoSynthesizeOnPlan = Boolean(autoSynthEl.checked);
     const autoPlayEl = $('gen-voice-auto-play');
     if (autoPlayEl) draft.playback.autoPlayOnSynthesize = Boolean(autoPlayEl.checked);
+    const viewportFollowEl = $('gen-voice-viewport-follow');
+    if (viewportFollowEl) draft.playback.viewportFollow = Boolean(viewportFollowEl.checked);
     const volEl = $('gen-voice-volume');
     if (volEl) {
         const rawVol = String(volEl.value ?? '').trim();
@@ -334,6 +343,7 @@ export function bindVoiceTaskEnginePanel(doc, voiceTaskDraft, { hasUnsavedChange
     if ($('gen-voice-auto-render')) $('gen-voice-auto-render').checked = c.playback.autoRender !== false;
     if ($('gen-voice-auto-synth')) $('gen-voice-auto-synth').checked = Boolean(c.playback.autoSynthesizeOnPlan);
     if ($('gen-voice-auto-play')) $('gen-voice-auto-play').checked = Boolean(c.playback.autoPlayOnSynthesize);
+    if ($('gen-voice-viewport-follow')) $('gen-voice-viewport-follow').checked = c.playback.viewportFollow !== false;
     if ($('gen-voice-volume')) $('gen-voice-volume').value = String(c.playback.volume ?? 1.0);
     if ($('gen-voice-gap')) $('gen-voice-gap').value = String(c.playback.gapMs ?? 250);
 

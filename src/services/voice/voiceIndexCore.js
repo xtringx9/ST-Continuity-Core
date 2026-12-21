@@ -20,6 +20,7 @@ function normalizeVoiceRef(raw, fallback = null) {
     const fb = fallback && typeof fallback === 'object' ? fallback : {};
     return {
         charName: String(src.charName ?? fb.charName ?? '').trim(),
+        charId: String(src.charId ?? fb.charId ?? '').trim(),
         chatName: String(src.chatName ?? fb.chatName ?? '').trim(),
         mesId: Number.isFinite(Number(src.mesId ?? fb.mesId)) ? Math.trunc(Number(src.mesId ?? fb.mesId)) : 0,
         outerSwipeId: Number.isFinite(Number(src.outerSwipeId ?? fb.outerSwipeId)) ? Math.trunc(Number(src.outerSwipeId ?? fb.outerSwipeId)) : 0,
@@ -82,6 +83,7 @@ function normalizeEntry(rawPath, rawEntry) {
         durationMs: Number.isFinite(durNum) && durNum > 0 ? Math.round(durNum) : 0,
         provider: String(rawEntry?.provider || 'fish').trim().toLowerCase() || 'fish',
         voiceName: String(rawEntry?.voiceName || '').trim(),
+        charId: String(rawEntry?.charId || '').trim(),
         textPreview: String(rawEntry?.textPreview || '').trim().slice(0, 80),
         createdAt: Number.isFinite(createdNum) && createdNum > 0 ? createdNum : 0,
         refs,
@@ -116,7 +118,7 @@ export function normalizeVoiceIndex(raw) {
  * @param {{ charName?: string, chatName?: string }} [chatMeta]
  * @returns {Array<Object>}
  */
-export function collectChatCcoreVoices(messages, { charName = '', chatName = '' } = {}) {
+export function collectChatCcoreVoices(messages, { charName = '', chatName = '', charId = '' } = {}) {
     if (!Array.isArray(messages)) return [];
     const out = [];
 
@@ -141,6 +143,7 @@ export function collectChatCcoreVoices(messages, { charName = '', chatName = '' 
                     createdAt: Number(aud.createdAt) || 0,
                     ref: normalizeVoiceRef({
                         charName,
+                        charId,
                         chatName,
                         mesId,
                         outerSwipeId,
@@ -223,13 +226,38 @@ export function upsertAudioInVoiceIndex(doc, audioMeta, ref) {
 }
 
 /**
+ * 写入/更新一条「无聊天引用」的孤立音声条目（如角色库试听音频）。
+ * 不新增 refs（保持孤立态，由「音声管理」未关联分组展示）；可写入角色 id / 角色名便于按角色分类。
+ */
+export function upsertOrphanVoiceInIndex(doc, audioMeta = {}) {
+    const path = normalizeAudioPath(audioMeta?.path || '');
+    if (!path || !doc || typeof doc !== 'object') return null;
+    doc.items ||= {};
+    const existing = normalizeEntry(path, doc.items[path] || { path });
+    if (audioMeta.audioId) existing.audioId = String(audioMeta.audioId).trim();
+    if (audioMeta.format) existing.format = normalizeAudioFormat(audioMeta.format);
+    if (Number.isFinite(Number(audioMeta.durationMs)) && Number(audioMeta.durationMs) > 0) {
+        existing.durationMs = Math.round(Number(audioMeta.durationMs));
+    }
+    if (audioMeta.provider) existing.provider = String(audioMeta.provider).trim().toLowerCase();
+    if (audioMeta.voiceName) existing.voiceName = String(audioMeta.voiceName).trim();
+    if (audioMeta.charId) existing.charId = String(audioMeta.charId).trim();
+    if (audioMeta.textPreview) existing.textPreview = String(audioMeta.textPreview).trim().slice(0, 80);
+    if (Number(audioMeta.createdAt) > 0 && !existing.createdAt) existing.createdAt = Number(audioMeta.createdAt);
+    doc.items[path] = existing;
+    doc.updatedAt = Date.now();
+    return existing;
+}
+
+/**
  * 用当前聊天全量扫描结果替换索引中该聊天的旧引用（保留其他聊天的引用及孤儿条目，绝不自动删除）
  */
-export function replaceChatRefsInVoiceIndex(doc, { charName = '', chatName = '' } = {}, collectedList = []) {
+export function replaceChatRefsInVoiceIndex(doc, { charName = '', chatName = '', charId = '' } = {}, collectedList = []) {
     if (!doc || typeof doc !== 'object') return { addedRefs: 0, removedRefs: 0, totalItems: 0 };
     doc.items ||= {};
     const cName = String(charName || '').trim();
     const sName = String(chatName || '').trim();
+    const cId = String(charId || '').trim();
 
     let removedRefs = 0;
     for (const [path, entry] of Object.entries(doc.items)) {
@@ -243,7 +271,7 @@ export function replaceChatRefsInVoiceIndex(doc, { charName = '', chatName = '' 
     let addedRefs = 0;
     for (const item of (Array.isArray(collectedList) ? collectedList : [])) {
         if (!item?.path || !item?.ref) continue;
-        upsertAudioInVoiceIndex(doc, item, { ...item.ref, charName: cName, chatName: sName });
+        upsertAudioInVoiceIndex(doc, item, { ...item.ref, charName: cName, chatName: sName, charId: cId });
         addedRefs += 1;
     }
 

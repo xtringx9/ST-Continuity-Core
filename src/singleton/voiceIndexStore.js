@@ -10,11 +10,14 @@ import {
     loadChatMessagesForChat,
 } from '../core/foreignChatData.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
+import imageCharacterStore from './imageCharacterStore.js';
+import { findCharacterInStore } from '../services/image/characterResolverCore.js';
 import {
     createEmptyVoiceIndex,
     normalizeVoiceIndex,
     collectChatCcoreVoices,
     upsertAudioInVoiceIndex,
+    upsertOrphanVoiceInIndex,
     replaceChatRefsInVoiceIndex,
     removeRefFromVoiceIndex,
     countOtherVoiceRefsInIndex,
@@ -40,15 +43,29 @@ function emitChanged() {
     try { document.dispatchEvent(new CustomEvent(VOICE_INDEX_EVENT)); } catch { /* 忽略 */ }
 }
 
+/** 按角色名解析角色库稳定 charId（非 ST avatar；找不到返回空串） */
+function resolveCharIdByName(charName) {
+    const name = String(charName || '').trim();
+    if (!name) return '';
+    try {
+        const hit = findCharacterInStore(imageCharacterStore.getImageCharacterStore(), name);
+        return String(hit?.id || '').trim();
+    } catch {
+        return '';
+    }
+}
+
 function getChatMeta() {
     try {
         const d = getCurrentChatDetails();
+        const charName = String(d?.characterName || '').trim();
         return {
-            charName: String(d?.characterName || '').trim(),
+            charName,
             chatName: String(d?.sessionName || '').trim(),
+            charId: resolveCharIdByName(charName),
         };
     } catch {
-        return { charName: '', chatName: '' };
+        return { charName: '', chatName: '', charId: '' };
     }
 }
 
@@ -123,6 +140,7 @@ function ensureWritableDoc() {
 /** 记录一条新合成的音频及来源引用 */
 export async function recordSynthesizedAudio(audioMeta, refOverride = {}) {
     await ready().catch(() => {});
+    await imageCharacterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return null;
     const chatMeta = getChatMeta();
@@ -138,9 +156,25 @@ export async function recordSynthesizedAudio(audioMeta, refOverride = {}) {
     return res;
 }
 
+/** 记录一条无聊天引用的孤立音声（如角色库试听音频），可带角色 id 便于分类 */
+export async function recordOrphanVoice(audioMeta = {}) {
+    await ready().catch(() => {});
+    await imageCharacterStore.ready().catch(() => {});
+    const doc = ensureWritableDoc();
+    if (!doc) return null;
+    const res = upsertOrphanVoiceInIndex(doc, audioMeta);
+    if (res) {
+        dirty = true;
+        schedulePersist();
+        emitChanged();
+    }
+    return res;
+}
+
 /** 扫描当前聊天并同步其全部语音引用（保留其他聊天引用与未关联条目） */
 export async function syncCurrentChatVoices({ silent = false } = {}) {
     await ready().catch(() => {});
+    await imageCharacterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return { addedRefs: 0, removedRefs: 0, totalItems: 0 };
     const chatMeta = getChatMeta();
@@ -167,6 +201,7 @@ export async function syncAllChatsVoices(optionsOrOnProgress = null) {
         : null;
 
     await ready().catch(() => {});
+    await imageCharacterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) {
         return { scannedChars: 0, scannedChats: 0, addedRefs: 0, removedRefs: 0, failedChats: 0, totalItems: 0, aborted: false };
@@ -187,6 +222,7 @@ export async function syncAllChatsVoices(optionsOrOnProgress = null) {
         const ch = chars[i];
         const charName = String(ch?.name || '').trim();
         if (!charName) continue;
+        const charId = resolveCharIdByName(charName);
         scannedChars += 1;
         let chatList = [];
         try {
@@ -218,7 +254,7 @@ export async function syncAllChatsVoices(optionsOrOnProgress = null) {
                     aborted = true;
                     break;
                 }
-                const chatMeta = { charName, chatName };
+                const chatMeta = { charName, chatName, charId };
                 const collected = collectChatCcoreVoices(messages, chatMeta);
                 const res = replaceChatRefsInVoiceIndex(doc, chatMeta, collected);
                 addedRefs += res.addedRefs;
@@ -258,6 +294,37 @@ export async function removeAudioRef(path, refScope = {}) {
     return removed;
 }
 
+/**
+ * 按 charName 为索引内引用补录/校正角色库稳定 charId（非 ST avatar），
+ * 供旧数据迁移与后续「按角色 id 分类」使用；返回 { filled, total }。
+ */
+export async function backfillVoiceIndexCharIds() {
+    await ready().catch(() => {});
+    await imageCharacterStore.ready().catch(() => {});
+    const doc = ensureWritableDoc();
+    if (!doc) return { filled: 0, total: 0 };
+    let filled = 0;
+    let total = 0;
+    for (const entry of Object.values(doc.items || {})) {
+        if (!entry || !Array.isArray(entry.refs)) continue;
+        for (const r of entry.refs) {
+            if (!r) continue;
+            total += 1;
+            const id = resolveCharIdByName(r.charName);
+            if (id && String(r.charId || '').trim() !== id) {
+                r.charId = id;
+                filled += 1;
+            }
+        }
+    }
+    if (filled > 0) {
+        dirty = true;
+        await saveVoiceIndexStoreNow().catch(() => {});
+        emitChanged();
+    }
+    return { filled, total };
+}
+
 /** 同步统计除 refScope 外在索引中仍引用该音频的数量 */
 export function countOtherVoiceRefs(path, refScope = {}) {
     if (!storeDoc) return 0;
@@ -291,8 +358,10 @@ export default {
     getAllVoiceIndexItems,
     saveVoiceIndexStoreNow,
     recordSynthesizedAudio,
+    recordOrphanVoice,
     syncCurrentChatVoices,
     syncAllChatsVoices,
+    backfillVoiceIndexCharIds,
     removeAudioRef,
     countOtherVoiceRefs,
     deleteIndexEntry,
