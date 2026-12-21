@@ -48,6 +48,7 @@ import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../serv
 import { openSlotAiEditDialog } from './slotAiEditDialog.js';
 
 const INLINE_IMAGE_CSS_ID = 'ccore-inline-image-css';
+const INLINE_IMAGE_CSS_VERSION = 4;
 const GRID_COLS = ['A', 'B', 'C', 'D', 'E'];
 const GRID_ROWS = [1, 2, 3, 4, 5];
 
@@ -60,7 +61,7 @@ export function ensureInlineImageCss(targetDoc = null) {
     link.id = INLINE_IMAGE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css?v=3`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-image-cards.css?v=${INLINE_IMAGE_CSS_VERSION}`, baseHref).href;
     d.head.appendChild(link);
 }
 

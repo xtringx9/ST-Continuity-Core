@@ -34,19 +34,22 @@ import {
 } from '../../services/image/imageFavoriteBridge.js';
 import { toFetchUrl, IMAGE_FOLDERS, listImages, deleteImage } from '../../shared/imageBridge.js';
 import { computeOrphanDiskImages, expandAllIndexedImageRefs, getImageIndexRefs } from '../../services/image/imageIndexCore.js';
-import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, countOtherIndexedRefs, syncCurrentOpenChatToImageIndex, saveImageIndexNow, getArchivedImages, removeArchivedImages } from '../../singleton/imageIndexStore.js';
-import { switchSlotActiveImage } from '../../services/image/imagePlanStore.js';
+import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, countOtherIndexedRefs, syncCurrentOpenChatToImageIndex, saveImageIndexNow, getArchivedImages, removeArchivedImages, recordArchivedImage, recordIndexedImage } from '../../singleton/imageIndexStore.js';
+import { switchSlotActiveImage, appendImageToSlot, updateSlotInPlan } from '../../services/image/imagePlanStore.js';
 import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
-import { switchExtraSlotActiveImage } from '../../services/image/extraImageStore.js';
+import { switchExtraSlotActiveImage, appendImageToExtraSlot } from '../../services/image/extraImageStore.js';
 import { deleteExtraSlotSingleImage } from '../../services/image/extraImageService.js';
-import { ready as charStoreReady, getImageCharacterStore } from '../../singleton/imageCharacterStore.js';
-import { ready as outfitStoreReady, getImageOutfitStore } from '../../singleton/imageOutfitStore.js';
+import { ready as charStoreReady, getImageCharacterStore, mutateImageCharacterStore, saveImageCharacterStoreNow } from '../../singleton/imageCharacterStore.js';
+import { ready as outfitStoreReady, getImageOutfitStore, mutateImageOutfitStore, saveImageOutfitStoreNow } from '../../singleton/imageOutfitStore.js';
 import { ready as promptLibReady, getPromptLibrary } from '../../singleton/promptLibraryStore.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
 import { listRealCharacters } from '../../core/foreignChatData.js';
 import { saveChatConditional } from '../../../../../../../script.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
+import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
+import { ensureUnifiedLightboxCss, supportsHoverFine } from '../../shared/imageLightboxUtils.js';
+import { resolvePresetDisplayLabel } from '../../services/image/presetResolver.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -118,6 +121,37 @@ try {
     if (saved === 'dateDesc' || saved === 'dateAsc' || saved === 'nameAsc') sortMode = saved;
 } catch (e) { /* ignore */ }
 const blobUrlCache = new Map(); // path -> objectURL，避免重复 fetch
+const replacedImageVersions = new Map(); // normalized path -> 替换原图后的版本串（防浏览器缓存旧图）
+
+function ccoreImageUrlWithVersion(rawPath) {
+    const base = toFetchUrl(rawPath);
+    if (!base) return base;
+    const key = normalizeMediaPath(rawPath);
+    const v = replacedImageVersions.get(key);
+    if (!v) return base;
+    return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(v)}`;
+}
+
+function clearBlobUrlCacheForPath(rawPath) {
+    const target = normalizeMediaPath(rawPath);
+    if (!target) return;
+    for (const key of Array.from(blobUrlCache.keys())) {
+        if (normalizeMediaPath(key) !== target) continue;
+        const url = blobUrlCache.get(key);
+        if (url) {
+            try { URL.revokeObjectURL(url); } catch { /* 忽略 */ }
+        }
+        blobUrlCache.delete(key);
+    }
+}
+
+function invalidateImageCachesAfterReplace(rawPath) {
+    clearBlobUrlCacheForPath(rawPath);
+    try { imgHashCache.clear(); } catch { /* 忽略 */ }
+    try { dupCache.clear(); } catch { /* 忽略 */ }
+    try { dupReverse.clear(); } catch { /* 忽略 */ }
+    try { presetRefs = null; presetRefsSignature = null; } catch { /* 忽略 */ }
+}
 
 /* ============ 角色/服装副本识别（方案 C：延迟加载 + 异步标记） ============ */
 // 智绘姬角色/服装生图会双写：同一张图在 jiuguanStorage（文内）与
@@ -1080,8 +1114,10 @@ function appendGroupNode(g, parent, depth, pathKey) {
     collapse.textContent = '▾';
     collapse.title = '折叠/展开';
     collapse.addEventListener('click', () => {
-        const next = collapseMap.get(myPath) === true ? false : true;
-        collapseMap.set(myPath, next);
+        const currentCollapsed = collapseMap.has(myPath)
+            ? collapseMap.get(myPath) === true
+            : (isLeaf && _defaultCollapseLeaf);
+        collapseMap.set(myPath, !currentCollapsed);
         applyCollapsed();
     });
     header.appendChild(collapse);
@@ -1377,7 +1413,7 @@ function buildImageCell(img, groupImages) {
     const srcPromise = currentCat === 'chat'
         ? resolveImageSrc(img.entry)
         : resolveConfigImageSrc(img.imageId);
-    (img?.source === 'ccore' ? Promise.resolve(toFetchUrl(img.path)) : srcPromise).then(src => {
+    (img?.source === 'ccore' ? Promise.resolve(ccoreImageUrlWithVersion(img.path)) : srcPromise).then(src => {
         if (!src) { loading.textContent = '读取失败'; return; }
         loading.remove();
         const im = doc.createElement('img');
@@ -1607,6 +1643,20 @@ function removePager() {
 let _lbList = [];
 let _lbIndex = 0;
 let _lbSession = 0; // 会话计数器：切图/关闭时自增，丢弃迟到的异步渲染
+let _lbDetailsOpen = false;
+
+function setLightboxDetailsOpen(open) {
+    _lbDetailsOpen = Boolean(open);
+    const box = doc?.getElementById('np-lightbox');
+    if (box) box.classList.toggle('is-details-open', _lbDetailsOpen);
+    const moreBtn = doc?.getElementById('np-lightbox-more');
+    if (moreBtn) {
+        moreBtn.classList.toggle('is-active', _lbDetailsOpen);
+        moreBtn.setAttribute('aria-expanded', _lbDetailsOpen ? 'true' : 'false');
+        moreBtn.textContent = _lbDetailsOpen ? 'ℹ 收起信息' : 'ℹ 更多信息';
+        moreBtn.title = _lbDetailsOpen ? '收起详细信息' : '显示更多图片信息';
+    }
+}
 
 function openLightbox(groupImages, index) {
     if (!doc || !Array.isArray(groupImages) || !groupImages.length) return;
@@ -1615,6 +1665,8 @@ function openLightbox(groupImages, index) {
     const box = doc.getElementById('np-lightbox');
     if (!box) return;
     box.style.display = 'flex';
+    box.classList.remove('is-controls-open');
+    setLightboxDetailsOpen(false);
     renderLightbox();
     updateLightboxNav();
     updateLightboxDeleteBtn();
@@ -1667,6 +1719,7 @@ async function renderLightbox() {
     if (!doc) return;
     const img = doc.getElementById('np-lightbox-img');
     const info = doc.getElementById('np-lightbox-info');
+    const detailContent = doc.getElementById('np-lightbox-detail-content');
     if (!img || !info) return;
     const item = _lbList[_lbIndex];
     if (!item) return;
@@ -1674,29 +1727,75 @@ async function renderLightbox() {
     img.src = '';
     img.alt = '加载中…';
 
-    let html = `<div class="np-lb-title">${escapeHtml(item.title)}</div>`;
-    // 文件路径（如 /user/images/chatu8/xxx.png），便于与控制台脚本核对
-    if (item.path) html += `<div class="np-lb-file">${escapeHtml(item.path)}</div>`;
-    if (item.meta) {
-        const rows = [];
-        if (item.meta.yushe) rows.push(`预设：${escapeHtml(item.meta.yushe)}`);
-        if (item.meta.resolvedPrompt) rows.push(`提示词：${escapeHtml(item.meta.resolvedPrompt)}`);
-        if (item.meta.backend) rows.push(`后端：${escapeHtml(item.meta.backend)}`);
-        if (item.meta.model) rows.push(`模型：${escapeHtml(item.meta.model)}`);
-        if (item.meta.seed) rows.push(`种子：${escapeHtml(String(item.meta.seed))}`);
-        if (rows.length) html += `<div class="np-lb-meta">${rows.join('<br>')}</div>`;
+    const cc = item.ccoreItem && typeof item.ccoreItem === 'object' ? item.ccoreItem : {};
+    const cat = String(cc.cat || '');
+    const slotText = String(cc.slotId || '').trim();
+
+    let presetRaw = '';
+    let hasPresetInfo = false;
+    if (Object.prototype.hasOwnProperty.call(cc, 'presetId')) {
+        presetRaw = String(cc.presetId || '').trim();
+        hasPresetInfo = Boolean(presetRaw) || cat === 'ccore_chat';
     }
-    if (item.dup) {
-        const srcLabel = item.dup.source === 'character' ? '角色副本'
-            : item.dup.source === 'outfit' ? '服装副本'
-            : '文生图副本';
-        html += `<div class="np-lb-dup">${escapeHtml(srcLabel)}：${escapeHtml(item.dup.name)}</div>`;
+    if (!hasPresetInfo && item.meta && Object.prototype.hasOwnProperty.call(item.meta, 'yushe')) {
+        presetRaw = String(item.meta.yushe || '').trim();
+        hasPresetInfo = Boolean(presetRaw) || cat === 'ccore_chat';
     }
-    info.innerHTML = html;
+    const presetLabel = hasPresetInfo ? resolvePresetDisplayLabel(presetRaw) : '';
+
+    const seedRaw = item.meta?.seed !== undefined ? item.meta.seed : cc.seed;
+    const hasSeed = seedRaw !== undefined && seedRaw !== null && seedRaw !== '' && Number.isFinite(Number(seedRaw));
+    const showsSeed = hasSeed || cat === 'ccore_chat' || Boolean(item.meta && Object.prototype.hasOwnProperty.call(item.meta, 'seed'));
+    const seedText = showsSeed ? `Seed: ${hasSeed ? seedRaw : '未知'}` : '';
+
+    // 顶部精简信息（hover 显示），与正文/番外灯箱一致
+    const summary = [];
+    if (slotText) summary.push(`<span>槽位 ${escapeHtml(slotText)}</span>`);
+    else if (item.title) summary.push(`<span>${escapeHtml(item.title)}</span>`);
+    if (presetLabel) summary.push(`<span>预设：${escapeHtml(presetLabel)}</span>`);
+    if (seedText) summary.push(`<span>${escapeHtml(seedText)}</span>`);
+    summary.push('<span id="np-lb-size"></span>');
+    info.innerHTML = summary.join('');
+
+    const counterEl = doc.getElementById('np-lightbox-counter');
+    if (counterEl) counterEl.textContent = `${_lbIndex + 1} / ${_lbList.length}`;
+
+    // 更多信息面板（点击「更多信息」展开）
+    if (detailContent) {
+        let detailHtml = `<div class="ccore-lb-details-title">${escapeHtml(item.title || '图片信息')}</div>`;
+        if (item.path) detailHtml += `<div class="ccore-lb-details-file">${escapeHtml(item.path)}</div>`;
+        const catLabelMap = {
+            ccore_chat: '文生图', ccore_char: '角色头像', ccore_outfit: '服装预览',
+            ccore_outfit_tryon: '服装试穿', ccore_preset: '画风预览',
+            ccore_archive: '归档图片', ccore_orphan: '孤立图片',
+        };
+        const addRow = (label, val) => {
+            if (val === undefined || val === null || String(val).trim() === '') return;
+            detailHtml += `<div class="ccore-lb-details-row"><b>${escapeHtml(label)}：</b>${escapeHtml(String(val))}</div>`;
+        };
+        addRow('类型', catLabelMap[cat] || '');
+        addRow('槽位', slotText);
+        addRow('角色', cc.charName || '');
+        addRow('聊天', cc.chatName || '');
+        addRow('服装', cc.outfitName || '');
+        addRow('预设', presetLabel);
+        addRow('提示词', item.meta?.resolvedPrompt || cc.promptSummary || '');
+        addRow('后端', item.meta?.backend || '');
+        addRow('模型', item.meta?.model || '');
+        if (showsSeed) addRow('Seed', hasSeed ? seedRaw : '未知');
+        if (item.dup) {
+            const srcLabel = item.dup.source === 'character' ? '角色副本'
+                : item.dup.source === 'outfit' ? '服装副本'
+                : '文生图副本';
+            addRow('副本', `${srcLabel} · ${item.dup.name || ''}`);
+        }
+        detailHtml += '<div class="ccore-lb-details-row"><b>尺寸：</b><span id="np-lb-detail-size">读取中…</span></div>';
+        detailContent.innerHTML = detailHtml;
+    }
 
     let src = null;
     if (item.source === 'ccore' && item.path) {
-        src = toFetchUrl(item.path);
+        src = ccoreImageUrlWithVersion(item.path);
     } else if (item.entry) {
         // 文内图（图片管理）
         src = await resolveImageSrc(item.entry);
@@ -1711,11 +1810,268 @@ async function renderLightbox() {
         } catch (e) { /* 读取失败 */ }
     }
     if (session !== _lbSession) return; // 会话已变（切图/关闭），丢弃晚到结果
-    if (!src) { img.alt = '读取失败'; return; }
+    if (!src) {
+        img.alt = '读取失败';
+        const detailSizeEl = doc.getElementById('np-lb-detail-size');
+        if (detailSizeEl) detailSizeEl.textContent = '读取失败';
+        return;
+    }
+    img.onload = () => {
+        if (session !== _lbSession) return;
+        const w = img.naturalWidth || 0;
+        const h = img.naturalHeight || 0;
+        if (!w || !h) return;
+        const sizeLabel = `${w}×${h}`;
+        const sizeEl = doc.getElementById('np-lb-size');
+        if (sizeEl) sizeEl.textContent = `尺寸 ${sizeLabel}`;
+        const detailSizeEl = doc.getElementById('np-lb-detail-size');
+        if (detailSizeEl) detailSizeEl.textContent = sizeLabel;
+    };
+    img.onerror = () => {
+        if (session !== _lbSession) return;
+        img.alt = '读取失败';
+        const detailSizeEl = doc.getElementById('np-lb-detail-size');
+        if (detailSizeEl) detailSizeEl.textContent = '读取失败';
+    };
     img.src = src;
     img.alt = item.title;
     updateLightboxFav();
     updateLightboxSetCurBtn();
+}
+
+// 另存的新图继承原图关系与索引（聊天槽位 / 角色头像库 / 服装预览库 / 服装试穿映射）
+async function inheritEditedImageRelations(item, res) {
+    const newPath = normalizeMediaPath(res?.path || '');
+    if (!item || !newPath) return false;
+    const cc = item.ccoreItem && typeof item.ccoreItem === 'object' ? item.ccoreItem : {};
+    const cat = String(cc.cat || item.ccoreCat || '');
+    const newImageId = String(res?.imageId || '').trim()
+        || newPath.split('/').pop().replace(/\.[^.]+$/, '');
+    const seed = (Number.isInteger(res?.seed) && res.seed >= 0) ? res.seed : null;
+    const createdAt = Date.now();
+
+    if (cat === 'ccore_chat') {
+        const ctx = getStContextForManager();
+        const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
+        const curChat = String(ctx?.chatId || '').trim();
+        const recCharName = String(cc.charName || item.charName || '').trim();
+        const recChatName = String(cc.chatName || item.chatName || '').trim();
+        const sameChat = (!recCharName || recCharName === curChar) && (!recChatName || recChatName === curChat);
+        const mesId = Number(cc.mesId ?? item.mesId);
+        const slotId = String(cc.slotId ?? item.slotId ?? '').trim();
+        if (!sameChat || !Number.isFinite(mesId) || !slotId) return false;
+        const outerSwipeId = cc.outerSwipeId ?? item.outerSwipeId ?? 0;
+        const planSwipeId = cc.planSwipeId ?? item.planSwipeId ?? 0;
+        const imageRecord = { imageId: newImageId, path: newPath, seed, createdAt };
+        const extraGenName = String(cc.extraGenName || item.extraGenName || '').trim();
+        let written = false;
+        if (extraGenName) {
+            written = appendImageToExtraSlot(
+                mesId,
+                extraGenName,
+                outerSwipeId,
+                cc.extraVersionId ?? item.extraVersionId ?? null,
+                planSwipeId,
+                slotId,
+                imageRecord,
+            );
+        } else {
+            written = appendImageToSlot(mesId, outerSwipeId, planSwipeId, slotId, imageRecord);
+        }
+        if (!written) return false;
+        try {
+            recordIndexedImage({
+                path: newPath,
+                charName: curChar,
+                chatName: curChat,
+                mesId,
+                outerSwipeId,
+                planSwipeId,
+                slotId,
+                slotIndex: Number(cc.slotIndex) || 0,
+                imageId: newImageId,
+                extraGenName,
+                ...(extraGenName ? { extraVersionId: cc.extraVersionId ?? item.extraVersionId ?? null } : {}),
+                promptSummary: String(cc.promptSummary || item.meta?.resolvedPrompt || '').trim(),
+                presetId: String(cc.presetId || item.meta?.yushe || '').trim(),
+                seed,
+                createdAt,
+                isActive: true,
+                speaker: String(cc.speaker || curChar || '').trim(),
+            });
+        } catch { /* 忽略索引异常 */ }
+        try { renderInlineImagesForMessage(mesId); } catch { /* 忽略 */ }
+        return true;
+    }
+
+    if (cat === 'ccore_char') {
+        const charId = String(cc.charId || '').trim();
+        if (!charId) return false;
+        await charStoreReady();
+        let changed = false;
+        mutateImageCharacterStore((store) => {
+            const ch = (store.characters || []).find(c => c && c.id === charId);
+            if (!ch) return false;
+            const list = Array.isArray(ch.avatarPaths) ? [...ch.avatarPaths] : [];
+            if (ch.avatarPath && !list.includes(ch.avatarPath)) list.unshift(ch.avatarPath);
+            if (!list.includes(newPath)) list.push(newPath);
+            ch.avatarPaths = list;
+            if (!ch.avatarPath) ch.avatarPath = newPath;
+            const inheritedPreset = String(cc.presetId || '').trim();
+            if (inheritedPreset) {
+                ch.avatarPresetMap = {
+                    ...(ch.avatarPresetMap && typeof ch.avatarPresetMap === 'object' ? ch.avatarPresetMap : {}),
+                    [newPath]: inheritedPreset,
+                };
+            }
+            changed = true;
+            return true;
+        });
+        if (changed) await saveImageCharacterStoreNow();
+        return changed;
+    }
+
+    if (cat === 'ccore_outfit' || cat === 'ccore_outfit_tryon') {
+        const outfitId = String(cc.outfitId || '').trim();
+        if (!outfitId) return false;
+        const tryOnCharId = String(cc.tryOnCharId || cc.charId || '').trim();
+        await outfitStoreReady();
+        let changed = false;
+        mutateImageOutfitStore((store) => {
+            const outfit = (store.outfits || []).find(o => o && o.id === outfitId);
+            if (!outfit) return false;
+            const list = Array.isArray(outfit.previewPaths) ? [...outfit.previewPaths] : [];
+            if (outfit.previewPath && !list.includes(outfit.previewPath)) list.unshift(outfit.previewPath);
+            if (!list.includes(newPath)) list.push(newPath);
+            outfit.previewPaths = list;
+            if (!outfit.previewPath) outfit.previewPath = newPath;
+            if (tryOnCharId) {
+                outfit.previewCharMap = {
+                    ...(outfit.previewCharMap && typeof outfit.previewCharMap === 'object' ? outfit.previewCharMap : {}),
+                    [newPath]: tryOnCharId,
+                };
+            }
+            const inheritedPreset = String(cc.presetId || '').trim();
+            if (inheritedPreset) {
+                outfit.previewPresetMap = {
+                    ...(outfit.previewPresetMap && typeof outfit.previewPresetMap === 'object' ? outfit.previewPresetMap : {}),
+                    [newPath]: inheritedPreset,
+                };
+            }
+            changed = true;
+            return true;
+        });
+        if (changed) await saveImageOutfitStoreNow();
+        return changed;
+    }
+
+    return false;
+}
+
+// 读取工作台图片条目记录的预设引用（优先 ccoreItem.presetId，回退 meta.yushe）
+function getLightboxItemPresetRef(item) {
+    const cc = item?.ccoreItem && typeof item.ccoreItem === 'object' ? item.ccoreItem : {};
+    if (Object.prototype.hasOwnProperty.call(cc, 'presetId')) return String(cc.presetId || '').trim();
+    if (item?.meta && Object.prototype.hasOwnProperty.call(item.meta, 'yushe')) return String(item.meta.yushe || '').trim();
+    return '';
+}
+
+// 编辑弹窗顶栏的短标签：不把长提示词塞进顶栏，避免换行
+function getLightboxItemShortLabel(item, sourcePath) {
+    const cc = item?.ccoreItem && typeof item.ccoreItem === 'object' ? item.ccoreItem : {};
+    const cat = String(cc.cat || item?.ccoreCat || '');
+    const slotId = String(cc.slotId || '').trim();
+    if (slotId) return `槽位 ${slotId}`;
+    if (cat === 'ccore_char') return '角色头像';
+    if (cat === 'ccore_outfit' || cat === 'ccore_outfit_tryon') return '服装预览';
+    if (cat === 'ccore_preset') return '画风预览';
+    return String(sourcePath || '').split('/').pop() || String(item?.title || '').trim() || '图片';
+}
+
+// 打开共享图片编辑弹窗（局部重绘 / 表情差分）
+async function openLightboxTransformDialog(mode = 'inpaint') {
+    if (!doc) return;
+    const item = _lbList[_lbIndex];
+    if (!item) return;
+    const sourcePath = item.path || item.ccoreItem?.path || '';
+    const imgEl = doc.getElementById('np-lightbox-img');
+    const sourceSrc = (!sourcePath && imgEl?.src) ? imgEl.src : '';
+    if (!sourcePath && !sourceSrc) {
+        showToast(doc, '当前图片没有可读取的来源，无法编辑', 'error');
+        return;
+    }
+    openImageTransformDialog(doc, {
+        initialMode: mode,
+        theme: 'iframe',
+        title: '图片编辑',
+        source: {
+            path: sourcePath,
+            src: sourceSrc,
+            label: getLightboxItemShortLabel(item, sourcePath),
+            presetId: getLightboxItemPresetRef(item),
+        },
+        onSaved: async (res) => {
+            if (res.mode === 'replace') {
+                const replacedPath = res.path || sourcePath;
+                const normPath = normalizeMediaPath(replacedPath);
+                replacedImageVersions.set(normPath, String(Date.now()));
+                invalidateImageCachesAfterReplace(replacedPath);
+                if (!item.path && replacedPath) item.path = replacedPath;
+                // 正文配图替换后若带回了新 seed，同步更新当前聊天对应槽位的图片记录
+                const cc = item.ccoreItem || {};
+                if (cc.cat === 'ccore_chat' && Number.isInteger(res.seed) && res.seed >= 0) {
+                    try {
+                        const ctx = getStContextForManager();
+                        const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
+                        const curChat = String(ctx?.chatId || '').trim();
+                        const recCharName = String(cc.charName || '').trim();
+                        const recChatName = String(cc.chatName || '').trim();
+                        const sameChat = (!recCharName || recCharName === curChar) && (!recChatName || recChatName === curChat);
+                        const mesId = Number(cc.mesId);
+                        const slotId = String(cc.slotId || '').trim();
+                        if (sameChat && Number.isFinite(mesId) && slotId) {
+                            updateSlotInPlan(mesId, cc.outerSwipeId ?? 0, cc.planSwipeId ?? 0, slotId, (slot) => {
+                                const list = Array.isArray(slot.images) ? slot.images : [];
+                                const rec = list.find(im => im && (normalizeMediaPath(im.path) === normalizeMediaPath(replacedPath)
+                                    || im.imageId === cc.imageId));
+                                if (!rec) return false;
+                                rec.seed = res.seed;
+                                return slot;
+                            });
+                            try { renderInlineImagesForMessage(mesId); } catch { /* 忽略 */ }
+                        }
+                    } catch { /* 忽略 */ }
+                }
+                try { render(); } catch { /* 忽略 */ }
+                try { await renderLightbox(); } catch { /* 忽略 */ }
+                try { window.__refreshReadMode?.(); } catch { /* 忽略 */ }
+            } else if (res.mode === 'new') {
+                let inherited = false;
+                try {
+                    inherited = await inheritEditedImageRelations(item, res);
+                } catch (err) {
+                    errorLog('[图片管理] 继承原图关系失败:', err);
+                }
+                if (!inherited) {
+                    // 无法挂到具体资产关系时登记到「归档图片」，确保新图仍可在工作台找到
+                    try {
+                        recordArchivedImage({
+                            path: res.path,
+                            label: `图片编辑 · ${res.transformKind === 'emotion' ? '表情差分' : '局部重绘'}${item.title ? ` · ${item.title}` : ''}`,
+                            prompt: String(item?.meta?.resolvedPrompt || '').trim(),
+                            source: 'edit',
+                            category: 'chat',
+                            yushe: String(item?.meta?.yushe || '').trim(),
+                            createdAt: Date.now(),
+                        });
+                    } catch { /* 忽略归档登记失败 */ }
+                }
+                _orphanScanCache = null;
+                try { render(); } catch { /* 忽略 */ }
+                try { window.__refreshReadMode?.(); } catch { /* 忽略 */ }
+            }
+        },
+    });
 }
 
 // 同步 lightbox 红心状态（当前查看的图是否已收藏）
@@ -1787,7 +2143,11 @@ function closeLightbox() {
     _lbSession++; // 使在途异步渲染失效
     const box = doc.getElementById('np-lightbox');
     const img = doc.getElementById('np-lightbox-img');
-    if (box) box.style.display = 'none';
+    if (box) {
+        box.style.display = 'none';
+        box.classList.remove('is-controls-open');
+    }
+    setLightboxDetailsOpen(false);
     if (img) img.src = '';
     _lbList = [];
     _lbIndex = 0;
@@ -2098,6 +2458,8 @@ function bindControls() {
     if (nextBtn) nextBtn.addEventListener('click', () => stepLightbox(1));
     const dlBtn = doc.getElementById('np-lightbox-download');
     if (dlBtn) dlBtn.addEventListener('click', downloadLightboxImage);
+    const lbInpaintBtn = doc.getElementById('np-lightbox-inpaint');
+    if (lbInpaintBtn) lbInpaintBtn.addEventListener('click', () => { openLightboxTransformDialog('inpaint'); });
     const lbDelBtn = doc.getElementById('np-lightbox-delete');
     if (lbDelBtn) lbDelBtn.addEventListener('click', deleteLightboxImage);
     const lbFavBtn = doc.getElementById('np-lightbox-fav');
@@ -2121,11 +2483,24 @@ function bindControls() {
         if (!md5) { showToast(doc, '此图无法设为当前选中', 'info'); return; }
         setCurrentImage(md5, item);
     });
+    const lbMoreBtn = doc.getElementById('np-lightbox-more');
+    if (lbMoreBtn) lbMoreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setLightboxDetailsOpen(!_lbDetailsOpen);
+    });
     const box = doc.getElementById('np-lightbox');
     if (box) {
         box.addEventListener('click', (e) => {
             if (e.target === box) closeLightbox();
         });
+        const lbImg = doc.getElementById('np-lightbox-img');
+        if (lbImg) {
+            lbImg.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (supportsHoverFine()) return;
+                box.classList.toggle('is-controls-open');
+            });
+        }
         // 键盘左右切图（lightbox 打开时）
         box.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowLeft') stepLightbox(-1);
@@ -3423,6 +3798,7 @@ export function initImageManager(iframeDocument) {
     bindMediaSourceManagerEvents();
     doc = iframeDocument;
     if (!doc.getElementById('np-img-list')) return;
+    ensureUnifiedLightboxCss(doc);
     setDeleteDoc(doc);
     setChatScanDoc(doc);
     try {

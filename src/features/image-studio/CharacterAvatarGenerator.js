@@ -599,7 +599,11 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
                 }
                 cand.savedPath = uploaded.path;
             }
-            await onSaveAvatar?.({ path: cand.savedPath, setAsActive });
+            const presetInfo = cand.presetInfo;
+            const presetRef = presetInfo && (presetInfo.status === 'ok' || presetInfo.status === 'missing')
+                ? String(presetInfo.id || presetInfo.name || '').trim()
+                : '__none__';
+            await onSaveAvatar?.({ path: cand.savedPath, setAsActive, presetId: presetRef });
             renderPreview();
             setStatus(setAsActive ? '已存入头像库并设为当前头像' : '已存入头像库', 'ok');
         } catch (err) {

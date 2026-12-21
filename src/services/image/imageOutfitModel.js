@@ -232,6 +232,16 @@ export function normalizeOutfitEntry(rawOutfit) {
             }
         }
     }
+    const previewPresetMap = {};
+    if (src.previewPresetMap && typeof src.previewPresetMap === 'object' && !Array.isArray(src.previewPresetMap)) {
+        for (const [rawP, rawPreset] of Object.entries(src.previewPresetMap)) {
+            const p = normalizePreviewPath(rawP);
+            const presetRef = String(rawPreset ?? '').trim();
+            if (p && presetRef && previewPathSet.has(p)) {
+                previewPresetMap[p] = presetRef;
+            }
+        }
+    }
 
     const fields = {};
     if (src.fields && typeof src.fields === 'object' && !Array.isArray(src.fields)) {
@@ -252,6 +262,7 @@ export function normalizeOutfitEntry(rawOutfit) {
         previewPath,
         previewPaths,
         previewCharMap,
+        previewPresetMap,
         fields,
         updatedAt,
     };

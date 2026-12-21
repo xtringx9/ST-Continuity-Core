@@ -3,13 +3,20 @@
 // 与 ST 宿主页 inlineImageRenderer 复用同一套 ccore-host-ui.css / inline-image-cards.css / FontAwesome 图标（零 backdrop-filter）。
 
 import configManager from '../../singleton/configManager.js';
-import { toFetchUrl } from '../../shared/imageBridge.js';
+import { toFetchUrl, uploadImage, generateImageId, IMAGE_FOLDERS } from '../../shared/imageBridge.js';
+import { getCurrentChatDetails } from '../../../../../../../script.js';
+import { recordIndexedImage } from '../../singleton/imageIndexStore.js';
+import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
+import { ensureUnifiedLightboxCss, downloadLightboxImageResource } from '../../shared/imageLightboxUtils.js';
+import { resolvePresetDisplayLabel } from './presetResolver.js';
 import {
     extractDomParagraphs,
     locateAnchorInParagraphs,
 } from './paragraphAnchor.js';
 import {
     switchExtraSlotActiveImage,
+    appendImageToExtraSlot,
+    updateSlotInExtraPlan,
 } from './extraImageStore.js';
 import {
     getExtraSlotRuntimeState,
@@ -29,6 +36,26 @@ import { showToast } from '../../shared/Toast.js';
 const EXTRA_IMG_CARD_ATTR = 'data-ccore-extra-img-card';
 const INLINE_IMG_CARD_ATTR = 'data-ccore-inline-image';
 const FA_CLONE_ATTR = 'data-ccore-fa-clone';
+const replacedImageVersions = new Map();
+
+function getExtraImageUrl(rawPath) {
+    const base = toFetchUrl(rawPath);
+    if (!base) return base;
+    const key = String(rawPath ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const v = replacedImageVersions.get(key);
+    if (!v) return base;
+    return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(v)}`;
+}
+
+function getExtraPresetLabel(presetId) {
+    return resolvePresetDisplayLabel(presetId);
+}
+
+function supportsHoverFine() {
+    return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
 
 function escapeHtml(text) {
     return String(text ?? '')
@@ -169,47 +196,236 @@ function ensureExtraInlineAssets(doc) {
     syncDisplaySize(doc);
 }
 
-function openExtraLightbox(doc, slot, startImageId) {
+function openExtraLightbox(doc, slot, startImageId, ctx = null) {
     if (!doc?.body) return;
+    ensureUnifiedLightboxCss(doc);
     const images = Array.isArray(slot?.images) ? slot.images : [];
     if (images.length === 0) return;
 
     doc.querySelector('dialog.ccore-img-lightbox')?.remove();
     let currentIdx = Math.max(0, images.findIndex(img => img.imageId === startImageId));
     const dlg = doc.createElement('dialog');
-    dlg.className = 'ccore-img-lightbox';
+    dlg.className = 'ccore-img-lightbox ccore-lb-root';
+    let controlsOpen = false;
+    let detailsOpen = false;
 
     const closeLb = () => {
         try { if (dlg.open) dlg.close(); } catch { /* 忽略 */ }
         dlg.remove();
     };
 
+    const isReadOnly = Boolean(ctx?.readOnly);
+    const openEditor = (mode) => {
+        if (isReadOnly) return;
+        const targetImg = images[currentIdx];
+        if (!targetImg) return;
+        openImageTransformDialog(doc, {
+            initialMode: mode,
+            theme: 'iframe',
+            title: '图片编辑',
+            source: {
+                path: targetImg.path || '',
+                label: `${ctx?.genName ? `番外 ${ctx.genName} · ` : ''}${slot?.slotId ? `槽位 ${slot.slotId}` : ''}`,
+                presetId: String(slot?.prompt?.presetId ?? '').trim(),
+            },
+            onSaveNew: async (payload) => {
+                const saved = await uploadImage({
+                    image: payload.base64,
+                    format: payload.format || 'png',
+                    imageId: generateImageId('img_edit'),
+                    folder: IMAGE_FOLDERS.images,
+                });
+                if (ctx && !ctx.readOnly && ctx.mesId !== undefined && ctx.mesId !== null && ctx.genName) {
+                    const recordSeed = (Number.isInteger(payload.seed) && payload.seed >= 0) ? payload.seed : null;
+                    const record = {
+                        imageId: saved.imageId,
+                        path: saved.path,
+                        seed: recordSeed,
+                        createdAt: saved.createdAt || Date.now(),
+                    };
+                    const written = appendImageToExtraSlot(
+                        ctx.mesId,
+                        ctx.genName,
+                        ctx.outerSwipeId,
+                        ctx.extraVersionId,
+                        ctx.planSwipeId,
+                        ctx.slot.slotId,
+                        record,
+                    );
+                    if (!written) throw new Error('写回番外配图槽位失败（槽位可能已变化）');
+                    try {
+                        const details = getCurrentChatDetails?.() || {};
+                        recordIndexedImage({
+                            path: saved.path,
+                            charName: details.characterName || '',
+                            chatName: details.sessionName || '',
+                            mesId: ctx.mesId,
+                            outerSwipeId: ctx.outerSwipeId,
+                            planSwipeId: ctx.planSwipeId,
+                            slotId: ctx.slot.slotId,
+                            slotIndex: 0,
+                            imageId: saved.imageId,
+                            extraGenName: ctx.genName,
+                            extraVersionId: ctx.extraVersionId,
+                            promptSummary: String(ctx.slot?.prompt?.scene || ctx.slot?.prompt?.nl || ctx.slot?.slotId || '').trim(),
+                            presetId: ctx.slot?.prompt?.presetId || '',
+                            seed: recordSeed,
+                            createdAt: record.createdAt,
+                            isActive: true,
+                            speaker: `${details.characterName || ''} · 番外:${ctx.genName}`,
+                        });
+                    } catch { /* 忽略索引异常 */ }
+                }
+                return saved;
+            },
+            onSaved: async (res) => {
+                if (res.mode === 'replace') {
+                    const p = res.path || targetImg.path || '';
+                    if (p) {
+                        const key = String(p).trim().replace(/\\/g, '/').replace(/^\/+/, '');
+                        replacedImageVersions.set(key, String(Date.now()));
+                    }
+                    dataUrlCache.clear();
+                    if (ctx && !ctx.readOnly && Number.isInteger(res.seed) && res.seed >= 0) {
+                        try {
+                            updateSlotInExtraPlan(
+                                ctx.mesId,
+                                ctx.genName,
+                                ctx.outerSwipeId,
+                                ctx.extraVersionId,
+                                ctx.planSwipeId,
+                                ctx.slot.slotId,
+                                (slot) => {
+                                    const list = Array.isArray(slot.images) ? slot.images : [];
+                                    const rec = list.find(im => im && (im.path === p || im.imageId === targetImg.imageId));
+                                    if (!rec) return false;
+                                    rec.seed = res.seed;
+                                    return slot;
+                                },
+                            );
+                        } catch { /* 忽略 */ }
+                    }
+                }
+                closeLb();
+                if (typeof ctx?.onRefresh === 'function') {
+                    try { ctx.onRefresh(); } catch { /* 忽略 */ }
+                }
+            },
+        });
+    };
+
     const renderLb = () => {
         const img = images[currentIdx];
         const multi = images.length > 1;
-        const seedText = img.seed !== null && img.seed !== undefined ? `Seed: ${img.seed}` : 'Seed: 未知';
+        const hasValidSeed = img.seed !== null && img.seed !== undefined && Number.isFinite(Number(img.seed));
+        const seedText = hasValidSeed ? `Seed: ${img.seed}` : 'Seed: 未知';
+        const sizeText = String(slot?.prompt?.size || '').trim() || '未知';
+        const presetText = getExtraPresetLabel(slot?.prompt?.presetId);
+        const slotText = String(slot?.slotId || '').trim();
+        const genText = String(ctx?.genName || '').trim();
+        const favOn = isCcoreImageFavorited(img.path);
+        const charPrompts = (Array.isArray(slot?.prompt?.characters) ? slot.prompt.characters : [])
+            .map(c => String(c?.tags || '').trim())
+            .filter(Boolean);
+        const detailRows = [
+            genText ? `<div class="ccore-lb-details-row"><b>番外：</b>${escapeHtml(genText)}</div>` : '',
+            slotText ? `<div class="ccore-lb-details-row"><b>槽位：</b>${escapeHtml(slotText)}</div>` : '',
+            `<div class="ccore-lb-details-row"><b>尺寸：</b>${escapeHtml(sizeText)}</div>`,
+            `<div class="ccore-lb-details-row"><b>预设：</b>${escapeHtml(presetText)}</div>`,
+            `<div class="ccore-lb-details-row"><b>Seed：</b>${escapeHtml(hasValidSeed ? String(img.seed) : '未知')}</div>`,
+            slot?.prompt?.scene ? `<div class="ccore-lb-details-row"><b>正向提示词：</b>${escapeHtml(String(slot.prompt.scene))}</div>` : '',
+            slot?.prompt?.neg ? `<div class="ccore-lb-details-row"><b>负面提示词：</b>${escapeHtml(String(slot.prompt.neg))}</div>` : '',
+            charPrompts.length ? `<div class="ccore-lb-details-row"><b>角色词：</b>${escapeHtml(charPrompts.join(' / '))}</div>` : '',
+        ].filter(Boolean).join('');
+        dlg.classList.toggle('is-controls-open', controlsOpen);
+        dlg.classList.toggle('is-details-open', detailsOpen);
         dlg.innerHTML = `
-            <div class="ccore-img-lightbox-body">
-                <img class="ccore-img-lightbox-img" src="${escapeHtml(toFetchUrl(img.path))}" alt="${escapeHtml(slot.slotId)}" />
+            <div class="ccore-lb-stage">
+                <img class="ccore-lb-img" src="${escapeHtml(getExtraImageUrl(img.path))}" alt="${escapeHtml(slotText)}" />
+                <div class="ccore-lb-top">
+                    <div class="ccore-lb-info">
+                        ${genText ? `<span>番外 ${escapeHtml(genText)}</span>` : ''}
+                        ${slotText ? `<span>槽位 ${escapeHtml(slotText)}</span>` : ''}
+                        <span>尺寸 ${escapeHtml(sizeText)}</span>
+                        <span>预设：${escapeHtml(presetText)}</span>
+                        <span>${escapeHtml(seedText)}</span>
+                    </div>
+                    <button type="button" class="ccore-lb-btn ccore-lb-close" data-lb="close" title="关闭">✕</button>
+                </div>
+                <div class="ccore-lb-bottom">
+                    <div class="ccore-lb-group left">
+                        <button type="button" class="ccore-lb-btn ccore-lb-fav${favOn ? ' on' : ''}" data-lb="fav" title="${favOn ? '取消收藏' : '收藏'}">${favOn ? '♥' : '♡'}</button>
+                    </div>
+                    <div class="ccore-lb-counter">${currentIdx + 1} / ${images.length}</div>
+                    <div class="ccore-lb-group right">
+                        ${isReadOnly ? '' : '<button type="button" class="ccore-lb-btn" data-lb="inpaint" title="局部重绘 / 表情差分">🖌 局部重绘</button>'}
+                        <button type="button" class="ccore-lb-btn" data-lb="download" title="下载原图">⤓ 下载</button>
+                        <button type="button" class="ccore-lb-btn${detailsOpen ? ' is-active' : ''}" data-lb="more" title="更多信息" aria-expanded="${detailsOpen ? 'true' : 'false'}">ℹ 更多信息</button>
+                    </div>
+                </div>
+                <div class="ccore-lb-details">
+                    <div class="ccore-lb-details-title">${escapeHtml(genText ? `番外 ${genText} · 槽位 ${slotText}` : (slotText ? `槽位 ${slotText}` : '图片信息'))}</div>
+                    ${img.path ? `<div class="ccore-lb-details-file">${escapeHtml(img.path)}</div>` : ''}
+                    ${detailRows}
+                </div>
             </div>
-            <div class="ccore-img-lightbox-bar">
-                ${multi ? '<button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="prev" title="上一张">‹ 上一张</button>' : ''}
-                <span>${currentIdx + 1} / ${images.length} · ${escapeHtml(slot.prompt?.size || '')} · ${escapeHtml(seedText)}</span>
-                ${multi ? '<button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="next" title="下一张">下一张 ›</button>' : ''}
-                <button type="button" class="ccore-cc-btn ccore-cc-box" data-lb="close" title="关闭">✕ 关闭</button>
-            </div>
+            ${multi ? `<button type="button" class="ccore-lb-nav prev" data-lb="prev" title="上一张"${currentIdx <= 0 ? ' disabled' : ''}>‹</button>` : ''}
+            ${multi ? `<button type="button" class="ccore-lb-nav next" data-lb="next" title="下一张"${currentIdx >= images.length - 1 ? ' disabled' : ''}>›</button>` : ''}
         `;
+        dlg.querySelector('.ccore-lb-img')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!supportsHoverFine()) {
+                controlsOpen = !controlsOpen;
+                dlg.classList.toggle('is-controls-open', controlsOpen);
+            }
+        });
         dlg.querySelector('[data-lb="prev"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            currentIdx = (currentIdx - 1 + images.length) % images.length;
-            renderLb();
+            if (currentIdx > 0) { currentIdx -= 1; renderLb(); }
         });
         dlg.querySelector('[data-lb="next"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            currentIdx = (currentIdx + 1) % images.length;
+            if (currentIdx < images.length - 1) { currentIdx += 1; renderLb(); }
+        });
+        dlg.querySelector('[data-lb="inpaint"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openEditor('inpaint');
+        });
+        dlg.querySelector('[data-lb="download"]')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const targetImg = images[currentIdx];
+            const imgEl = dlg.querySelector('.ccore-lb-img');
+            try {
+                await downloadLightboxImageResource(doc, {
+                    path: targetImg?.path || '',
+                    src: imgEl?.src || '',
+                    title: `${ctx?.genName || 'extra'}_${slot?.slotId || 'image'}_${targetImg?.imageId || ''}`,
+                });
+            } catch (err) {
+                showToast(doc, err?.message || '下载失败', 'error');
+            }
+        });
+        dlg.querySelector('[data-lb="fav"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const targetImg = images[currentIdx];
+            if (!targetImg?.path) return;
+            const nextFav = toggleCcoreImageFavorite({
+                path: targetImg.path,
+                cat: 'ccore_chat',
+                label: `番外 ${ctx?.genName || ''} · ${slot?.slotId || ''}`,
+            });
+            showToast(doc, nextFav ? '已收藏 ♥' : '已取消收藏', nextFav ? 'success' : 'info');
             renderLb();
         });
-        dlg.querySelector('[data-lb="close"]')?.addEventListener('click', closeLb);
+        dlg.querySelector('[data-lb="more"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            detailsOpen = !detailsOpen;
+            renderLb();
+        });
+        dlg.querySelector('[data-lb="close"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeLb();
+        });
     };
 
     dlg.addEventListener('cancel', (e) => {
@@ -217,11 +433,11 @@ function openExtraLightbox(doc, slot, startImageId) {
         closeLb();
     });
     dlg.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowLeft' && images.length > 1) {
-            currentIdx = (currentIdx - 1 + images.length) % images.length;
+        if (e.key === 'ArrowLeft' && currentIdx > 0) {
+            currentIdx -= 1;
             renderLb();
-        } else if (e.key === 'ArrowRight' && images.length > 1) {
-            currentIdx = (currentIdx + 1) % images.length;
+        } else if (e.key === 'ArrowRight' && currentIdx < images.length - 1) {
+            currentIdx += 1;
             renderLb();
         }
     });
@@ -309,7 +525,7 @@ function getDisplayConfigSnapshot() {
 }
 
 function toAbsoluteFetchUrl(relPath) {
-    const rel = toFetchUrl(relPath);
+    const rel = getExtraImageUrl(relPath);
     if (!rel) return '';
     try {
         return new URL(rel, window.location.href).href;
@@ -319,7 +535,7 @@ function toAbsoluteFetchUrl(relPath) {
 }
 
 async function fetchImageAsDataUrl(relPath) {
-    const rel = toFetchUrl(relPath);
+    const rel = getExtraImageUrl(relPath);
     if (!rel) return '';
     if (dataUrlCache.has(rel)) return dataUrlCache.get(rel);
     const resp = await fetch(rel, { credentials: 'same-origin' });
@@ -586,7 +802,18 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                             });
                         }
                     } else if (action === 'zoom') {
-                        if (curImg) openExtraLightbox(doc, slot, curImg.imageId);
+                        if (curImg) {
+                            openExtraLightbox(doc, slot, curImg.imageId, {
+                                mesId,
+                                genName,
+                                outerSwipeId,
+                                extraVersionId,
+                                planSwipeId,
+                                slot,
+                                readOnly,
+                                onRefresh,
+                            });
+                        }
                     } else if (action === 'fav') {
                         if (curImg) {
                             const nextFav = toggleCcoreImageFavorite({
@@ -739,7 +966,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         imgEl.className = 'ccore-inline-image-img';
         imgEl.loading = 'lazy';
         imgEl.decoding = 'async';
-        imgEl.src = toFetchUrl(currentImg.path);
+        imgEl.src = getExtraImageUrl(currentImg.path);
         imgEl.alt = slot.prompt?.scene || slot.slotId;
         imgEl.addEventListener('click', () => {
             wrap.classList.toggle('is-controls-open');
@@ -751,7 +978,16 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         const expandBtn = buildCcPillButton(mDoc, {
             iconClass: 'fa-solid fa-expand',
             title: '查看大图预览',
-            onClick: () => openExtraLightbox(doc, slot, currentImg.imageId),
+            onClick: () => openExtraLightbox(doc, slot, currentImg.imageId, {
+                mesId,
+                genName,
+                outerSwipeId,
+                extraVersionId,
+                planSwipeId,
+                slot,
+                readOnly,
+                onRefresh,
+            }),
         });
         expandBtn.setAttribute('data-act', 'expand');
         topBar.appendChild(expandBtn);
@@ -791,7 +1027,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
 
         const syncLocalImageView = () => {
             currentImg = images[activeIdx];
-            imgEl.src = toFetchUrl(currentImg.path);
+            imgEl.src = getExtraImageUrl(currentImg.path);
             counterEl.textContent = `${activeIdx + 1}/${images.length}`;
             const favOn = isCcoreImageFavorited(currentImg.path);
             setBtnIconAndLabel(mDoc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');

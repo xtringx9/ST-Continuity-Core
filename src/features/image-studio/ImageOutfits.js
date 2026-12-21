@@ -52,6 +52,7 @@ import {
     toFetchUrl,
 } from '../../shared/imageBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
+import { openSharedLightbox } from './ImageManager.js';
 import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { openOutfitPreviewGenerator } from './OutfitPreviewGenerator.js';
 import { openOutfitAiAssistant } from './OutfitAiAssistant.js';
@@ -1091,60 +1092,27 @@ function openBindingsManagerDialog() {
     dialog.showModal();
 }
 
-function openPreviewLightbox(paths, startIndex, titleName) {
-    if (!doc || !doc.body || !Array.isArray(paths) || paths.length === 0) return;
-    doc.querySelector('dialog.np-outfit-lightbox')?.remove();
-
-    let curIdx = Math.max(0, Math.min(startIndex || 0, paths.length - 1));
-    const dialog = doc.createElement('dialog');
-    dialog.className = 'np-field-dialog np-avatar-lightbox np-outfit-lightbox';
-
-    const close = () => {
-        try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
-        dialog.remove();
-    };
-
-    const render = () => {
-        const curPath = paths[curIdx] || paths[0];
-        const url = toFetchUrl(curPath);
-        dialog.innerHTML = `
-            <div class="np-field-dialog-head">
-                <div>
-                    <h3>${escapeHtml(titleName || '服装预览')}</h3>
-                    <div class="np-field-dialog-sub">第 ${curIdx + 1} / ${paths.length} 张</div>
-                </div>
-                <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
-            </div>
-            <div class="np-field-dialog-body np-avatar-lightbox-body">
-                <img src="${escapeHtml(url)}" alt="服装预览" />
-            </div>
-            <div class="np-field-dialog-foot">
-                <div class="np-field-dialog-foot-left">
-                    ${paths.length > 1 ? `
-                        <button type="button" class="btn-secondary" data-act="prev">‹ 上一张</button>
-                        <button type="button" class="btn-secondary" data-act="next">下一张 ›</button>
-                    ` : ''}
-                </div>
-                <div class="np-field-dialog-foot-right">
-                    <button type="button" class="btn-primary" data-act="close">关闭</button>
-                </div>
-            </div>
-        `;
-        dialog.querySelectorAll('[data-act="close"]').forEach(b => b.addEventListener('click', close));
-        dialog.querySelector('[data-act="prev"]')?.addEventListener('click', () => {
-            curIdx = (curIdx - 1 + paths.length) % paths.length;
-            render();
-        });
-        dialog.querySelector('[data-act="next"]')?.addEventListener('click', () => {
-            curIdx = (curIdx + 1) % paths.length;
-            render();
-        });
-    };
-
-    dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
-    render();
-    doc.body.appendChild(dialog);
-    dialog.showModal();
+function openPreviewLightbox(paths, startIndex, titleName, outfitId = '', previewCharMap = null, previewPresetMap = null) {
+    if (!Array.isArray(paths) || paths.length === 0) return;
+    const map = (previewCharMap && typeof previewCharMap === 'object') ? previewCharMap : {};
+    const presetMap = (previewPresetMap && typeof previewPresetMap === 'object') ? previewPresetMap : {};
+    const items = paths.map((p) => ({
+        source: 'ccore',
+        ccoreItem: {
+            cat: 'ccore_outfit',
+            outfitId: outfitId || '',
+            outfitName: titleName || '',
+            path: p,
+            tryOnCharId: String(map?.[p] || '').trim(),
+            presetId: String(presetMap?.[p] || '').trim(),
+        },
+        key: `ccore:${p}`,
+        title: titleName || '服装预览',
+        path: p,
+        isCurrent: false,
+        meta: null,
+    }));
+    openSharedLightbox(items, Math.max(0, Math.min(startIndex || 0, paths.length - 1)), { noDelete: true });
 }
 
 function renderOutfitPreview(container) {
@@ -1397,7 +1365,7 @@ function renderOutfitDetail() {
     const fileInput = detailEl.querySelector('[data-el="preview-file"]');
     const dropBox = detailEl.querySelector('[data-act="preview-drop"]');
 
-    const addPreviewToDraft = async (newPath, setAsActive = true, tryOnCharId = '') => {
+    const addPreviewToDraft = async (newPath, setAsActive = true, tryOnCharId = '', presetId = '') => {
         if (!newPath || !draftOutfit) return;
         const wasThisItemDirty = isItemDirty(draftOutfit.id);
         const existsInStore = getImageOutfitStore().outfits.some(o => o && o.id === draftOutfit.id);
@@ -1405,6 +1373,13 @@ function renderOutfitDetail() {
         if (draftOutfit.previewPath && !nextPaths.includes(draftOutfit.previewPath)) nextPaths.unshift(draftOutfit.previewPath);
         if (!nextPaths.includes(newPath)) nextPaths.push(newPath);
         draftOutfit.previewPaths = nextPaths;
+        const cleanPresetRef = String(presetId || '').trim();
+        if (cleanPresetRef) {
+            draftOutfit.previewPresetMap = {
+                ...(draftOutfit.previewPresetMap && typeof draftOutfit.previewPresetMap === 'object' ? draftOutfit.previewPresetMap : {}),
+                [newPath]: cleanPresetRef,
+            };
+        }
         if (setAsActive || !draftOutfit.previewPath) draftOutfit.previewPath = newPath;
 
         const cleanTryOnCharId = String(tryOnCharId || '').trim();
@@ -1467,7 +1442,7 @@ function renderOutfitDetail() {
 
     detailEl.querySelector('[data-act="preview-pick"]')?.addEventListener('click', () => fileInput?.click());
     dropBox?.addEventListener('click', () => {
-        if (paths.length > 0 && previewUrl) openPreviewLightbox(paths, activeIdx, draftOutfit.name);
+        if (paths.length > 0 && previewUrl) openPreviewLightbox(paths, activeIdx, draftOutfit.name, draftOutfit.id, draftOutfit.previewCharMap, draftOutfit.previewPresetMap);
         else fileInput?.click();
     });
     dropBox?.addEventListener('dragover', (e) => { e.preventDefault(); dropBox.classList.add('dragover'); });
@@ -1517,7 +1492,7 @@ function renderOutfitDetail() {
     detailEl.querySelector('[data-act="preview-generate"]')?.addEventListener('click', () => {
         openOutfitPreviewGenerator(doc, {
             outfit: draftOutfit,
-            onSavePreview: ({ path, setAsActive, tryOnCharId }) => addPreviewToDraft(path, setAsActive, tryOnCharId),
+            onSavePreview: ({ path, setAsActive, tryOnCharId, presetId }) => addPreviewToDraft(path, setAsActive, tryOnCharId, presetId),
         });
     });
 

@@ -44,6 +44,7 @@ function buildImageSummaryLines(generated) {
         ? generated.presetInfo.name
         : (generated.presetInfo?.missing ? `${generated.presetInfo.name}（失联）` : '无');
     return [
+        ...(generated.action === 'infill' ? ['动作: 局部重绘', `强度: ${generated.strength ?? 0.5}`] : []),
         `尺寸: ${generated.width}×${generated.height}`,
         `Seed: ${generated.seed ?? '未知'}`,
         `模型: ${generated.model || '-'}`,
@@ -102,7 +103,7 @@ export async function generateImage(request = {}, options = {}) {
             try { options.onRequestBuilt(info); } catch { /* 忽略 */ }
         }
         updateExternalGenerationRecord(runId, {
-            capturedPrompt: info?.payload ? JSON.stringify(info.payload, null, 2) : '',
+            capturedPrompt: omitImageBase64(info?.payload),
             apiUsed: {
                 custom: info?.mode !== 'st',
                 model: info?.model || '',
@@ -127,8 +128,8 @@ export async function generateImage(request = {}, options = {}) {
         });
         const summaryText = buildImageSummaryLines(generated);
         const capturedPrompt = generated.requestPayload
-            ? JSON.stringify(generated.requestPayload, null, 2)
-            : (lastReqInfo?.payload ? JSON.stringify(lastReqInfo.payload, null, 2) : '');
+            ? omitImageBase64(generated.requestPayload)
+            : omitImageBase64(lastReqInfo?.payload);
         const apiUsed = {
             custom: generated.mode !== 'st',
             model: generated.model || '',
@@ -165,7 +166,160 @@ export async function generateImage(request = {}, options = {}) {
         finishExternalGenerationRecord(runId, {
             status: 'error',
             debugData: {
-                capturedPrompt: lastReqInfo?.payload ? JSON.stringify(lastReqInfo.payload, null, 2) : '',
+                capturedPrompt: omitImageBase64(lastReqInfo?.payload),
+                response: `错误: ${errMsg}`,
+                error: errMsg,
+                endInfo: {
+                    status: 'error',
+                    durationMs: Date.now() - startedAt,
+                },
+            },
+        });
+        throw err;
+    } finally {
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+    }
+}
+
+function buildAugmentSummaryLines(transformed) {
+    return [
+        `动作: ${transformed.action || '-'}`,
+        transformed.emotion ? `表情: ${transformed.emotion}` : '',
+        transformed.emotionLevel !== undefined ? `强度: ${transformed.emotionLevel}` : '',
+        `尺寸: ${transformed.width}×${transformed.height}`,
+        `模式: ${transformed.mode || '-'}`,
+        `耗时: ${transformed.durationMs ?? 0}ms`,
+    ].filter(Boolean).join('\n');
+}
+
+function omitImageBase64(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    const safe = { ...payload };
+    if (safe.image) safe.image = '<base64 原图已省略>';
+    if (safe.mask) safe.mask = '<base64 蒙版已省略>';
+    if (safe.parameters && typeof safe.parameters === 'object') {
+        const params = { ...safe.parameters };
+        if (params.image) params.image = '<base64 底图已省略>';
+        if (params.mask) params.mask = '<base64 蒙版已省略>';
+        safe.parameters = params;
+    }
+    return JSON.stringify(safe, null, 2);
+}
+
+/**
+ * 调用生图后端对已有图片做变换（当前支持表情差分；不自动落盘；自动向「生成记录」面板上报）
+ * @param {Object} request
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+export async function augmentImage(request = {}, options = {}) {
+    const providerId = options.provider || request.provider || options.imageConfig?.provider || configManager.getImageConfig()?.provider || 'nai';
+    const provider = getImageProvider(providerId);
+    if (typeof provider.augment !== 'function') {
+        throw new Error(`[ImageProvider] 生图后端 ${providerId} 不支持图片变换`);
+    }
+
+    if (options.skipRecord === true) {
+        return provider.augment(request, options);
+    }
+
+    const startedAt = Date.now();
+    const recordMeta = options.recordMeta && typeof options.recordMeta === 'object' ? options.recordMeta : {};
+    const mergedController = new AbortController();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => mergedController.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            mergedController.abort();
+        } else {
+            externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+    }
+
+    const sourceLabel = String(recordMeta.sourceLabel || '').trim() || '图片变换';
+    const runId = beginExternalGenerationRecord({
+        generatorName: recordMeta.generatorName || 'NAI图片变换',
+        mesId: recordMeta.mesId ?? null,
+        swipeId: recordMeta.swipeId ?? null,
+        chatKey: recordMeta.chatKey || '',
+        sourceLabel,
+        kind: 'image',
+        debugData: {
+            onAbort: () => mergedController.abort(),
+            capturedPrompt: '(正在构造 NAI 图片变换请求体…)',
+            response: '正在请求 NAI 图片变换接口…',
+        },
+    });
+
+    let lastReqInfo = null;
+    const wrappedOnRequestBuilt = (info) => {
+        lastReqInfo = info;
+        if (typeof options.onRequestBuilt === 'function') {
+            try { options.onRequestBuilt(info); } catch { /* 忽略 */ }
+        }
+        updateExternalGenerationRecord(runId, {
+            capturedPrompt: omitImageBase64(info?.payload),
+            apiUsed: {
+                custom: info?.mode !== 'st',
+                model: info?.model || '',
+                source: `NAI (${info?.mode || 'direct'})`,
+                apiurl: info?.url || '',
+                size: (info?.width && info?.height) ? `${info.width}x${info.height}` : '',
+                steps: info?.steps,
+                scale: info?.scale,
+                sampler: info?.sampler,
+                noiseSchedule: info?.noiseSchedule,
+                preset: '无',
+                seed: info?.seed,
+            },
+        });
+    };
+
+    try {
+        const transformed = await provider.augment(request, {
+            ...options,
+            signal: mergedController.signal,
+            onRequestBuilt: wrappedOnRequestBuilt,
+        });
+        const summaryText = buildAugmentSummaryLines(transformed);
+        const capturedPrompt = transformed.requestPayload
+            ? omitImageBase64(transformed.requestPayload)
+            : omitImageBase64(lastReqInfo?.payload);
+        const apiUsed = {
+            custom: transformed.mode !== 'st',
+            model: transformed.model || '',
+            source: `NAI (${transformed.mode || 'direct'})`,
+            apiurl: transformed.requestUrl || lastReqInfo?.url || '',
+            size: `${transformed.width}×${transformed.height}`,
+            preset: '无',
+            seed: transformed.seed,
+        };
+        const recordId = finishExternalGenerationRecord(runId, {
+            status: 'saved',
+            debugData: {
+                capturedPrompt,
+                response: summaryText,
+                apiUsed,
+                endInfo: {
+                    status: 'ok',
+                    durationMs: transformed.durationMs ?? (Date.now() - startedAt),
+                },
+            },
+        });
+        return {
+            ...transformed,
+            _recordId: recordId,
+            _summaryText: summaryText,
+        };
+    } catch (err) {
+        const isAbort = err?.name === 'AbortError';
+        const errMsg = isAbort ? '已中止图片变换' : (err?.message || String(err || '图片变换失败'));
+        finishExternalGenerationRecord(runId, {
+            status: 'error',
+            debugData: {
+                capturedPrompt: omitImageBase64(lastReqInfo?.payload),
                 response: `错误: ${errMsg}`,
                 error: errMsg,
                 endInfo: {
@@ -183,13 +337,48 @@ export async function generateImage(request = {}, options = {}) {
 }
 
 /**
+ * 对已有图片做变换并上传落盘（默认 user/images/ccore_images/，测试出图传入 IMAGE_TEST_FOLDER）
+ * @param {Object} request
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+export async function augmentAndSaveImage(request = {}, options = {}) {
+    const transformed = await augmentImage(request, options);
+    const saved = await uploadImage({
+        image: transformed.base64,
+        format: transformed.format,
+        imageId: options.imageId,
+        folder: options.folder,
+    });
+
+    if (transformed._recordId && saved?.path) {
+        updateExternalGenerationRecord(transformed._recordId, {
+            response: `${transformed._summaryText || ''}\n保存路径: ${saved.path}`.trim(),
+        });
+    }
+
+    return {
+        ...transformed,
+        imageId: saved.imageId,
+        path: saved.path,
+        createdAt: saved.createdAt,
+    };
+}
+
+/**
  * 生成单张图片并上传落盘到 user/images/ccore_images/
  * @param {Object} request
  * @param {Object} [options]
  * @returns {Promise<Object>}
  */
 export async function generateAndSaveImage(request = {}, options = {}) {
-    const generated = await generateImage(request, options);
+    let generated = await generateImage(request, options);
+    if (typeof options.postprocessResult === 'function') {
+        const processed = await options.postprocessResult(generated);
+        if (processed && typeof processed === 'object') {
+            generated = { ...generated, ...processed };
+        }
+    }
     const saved = await uploadImage({
         image: generated.base64,
         format: generated.format,

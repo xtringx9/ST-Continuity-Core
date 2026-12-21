@@ -67,6 +67,7 @@ import { openFieldManagerDialog } from './ImageCharacterFieldManager.js';
 import { openCharacterAvatarGenerator } from './CharacterAvatarGenerator.js';
 import { openCharacterAiAssistant } from './CharacterAiAssistant.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
+import { openSharedLightbox } from './ImageManager.js';
 import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
@@ -1147,63 +1148,25 @@ function renderCharacterDetailPreview(container) {
     }
 }
 
-function openAvatarGalleryLightbox(paths, startIndex, titleName) {
-    if (!doc || !doc.body || !Array.isArray(paths) || paths.length === 0) return;
-    doc.querySelector('dialog.np-avatar-lightbox')?.remove();
-
-    let curIdx = Math.max(0, Math.min(startIndex || 0, paths.length - 1));
-    const dialog = doc.createElement('dialog');
-    dialog.className = 'np-field-dialog np-avatar-lightbox';
-
-    const render = () => {
-        const curPath = paths[curIdx] || paths[0];
-        const url = toFetchUrl(curPath);
-        dialog.innerHTML = `
-            <div class="np-field-dialog-head">
-                <div>
-                    <h3>${escapeHtml(titleName || '角色头像预览')}</h3>
-                    <div class="np-field-dialog-sub">第 ${curIdx + 1} / ${paths.length} 张</div>
-                </div>
-                <button type="button" class="header-close-btn" data-act="close" title="关闭">✕</button>
-            </div>
-            <div class="np-field-dialog-body np-avatar-lightbox-body">
-                <img src="${escapeHtml(url)}" alt="头像大图" />
-            </div>
-            <div class="np-field-dialog-foot">
-                <div class="np-field-dialog-foot-left">
-                    ${paths.length > 1 ? `
-                        <button type="button" class="btn-secondary" data-act="prev">‹ 上一张</button>
-                        <button type="button" class="btn-secondary" data-act="next">下一张 ›</button>
-                    ` : ''}
-                </div>
-                <div class="np-field-dialog-foot-right">
-                    <button type="button" class="btn-primary" data-act="close">关闭</button>
-                </div>
-            </div>
-        `;
-        dialog.querySelectorAll('[data-act="close"]').forEach(b => b.addEventListener('click', close));
-        dialog.querySelector('[data-act="prev"]')?.addEventListener('click', () => {
-            curIdx = (curIdx - 1 + paths.length) % paths.length;
-            render();
-        });
-        dialog.querySelector('[data-act="next"]')?.addEventListener('click', () => {
-            curIdx = (curIdx + 1) % paths.length;
-            render();
-        });
-    };
-
-    const close = () => {
-        try { if (dialog.open) dialog.close(); } catch { /* 忽略 */ }
-        dialog.remove();
-    };
-
-    dialog.addEventListener('click', (e) => {
-        if (e.target === dialog) close();
-    });
-
-    render();
-    doc.body.appendChild(dialog);
-    dialog.showModal();
+function openAvatarGalleryLightbox(paths, startIndex, titleName, charId = '', presetMap = null) {
+    if (!Array.isArray(paths) || paths.length === 0) return;
+    const map = (presetMap && typeof presetMap === 'object') ? presetMap : {};
+    const items = paths.map((p) => ({
+        source: 'ccore',
+        ccoreItem: {
+            cat: 'ccore_char',
+            charId: charId || '',
+            charName: titleName || '',
+            path: p,
+            presetId: String(map?.[p] || '').trim(),
+        },
+        key: `ccore:${p}`,
+        title: titleName || '角色头像预览',
+        path: p,
+        isCurrent: false,
+        meta: null,
+    }));
+    openSharedLightbox(items, Math.max(0, Math.min(startIndex || 0, paths.length - 1)), { noDelete: true });
 }
 
 function renderCharacterDetail() {
@@ -1877,7 +1840,7 @@ function renderCharacterDetail() {
     const fileInput = detailEl.querySelector('[data-el="avatar-file"]');
     const dropBox = detailEl.querySelector('[data-act="avatar-drop"]');
 
-    const addAvatarToDraft = async (newPath, setAsActive = true) => {
+    const addAvatarToDraft = async (newPath, setAsActive = true, presetId = '') => {
         if (!newPath || !draftChar) return;
         const wasThisItemDirty = isItemDirty(draftChar.id);
         const curStore = getImageCharacterStore();
@@ -1891,6 +1854,13 @@ function renderCharacterDetail() {
             nextPaths.push(newPath);
         }
         draftChar.avatarPaths = nextPaths;
+        const cleanPresetRef = String(presetId || '').trim();
+        if (cleanPresetRef) {
+            draftChar.avatarPresetMap = {
+                ...(draftChar.avatarPresetMap && typeof draftChar.avatarPresetMap === 'object' ? draftChar.avatarPresetMap : {}),
+                [newPath]: cleanPresetRef,
+            };
+        }
         if (setAsActive || !draftChar.avatarPath) {
             draftChar.avatarPath = newPath;
         }
@@ -1950,7 +1920,7 @@ function renderCharacterDetail() {
     dropBox?.addEventListener('click', () => {
         if (effPaths.length > 0 && avatarUrl) {
             const startIdx = Math.max(0, effPaths.indexOf(effectiveAvatarPath));
-            openAvatarGalleryLightbox(effPaths, startIdx, draftChar.name);
+            openAvatarGalleryLightbox(effPaths, startIdx, draftChar.name, draftChar.id, draftChar.avatarPresetMap);
         } else {
             fileInput?.click();
         }
@@ -2009,8 +1979,8 @@ function renderCharacterDetail() {
             character: normDraft,
             fields: curStore.fields,
             allCharacters: allWithDraft,
-            onSaveAvatar: async ({ path, setAsActive }) => {
-                await addAvatarToDraft(path, setAsActive);
+            onSaveAvatar: async ({ path, setAsActive, presetId }) => {
+                await addAvatarToDraft(path, setAsActive, presetId);
             },
         });
     });

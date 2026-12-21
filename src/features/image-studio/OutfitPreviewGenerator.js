@@ -671,7 +671,11 @@ export function openOutfitPreviewGenerator(doc, { outfit, onSavePreview } = {}) 
                 if (!uploaded?.path) throw new Error('上传返回路径为空');
                 cand.savedPath = uploaded.path;
             }
-            await onSavePreview?.({ path: cand.savedPath, setAsActive, tryOnCharId: cand.tryOnCharId || '' });
+            const presetInfo = cand.presetInfo;
+            const presetRef = presetInfo && (presetInfo.status === 'ok' || presetInfo.status === 'missing')
+                ? String(presetInfo.id || presetInfo.name || '').trim()
+                : '__none__';
+            await onSavePreview?.({ path: cand.savedPath, setAsActive, tryOnCharId: cand.tryOnCharId || '', presetId: presetRef });
             renderPreview();
             setStatus(setAsActive ? '已存入图库并设为当前图' : '已存入图库', 'ok');
         } catch (err) {

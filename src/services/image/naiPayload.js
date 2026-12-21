@@ -272,6 +272,123 @@ export function buildNaiDirectPayload({
 }
 
 /**
+ * 剥离 data URL 前缀，返回纯 base64
+ * @param {string} data
+ * @returns {string}
+ */
+function stripDataUrlPrefix(data) {
+    const str = String(data || '').trim();
+    const commaIdx = str.indexOf(',');
+    if (commaIdx !== -1 && /^data:/i.test(str.slice(0, commaIdx))) {
+        return str.slice(commaIdx + 1).trim();
+    }
+    return str;
+}
+
+/**
+ * 各基础模型对应的 NAI inpainting 变体模型名
+ * 注：V5 Curated（5C）的局部重绘使用 V4.5 Curated Inpainting（官方/网关约定）。
+ */
+const NAI_INPAINT_MODEL_MAP = Object.freeze({
+    'nai-diffusion-5-full': 'nai-diffusion-5-full-inpainting',
+    'nai-diffusion-5-curated': 'nai-diffusion-4-5-curated-inpainting',
+    'nai-diffusion-4-5-full': 'nai-diffusion-4-5-full-inpainting',
+    'nai-diffusion-4-5-curated': 'nai-diffusion-4-5-curated-inpainting',
+    'nai-diffusion-4-full': 'nai-diffusion-4-full-inpainting',
+    'nai-diffusion-4-curated-preview': 'nai-diffusion-4-curated-inpainting',
+    'nai-diffusion-4-curated': 'nai-diffusion-4-curated-inpainting',
+    'nai-diffusion-3': 'nai-diffusion-3-inpainting',
+    'nai-diffusion-furry-3': 'nai-diffusion-furry-3-inpainting',
+});
+
+/**
+ * 解析模型对应的 NAI inpainting 变体模型名
+ * @param {string} model
+ * @returns {string}
+ */
+export function resolveNaiInpaintingModel(model) {
+    const m = String(model || 'nai-diffusion-4-5-full').trim().toLowerCase();
+    if (!m) return 'nai-diffusion-4-5-full-inpainting';
+    if (m.endsWith('-inpainting')) return m;
+    return NAI_INPAINT_MODEL_MAP[m] || `${m}-inpainting`;
+}
+
+/**
+ * 构造 direct / proxy 模式下的 NAI 局部重绘（action: infill）请求 JSON
+ * width/height 必须与底图及蒙版尺寸一致（本函数不做缩放）；蒙版为同尺寸 PNG（白色/不透明=重绘）。
+ * @param {Object} params
+ * @returns {Object}
+ */
+export function buildNaiDirectInfillPayload({
+    prompt = '',
+    negative = '',
+    model = 'nai-diffusion-4-5-full',
+    width = 832,
+    height = 1216,
+    steps = 28,
+    scale = 5,
+    sampler = 'k_euler_ancestral',
+    noiseSchedule = 'karras',
+    seed,
+    characters = [],
+    image = '',
+    mask = '',
+    strength = 0.5,
+    addOriginalImage = true,
+    extraNoiseSeed,
+} = {}) {
+    const cleanImage = stripDataUrlPrefix(image);
+    const cleanMask = stripDataUrlPrefix(mask);
+    if (!cleanImage) {
+        throw new Error('局部重绘缺少底图（image 不能为空）');
+    }
+    if (!cleanMask) {
+        throw new Error('局部重绘缺少蒙版（mask 不能为空）');
+    }
+    const w = Math.round(Number(width));
+    const h = Math.round(Number(height));
+    if (!Number.isFinite(w) || w < 1 || !Number.isFinite(h) || h < 1) {
+        throw new Error('局部重绘的底图尺寸无效（width/height 必须为正整数）');
+    }
+    const strengthNum = Number(strength);
+    const safeStrength = Number.isFinite(strengthNum)
+        ? Math.round(Math.max(0.01, Math.min(1, strengthNum)) * 100) / 100
+        : 0.5;
+
+    const mappedModel = resolveNaiInpaintingModel(model);
+    const payload = buildNaiDirectPayload({
+        prompt,
+        negative,
+        model: mappedModel,
+        width: w,
+        height: h,
+        steps,
+        scale,
+        sampler,
+        noiseSchedule,
+        seed,
+        characters,
+    });
+
+    payload.action = 'infill';
+    payload.model = mappedModel;
+    payload.parameters.image = cleanImage;
+    payload.parameters.mask = cleanMask;
+    payload.parameters.strength = safeStrength;
+    payload.parameters.inpaintImg2ImgStrength = safeStrength;
+    payload.parameters.img2img = {
+        strength: safeStrength,
+        color_correct: true,
+    };
+    payload.parameters.add_original_image = !!addOriginalImage;
+    payload.parameters.extra_noise_seed = (Number.isInteger(extraNoiseSeed) && extraNoiseSeed >= 0)
+        ? extraNoiseSeed
+        : payload.parameters.seed;
+
+    return payload;
+}
+
+/**
  * 构造 SillyTavern 内置 /api/novelai/generate-image 端点载荷（与 src/endpoints/novelai.js 对齐）
  * @param {Object} params
  * @returns {Object}

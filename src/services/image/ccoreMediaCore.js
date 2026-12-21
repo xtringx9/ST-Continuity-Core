@@ -242,6 +242,7 @@ export function collectCharacterAvatarAssets(characterStore) {
                 group: ch.group || '未分组',
                 path: clean,
                 isCurrentAvatar: clean === activeClean,
+                presetId: String(ch.avatarPresetMap?.[clean] || '').trim(),
                 createdAt: Number(ch.updatedAt) || 0,
             });
         }
@@ -281,6 +282,7 @@ export function collectOutfitPreviewAssets(outfitStore) {
                 path: clean,
                 isCurrentPreview: clean === activeClean,
                 tryOnCharId: String(o.previewCharMap?.[clean] || '').trim(),
+                presetId: String(o.previewPresetMap?.[clean] || '').trim(),
                 createdAt: Number(o.updatedAt) || 0,
             });
         }
@@ -318,6 +320,7 @@ export function collectOutfitTryOnAssets(outfitStore, characterStore) {
             outfitGroup: a.group,
             path: a.path,
             isCurrentPreview: a.isCurrentPreview,
+            presetId: a.presetId || '',
             createdAt: a.createdAt || 0,
         });
     }

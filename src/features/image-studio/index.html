@@ -8,6 +8,7 @@
     <title>多媒体工作台</title>
     <link rel="stylesheet" href="../../shared/styles/themes.css">
     <link rel="stylesheet" href="../../shared/styles/editor-shell.css">
+    <link rel="stylesheet" id="ccore-unified-lightbox-css" href="../../../assets/css/image-lightbox.css?v=3">
     <link rel="stylesheet" href="styles/layout.css">
 </head>
 
@@ -392,19 +393,35 @@
         </main>
     </div>
 
-    <!-- 图片放大预览层（lightbox） -->
-    <div class="np-lightbox" id="np-lightbox" style="display:none;">
-        <img class="np-lightbox-img" id="np-lightbox-img" alt="预览" />
-        <div class="np-lightbox-info" id="np-lightbox-info"></div>
-        <div class="np-lightbox-actions">
-            <button class="np-lightbox-download" id="np-lightbox-download" title="下载原图">⤓ 下载原图</button>
-            <button class="np-lightbox-fav" id="np-lightbox-fav" title="收藏">♡</button>
-            <button class="np-lightbox-setcurrent" id="np-lightbox-setcurrent" title="设为当前选中（智绘姬将显示此图）">✓ 设为当前</button>
-            <button class="btn-danger np-lightbox-delete" id="np-lightbox-delete" title="删除这张图片">🗑 删除</button>
-            <button class="np-lightbox-close" id="np-lightbox-close">✕ 关闭</button>
+    <!-- 图片放大预览层（lightbox，统一灯箱结构与样式） -->
+    <div class="np-lightbox ccore-lb-root" id="np-lightbox" style="display:none;" tabindex="-1">
+        <div class="ccore-lb-stage">
+            <img class="ccore-lb-img" id="np-lightbox-img" alt="预览" />
+            <div class="ccore-lb-top">
+                <div class="ccore-lb-info" id="np-lightbox-info"></div>
+                <button type="button" class="ccore-lb-btn ccore-lb-close" id="np-lightbox-close" title="关闭">✕</button>
+            </div>
+            <div class="ccore-lb-bottom">
+                <div class="ccore-lb-group left">
+                    <button type="button" class="ccore-lb-btn ccore-lb-fav" id="np-lightbox-fav" title="收藏">♡</button>
+                </div>
+                <div class="ccore-lb-counter" id="np-lightbox-counter"></div>
+                <div class="ccore-lb-group right">
+                    <button type="button" class="ccore-lb-btn" id="np-lightbox-inpaint" title="局部重绘 / 表情差分">🖌 局部重绘</button>
+                    <button type="button" class="ccore-lb-btn" id="np-lightbox-download" title="下载原图">⤓ 下载</button>
+                    <button type="button" class="ccore-lb-btn" id="np-lightbox-more" title="更多信息" aria-expanded="false">ℹ 更多信息</button>
+                </div>
+            </div>
+            <div class="ccore-lb-details" id="np-lightbox-details">
+                <div id="np-lightbox-detail-content"></div>
+                <div class="ccore-lb-details-actions" id="np-lightbox-detail-actions">
+                    <button type="button" class="ccore-lb-btn" id="np-lightbox-setcurrent" title="设为当前选中（智绘姬将显示此图）">✓ 设为当前</button>
+                    <button type="button" class="ccore-lb-btn danger" id="np-lightbox-delete" title="删除这张图片">🗑 删除</button>
+                </div>
+            </div>
         </div>
-        <button class="np-lightbox-nav np-lightbox-prev" id="np-lightbox-prev" title="上一张">‹</button>
-        <button class="np-lightbox-nav np-lightbox-next" id="np-lightbox-next" title="下一张">›</button>
+        <button type="button" class="ccore-lb-nav prev" id="np-lightbox-prev" title="上一张">‹</button>
+        <button type="button" class="ccore-lb-nav next" id="np-lightbox-next" title="下一张">›</button>
     </div>
 
     <!-- 编辑弹层（通用 shell 弹层 .modal-mask / .modal） -->

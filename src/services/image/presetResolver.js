@@ -101,6 +101,42 @@ export function resolvePreset(presetRef, options = {}) {
 }
 
 /**
+ * 解析 presetRef 的实际显示名称（供灯箱/信息展示）：
+ *   - '__none__' -> 不使用预设
+ *   - 空字符串 -> 跟随默认预设，并解析出 image_config.nai.defaultPresetId 对应的实际预设名
+ *   - 其他 -> 按 id / name 在可用预设列表中匹配出名称，找不到时回退 id/去前缀名称
+ * @param {string|null|undefined} presetRef
+ * @param {{ deps?: Object }} [options]
+ * @returns {string}
+ */
+export function resolvePresetDisplayLabel(presetRef, options = {}) {
+    const raw = String(presetRef ?? '').trim();
+    if (raw === '__none__') return '不使用预设';
+
+    let target = raw;
+    let isDefaultFallback = false;
+    if (!target) {
+        isDefaultFallback = true;
+        try {
+            target = String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim();
+        } catch { /* 忽略 */ }
+    }
+    if (!target) return '未设置默认预设';
+
+    try {
+        const list = listAvailablePresets(options);
+        const hit = list.find(p => p && (p.id === target || p.name === target));
+        if (hit?.name) return hit.name;
+    } catch { /* 忽略 */ }
+
+    if (target.startsWith(EXT_PRESET_ID_PREFIX)) {
+        const stripped = target.slice(EXT_PRESET_ID_PREFIX.length).trim();
+        if (stripped) return stripped;
+    }
+    return target || (isDefaultFallback ? '未设置默认预设' : raw);
+}
+
+/**
  * 读取外部预设源当前激活的预设名（供智绘姬切换模式读取）
  * @returns {string}
  */

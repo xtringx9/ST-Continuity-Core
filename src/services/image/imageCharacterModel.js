@@ -491,6 +491,17 @@ export function normalizeCharacterEntry(rawChar) {
     }
 
     const { avatarPath, avatarPaths } = normalizeAvatarPathsList(src.avatarPaths, src.avatarPath || '');
+    const avatarPresetMap = {};
+    if (src.avatarPresetMap && typeof src.avatarPresetMap === 'object' && !Array.isArray(src.avatarPresetMap)) {
+        const allowedAvatarPaths = new Set(avatarPaths);
+        for (const [rawP, rawPreset] of Object.entries(src.avatarPresetMap)) {
+            const p = normalizeAvatarPath(rawP);
+            const presetRef = String(rawPreset ?? '').trim();
+            if (p && presetRef && allowedAvatarPaths.has(p)) {
+                avatarPresetMap[p] = presetRef;
+            }
+        }
+    }
     const group = String(src.group ?? '').trim();
     const rawExtends = typeof src.extendsCharId === 'string' ? src.extendsCharId.trim() : '';
     const extendsCharId = (rawExtends && rawExtends !== id) ? rawExtends : '';
@@ -540,6 +551,7 @@ export function normalizeCharacterEntry(rawChar) {
         imageEnabled: src.imageEnabled !== false,
         avatarPath,
         avatarPaths,
+        avatarPresetMap,
         outfitIds,
         defaultOutfitId,
         fields,
