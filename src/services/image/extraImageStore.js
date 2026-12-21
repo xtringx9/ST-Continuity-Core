@@ -92,12 +92,12 @@ export function saveExtraImagePlan(mesId, genName, outerSwipeId, extraVersionId,
 /**
  * 覆写番外指定 planSwipeId 的配图方案
  */
-export function writeExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, planObj) {
+export function writeExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, planObj, { silent = false } = {}) {
     const ver = readGeneratorVersion(mesId, genName, outerSwipeId, extraVersionId);
     if (!ver) return false;
     const nextVer = writeExtraImagePlanOnVersion(ver, planSwipeId, planObj, { defaultSize: getDefaultImageSize() });
     const ok = writeGeneratorVersion(mesId, genName, outerSwipeId, extraVersionId, nextVer);
-    if (ok) emitExtraImageUpdated(mesId, genName, outerSwipeId, extraVersionId);
+    if (ok && !silent) emitExtraImageUpdated(mesId, genName, outerSwipeId, extraVersionId);
     return ok;
 }
 
@@ -181,7 +181,7 @@ export function addSlotToExtraPlan(mesId, genName, outerSwipeId, extraVersionId,
 /**
  * 原子更新番外配图方案中的单个槽位
  */
-export function updateSlotInExtraPlan(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, updater) {
+export function updateSlotInExtraPlan(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, updater, { silent = false } = {}) {
     if (typeof updater !== 'function') return null;
     const plan = readExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId);
     if (!plan) return null;
@@ -199,7 +199,7 @@ export function updateSlotInExtraPlan(mesId, genName, outerSwipeId, extraVersion
     plan.slots[idx] = nextSlot;
     plan.text = serializeImagePlanToTags(plan);
 
-    const ok = writeExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, plan);
+    const ok = writeExtraImagePlanVersion(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, plan, { silent });
     if (!ok) return null;
     return { plan, slot: nextSlot };
 }
@@ -243,7 +243,7 @@ export function appendImageToExtraSlot(mesId, genName, outerSwipeId, extraVersio
 /**
  * 切换番外槽位当前显示的图片版本
  */
-export function switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, directionOrId) {
+export function switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, directionOrId, { silent = false } = {}) {
     return updateSlotInExtraPlan(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, (slot) => {
         const images = Array.isArray(slot.images) ? slot.images : [];
         if (images.length === 0) return false;
@@ -262,7 +262,7 @@ export function switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVe
         if (!nextId || nextId === slot.activeImageId) return false;
         slot.activeImageId = nextId;
         return slot;
-    });
+    }, { silent });
 }
 
 /**

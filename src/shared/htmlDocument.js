@@ -480,13 +480,16 @@ function makeExtraImageBridgeScript(docId) {
                     var bot = document.createElement('div');
                     bot.className = 'ccore-xb-bottom';
                     var gL = document.createElement('div'); gL.className = 'ccore-xb-grp';
-                    gL.appendChild(mkBtn(s.favorited ? '♥' : '♡', s.favorited ? '取消收藏' : '收藏', s.favorited ? 'fav-on' : '', (function (slotId, imageId) { return function () { post({ action: 'fav', slotId: slotId, imageId: imageId }); }; })(s.slotId, imgInfo.imageId)));
+                    var favBtn = mkBtn(s.favorited ? '♥' : '♡', s.favorited ? '取消收藏' : '收藏', s.favorited ? 'fav-on' : '', (function (slotId, imageId) { return function () { post({ action: 'fav', slotId: slotId, imageId: imageId }); }; })(s.slotId, imgInfo.imageId));
+                    favBtn.setAttribute('data-act', 'fav');
+                    gL.appendChild(favBtn);
                     bot.appendChild(gL);
 
                     var gM = document.createElement('div'); gM.className = 'ccore-xb-grp';
                     if (s.totalImages > 1) {
                         gM.appendChild(mkBtn('‹', '上一张', '', (function (slotId) { return function () { post({ action: 'prev', slotId: slotId }); }; })(s.slotId)));
                         var cnt = document.createElement('span'); cnt.className = 'ccore-xb-cnt';
+                        cnt.setAttribute('data-act', 'cnt');
                         cnt.textContent = (s.activeIndex + 1) + '/' + s.totalImages;
                         gM.appendChild(cnt);
                         gM.appendChild(mkBtn('›', '下一张', '', (function (slotId) { return function () { post({ action: 'next', slotId: slotId }); }; })(s.slotId)));
@@ -528,6 +531,42 @@ function makeExtraImageBridgeScript(docId) {
             isMounting = false;
         }
     }
+    // 切图：原地换图（先加载目标图，解码完成后再替换 src），避免整卡重建导致闪动/高度跳动
+    var switchToken = 0;
+    function switchInPlace(d) {
+        var wrap = document.querySelector('[' + CARD_ATTR + '="1"][data-slot-id="' + d.slotId + '"]');
+        var img = wrap && wrap.querySelector('img.ccore-xb-img');
+        if (!img) { scheduleRender(); return; }
+        var key = d.slotId + ':' + d.imageId;
+        var url = dataUrlMap[key] || d.url;
+        var cnt = wrap.querySelector('[data-act="cnt"]');
+        if (cnt && typeof d.activeIndex === 'number' && d.totalImages) {
+            cnt.textContent = (d.activeIndex + 1) + '/' + d.totalImages;
+        }
+        var favBtn = wrap.querySelector('[data-act="fav"]');
+        if (favBtn) {
+            favBtn.textContent = d.favorited ? '♥' : '♡';
+            favBtn.title = d.favorited ? '取消收藏' : '收藏';
+            if (d.favorited) favBtn.classList.add('fav-on');
+            else favBtn.classList.remove('fav-on');
+        }
+        var token = ++switchToken;
+        var loader = new Image();
+        loader.src = url;
+        var apply = function () {
+            if (token !== switchToken) return;
+            img.src = url;
+        };
+        if (typeof loader.decode === 'function') {
+            loader.decode().then(apply).catch(function () {
+                if (loader.complete && loader.naturalWidth > 0) apply();
+                else { loader.onload = apply; loader.onerror = apply; }
+            });
+        } else {
+            loader.onload = apply;
+            loader.onerror = apply;
+        }
+    }
     function scheduleRender() {
         if (isMounting || !lastSlots || !lastSlots.length) return;
         if (remountTimer) clearTimeout(remountTimer);
@@ -545,6 +584,8 @@ function makeExtraImageBridgeScript(docId) {
             dataUrlMap[k] = d.dataUrl;
             var imgs = document.querySelectorAll('[' + CARD_ATTR + '="1"][data-slot-id="' + d.slotId + '"] img.ccore-xb-img');
             for (var i = 0; i < imgs.length; i++) imgs[i].src = d.dataUrl;
+        } else if (d.__ccore === 'ccExtraImgSwitch' && d.slotId && d.imageId) {
+            switchInPlace(d);
         }
     });
     if (window.MutationObserver && document.body) {

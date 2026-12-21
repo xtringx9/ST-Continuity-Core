@@ -5,7 +5,7 @@ import { fetchImageBlob } from './imageBridge.js';
 import { extensionFolderPath } from '../singleton/configManager.js';
 
 export const UNIFIED_LB_CSS_ID = 'ccore-unified-lightbox-css';
-const UNIFIED_LB_CSS_VERSION = 4;
+const UNIFIED_LB_CSS_VERSION = 5;
 const UNIFIED_LB_CRITICAL_ID = 'ccore-unified-lightbox-critical';
 
 /**
@@ -28,9 +28,30 @@ export function ensureUnifiedLightboxCss(doc) {
                 border: none; border-radius: 0; background: transparent; color: #fff;
                 overflow: hidden; outline: none;
             }
+            dialog.ccore-img-lightbox[open] { display: block; }
             dialog.ccore-img-lightbox::backdrop { background: rgba(0, 0, 0, 0.86); }
-            .ccore-lb-stage { border-radius: 12px; overflow: hidden; }
-            .ccore-lb-img { border-radius: 12px; }
+            .ccore-lb-stage {
+                position: absolute; left: 50%; top: 50%;
+                transform: translate(-50%, -50%);
+                display: inline-flex; align-items: center; justify-content: center;
+                max-width: 94vw; max-height: 92vh;
+                line-height: 0;
+                border-radius: 12px; overflow: hidden;
+            }
+            .ccore-lb-img {
+                display: block; max-width: 94vw; max-height: 92vh;
+                width: auto; height: auto; object-fit: contain;
+                border-radius: 12px;
+            }
+            .ccore-lb-top, .ccore-lb-bottom {
+                position: absolute; left: 0; right: 0; z-index: 12;
+                opacity: 0; pointer-events: none;
+            }
+            .ccore-lb-top { top: 0; }
+            .ccore-lb-bottom { bottom: 0; }
+            .ccore-lb-details {
+                position: absolute; opacity: 0; pointer-events: none;
+            }
         `;
         d.head.appendChild(s);
     }

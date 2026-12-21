@@ -796,6 +796,25 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                     const im = s?.images?.find(x => x.imageId === imageId);
                     return im?.path || '';
                 },
+                pushSwitch: (slotId, imageId) => {
+                    const s = bridgeSlots.find(x => x.slotId === slotId);
+                    const imgs = Array.isArray(s?.images) ? s.images : [];
+                    const idx = imgs.findIndex(im => im.imageId === imageId);
+                    const im = idx >= 0 ? imgs[idx] : null;
+                    if (!im) { ctrl.pushSlots(); return; }
+                    try {
+                        f.contentWindow?.postMessage({
+                            __ccore: 'ccExtraImgSwitch',
+                            id: docId,
+                            slotId,
+                            imageId,
+                            url: toAbsoluteFetchUrl(im.path),
+                            activeIndex: idx,
+                            totalImages: imgs.length,
+                            favorited: isCcoreImageFavorited(im.path),
+                        }, '*');
+                    } catch { /* 忽略 */ }
+                },
                 handleAction: async (action, slotId, imageId) => {
                     const slot = getResolvedSlot(slotId);
                     if (!slot) return;
@@ -842,13 +861,17 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                         }
                     } else if (action === 'prev' || action === 'next') {
                         const delta = action === 'prev' ? -1 : 1;
-                        if (readOnly && imgs.length > 1) {
+                        if (imgs.length > 1) {
                             const nextIdx = (curIdx + delta + imgs.length) % imgs.length;
-                            localActiveIdx.set(slotId, nextIdx);
-                            ctrl.pushSlots();
-                        } else if (!readOnly) {
-                            switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, delta);
-                            onRefresh?.();
+                            const nextImg = imgs[nextIdx];
+                            if (nextImg) {
+                                if (readOnly) {
+                                    localActiveIdx.set(slotId, nextIdx);
+                                } else {
+                                    switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, nextImg.imageId, { silent: true });
+                                }
+                                ctrl.pushSwitch(slotId, nextImg.imageId);
+                            }
                         }
                     } else if (action === 'delete') {
                         if (!readOnly && curImg) {
@@ -1041,14 +1064,31 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         const counterEl = mDoc.createElement('span');
         counterEl.className = 'ccore-img-counter';
 
-        const syncLocalImageView = () => {
-            currentImg = images[activeIdx];
-            imgEl.src = getExtraImageUrl(currentImg.path);
+        // 切图：先加载目标图，就绪后再替换 src（旧图保留到新图加载完成，避免高度跳动）
+        let swapToken = 0;
+        const renderActiveImage = () => {
             counterEl.textContent = `${activeIdx + 1}/${images.length}`;
             const favOn = isCcoreImageFavorited(currentImg.path);
             setBtnIconAndLabel(mDoc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
             favBtn.title = favOn ? '取消收藏' : '收藏';
             favBtn.classList.toggle('is-active', favOn);
+        };
+        const swapActiveImage = (nextIdx) => {
+            if (nextIdx < 0 || nextIdx >= images.length) return;
+            if (nextIdx === activeIdx) return;
+            const token = ++swapToken;
+            const url = getExtraImageUrl(images[nextIdx].path);
+            const loader = new Image();
+            const apply = () => {
+                if (token !== swapToken) return;
+                activeIdx = nextIdx;
+                currentImg = images[activeIdx];
+                imgEl.src = url;
+                renderActiveImage();
+            };
+            loader.onload = apply;
+            loader.onerror = apply;
+            loader.src = url;
         };
 
         if (images.length > 1) {
@@ -1056,13 +1096,11 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 label: '‹',
                 title: '上一张',
                 onClick: () => {
-                    if (readOnly) {
-                        activeIdx = (activeIdx - 1 + images.length) % images.length;
-                        syncLocalImageView();
-                    } else {
-                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, -1);
-                        onRefresh?.();
+                    const nextIdx = (activeIdx - 1 + images.length) % images.length;
+                    if (!readOnly) {
+                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, images[nextIdx].imageId, { silent: true });
                     }
+                    swapActiveImage(nextIdx);
                 },
             }));
             counterEl.textContent = `${activeIdx + 1}/${images.length}`;
@@ -1071,13 +1109,11 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 label: '›',
                 title: '下一张',
                 onClick: () => {
-                    if (readOnly) {
-                        activeIdx = (activeIdx + 1) % images.length;
-                        syncLocalImageView();
-                    } else {
-                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, 1);
-                        onRefresh?.();
+                    const nextIdx = (activeIdx + 1) % images.length;
+                    if (!readOnly) {
+                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, images[nextIdx].imageId, { silent: true });
                     }
+                    swapActiveImage(nextIdx);
                 },
             }));
         } else {

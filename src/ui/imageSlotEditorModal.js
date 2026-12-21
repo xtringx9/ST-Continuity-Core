@@ -48,7 +48,7 @@ import { resolveCharacterRefForParser, resolveOutfitRefForParser } from '../serv
 import { openSlotAiEditDialog } from './slotAiEditDialog.js';
 
 const INLINE_IMAGE_CSS_ID = 'ccore-inline-image-css';
-const INLINE_IMAGE_CSS_VERSION = 4;
+const INLINE_IMAGE_CSS_VERSION = 5;
 const GRID_COLS = ['A', 'B', 'C', 'D', 'E'];
 const GRID_ROWS = [1, 2, 3, 4, 5];
 

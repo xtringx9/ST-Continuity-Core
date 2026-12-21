@@ -88,9 +88,9 @@
 
 @media (hover: hover) and (pointer: fine) {
     .ccore-inline-image-wrap:hover .ccore-img-bar-bottom,
-    .ccore-inline-image-wrap:focus-within .ccore-img-bar-bottom,
+    .ccore-inline-image-wrap:has(:focus-visible) .ccore-img-bar-bottom,
     .ccore-inline-image-wrap:hover .ccore-img-bar-top,
-    .ccore-inline-image-wrap:focus-within .ccore-img-bar-top {
+    .ccore-inline-image-wrap:has(:focus-visible) .ccore-img-bar-top {
         opacity: 1;
         pointer-events: auto;
     }
@@ -206,27 +206,27 @@
 }
 
 /* 移出图片时：生成中 / 报错状态让重绘按钮常驻右下角，避免找不到进度或打断入口 */
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) .ccore-img-bar-bottom,
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) .ccore-img-bar-bottom {
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) .ccore-img-bar-bottom,
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) .ccore-img-bar-bottom {
     opacity: 1;
     background: transparent;
     pointer-events: none;
     padding: 6px 8px;
 }
 
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="favorite"],
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) [data-group="switch"],
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="edit"],
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="delete"],
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="favorite"],
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) [data-group="switch"],
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="edit"],
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="delete"] {
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="favorite"],
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-group="switch"],
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="edit"],
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="delete"],
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="favorite"],
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-group="switch"],
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="edit"],
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="delete"] {
     display: none;
 }
 
-.ccore-inline-image-wrap.is-generating:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="regen"],
-.ccore-inline-image-wrap.is-error:not(:hover):not(:focus-within):not(.is-controls-open) [data-act="regen"] {
+.ccore-inline-image-wrap.is-generating:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="regen"],
+.ccore-inline-image-wrap.is-error:not(:hover):not(:has(:focus-visible)):not(.is-controls-open) [data-act="regen"] {
     pointer-events: auto;
     width: 26px;
     height: 26px;

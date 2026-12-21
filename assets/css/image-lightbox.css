@@ -223,8 +223,8 @@ dialog.ccore-img-lightbox::backdrop {
 @media (hover: hover) and (pointer: fine) {
     .ccore-lb-stage:hover .ccore-lb-top,
     .ccore-lb-stage:hover .ccore-lb-bottom,
-    .ccore-lb-stage:focus-within .ccore-lb-top,
-    .ccore-lb-stage:focus-within .ccore-lb-bottom {
+    .ccore-lb-stage:has(:focus-visible) .ccore-lb-top,
+    .ccore-lb-stage:has(:focus-visible) .ccore-lb-bottom {
         opacity: 1;
         pointer-events: auto;
     }
