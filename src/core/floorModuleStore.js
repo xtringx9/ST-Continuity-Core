@@ -39,6 +39,7 @@ import {
     IMAGE_GEN_NAME,
     VOICE_GEN_NAME,
     SPECIAL_GENERATOR_NAMES,
+    isReservedGeneratorName,
     isSpecialGenerator,
     kindOfGenerator,
     isVersionObject,
@@ -65,6 +66,7 @@ export {
     IMAGE_GEN_NAME,
     VOICE_GEN_NAME,
     SPECIAL_GENERATOR_NAMES,
+    isReservedGeneratorName,
     isSpecialGenerator,
     isVersionObject,
     extractVersionText,
@@ -283,7 +285,7 @@ export function listGeneratorsAtFloor(mesId, outerSwipeId) {
     if (!bag || typeof bag !== 'object') return [];
     const out = [];
     for (const genName of Object.keys(bag)) {
-        if (isSpecialGenerator(genName)) continue;
+        if (isSpecialGenerator(genName) || isReservedGeneratorName(genName)) continue;
         const versions = versionsOf(mesId, genName, outerSwipeId);
         if (!versions) continue;
         const versionIds = Object.keys(versions)
@@ -361,7 +363,7 @@ export function readAllGeneratorContents(mesId, genName, outerSwipeId, { include
 export function listGeneratorNames(mesId) {
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') return [];
-    return Object.keys(bag).filter(n => !isSpecialGenerator(n));
+    return Object.keys(bag).filter(n => !isSpecialGenerator(n) && !isReservedGeneratorName(n));
 }
 
 /**
@@ -375,7 +377,7 @@ export function listGeneratorNames(mesId) {
 export function renameGeneratorKey(oldName, newName) {
     const from = String(oldName ?? '');
     const to = String(newName ?? '');
-    if (!from || !to || from === to || isSpecialGenerator(from) || isSpecialGenerator(to)) {
+    if (!from || !to || from === to || isSpecialGenerator(from) || isSpecialGenerator(to) || isReservedGeneratorName(from) || isReservedGeneratorName(to)) {
         return { floors: 0, merged: 0 };
     }
 
@@ -583,6 +585,11 @@ export function deleteFloorModules(mesId, swipeId) {
  * @returns {boolean} 是否至少删除了一个节点
  */
 export function deleteOuterSwipeNode(mesId, targetOuterSwipeId, { notify = true } = {}) {
+    const extResult = floorBridge.shiftOuterSwipeOnDelete?.(mesId, targetOuterSwipeId, { save: true });
+    if (extResult !== null && extResult !== undefined) {
+        if (extResult && notify) notifyFloorModulesUpdated(mesId);
+        return Boolean(extResult);
+    }
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') { debugLog(`[deleteOuterSwipeNode] 楼层 ${mesId} 无 generators 袋`); return false; }
     const tIdx = Number(targetOuterSwipeId);
@@ -626,6 +633,11 @@ export function deleteOuterSwipeNode(mesId, targetOuterSwipeId, { notify = true 
  * @returns {boolean} 是否插入成功
  */
 export function insertOuterSwipeNode(mesId, beforeOuterSwipeId, { notify = true } = {}) {
+    const extResult = floorBridge.shiftOuterSwipeOnInsert?.(mesId, beforeOuterSwipeId, { save: true });
+    if (extResult !== null && extResult !== undefined) {
+        if (extResult && notify) notifyFloorModulesUpdated(mesId);
+        return Boolean(extResult);
+    }
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') {
         // 无 generators 袋：创建一个仅含空节点的袋
@@ -739,6 +751,8 @@ export function migrateAllChatGenerators({ notify = true } = {}) {
     const summary = { floors: 0, nodes: 0, versions: 0, metaNodes: 0 };
 
     for (let mesId = 0; mesId < chatArr.length; mesId++) {
+        const ccore = chatArr[mesId]?.ccore;
+        if (ccore?.sids && !ccore?.generators) continue;
         const res = migrateFloorGenerators(mesId, { save: false, notify: false });
         if (!res.changed) continue;
         summary.floors += 1;

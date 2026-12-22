@@ -13,6 +13,7 @@
 import { extension_settings } from '../../../../../../extensions.js';
 import { getRequestHeaders, saveSettings } from '../../../../../../../script.js';
 import { errorLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 import { initSortControl } from './SortControl.js';
 import { setDupContext, setDeleteDoc, deleteImageItem, deleteImageItems, isDeleteReady } from './ImageDelete.js';
 import configManager from '../../singleton/configManager.js';
@@ -2677,7 +2678,7 @@ function collectMergedCcoreChatImages() {
     }
     const idx = getImageIndex();
     const liveList = (curChar && curChat && chatArr.length > 0)
-        ? collectChatCcoreImages(chatArr, { chatId: curChat, chatName: curChat, characterName: curChar })
+        ? collectChatCcoreImages(externalChatStore.getHydratedCurrentChatMessages(), { chatId: curChat, chatName: curChat, characterName: curChar })
         : [];
     const mergedMap = new Map();
     for (const a of liveList) {

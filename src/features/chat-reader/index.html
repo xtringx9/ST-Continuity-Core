@@ -123,6 +123,7 @@
                             <div class="detail-tab-item active" data-target="manage-tab-health">分析</div>
                             <div class="detail-tab-item" data-target="manage-tab-extract">提取</div>
                             <div class="detail-tab-item" data-target="manage-tab-correct">内容修正</div>
+                            <div class="detail-tab-item" data-target="manage-tab-storage">外置存储</div>
                         </div>
                         <div class="manage-detail-head">
                             <select class="manage-chat-select" id="manage-chat-select" disabled>
@@ -269,6 +270,59 @@
                                 </div>
                             </div>
                             <div class="reader-manage-report" id="weekday-results"></div>
+                        </div>
+                        <!-- 外置存储 -->
+                        <div class="detail-tab-panel" id="manage-tab-storage">
+                            <div class="form-section-title">全局选项</div>
+                            <div class="extract-controls">
+                                <div class="extract-row">
+                                    <label class="extract-label">新聊天</label>
+                                    <div class="extract-field">
+                                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+                                            <input type="checkbox" id="storage-default-new-chats" />
+                                            <span>新聊天默认使用外置分体存储（不影响已有老聊天）</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="form-section-title">单聊天体检与迁移</div>
+                            <div class="cc-manage-section-note" id="storage-status-note">请先在左侧选择角色和聊天。</div>
+                            <div class="extract-controls" style="margin-top:8px;">
+                                <div class="extract-row">
+                                    <label class="extract-label">操作</label>
+                                    <div class="extract-field" style="display:flex;flex-wrap:wrap;gap:6px;">
+                                        <button type="button" class="btn-secondary" id="storage-inspect-btn" disabled>体检体积成分</button>
+                                        <button type="button" class="btn-primary" id="storage-migrate-single-btn" disabled>一键外置瘦身</button>
+                                        <button type="button" class="btn-secondary" id="storage-inline-writeback-btn" disabled>一键内联回写</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="reader-manage-report" id="storage-inspect-report"></div>
+
+                            <div class="form-section-title">旧分支归并外置向导（chainHash）</div>
+                            <div class="extract-controls">
+                                <div class="extract-row">
+                                    <label class="extract-label">基准主线</label>
+                                    <div class="extract-field">
+                                        <select class="manage-chat-select" id="storage-merge-base-select" disabled>
+                                            <option value="">请先选择至少有 2 个聊天的角色</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="extract-row" style="align-items:flex-start;">
+                                    <label class="extract-label">待归并分支</label>
+                                    <div class="extract-field" id="storage-merge-branches-list" style="display:flex;flex-direction:column;gap:2px;"></div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">归并</label>
+                                    <div class="extract-field" style="display:flex;flex-wrap:wrap;gap:6px;">
+                                        <button type="button" class="btn-secondary" id="storage-merge-preview-btn" disabled>扫描公共历史与冲突预览</button>
+                                        <button type="button" class="btn-primary" id="storage-merge-apply-btn" disabled>确认归并并外置所选分支</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="reader-manage-report" id="storage-merge-result"></div>
                         </div>
                     </section>
                 </div>

@@ -49,6 +49,14 @@ export const VOICE_GEN_NAME = 'voices';
 /** 特殊 generator 名称集合（不进普通番外列表、引用候选池、生成内容配置与总览） */
 export const SPECIAL_GENERATOR_NAMES = new Set([MODULE_GEN_NAME, IMAGE_GEN_NAME, VOICE_GEN_NAME]);
 
+/** 系统保留/原型污染禁止名称（防止与外置存储 _origin 元数据冲突） */
+export const RESERVED_GENERATOR_NAMES = new Set(['_origin', '__proto__', 'constructor', 'prototype']);
+
+/** 判断 generator 名称是否为系统保留/原型污染名称 */
+export function isReservedGeneratorName(name) {
+    return typeof name !== 'string' || !name || RESERVED_GENERATOR_NAMES.has(name);
+}
+
 /** 版本对象上不属于 meta 的保留键 */
 export const NON_META_VERSION_KEYS = new Set(['text', 'createdAt', 'images', 'voices', 'source', 'slots']);
 
@@ -398,7 +406,9 @@ export function mergeGeneratorBag(target, source) {
  * @returns {string}
  */
 export function readGeneratorTextFromMessage(message, genName = MODULE_GEN_NAME, { outerSwipeId, fallbackOuterZero = false } = {}) {
+    if (isReservedGeneratorName(genName)) return '';
     const generators = message?.ccore?.[GENERATORS_KEY] ?? message?.extra?.ccore?.[GENERATORS_KEY];
+    if (!generators || typeof generators !== 'object') return '';
     const gen = generators?.[genName];
     if (!gen || typeof gen !== 'object') return '';
 
@@ -463,8 +473,8 @@ export function inspectLegacyGeneratorData(messages) {
         if (!bag || typeof bag !== 'object') continue;
 
         let floorHasLegacy = false;
-        for (const gen of Object.values(bag)) {
-            if (!gen || typeof gen !== 'object') continue;
+        for (const [genName, gen] of Object.entries(bag)) {
+            if (isReservedGeneratorName(genName) || !gen || typeof gen !== 'object') continue;
             for (const node of Object.values(gen)) {
                 const info = inspectLegacyGeneratorNode(node);
                 if (!info.isLegacy) continue;

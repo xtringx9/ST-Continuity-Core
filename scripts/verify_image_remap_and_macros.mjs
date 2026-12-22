@@ -382,8 +382,9 @@ test('7. 重映射将服装 hidden 转 drop:outfit_upper/lower，并将 charMeta
 
 test('6. parseCharacterAndOutfitAiOutput 同时解析角色与默认服装', () => {
     const addon = buildOutfitCompanionPromptAddon();
+    assert.ok(addon.includes('<ccore_outfit>'));
     assert.ok(addon.includes('[outfit_meta|'));
-    assert.ok(addon.includes('[outfit_field|'));
+    assert.ok(addon.includes('[field|id:'));
 
     const raw = [
         '[char_meta|name:爱丽丝|aliases:Alice|group:学院|notes:新建]',

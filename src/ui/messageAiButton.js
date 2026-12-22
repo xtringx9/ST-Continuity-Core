@@ -40,6 +40,7 @@ import { buildDefaultVoicePlanPrompt } from '../services/voice/voicePlanPromptCo
 import { mergeVoicePlansAppendCore, mergeVoicePlansBySlotIdCore } from '../services/postActionCore.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
+import externalChatStore from '../singleton/externalChatStore.js';
 import { markSnapshotDirty } from '../core/snapshotStore.js';
 import { incrementalModulesChanged } from '../core/pipeline/incrementalModuleCompare.js';
 import { resolveModuleChangeAffect } from '../core/pipeline/resolveModuleChangeAffect.js';
@@ -1023,12 +1024,15 @@ function onRelocateAfterBodyToFloor(mesId) {
         return; // 无实际删除
     }
 
-    // 3. 更新正文 + 保存聊天
+    // 3. 更新正文（同步当前外层 swipe，防止切回 swipe 原文复活或指纹不一致） + 保存聊天
+    const outerSwipeId = Number(message.swipe_id ?? 0);
     message.mes = newText;
+    if (Array.isArray(message.swipes) && Number.isInteger(outerSwipeId) && outerSwipeId >= 0 && outerSwipeId < message.swipes.length) {
+        message.swipes[outerSwipeId] = newText;
+    }
     saveChatDebounced();
 
     // 4. 写入 floor：无版本→新增；有版本→追加到当前激活版本底部
-    const outerSwipeId = message.swipe_id ?? 0;
     const newRaw = movedRaw.join('\n');
     const versions = readAllGeneratorContents(mesId, 'modules', outerSwipeId, { includeEmpty: true });
     if (versions && Object.keys(versions).length > 0) {
@@ -1038,6 +1042,8 @@ function onRelocateAfterBodyToFloor(mesId) {
     } else {
         appendGeneratorContent(mesId, 'modules', outerSwipeId, newRaw);
     }
+    // 外置分体式聊天：同步刷新该 swipe 的 fp4 与 _origin 正文线索
+    externalChatStore.refreshFloorSwipeFingerprint(mesId, outerSwipeId);
 
     // 5. 正文变更补充失效（floor 写入已由 FLOOR_MODULES_UPDATED_EVENT 刷新该层）
     invalidateOccurrence(getChatCacheKey(), 'chatText', mesId);

@@ -28,6 +28,7 @@ import {
     listArchivedImages,
 } from '../services/image/imageIndexCore.js';
 import { debugLog, warnLog, errorLog } from '../utils/logger.js';
+import externalChatStore from './externalChatStore.js';
 
 export const IMAGE_INDEX_SCOPE = 'image-index';
 export const IMAGE_INDEX_UPDATED_EVENT = 'ccore-image-index-updated';
@@ -213,7 +214,7 @@ export function syncCurrentOpenChatToImageIndex({ silent = false } = {}) {
         return syncChatToImageIndex({
             charName: info.charName,
             chatName: info.chatFile,
-            messages: ctx.chat,
+            messages: externalChatStore.getHydratedCurrentChatMessages(),
             silent,
         });
     } catch {
@@ -323,7 +324,7 @@ export async function scanChatsToImageIndex({
         for (const job of chatJobs) {
             try {
                 const messages = (job.isCurrent && liveChat)
-                    ? liveChat
+                    ? externalChatStore.getHydratedCurrentChatMessages()
                     : (await loadChatMessagesForChat(job.charName, job.chatName)).messages;
                 const items = collectChatCcoreImages(messages, {
                     chatId: job.chatName,

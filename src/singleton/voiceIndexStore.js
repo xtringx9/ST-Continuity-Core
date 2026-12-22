@@ -10,6 +10,7 @@ import {
     loadChatMessagesForChat,
 } from '../core/foreignChatData.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
+import externalChatStore from './externalChatStore.js';
 import imageCharacterStore from './imageCharacterStore.js';
 import { findCharacterInStore } from '../services/image/characterResolverCore.js';
 import {
@@ -183,7 +184,7 @@ export async function syncCurrentChatVoices({ silent = false } = {}) {
     const doc = ensureWritableDoc();
     if (!doc) return { addedRefs: 0, removedRefs: 0, totalItems: 0 };
     const chatMeta = getChatMeta();
-    const collected = collectChatCcoreVoices(chat, chatMeta);
+    const collected = collectChatCcoreVoices(externalChatStore.getHydratedCurrentChatMessages(), chatMeta);
     const res = replaceChatRefsInVoiceIndex(doc, chatMeta, collected);
     const changed = res.addedRefs > 0 || res.removedRefs > 0;
     if (changed || !silent) {

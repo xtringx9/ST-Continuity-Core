@@ -24,6 +24,7 @@ import {
 } from './voicePlayer.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 export const EXTRA_VOICE_STATE_EVENT = 'ccore-extra-voice-state-changed';
 
@@ -339,7 +340,7 @@ export async function deleteExtraPlanDiskAudios(slots = [], excludeScope = {}) {
             const p = String(audio?.path || '').trim();
             if (!p || seen.has(p)) continue;
             seen.add(p);
-            const otherChatRefs = countOtherChatAudioRefs(chat, p, excludeScope);
+            const otherChatRefs = countOtherChatAudioRefs(externalChatStore.getHydratedCurrentChatMessages(), p, excludeScope);
             const otherIdxRefs = voiceIndexStore.countOtherVoiceRefs(p, excludeScope);
             if (otherChatRefs > 0 || otherIdxRefs > 0) {
                 skippedShared += 1;

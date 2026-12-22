@@ -21,6 +21,7 @@ import {
 import { countOtherChatSlotRefs } from './imageIndexCore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 export const IMAGE_SLOT_STATE_EVENT = 'ccore-image-slot-state-changed';
 
@@ -295,8 +296,9 @@ export async function deleteSlotSingleImage(mesId, outerSwipeId, planSwipeId, sl
         imageId,
         extraGenName: '',
     };
+    const liveMessages = externalChatStore.getHydratedCurrentChatMessages();
     const otherRefs = targetImg?.path
-        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(chat, targetImg.path, refScope))
+        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(liveMessages, targetImg.path, refScope))
         : 0;
 
     if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
@@ -343,7 +345,7 @@ export async function deletePlanDiskImages(planOrSlots, scopeOverride = null) {
     let failed = 0;
     let keptShared = 0;
     for (const path of paths) {
-        const otherRefs = countOtherIndexedRefs(path, refScope) + countOtherChatSlotRefs(chat, path, refScope);
+        const otherRefs = countOtherIndexedRefs(path, refScope) + countOtherChatSlotRefs(externalChatStore.getHydratedCurrentChatMessages(), path, refScope);
         if (otherRefs > 0) {
             keptShared += 1;
             try { removeIndexedImageRef(path, refScope); } catch { /* 忽略 */ }

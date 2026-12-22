@@ -271,7 +271,10 @@ export function scanDateTokensArray(messages) {
             if (!msg) continue;
             scan(msg.mes);
             scan(msg.swipes);
-            scan(msg.ccore);
+            if (msg.ccore && typeof msg.ccore === 'object') {
+                const { sids: _skipSids, ...rest } = msg.ccore;
+                if (Object.keys(rest).length > 0) scan(rest);
+            }
         }
     }
     const modeOrder = { ymd: 0, ym: 1, year: 2 };
@@ -295,7 +298,10 @@ export function scanDateOccurrences(messages, oldP) {
         let count = 0;
         if (typeof msg.mes === 'string') count += countInValue(msg.mes, oldP);
         count += countInValue(msg.swipes, oldP);
-        count += countInValue(msg.ccore, oldP);
+        if (msg.ccore && typeof msg.ccore === 'object') {
+            const { sids: _skipSids, ...rest } = msg.ccore;
+            if (Object.keys(rest).length > 0) count += countInValue(rest, oldP);
+        }
         if (count > 0) {
             total += count;
             floors.push({ mesId: i, count, sample: extractSample(msg, String(oldP.yearStr)) });
@@ -330,8 +336,13 @@ export function replaceDatesInChatArray(messages, oldP, newP, fixWeekday) {
             if (next !== null) msg.swipes = next;
         }
         if (msg.ccore && typeof msg.ccore === 'object') {
-            const next = merge(transformStrings(msg.ccore, oldP, newP, fixWeekday, true));
-            if (next !== null) msg.ccore = next;
+            const { sids, ...rest } = msg.ccore;
+            if (Object.keys(rest).length > 0) {
+                const next = merge(transformStrings(rest, oldP, newP, fixWeekday, true));
+                if (next !== null) {
+                    msg.ccore = sids !== undefined ? { sids, ...next } : next;
+                }
+            }
         }
     }
     return { count, weekdayCount };
@@ -391,7 +402,10 @@ export function scanWeekdayMismatches(messages) {
         const seen = new Map();
         collect(msg.mes, seen);
         collect(msg.swipes, seen);
-        collect(msg.ccore, seen);
+        if (msg.ccore && typeof msg.ccore === 'object') {
+            const { sids: _skipSids, ...rest } = msg.ccore;
+            if (Object.keys(rest).length > 0) collect(rest, seen);
+        }
         if (seen.size > 0) {
             total += seen.size;
             floors.push({ mesId: i, count: seen.size, samples: [...seen.values()] });
@@ -427,7 +441,13 @@ export function fixWeekdaysInChatArray(messages) {
         if (!msg) continue;
         if (typeof msg.mes === 'string') msg.mes = fix(msg.mes);
         if (Array.isArray(msg.swipes)) msg.swipes = fix(msg.swipes);
-        if (msg.ccore && typeof msg.ccore === 'object') msg.ccore = fix(msg.ccore);
+        if (msg.ccore && typeof msg.ccore === 'object') {
+            const { sids, ...rest } = msg.ccore;
+            if (Object.keys(rest).length > 0) {
+                const fixed = fix(rest);
+                msg.ccore = sids !== undefined ? { sids, ...fixed } : fixed;
+            }
+        }
     }
     return counter;
 }

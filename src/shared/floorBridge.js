@@ -21,6 +21,9 @@
 
 import { chat, saveChatDebounced, saveChatConditional } from '../../../../../../script.js';
 import { debugLog } from '../utils/logger.js';
+import externalChatStore from '../singleton/externalChatStore.js';
+
+const GENERATORS_KEY = 'generators';
 
 /** 楼层数据袋在消息**顶层**的命名空间 key（勿裸写 'ccore'） */
 export const FLOOR_NS = 'ccore';
@@ -125,6 +128,9 @@ export function migrateAllLegacyFloorData() {
  * @returns {*} 不存在返回 undefined
  */
 export function get(floor, key) {
+    if (key === GENERATORS_KEY && externalChatStore.isFloorExternal(floor)) {
+        return externalChatStore.getFloorGenerators(floor);
+    }
     const bag = bagOf(floor);
     return bag ? bag[key] : undefined;
 }
@@ -136,7 +142,12 @@ export function get(floor, key) {
  */
 export function getAll(floor) {
     const bag = bagOf(floor);
-    return bag ? { ...bag } : {};
+    const out = bag ? { ...bag } : {};
+    if (externalChatStore.isFloorExternal(floor)) {
+        const gens = externalChatStore.getFloorGenerators(floor);
+        if (gens !== undefined) out[GENERATORS_KEY] = gens;
+    }
+    return out;
 }
 
 /**
@@ -146,6 +157,9 @@ export function getAll(floor) {
  * @returns {boolean}
  */
 export function has(floor, key) {
+    if (key === GENERATORS_KEY && externalChatStore.isFloorExternal(floor)) {
+        return externalChatStore.getFloorGenerators(floor) !== undefined;
+    }
     const bag = bagOf(floor);
     return !!bag && Object.prototype.hasOwnProperty.call(bag, key);
 }
@@ -159,6 +173,11 @@ export function has(floor, key) {
  * @returns {*} 写入的值；楼层无效返回 undefined
  */
 export function set(floor, key, value, { save = true } = {}) {
+    if (key === GENERATORS_KEY && (externalChatStore.isFloorExternal(floor) || externalChatStore.maybeAutoInitForNewChat())) {
+        if (externalChatStore.isFloorExternal(floor)) {
+            return externalChatStore.setFloorGenerators(floor, value, { save });
+        }
+    }
     const bag = bagOf(floor, { create: true });
     if (!bag) {
         console.warn(`[floorBridge] 无效楼层索引：${floor}`);
@@ -176,6 +195,19 @@ export function set(floor, key, value, { save = true } = {}) {
  * @param {{ save?: boolean }} [opts]
  */
 export function setMany(floor, entries, { save = true } = {}) {
+    if (!entries || typeof entries !== 'object') return;
+    if (externalChatStore.isFloorExternal(floor) && Object.prototype.hasOwnProperty.call(entries, GENERATORS_KEY)) {
+        externalChatStore.setFloorGenerators(floor, entries[GENERATORS_KEY], { save });
+        const rest = { ...entries };
+        delete rest[GENERATORS_KEY];
+        if (Object.keys(rest).length === 0) return;
+        const bag = bagOf(floor, { create: true });
+        if (bag) {
+            Object.assign(bag, rest);
+            if (save) saveChatDebounced();
+        }
+        return;
+    }
     const bag = bagOf(floor, { create: true });
     if (!bag) {
         console.warn(`[floorBridge] 无效楼层索引：${floor}`);
@@ -192,6 +224,10 @@ export function setMany(floor, entries, { save = true } = {}) {
  * @param {{ save?: boolean }} [opts]
  */
 export function del(floor, key, { save = true } = {}) {
+    if (key === GENERATORS_KEY && externalChatStore.isFloorExternal(floor)) {
+        externalChatStore.delFloorGenerators(floor, { save });
+        return;
+    }
     const bag = bagOf(floor);
     if (!bag) return;
     delete bag[key];
@@ -199,15 +235,38 @@ export function del(floor, key, { save = true } = {}) {
 }
 
 /**
+ * 外置楼层删除外层 swipe 指针平移（内联楼层返回 null，交由 floorModuleStore 走原逻辑）。
+ * @returns {boolean|null}
+ */
+export function shiftOuterSwipeOnDelete(floor, targetOuter, opts) {
+    return externalChatStore.shiftFloorOuterSwipeOnDelete(floor, targetOuter, opts);
+}
+
+/**
+ * 外置楼层插入空外层 swipe 指针后移（内联楼层返回 null，交由 floorModuleStore 走原逻辑）。
+ * @returns {boolean|null}
+ */
+export function shiftOuterSwipeOnInsert(floor, beforeOuter, opts) {
+    return externalChatStore.shiftFloorOuterSwipeOnInsert(floor, beforeOuter, opts);
+}
+
+/**
  * 强制持久化当前楼层改动（批量 set 后调用，saveChat 会重写整个聊天文件）。
  */
 export function save() {
-    saveChatDebounced();
+    if (externalChatStore.isCurrentChatExternal()) {
+        externalChatStore.scheduleFlush();
+    } else {
+        saveChatDebounced();
+    }
 }
 
 /**
  * 立即持久化当前聊天改动（用于显式手动迁移等需要立即可靠落盘的操作）。
  */
 export async function saveNow() {
+    if (externalChatStore.isCurrentChatExternal()) {
+        await externalChatStore.flushNow();
+    }
     return await saveChatConditional();
 }

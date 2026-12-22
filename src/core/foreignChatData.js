@@ -10,6 +10,7 @@ import { timestampToMoment } from '../../../../../utils.js';
 import { loadWorldInfo, world_info, METADATA_KEY } from '../../../../../world-info.js';
 import { debugLog, warnLog } from '../utils/logger.js';
 import { generateModuleDataBodyFromChat } from '../modules/promptGenerator.js';
+import externalChatStore from '../singleton/externalChatStore.js';
 
 const LOG_TAG = '[ForeignChatData]';
 
@@ -66,7 +67,10 @@ export async function loadChatMessagesForChat(charName, chatFile) {
     const ctx = getContext();
     const current = getCurrentChatInfo();
     if (current.charName === charName && current.chatFile === chatFile && Array.isArray(ctx?.chat)) {
-        return { messages: ctx.chat, chatMetadata: ctx?.chatMetadata || {} };
+        return {
+            messages: externalChatStore.getHydratedCurrentChatMessages(),
+            chatMetadata: externalChatStore.getHydratedCurrentChatMetadata(),
+        };
     }
     const char = listRealCharacters().find(c => c.name === charName);
     if (!char?.avatar) throw new Error('找不到对应角色，无法读取聊天文件');
@@ -81,7 +85,10 @@ export async function loadChatMessagesForChat(charName, chatFile) {
     const data = await response.json();
     if (!Array.isArray(data)) throw new Error('聊天文件格式异常');
     const meta = data[0] || null;
-    return { messages: data.slice(1), chatMetadata: meta?.chat_metadata || {} };
+    const rawMessages = data.slice(1);
+    const rawMetadata = meta?.chat_metadata || {};
+    const hydrated = await externalChatStore.hydrateChatData(rawMessages, rawMetadata);
+    return { messages: hydrated.messages, chatMetadata: hydrated.chatMetadata };
 }
 
 /**

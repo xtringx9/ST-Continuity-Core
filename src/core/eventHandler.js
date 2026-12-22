@@ -25,6 +25,8 @@ import { isBodyProperlyClosed } from "../utils/tagTailCheck.js";
 import { resolveAsyncConfig, resolveDefaultPromptGroup } from "../services/asyncConfigResolver.js";
 import { translate } from "../../../../../i18n.js";
 import { beginChatEpoch, runChatLoadTasks } from "./heavyTaskQueue.js";
+import externalChatStore from "../singleton/externalChatStore.js";
+import { applyBindingsToWorldInfo } from "../features/world-book-binding/worldBookBindingState.js";
 
 /** 编辑前文本缓存：mesId → 编辑框打开时的 chat[mesId].mes（MESSAGE_UPDATED 前对比增量用） */
 const _editTextCache = new Map();
@@ -124,12 +126,6 @@ export class EventHandler {
                 // 旧版本每 swipe 会把 ccore 深拷进 swipe_info，切 swipe 还会回滚顶层，故搬到顶层独立键。
                 // 切聊天加载时对整份 chat 迁移一次（幂等，bagOf 读时也兜底迁移）。
                 migrateAllLegacyFloorData();
-                if (isInChatPage()) {
-                    const migrated = migrateAllChatGenerators({ notify: false });
-                    if (migrated.floors > 0) {
-                        infoLog(`[Migrate] 切聊天自动静默迁移完成：${migrated.floors} 个楼层、${migrated.nodes} 个节点（${migrated.versions} 条旧版本，${migrated.metaNodes} 处旧 meta）`);
-                    }
-                }
                 // 编辑缓存按聊天隔离，切聊天清空
                 _editTextCache.clear();
                 // occurrence 缓存：切聊天清空全部（CHAT_CHANGED 触发时已是新聊天 key，
@@ -670,7 +666,24 @@ export class EventHandler {
             beginChatEpoch();
             stopPlayback();
             moduleCacheManager.clearAllCache();
-            const tasks = [];
+            const tasks = [
+                {
+                    label: '加载外置聊天数据…',
+                    run: async () => {
+                        const res = await externalChatStore.loadForCurrentChat();
+                        if (res?.external) {
+                            clearOccurrenceCache();
+                            moduleCacheManager.clearAllCache();
+                            await applyBindingsToWorldInfo(false);
+                        } else if (isInChatPage()) {
+                            const migrated = migrateAllChatGenerators({ notify: false });
+                            if (migrated.floors > 0) {
+                                infoLog(`[Migrate] 切聊天自动静默迁移完成：${migrated.floors} 个楼层、${migrated.nodes} 个节点（${migrated.versions} 条旧版本，${migrated.metaNodes} 处旧 meta）`);
+                            }
+                        }
+                    },
+                },
+            ];
             if (configManager.isModulesEnabled()) {
                 tasks.push({
                     label: translate('ccore_progress_step_warm_cache'),
@@ -694,7 +707,10 @@ export class EventHandler {
         this.registerEvent(event_types.CHAT_CHANGED, () => generatedContentCache.clear(), true, "Generated Content Cache", true);
         this.registerEvent(event_types.MESSAGE_SENT, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheImmediate(true); }, true, "Module Cache", true);
         this.registerEvent(event_types.MESSAGE_RECEIVED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_EDITED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_EDITED, (mesid) => {
+            externalChatStore.refreshFloorSwipeFingerprint(mesid);
+            if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
+        }, true, "Module Cache", true);
         const stopFloorPlaybackForEvent = (mesid, { matchSuffix = false } = {}) => {
             const pb = getPlaybackState();
             const seq = pb?.sequence;
@@ -723,8 +739,14 @@ export class EventHandler {
             stopFloorPlaybackForEvent(mesid);
             if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
         }, true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_SWIPE_DELETED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_UPDATED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_SWIPE_DELETED, (mesid) => {
+            externalChatStore.alignFloorSidsForDeletedSwipe(mesid);
+            if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
+        }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_UPDATED, (mesid) => {
+            externalChatStore.refreshFloorSwipeFingerprint(mesid);
+            if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
+        }, true, "Module Cache", true);
         this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(false); }, true, "Module Cache", true);
 
         // F 一期：floor 模块数据变更 → 刷新模块缓存 + 刷新该楼层 UI（机制 A，写侧只发事件，收口在此）

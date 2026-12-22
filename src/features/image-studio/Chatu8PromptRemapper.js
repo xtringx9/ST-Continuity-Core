@@ -33,6 +33,7 @@ import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageR
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 const ALL_CHARS_SENTINEL = '__ALL_CHARS__';
 const ALL_CHAR_CHATS_SENTINEL = '__ALL_CHAR_CHATS__';
@@ -370,7 +371,7 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
                 }
                 try {
                     if (job.isCurrent && Array.isArray(liveCtx?.chat)) {
-                        const r = scanMigratedSlotsForRemap(liveCtx.chat, scanOpts);
+                        const r = scanMigratedSlotsForRemap(externalChatStore.getHydratedCurrentChatMessages(), scanOpts);
                         if (r.slotCount > 0) scans.push(r);
                     } else if (job.charObj) {
                         const { messages } = await fetchHistoryChatWithMeta(job.charObj, job.chatFile);
@@ -513,7 +514,13 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
                 }
                 try {
                     if (job.isCurrent && Array.isArray(liveCtx?.chat)) {
-                        const res = applyChatu8RemapToMessages(liveCtx.chat, {
+                        const isExtLive = externalChatStore.isCurrentChatExternal();
+                        const targetMsgs = isExtLive
+                            ? externalChatStore.getHydratedCurrentChatMessages().map(m => (
+                                m?.ccore?.generators ? { ...m, ccore: { ...m.ccore, generators: JSON.parse(JSON.stringify(m.ccore.generators)) } } : m
+                            ))
+                            : liveCtx.chat;
+                        const res = applyChatu8RemapToMessages(targetMsgs, {
                             charMap: selectedCharMap,
                             outfitMap: selectedOutfitMap,
                             characters,
@@ -525,7 +532,11 @@ export async function openChatu8PromptRemapper(doc, { onSummary } = {}) {
                             totalChangedSlots += res.changedSlots;
                             totalChangedPlans += res.changedPlans;
                             totalChangedChats += 1;
-                            await liveCtx?.saveChat?.();
+                            if (isExtLive) {
+                                await externalChatStore.commitHydratedCurrentChatDiff(targetMsgs);
+                            } else {
+                                await liveCtx?.saveChat?.();
+                            }
                             for (let m = 0; m < liveCtx.chat.length; m++) {
                                 try { renderInlineImagesForMessage(m); } catch { /* 忽略 */ }
                             }

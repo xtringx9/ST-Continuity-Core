@@ -85,6 +85,7 @@ export function loadSettingsToUI() {
     $("#continuity_tab_group").prop("checked", configManager.isTabGroupEnabled());
     $("#continuity_include_hidden_messages").prop("checked", extensionConfig.module?.includeHiddenMessages?.enabled !== false);
     $("#continuity_api_manager").prop("checked", configManager.isApiManagerEnabled());
+    $("#continuity_external_storage_default").prop("checked", configManager.isExternalStorageDefaultForNewChats());
 
     // ⚠️ 异步生成配置 UI 已迁移到 module-editor「异步配置」tab（2026-08-17）：
     //   原 settings-panel async tab（异步开关/生成方式/追加指令/独立API/调试面板等）已整体移除，
@@ -625,6 +626,12 @@ export function onApiManagerToggle(event) {
     // ⚠️ 注意：module-editor 是 iframe(src 模式，内无 <script>)，其 JS 全在主窗口上下文执行，
     //    故必须用主窗口的 CustomEvent 派发，而不是 postMessage 发往子 iframe。
     window.dispatchEvent(new CustomEvent('ccore:api-manager-changed', { detail: { enabled } }));
+}
+
+export function onExternalStorageDefaultToggle(event) {
+    const enabled = Boolean($(event.target).prop("checked"));
+    configManager.setExternalStorageDefaultForNewChats(enabled);
+    infoLog(`[外置存储] 新聊天默认外置: ${enabled ? '已开启' : '已关闭'}`);
 }
 
 export function onIncludeHiddenMessagesToggle(event) {

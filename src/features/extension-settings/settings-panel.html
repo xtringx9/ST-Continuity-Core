@@ -22,12 +22,26 @@
                 </div>
                 
                 <div class="continuity-tabs">
-                    <button class="continuity-tab-btn active" data-tab="feature-enhance" data-i18n="ccore_settings_tab_feature_enhance">功能增强</button>
+                    <button class="continuity-tab-btn active" data-tab="chat-storage">聊天存储</button>
+                    <button class="continuity-tab-btn" data-tab="feature-enhance" data-i18n="ccore_settings_tab_feature_enhance">功能增强</button>
                     <button class="continuity-tab-btn" data-tab="backend" data-i18n="ccore_settings_tab_backend">后端配置</button>
                     <button class="continuity-tab-btn" data-tab="debug" data-i18n="ccore_settings_tab_debug">调试设置</button>
                 </div>
+
+                <div class="continuity-tab-content active" id="tab-chat-storage">
+                    <div class="continuity-setting-card">
+                        <div class="continuity-section-label">聊天存储</div>
+                        <div class="setting-main">
+                            <input id="continuity_external_storage_default" type="checkbox" />
+                            <div class="setting-text">
+                                <label for="continuity_external_storage_default">新聊天默认使用外置分体存储</label>
+                                <span class="setting-hint">仅对尚未存在内联 ccore 数据的新聊天在首次写入时自动外置；已有老聊天不会自动改写，可在「聊天管理 → 外置存储」手动迁移。</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 
-                <div class="continuity-tab-content active" id="tab-feature-enhance">
+                <div class="continuity-tab-content" id="tab-feature-enhance">
 
                     <div class="continuity-setting-card">
                         <div class="continuity-section-label" data-i18n="ccore_settings_group_quick_reply">快捷回复</div>

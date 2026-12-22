@@ -50,6 +50,7 @@ import { getTheme, getNextTheme, applyTheme, saveTheme } from '../../shared/them
 import configManager from '../../singleton/configManager.js';
 import { generateWithPromptDialog } from '../../ui/messageAiButton.js';
 import { listGeneratorsAtFloor, isSpecialGenerator } from '../../core/floorModuleStore.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSync.js';
 import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
 import { showToast } from '../../shared/Toast.js';
@@ -1129,9 +1130,10 @@ async function fetchChatByCharacter(chatName, char) {
             // 首行是聊天元数据（user_name / create_date / chat_metadata），
             // 消息数组按 ST getChatsFromFiles 的语义切掉它，但元数据要留着给保存用
             const meta = data[0] || null;
-            const messages = data.slice(1);
-            setCachedChatFile(key, messages, meta);
-            return messages;
+            const rawMessages = data.slice(1);
+            const hydrated = await externalChatStore.hydrateChatData(rawMessages, meta?.chat_metadata || {});
+            setCachedChatFile(key, hydrated.messages, meta);
+            return hydrated.messages;
         } finally {
             progressDone();
         }
@@ -1171,21 +1173,27 @@ async function saveChatByCharacter(chatName, char, messages) {
             // 元数据读取失败时按无元数据写回
         }
     }
+    const prep = await externalChatStore.prepareHistorySave(meta, messages, {
+        charName: char.name,
+        chatName,
+    });
+    const saveMeta = prep.meta;
+    const saveMessagesPayload = prep.messagesToSave;
     const response = await fetch('/api/chats/save', {
         method: 'POST',
         headers: getRequestHeaders(),
         body: JSON.stringify({
             file_name: chatName,
             avatar_url: char.avatar,
-            chat: meta ? [meta, ...messages] : messages,
+            chat: saveMeta ? [saveMeta, ...saveMessagesPayload] : saveMessagesPayload,
             force: true,
         }),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json().catch(() => ({}));
     if (result?.error) throw new Error(result.error);
-    // 保存成功：同步缓存（连同首行元数据），另一视图再打开同一聊天时直接命中
-    setCachedChatFile(cacheKey, messages, meta);
+    // 保存成功：同步缓存（保留 hydrated 消息与剥离后的首行元数据），另一视图再打开同一聊天时直接命中
+    setCachedChatFile(cacheKey, messages, saveMeta);
     // 列表里的层数/最后消息时间已变，失效该角色的列表缓存
     chatListCache.delete(chatListKey(char, -1));
 }

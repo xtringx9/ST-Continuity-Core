@@ -103,6 +103,7 @@ import {
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { generateWithPromptDialog, continueGeneratorContent } from '../../ui/messageAiButton.js';
 import { getCharacterChatsCached, invalidateStaleCurrentChatCache, saveLastReaderTab } from './ChatReader.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 const LOG_TAG = '[ReaderExtras]';
 
@@ -1060,9 +1061,12 @@ function collectEntries(messages) {
     const out = [];
     const genConfigs = new Map();
     for (const g of configManager.getGenerators(true)) genConfigs.set(g.name, g);
+    const list = (messages === chat && externalChatStore.isCurrentChatExternal())
+        ? externalChatStore.getHydratedCurrentChatMessages()
+        : (Array.isArray(messages) ? messages : []);
 
-    for (let mesId = messages.length - 1; mesId >= 0; mesId--) {
-        const msg = messages[mesId];
+    for (let mesId = list.length - 1; mesId >= 0; mesId--) {
+        const msg = list[mesId];
         const bag = msg && typeof msg === 'object' ? msg.ccore?.generators : null;
         if (!bag || typeof bag !== 'object') continue;
         const outer = String(msg.swipe_id ?? 0);
@@ -2349,7 +2353,10 @@ function openVersionRefsEdit() {
     /** 读取指定分支的版本 id（升序）与激活 id；该分支不存在返回 null */
     const branchInfo = (mesId, genName, outer) => {
         const msg = isCurrentChat ? chat?.[mesId] : historyMessages?.[mesId];
-        const node = msg?.ccore?.generators?.[genName]?.[String(outer)];
+        const bag = (isCurrentChat && externalChatStore.isFloorExternal(mesId))
+            ? externalChatStore.getFloorGenerators(mesId)
+            : msg?.ccore?.generators;
+        const node = bag?.[genName]?.[String(outer)];
         const versions = node?.swipes;
         if (!versions || typeof versions !== 'object') return null;
         const ids = Object.keys(versions)

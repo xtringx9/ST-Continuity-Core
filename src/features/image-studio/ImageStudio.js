@@ -31,7 +31,8 @@ import { deleteAudio, listAudioFilesOnDisk } from '../../shared/audioBridge.js';
 import { openChatu8CharacterImporter } from './Chatu8CharacterImporter.js';
 import { openChatu8OutfitImporter } from './Chatu8OutfitImporter.js';
 import { openChatu8PresetImporter } from './Chatu8PresetImporter.js';
-import { openChatu8ChatMigrator } from './Chatu8ChatMigrator.js';
+import { openChatu8ChatMigrator, fetchHistoryChatWithMeta, saveHistoryChatWithMeta } from './Chatu8ChatMigrator.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 import { openChatu8DuplicateCleaner } from './Chatu8DuplicateCleaner.js';
 import { openChatu8RemainingArchiver } from './Chatu8RemainingArchiver.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
@@ -2887,9 +2888,19 @@ function bindChatu8PresetImporterButton() {
             }
             const defaultSize = configManager.getImageConfig()?.nai?.defaultSize || '832x1216';
             try {
-                const res = upgradeChatImagePlansTagCore(ctx.chat, { defaultSize });
+                const isExtLive = externalChatStore.isCurrentChatExternal();
+                const targetMsgs = isExtLive
+                    ? externalChatStore.getHydratedCurrentChatMessages().map(m => (
+                        m?.ccore?.generators ? { ...m, ccore: { ...m.ccore, generators: JSON.parse(JSON.stringify(m.ccore.generators)) } } : m
+                    ))
+                    : ctx.chat;
+                const res = upgradeChatImagePlansTagCore(targetMsgs, { defaultSize });
                 if (res.changedPlans > 0) {
-                    try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                    if (isExtLive) {
+                        await externalChatStore.commitHydratedCurrentChatDiff(targetMsgs);
+                    } else {
+                        try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                    }
                 }
                 const summary = res.changedPlans > 0
                     ? `当前聊天配图标签升级完成：更新 ${res.changedFloors} 个楼层 / ${res.changedPlans} 个方案。`
@@ -2934,11 +2945,21 @@ function bindChatu8PresetImporterButton() {
                 // 1. 优先处理当前打开的聊天
                 if (Array.isArray(ctx?.chat) && ctx.chat.length > 0) {
                     scannedChats += 1;
-                    const res = upgradeChatImagePlansTagCore(ctx.chat, { defaultSize });
+                    const isExtLive = externalChatStore.isCurrentChatExternal();
+                    const targetMsgs = isExtLive
+                        ? externalChatStore.getHydratedCurrentChatMessages().map(m => (
+                            m?.ccore?.generators ? { ...m, ccore: { ...m.ccore, generators: JSON.parse(JSON.stringify(m.ccore.generators)) } } : m
+                        ))
+                        : ctx.chat;
+                    const res = upgradeChatImagePlansTagCore(targetMsgs, { defaultSize });
                     if (res.changedPlans > 0) {
                         upgradedChats += 1;
                         upgradedPlans += res.changedPlans;
-                        try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                        if (isExtLive) {
+                            await externalChatStore.commitHydratedCurrentChatDiff(targetMsgs);
+                        } else {
+                            try { await ctx?.saveChatConditional?.(); } catch { /* 忽略 */ }
+                        }
                     }
                 }
 
@@ -2965,34 +2986,12 @@ function bindChatu8PresetImporterButton() {
                         showToolsResult(resultEl, `正在升级配图标签：${i + 1}/${jobs.length}（已升级 ${upgradedPlans} 个方案）…`, false);
                     }
                     try {
-                        const getResp = await fetch('/api/chats/get', {
-                            method: 'POST',
-                            headers: getRequestHeaders(),
-                            body: JSON.stringify({ ch_name: charObj.name, file_name: chatFile, avatar_url: charObj.avatar }),
-                            cache: 'no-cache',
-                        });
-                        if (!getResp.ok) throw new Error(`HTTP ${getResp.status}`);
-                        const data = await getResp.json();
-                        if (!Array.isArray(data)) throw new Error('聊天格式异常');
-                        const meta = data[0] && typeof data[0] === 'object' ? data[0] : null;
-                        const messages = meta ? data.slice(1) : data;
+                        const { meta, messages } = await fetchHistoryChatWithMeta(charObj, chatFile);
                         scannedChats += 1;
 
                         const res = upgradeChatImagePlansTagCore(messages, { defaultSize });
                         if (res.changedPlans > 0) {
-                            const saveResp = await fetch('/api/chats/save', {
-                                method: 'POST',
-                                headers: getRequestHeaders(),
-                                body: JSON.stringify({
-                                    file_name: chatFile,
-                                    avatar_url: charObj.avatar,
-                                    chat: meta ? [meta, ...messages] : messages,
-                                    force: true,
-                                }),
-                            });
-                            if (!saveResp.ok) throw new Error(`保存 HTTP ${saveResp.status}`);
-                            const saveResult = await saveResp.json().catch(() => ({}));
-                            if (saveResult?.error) throw new Error(saveResult.error);
+                            await saveHistoryChatWithMeta(charObj, chatFile, meta, messages);
                             upgradedChats += 1;
                             upgradedPlans += res.changedPlans;
                         }

@@ -22,6 +22,7 @@ import {
     onChatReaderToggle,
     onMemoToggle,
     onApiManagerToggle,
+    onExternalStorageDefaultToggle,
     onSendHijackToggle,
     onSendHijackSetChange,
     onSendHijackLabelChange,
@@ -107,6 +108,10 @@ export class SettingsPanel {
         $('#continuity_chat_reader').on('input', onChatReaderToggle);
         $('#continuity_memo').on('input', onMemoToggle);
         $('#continuity_api_manager').on('input', onApiManagerToggle);
+        $('#continuity_external_storage_default').on('input', onExternalStorageDefaultToggle);
+        window.addEventListener('ccore:external-storage-setting-changed', (e) => {
+            $('#continuity_external_storage_default').prop('checked', Boolean(e?.detail?.defaultForNewChats));
+        });
         $('#continuity_send_hijack').on('input', onSendHijackToggle);
         $('#continuity_send_hijack_set').on('change', onSendHijackSetChange);
         $('#continuity_send_hijack_label').on('change', onSendHijackLabelChange);

@@ -25,6 +25,9 @@ import configManager from '../../singleton/configManager.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
 import { parseDateToken, scanDateTokensArray, scanDateOccurrences, replaceDatesInChatArray, scanWeekdayMismatches, fixWeekdaysInChatArray } from '../year-fixer/YearFixer.js';
 import { getPlaybackState, stopPlayback } from '../../services/voice/voicePlayer.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
+import { getExternalChatPointer } from '../../services/storage/externalChatStoreCore.js';
+import { initExternalStorageManager, refreshExternalStorageSelection } from './ExternalStorageManager.js';
 
 const LOG_TAG = '[ChatManager]';
 
@@ -341,6 +344,21 @@ function bindManageDom() {
     weekdayFixBtn?.addEventListener('click', fixWeekdays);
     [yearOldEl, yearNewEl].forEach(el => el?.addEventListener('input', resetYearPreview));
     yearFixWeekdayEl?.addEventListener('change', resetYearPreview);
+    initExternalStorageManager(doc, {
+        getSelection: () => {
+            const curDetails = getCurrentChatDetails();
+            const fallbackChar = (mCurrentChat && curDetails?.characterName && Array.isArray(characters))
+                ? (characters.find(c => c && c.name === curDetails.characterName) || null)
+                : null;
+            return {
+                charObj: mActiveChar || fallbackChar,
+                chatName: mActiveChatName,
+                isCurrent: mCurrentChat,
+                chatList: mChatList,
+            };
+        },
+        invalidateChatFileCache,
+    });
 }
 
 /* =====================================================
@@ -505,6 +523,7 @@ async function enterManageDetail(chatMeta, isCurrent) {
     updateYearFixAvailability();
     resetWeekdayScan();
     updateWeekdayFixAvailability();
+    refreshExternalStorageSelection();
 }
 
 async function startAnalysis() {
@@ -656,6 +675,7 @@ function onManageChatChange() {
         mActiveChatMeta = findChatMeta(v);
     }
     enterManageDetail(mActiveChatMeta, mCurrentChat);
+    refreshExternalStorageSelection();
 }
 
 function findChatMeta(name) {
@@ -916,7 +936,13 @@ async function loadMessagesForEdit() {
     if (mCurrentChat) {
         const chatArr = await getMemoryChat();
         if (!Array.isArray(chatArr)) return null;
-        return { messages: chatArr, meta: null, isCurrent: true };
+        const isExt = externalChatStore.isCurrentChatExternal();
+        const msgs = isExt
+            ? externalChatStore.getHydratedCurrentChatMessages().map(m => (
+                m?.ccore?.generators ? { ...m, ccore: { ...m.ccore, generators: JSON.parse(JSON.stringify(m.ccore.generators)) } } : m
+            ))
+            : chatArr;
+        return { messages: msgs, meta: null, isCurrent: true, isExternal: isExt };
     }
     if (!mActiveChar || !mActiveChatName) return null;
     const data = await getChatLines();
@@ -932,11 +958,13 @@ async function loadMessagesForEdit() {
         }
     }
     const meta = data.hasMetaLine ? (parsed[0] ?? null) : null;
-    const messages = data.hasMetaLine ? parsed.slice(1) : parsed;
+    const rawMessages = data.hasMetaLine ? parsed.slice(1) : parsed;
+    const hydrated = await externalChatStore.hydrateChatData(rawMessages, meta?.chat_metadata || {});
     return {
-        messages,
+        messages: hydrated.messages,
         meta,
         isCurrent: false,
+        isExternal: hydrated.external,
         fileName: mActiveChatName,
         avatar: mActiveChar.avatar,
     };
@@ -945,6 +973,25 @@ async function loadMessagesForEdit() {
 /** 保存选中聊天的消息数组（当前聊天走 ST 保存；历史聊天写回 jsonl） */
 async function saveMessagesForEdit(loaded) {
     if (loaded.isCurrent) {
+        if (loaded.isExternal) {
+            await externalChatStore.commitHydratedCurrentChatDiff(loaded.messages);
+            const liveChat = await getMemoryChat();
+            if (Array.isArray(liveChat)) {
+                const len = Math.min(liveChat.length, loaded.messages.length);
+                for (let i = 0; i < len; i++) {
+                    const edited = loaded.messages[i];
+                    const live = liveChat[i];
+                    if (!edited || !live) continue;
+                    let bodyChanged = false;
+                    if (typeof edited.mes === 'string' && edited.mes !== live.mes) { live.mes = edited.mes; bodyChanged = true; }
+                    if (Array.isArray(edited.swipes) && JSON.stringify(edited.swipes) !== JSON.stringify(live.swipes)) {
+                        live.swipes = edited.swipes;
+                        bodyChanged = true;
+                    }
+                    if (bodyChanged) externalChatStore.refreshFloorSwipeFingerprint(i);
+                }
+            }
+        }
         await saveChatConditional();
         await reloadCurrentChat();
         // 正文里的模块文本已变化，主动刷新模块缓存（reloadCurrentChat 不会触发 CHAT_CHANGED）
@@ -952,7 +999,11 @@ async function saveMessagesForEdit(loaded) {
         return;
     }
     if (!loaded.fileName || !loaded.avatar) throw new Error('缺少角色/聊天信息');
-    const payload = loaded.meta ? [loaded.meta, ...loaded.messages] : loaded.messages;
+    const prep = await externalChatStore.prepareHistorySave(loaded.meta, loaded.messages, {
+        charName: mActiveChar?.name || '',
+        chatName: loaded.fileName,
+    });
+    const payload = prep.meta ? [prep.meta, ...prep.messagesToSave] : prep.messagesToSave;
     const response = await fetch('/api/chats/save', {
         method: 'POST',
         headers: getRequestHeaders(),
@@ -1660,6 +1711,8 @@ async function scanLines(lines, onProgress) {
 
     let totalBytes = 0;       // 估算全文 jsonl 字节
     let metaBytes = 0;        // 首行元数据字节（含 chat_metadata）
+    let externalStoreInfo = null;
+    let externalPointerFloors = 0;
 
     let first = true;
     for (let i = 0; i < total; i++) {
@@ -1675,6 +1728,8 @@ async function scanLines(lines, onProgress) {
             // 首行 = 元数据（含 chat_metadata）
             const cm = mes?.chat_metadata;
             if (cm && typeof cm === 'object') {
+                const ptr = getExternalChatPointer(cm);
+                if (ptr) externalStoreInfo = { ...ptr, pointerFloors: 0 };
                 metaBytes = byteLen(cm);
                 for (const k of Object.keys(cm)) {
                     const isNative = NATIVE_META_KEYS.has(k);
@@ -1687,6 +1742,9 @@ async function scanLines(lines, onProgress) {
             continue; // 首行不计入消息统计
         }
 
+        if (mes?.ccore?.sids && typeof mes.ccore.sids === 'object') {
+            externalPointerFloors++;
+        }
         // 顶层键：原生键也收集（仅标记 native，不跳过），以便报告列出全部键
         // 注：swipes / swipe_info 也收集（用户希望在「楼层级键」表里看到其体积）
         for (const k of Object.keys(mes)) {
@@ -1755,6 +1813,7 @@ async function scanLines(lines, onProgress) {
         .filter((r) => !r.native)
         .reduce((s, r) => s + r.bytes, 0);
 
+    if (externalStoreInfo) externalStoreInfo.pointerFloors = externalPointerFloors;
     return {
         chatName: mCurrentChat ? (getCurrentChatDetails()?.sessionName || '') : mActiveChatName,
         isCurrent: mCurrentChat,
@@ -1765,6 +1824,7 @@ async function scanLines(lines, onProgress) {
         extraRows,
         swipeRows,
         metaRows,
+        externalStoreInfo,
     };
 }
 
@@ -1812,6 +1872,13 @@ function renderReport(report) {
     const container = doc.createElement('div');
     container.className = 'cc-manage-report-inner';
 
+    if (report.externalStoreInfo) {
+        const extNote = doc.createElement('div');
+        extNote.className = 'cc-manage-section-note';
+        extNote.innerHTML = `当前聊天已启用<b>外置分体存储</b>（族 <code>${escapeHtml(report.externalStoreInfo.fid)}</code>，槽 <code>${escapeHtml(report.externalStoreInfo.cid || '-')}</code>，含指针楼层 <b>${report.externalStoreInfo.pointerFloors}</b> 层）。<code>ccore</code> 指针键已受保护，禁止在此清理以免断链。`;
+        container.appendChild(extNote);
+    }
+    const isExtStore = Boolean(report.externalStoreInfo);
     if (report.extBytes === 0 && report.metaBytes === 0) {
         const empty = doc.createElement('div');
         empty.className = 'cc-manage-section-note';
@@ -1819,17 +1886,17 @@ function renderReport(report) {
         container.appendChild(empty);
     } else {
         // 四组键位表（含原生键，原生键标记「原生」且不可清理）
-        container.appendChild(renderKeyTable('每层', report.topRows, report.totalBytes));
-        container.appendChild(renderKeyTable('每层/extra', report.extraRows, report.totalBytes));
-        container.appendChild(renderKeyTable('每层/swipe_info', report.swipeRows, report.totalBytes));
-        container.appendChild(renderKeyTable('chat_metadata', report.metaRows, report.totalBytes));
+        container.appendChild(renderKeyTable('每层', report.topRows, report.totalBytes, isExtStore));
+        container.appendChild(renderKeyTable('每层/extra', report.extraRows, report.totalBytes, isExtStore));
+        container.appendChild(renderKeyTable('每层/swipe_info', report.swipeRows, report.totalBytes, isExtStore));
+        container.appendChild(renderKeyTable('chat_metadata', report.metaRows, report.totalBytes, isExtStore));
     }
 
     reportEl.innerHTML = '';
     reportEl.appendChild(container);
 }
 
-function renderKeyTable(title, rows, totalBytes) {
+function renderKeyTable(title, rows, totalBytes, isExternalStore = false) {
     const wrap = doc.createElement('div');
     wrap.className = 'cc-manage-keys';
     const h = doc.createElement('div');
@@ -1884,6 +1951,9 @@ function renderKeyTable(title, rows, totalBytes) {
         if (src === 'native') {
             cleanBtn.disabled = true;
             cleanBtn.title = 'ST 原生字段，禁止清理（删除会破坏聊天）';
+        } else if (isExternalStore && (row.key === 'ccore' || row.key === 'chat_metadata.ccore')) {
+            cleanBtn.disabled = true;
+            cleanBtn.title = '外置分体式存储指针受保护，禁止清理以免断链';
         } else if (mCurrentChat) {
             cleanBtn.disabled = true;
             cleanBtn.title = '当前聊天走内存数据，不允许清理；请选历史聊天';
@@ -2196,6 +2266,7 @@ async function runCleanKey(row) {
         const lines = raw.split('\n');
         let removed = 0;
         let skipped = 0;
+        let isExternalFile = false;
         // 一次遍历：解析 → 删键 → 直接产出对象（不再 stringify 后二次 parse，
         // 避免损坏行在二次 parse 时抛错导致整个清理失败）
         const chat = [];
@@ -2203,8 +2274,17 @@ async function runCleanKey(row) {
             if (!line) continue;
             let mes;
             try { mes = JSON.parse(line); } catch (e) { skipped++; continue; }
+            if (chat.length === 0 && getExternalChatPointer(mes?.chat_metadata)) {
+                isExternalFile = true;
+                if (key === 'ccore' || key === 'chat_metadata.ccore') {
+                    throw new Error('该聊天已启用外置分体式存储，禁止清理 ccore 指针键以免断链');
+                }
+            }
             if (deleteKeyAt(mes, key)) removed++;
             chat.push(mes);
+        }
+        if (isExternalFile && (key === 'ccore' || key === 'chat_metadata.ccore')) {
+            throw new Error('该聊天已启用外置分体式存储，禁止清理 ccore 指针键以免断链');
         }
         if (removed === 0) {
             infoLog(LOG_TAG, `键 ${key} 无可清理内容`);

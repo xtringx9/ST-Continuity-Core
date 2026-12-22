@@ -27,6 +27,7 @@ import { renderAsyncSettings } from './AsyncSettings.js';
 import { handleDragStart, handleDragOver, handleDragEnter, handleDragLeave, handleDrop, handleDragEnd } from './DragHandler.js';
 import { translate } from '../../../../../../i18n.js';
 import { isSpecialGenerator, IMAGE_GEN_NAME, VOICE_GEN_NAME } from '../../core/floorModuleStore.js';
+import { isReservedGeneratorName } from '../../core/floorVersionModel.js';
 import * as promptStore from '../../singleton/promptLibraryStore.js';
 import {
     ensureDefaultImagePromptGroup,
@@ -2010,7 +2011,7 @@ function validateGenerators() {
             errors.push(`${prefix}: ${translate('ccore_gen_error_name_empty')}`);
         } else if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(gen.name)) {
             errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_format')}`);
-        } else if (isSpecialGenerator(gen.name)) {
+        } else if (isSpecialGenerator(gen.name) || isReservedGeneratorName(gen.name)) {
             errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_reserved') || '为系统保留名称，不能用作生成内容标识'}`);
         } else if (names.has(gen.name)) {
             errors.push(`${prefix}: "${gen.name}" ${translate('ccore_gen_error_name_duplicate')}`);

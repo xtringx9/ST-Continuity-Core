@@ -88,6 +88,9 @@ export const DEFAULT_EXTENSION_CONFIG = {
             profiles: [], // [{ id, name, apiurl, secretId }]，secretId 指向 api_key_custom 下某条 secret
             selectedProfileId: '', // 上次选中的配置 id，刷新后自动恢复显示
         },
+        externalChatStorage: { // 聊天 ccore 外置分体存储
+            defaultForNewChats: false, // 仅对尚未存在内联 ccore 数据的新聊天生效，绝不自动改写老聊天
+        },
     },
     module: { // 前端模块域合集（模块存储 / UI 呈现 / 元数据）
         asyncModule: {
@@ -570,6 +573,10 @@ class ConfigManager {
                             ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.tabGroup,
                             ...(migrated.stFeatureEnhance?.tabGroup || {}),
                         },
+                        externalChatStorage: {
+                            ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.externalChatStorage,
+                            ...(migrated.stFeatureEnhance?.externalChatStorage || {}),
+                        },
                     },
                 };
                 // 检查是否需要将迁移后的新结构写回落盘
@@ -782,6 +789,35 @@ class ConfigManager {
      */
     isApiManagerEnabled() {
         return this.getStFeatureEnhanceConfig()?.apiManager?.enabled === true;
+    }
+
+    /**
+     * 判断「新聊天默认使用外置分体存储」是否开启（读 stFeatureEnhance.externalChatStorage.defaultForNewChats）
+     * @returns {boolean}
+     */
+    isExternalStorageDefaultForNewChats() {
+        return this.getStFeatureEnhanceConfig()?.externalChatStorage?.defaultForNewChats === true;
+    }
+
+    /**
+     * 设置「新聊天默认使用外置分体存储」开关并广播同步事件
+     * @param {boolean} enabled
+     */
+    setExternalStorageDefaultForNewChats(enabled) {
+        const nextVal = Boolean(enabled);
+        const extCfg = this.getExtensionConfig();
+        extCfg.stFeatureEnhance ||= {};
+        extCfg.stFeatureEnhance.externalChatStorage = {
+            ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.externalChatStorage,
+            ...(extCfg.stFeatureEnhance.externalChatStorage || {}),
+            defaultForNewChats: nextVal,
+        };
+        this.setExtensionConfig(extCfg);
+        try {
+            window.dispatchEvent(new CustomEvent('ccore:external-storage-setting-changed', {
+                detail: { defaultForNewChats: nextVal },
+            }));
+        } catch { /* 忽略 */ }
     }
 
     /**
@@ -1292,6 +1328,10 @@ class ConfigManager {
                 tabGroup: {
                     ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.tabGroup,
                     ...(migrated.stFeatureEnhance?.tabGroup || {}),
+                },
+                externalChatStorage: {
+                    ...DEFAULT_EXTENSION_CONFIG.stFeatureEnhance.externalChatStorage,
+                    ...(migrated.stFeatureEnhance?.externalChatStorage || {}),
                 },
             };
 

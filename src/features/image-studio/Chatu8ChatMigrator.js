@@ -42,6 +42,7 @@ import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageR
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast } from '../../shared/Toast.js';
 import { errorLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 const CURRENT_CHAT_SENTINEL = '__CURRENT_CHAT__';
 const ALL_CHAR_CHATS_SENTINEL = '__ALL_CHAR_CHATS__';
@@ -161,20 +162,27 @@ export async function fetchHistoryChatWithMeta(charObj, chatFile) {
     const data = await resp.json();
     if (!Array.isArray(data)) throw new Error('聊天文件格式异常');
     const meta = data[0] && typeof data[0] === 'object' ? data[0] : null;
-    const messages = meta ? data.slice(1) : data;
-    return { meta, messages };
+    const rawMessages = meta ? data.slice(1) : data;
+    const hydrated = await externalChatStore.hydrateChatData(rawMessages, meta?.chat_metadata || {});
+    return { meta, messages: hydrated.messages };
 }
 
 export async function saveHistoryChatWithMeta(charObj, chatFile, meta, messages) {
     const ctx = getStContextSafe();
     const headers = ctx?.getRequestHeaders?.() || {};
+    const prep = await externalChatStore.prepareHistorySave(meta, messages, {
+        charName: charObj?.name || '',
+        chatName: chatFile || '',
+    });
+    const saveMeta = prep.meta;
+    const saveMessages = prep.messagesToSave;
     const resp = await fetch('/api/chats/save', {
         method: 'POST',
         headers,
         body: JSON.stringify({
             file_name: chatFile,
             avatar_url: charObj.avatar,
-            chat: meta ? [meta, ...messages] : messages,
+            chat: saveMeta ? [saveMeta, ...saveMessages] : saveMessages,
             force: true,
         }),
     });
@@ -676,7 +684,8 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
         for (const jobIdx of affectedJobIndices) {
             const job = loadedJobs[jobIdx];
             if (!job) continue;
-            for (const p of collectExistingCcoreImagePaths(job.messages)) {
+            const scanMsgs = job.isCurrent ? externalChatStore.getHydratedCurrentChatMessages() : job.messages;
+            for (const p of collectExistingCcoreImagePaths(scanMsgs)) {
                 existingPathSet.add(p);
             }
         }
@@ -854,6 +863,9 @@ export async function openChatu8ChatMigrator(doc, { onMigrated, onSummary } = {}
                                     if (typeof mes.extra?.display_text === 'string') {
                                         mes.extra.display_text = stripChatu8TagsFromBody(mes.extra.display_text, { startTag, endTag });
                                     }
+                                }
+                                if (job.isCurrent) {
+                                    externalChatStore.refreshFloorSwipeFingerprint(f.mesId, f.outerSwipeId);
                                 }
                             }
                         }

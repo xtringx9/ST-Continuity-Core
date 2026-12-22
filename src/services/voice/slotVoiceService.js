@@ -25,6 +25,7 @@ import {
 } from './voicePlayer.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 export const VOICE_SLOT_STATE_EVENT = 'ccore-voice-slot-state-changed';
 
@@ -399,7 +400,7 @@ export async function deleteSlotSingleAudio(mesId, outerSwipeId, planSwipeId, sl
             audioId,
             extraGenName: '',
         };
-        const otherChatRefs = countOtherChatAudioRefs(chat, targetAudio.path, refScope);
+        const otherChatRefs = countOtherChatAudioRefs(externalChatStore.getHydratedCurrentChatMessages(), targetAudio.path, refScope);
         const otherIndexRefs = voiceIndexStore.countOtherVoiceRefs(targetAudio.path, refScope);
         const otherRefs = Math.max(otherChatRefs, otherIndexRefs);
         if (deleteDiskFile && otherRefs === 0) {
@@ -441,7 +442,7 @@ export async function deletePlanDiskAudios(planOrSlots, scopeOverride = null) {
     const refScope = scopeOverride && typeof scopeOverride === 'object' ? scopeOverride : {};
 
     for (const path of paths) {
-        const otherChatRefs = countOtherChatAudioRefs(chat, path, refScope);
+        const otherChatRefs = countOtherChatAudioRefs(externalChatStore.getHydratedCurrentChatMessages(), path, refScope);
         const otherIndexRefs = voiceIndexStore.countOtherVoiceRefs(path, refScope);
         const otherRefs = Math.max(otherChatRefs, otherIndexRefs);
         if (otherRefs > 0) {

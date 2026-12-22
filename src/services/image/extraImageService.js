@@ -42,6 +42,7 @@ import {
 import { countOtherChatSlotRefs } from './imageIndexCore.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog, errorLog, warnLog } from '../../utils/logger.js';
+import externalChatStore from '../../singleton/externalChatStore.js';
 
 const LOG_TAG = '[ExtraImageService]';
 const extraRuntimeStates = new Map();
@@ -240,7 +241,7 @@ export async function deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, e
         extraVersionId,
     };
     const otherRefs = targetImg?.path
-        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(chat, targetImg.path, refScope))
+        ? (countOtherIndexedRefs(targetImg.path, refScope) + countOtherChatSlotRefs(externalChatStore.getHydratedCurrentChatMessages(), targetImg.path, refScope))
         : 0;
 
     if (deleteDiskFile && targetImg?.path && otherRefs === 0) {
