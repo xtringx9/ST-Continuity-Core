@@ -17,6 +17,10 @@ import {
     normalizePromptPostAction,
     isDefaultPostAction,
 } from '../services/postActionCore.js';
+import {
+    normalizePromptPreAction,
+    isDefaultPreAction,
+} from '../services/preActionCore.js';
 
 export const PROMPT_LIBRARY_SCOPE = 'prompt-library';
 export const PROMPT_LIBRARY_EVENT = 'ccore:prompt-library-changed';
@@ -81,6 +85,11 @@ function normalizePrompt(p, groupType) {
         return base;
     }
     base.role = PROMPT_ROLES.includes(src.role) ? src.role : '';
+    if (src.preAction && !isDefaultPreAction(src.preAction)) {
+        base.preAction = normalizePromptPreAction(src.preAction);
+    } else {
+        delete base.preAction;
+    }
     if (src.postAction && !isDefaultPostAction(src.postAction)) {
         base.postAction = normalizePromptPostAction(src.postAction);
     } else {

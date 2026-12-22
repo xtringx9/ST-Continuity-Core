@@ -23,6 +23,7 @@ import {
 import { openPromptEditDialog, parsePromptImportText, pasteIntoTextarea, canReadClipboard } from './PromptEditDialog.js';
 import { openPostActionManagerDialog } from './PostActionManagerDialog.js';
 import { normalizePromptPostAction, isDefaultPostAction } from '../../services/postActionCore.js';
+import { normalizePromptPreAction, isDefaultPreAction } from '../../services/preActionCore.js';
 import { openImagePresetEditDialog } from '../../shared/ImagePresetEditorDialog.js';
 import {
     IMAGE_PRESET_PROVIDERS,
@@ -814,6 +815,11 @@ function createPromptObject(groupType, data, existing = null) {
     };
     if (store.isTextGroupType(groupType)) {
         base.role = store.PROMPT_ROLES.includes(data.role) ? data.role : '';
+        if (data.preAction && !isDefaultPreAction(data.preAction)) {
+            base.preAction = normalizePromptPreAction(data.preAction);
+        } else if (data.preAction === null || isDefaultPreAction(data.preAction)) {
+            delete base.preAction;
+        }
         if (data.postAction && !isDefaultPostAction(data.postAction)) {
             base.postAction = normalizePromptPostAction(data.postAction);
         } else if (data.postAction === null || isDefaultPostAction(data.postAction)) {

@@ -6,6 +6,11 @@ import {
     normalizePromptPostAction,
     isDefaultPostAction,
 } from '../../services/postActionCore.js';
+import {
+    normalizePromptPreAction,
+    isDefaultPreAction,
+    formatPreActionSummary,
+} from '../../services/preActionCore.js';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -31,6 +36,7 @@ const PROMPT_FIELD_LABELS = {
     refsMode: '引用模式',
     refsPrefix: '引用前置',
     refsSuffix: '引用后置',
+    preAction: '发送前动作',
     postAction: '返回后动作',
 };
 
@@ -44,6 +50,11 @@ function sameJson(a, b) {
 
 function promptDisplayName(prompt, index = 0) {
     return prompt?.label || `#${index + 1}`;
+}
+
+function normalizePreActionForDiff(value) {
+    if (!value || isDefaultPreAction(value)) return null;
+    return normalizePromptPreAction(value);
 }
 
 function normalizePostActionForDiff(value) {
@@ -79,6 +90,9 @@ function formatPostActionSummary(value) {
 }
 
 function formatValueForField(field, value) {
+    if (field === 'preAction') {
+        return escapeHtml(formatPreActionSummary(value));
+    }
     if (field === 'postAction') {
         return escapeHtml(formatPostActionSummary(value));
     }
@@ -197,10 +211,14 @@ export function generatePromptLibraryChangesSummary(original, current) {
             movedPrompts.push(`${promptDisplayName(prompt, index)}：${origEntry.group.name || '未命名提示词组'} → ${group.name || '未命名提示词组'}`);
         }
         const fieldDiffs = [];
-        const fields = ['label', 'content', 'tags', 'role', 'source', 'sourceUrl', 'floorMode', 'floorRange', 'refsMode', 'refsPrefix', 'refsSuffix', 'postAction'];
+        const fields = ['label', 'content', 'tags', 'role', 'source', 'sourceUrl', 'floorMode', 'floorRange', 'refsMode', 'refsPrefix', 'refsSuffix', 'preAction', 'postAction'];
         for (const field of fields) {
-            const oldVal = field === 'postAction' ? normalizePostActionForDiff(origEntry.prompt[field]) : origEntry.prompt[field];
-            const newVal = field === 'postAction' ? normalizePostActionForDiff(prompt[field]) : prompt[field];
+            const oldVal = field === 'preAction'
+                ? normalizePreActionForDiff(origEntry.prompt[field])
+                : (field === 'postAction' ? normalizePostActionForDiff(origEntry.prompt[field]) : origEntry.prompt[field]);
+            const newVal = field === 'preAction'
+                ? normalizePreActionForDiff(prompt[field])
+                : (field === 'postAction' ? normalizePostActionForDiff(prompt[field]) : prompt[field]);
             if (!sameJson(oldVal, newVal)) {
                 fieldDiffs.push({ field, oldValue: oldVal, newValue: newVal });
             }

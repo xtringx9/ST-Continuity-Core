@@ -13,6 +13,18 @@ import {
     isDefaultPostAction,
 } from '../../services/postActionCore.js';
 import {
+    PRE_ACTION_TYPES,
+    PRE_ACTION_TYPE_LABELS,
+    PRE_ACTION_FIELD_TYPES,
+    PRE_ACTION_FIELD_TYPE_LABELS,
+    PRE_ACTION_FALLBACK_PLACEMENTS,
+    PRE_ACTION_FALLBACK_LABELS,
+    createDefaultPreActionField,
+    normalizePromptPreAction,
+    isDefaultPreAction,
+    getFieldPlaceholderToken,
+} from '../../services/preActionCore.js';
+import {
     ready as postActionStoreReady,
     getPostActions,
 } from '../../singleton/postActionStore.js';
@@ -222,6 +234,10 @@ export function openPromptEditDialog(doc, options) {
     const dlg = new IframeDialog(doc);
     const selectedTags = new Set(prompt.tags || []);
     let tagEditor = null;
+    const preAction = normalizePromptPreAction(prompt.preAction);
+    let draftPreFields = preAction.type === 'prompt_input'
+        ? preAction.fields.map(f => ({ ...f, options: [...(f.options || [])] }))
+        : [createDefaultPreActionField(0)];
     const postAction = normalizePromptPostAction(prompt.postAction);
     const floorBaseVal = `${prompt.floorRange?.startBase === 'target' ? 'target' : 'first'}-${prompt.floorRange?.endBase === 'target' ? 'target' : 'latest'}`;
 
@@ -304,6 +320,28 @@ export function openPromptEditDialog(doc, options) {
             </div>
         </div>` : '';
 
+    const preActionGroupHtml = isText ? `
+        <div class="cc-prompt-side-group">
+            <div class="cc-prompt-inline-row">
+                <div class="cc-tag-editor-title">发送前动作</div>
+                <div class="cc-prompt-floor-row">
+                    <select id="dlg-prompt-pre-type" style="${selectSmallStyle}width:100%;">
+                        ${PRE_ACTION_TYPES.map(t => `<option value="${t}" ${preAction.type === t ? 'selected' : ''}>${escapeHtml(PRE_ACTION_TYPE_LABELS[t] || t)}</option>`).join('')}
+                    </select>
+                </div>
+            </div>
+            <div id="dlg-prompt-pre-wrap" style="display:${preAction.type === 'prompt_input' ? 'flex' : 'none'};flex-direction:column;gap:6px;margin-top:6px;">
+                <select id="dlg-prompt-pre-placement" style="${selectSmallStyle}width:100%;">
+                    ${PRE_ACTION_FALLBACK_PLACEMENTS.map(p => `<option value="${p}" ${preAction.fallbackPlacement === p ? 'selected' : ''}>${escapeHtml(PRE_ACTION_FALLBACK_LABELS[p] || p)}</option>`).join('')}
+                </select>
+                <div id="dlg-prompt-pre-fields" style="display:flex;flex-direction:column;gap:6px;"></div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn-secondary" id="dlg-prompt-pre-add-field" style="font-size:11px;padding:3px 8px;">+ 添加字段</button>
+                    <span id="dlg-prompt-pre-hint" style="font-size:11px;opacity:0.75;word-break:break-all;"></span>
+                </div>
+            </div>
+        </div>` : '';
+
     const postActionGroupHtml = isText ? `
         <div class="cc-prompt-side-group">
             <div class="cc-prompt-inline-row">
@@ -375,6 +413,7 @@ export function openPromptEditDialog(doc, options) {
                         ${moveGroupHtml}
                         ${floorGroupHtml}
                         ${refsGroupHtml}
+                        ${preActionGroupHtml}
                         ${postActionGroupHtml}
                         <div class="cc-prompt-side-group cc-prompt-side-bottom">
                             <div class="cc-prompt-inline-row">
@@ -428,6 +467,18 @@ export function openPromptEditDialog(doc, options) {
                     if (isText) {
                         data.role = ['user', 'assistant', 'system'].includes(role) ? role : '';
                         data.groupId = q('#dlg-prompt-group')?.value || groupId || '';
+                        const preType = q('#dlg-prompt-pre-type')?.value || 'none';
+                        if (preType === 'prompt_input') {
+                            syncDraftPreFieldsFromDom();
+                            const pre = normalizePromptPreAction({
+                                type: 'prompt_input',
+                                fallbackPlacement: q('#dlg-prompt-pre-placement')?.value || 'prepend',
+                                fields: draftPreFields,
+                            });
+                            data.preAction = isDefaultPreAction(pre) ? null : pre;
+                        } else {
+                            data.preAction = null;
+                        }
                         const pa = normalizePromptPostAction({
                             type: q('#dlg-prompt-pa-type')?.value || 'follow',
                             targetGenerator: q('#dlg-prompt-pa-target')?.value || '',
@@ -519,6 +570,120 @@ export function openPromptEditDialog(doc, options) {
     const refsEditorEl = dlg.dialogElement?.querySelector('#dlg-prompt-refs-editor');
     refsModeSel?.addEventListener('change', () => {
         if (refsEditorEl) refsEditorEl.style.display = refsModeSel.value === 'custom' ? 'flex' : 'none';
+        scheduleTagHeightSync();
+    });
+
+    // 联动：发送前动作（用户输入槽位）
+    const preTypeSel = dlg.dialogElement?.querySelector('#dlg-prompt-pre-type');
+    const preWrapEl = dlg.dialogElement?.querySelector('#dlg-prompt-pre-wrap');
+    const preFieldsEl = dlg.dialogElement?.querySelector('#dlg-prompt-pre-fields');
+    const preAddFieldBtn = dlg.dialogElement?.querySelector('#dlg-prompt-pre-add-field');
+    const preHintEl = dlg.dialogElement?.querySelector('#dlg-prompt-pre-hint');
+    const contentTa = dlg.dialogElement?.querySelector('#dlg-prompt-content');
+
+    const syncDraftPreFieldsFromDom = () => {
+        if (!preFieldsEl) return;
+        const rows = [...preFieldsEl.querySelectorAll('[data-pre-row]')];
+        if (!rows.length) return;
+        draftPreFields = rows.map((row, idx) => {
+            const type = row.querySelector('[data-f="type"]')?.value || 'textarea';
+            const rawOpts = row.querySelector('[data-f="options"]')?.value || '';
+            return {
+                label: row.querySelector('[data-f="label"]')?.value || '',
+                key: row.querySelector('[data-f="key"]')?.value || (idx === 0 ? 'input' : `field_${idx + 1}`),
+                type,
+                placeholder: row.querySelector('[data-f="placeholder"]')?.value || '',
+                required: Boolean(row.querySelector('[data-f="required"]')?.checked),
+                options: type === 'select' ? rawOpts.split(/[\r\n,，]+/).map(s => s.trim()).filter(Boolean) : [],
+            };
+        });
+    };
+
+    const insertPlaceholderAtCursor = (token) => {
+        if (!contentTa || !token) return;
+        const start = Number.isFinite(contentTa.selectionStart) ? contentTa.selectionStart : contentTa.value.length;
+        const end = Number.isFinite(contentTa.selectionEnd) ? contentTa.selectionEnd : start;
+        const val = contentTa.value || '';
+        contentTa.value = `${val.slice(0, start)}${token}${val.slice(end)}`;
+        const nextPos = start + token.length;
+        contentTa.focus();
+        try { contentTa.setSelectionRange(nextPos, nextPos); } catch { /* 忽略 */ }
+    };
+
+    const updatePreHint = () => {
+        if (!preHintEl) return;
+        const tokens = draftPreFields.map((f, idx) => getFieldPlaceholderToken(f, idx));
+        preHintEl.textContent = tokens.length ? `占位符：${tokens.join(' / ')}` : '';
+    };
+
+    const renderPreFields = () => {
+        if (!preFieldsEl) return;
+        preFieldsEl.innerHTML = '';
+        draftPreFields.forEach((field, idx) => {
+            const row = doc.createElement('div');
+            row.dataset.preRow = String(idx);
+            row.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--border-color);border-radius:6px;background:rgba(128,128,128,0.06);';
+            const token = getFieldPlaceholderToken(field, idx);
+            row.innerHTML = `
+                <div style="display:flex;gap:4px;align-items:center;">
+                    <input type="text" data-f="label" value="${escapeHtml(field.label || '')}" placeholder="显示名" style="flex:1 1 0;min-width:0;${selectSmallStyle}font-size:12px;">
+                    <input type="text" data-f="key" value="${escapeHtml(field.key || '')}" placeholder="键名" title="占位符键名（英文/数字/下划线）" style="width:70px;${selectSmallStyle}font-size:12px;">
+                    <button type="button" class="btn-secondary" data-act="insert" title="插入占位符 ${escapeHtml(token)}" style="font-size:11px;padding:2px 6px;white-space:nowrap;">插入</button>
+                    <button type="button" class="btn-secondary" data-act="remove" title="移除字段" style="font-size:11px;padding:2px 6px;" ${draftPreFields.length <= 1 ? 'disabled' : ''}>×</button>
+                </div>
+                <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                    <select data-f="type" style="${selectSmallStyle}font-size:11px;">
+                        ${PRE_ACTION_FIELD_TYPES.map(ft => `<option value="${ft}" ${field.type === ft ? 'selected' : ''}>${escapeHtml(PRE_ACTION_FIELD_TYPE_LABELS[ft] || ft)}</option>`).join('')}
+                    </select>
+                    <input type="text" data-f="placeholder" value="${escapeHtml(field.placeholder || '')}" placeholder="输入提示语" style="flex:1 1 0;min-width:80px;${selectSmallStyle}font-size:11px;">
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:11px;white-space:nowrap;">
+                        <input type="checkbox" data-f="required" ${field.required ? 'checked' : ''}>必填
+                    </label>
+                </div>
+                <input type="text" data-f="options" value="${escapeHtml((field.options || []).join(', '))}" placeholder="下拉选项（逗号分隔）" style="display:${field.type === 'select' ? 'block' : 'none'};${selectSmallStyle}font-size:11px;width:100%;box-sizing:border-box;">
+            `;
+            row.querySelector('[data-f="key"]')?.addEventListener('input', () => {
+                syncDraftPreFieldsFromDom();
+                updatePreHint();
+                const insBtn = row.querySelector('[data-act="insert"]');
+                if (insBtn) insBtn.title = `插入占位符 ${getFieldPlaceholderToken(draftPreFields[idx], idx)}`;
+            });
+            row.querySelector('[data-f="type"]')?.addEventListener('change', (e) => {
+                const optsInput = row.querySelector('[data-f="options"]');
+                if (optsInput) optsInput.style.display = e.target.value === 'select' ? 'block' : 'none';
+                syncDraftPreFieldsFromDom();
+                scheduleTagHeightSync();
+            });
+            row.querySelector('[data-act="insert"]')?.addEventListener('click', () => {
+                syncDraftPreFieldsFromDom();
+                insertPlaceholderAtCursor(getFieldPlaceholderToken(draftPreFields[idx], idx));
+            });
+            row.querySelector('[data-act="remove"]')?.addEventListener('click', () => {
+                if (draftPreFields.length <= 1) return;
+                syncDraftPreFieldsFromDom();
+                draftPreFields.splice(idx, 1);
+                renderPreFields();
+                scheduleTagHeightSync();
+            });
+            preFieldsEl.appendChild(row);
+        });
+        updatePreHint();
+    };
+
+    const syncPreVisibility = () => {
+        const enabled = preTypeSel?.value === 'prompt_input';
+        if (preWrapEl) preWrapEl.style.display = enabled ? 'flex' : 'none';
+        if (enabled) renderPreFields();
+        scheduleTagHeightSync();
+    };
+    if (preTypeSel) {
+        preTypeSel.addEventListener('change', syncPreVisibility);
+        if (preAction.type === 'prompt_input') renderPreFields();
+    }
+    preAddFieldBtn?.addEventListener('click', () => {
+        syncDraftPreFieldsFromDom();
+        draftPreFields.push(createDefaultPreActionField(draftPreFields.length));
+        renderPreFields();
         scheduleTagHeightSync();
     });
 

@@ -38,6 +38,8 @@ import { isFloorSequencePlaying, playFloorSequence, stopFloorSequence } from '..
 import { ensureInlineVoiceCss, openVoiceSlotEditor } from './voiceSlotEditorModal.js';
 import { buildDefaultVoicePlanPrompt } from '../services/voice/voicePlanPromptCore.js';
 import { mergeVoicePlansAppendCore, mergeVoicePlansBySlotIdCore } from '../services/postActionCore.js';
+import { normalizePromptPreAction, hasActivePreAction, applyPreActionValues } from '../services/preActionCore.js';
+import { openPreActionInputDialog, renderInlinePreActionFields } from '../shared/PreActionInputDialog.js';
 import { parseNestedModules } from '../core/moduleExtractor.js';
 import { getChatCacheKey, invalidateOccurrence } from '../core/occurrenceCache.js';
 import externalChatStore from '../singleton/externalChatStore.js';
@@ -2261,6 +2263,54 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 生成内容（非模块）始终显示引用选择；放在楼层记忆右侧
     if (allowNone) $fieldRow.append($refsControl);
 
+    // 前置用户输入区（提示词启用 preAction 时内联渲染，避免双层弹窗）
+    let activePreAction = null;
+    let preActionController = null;
+    let activeRawTemplate = defaultPrompt || '';
+    let lastAutoRenderedText = defaultPrompt || '';
+    const $preActionBox = $('<div>')
+        .css({
+            display: 'none',
+            padding: '8px',
+            borderRadius: '6px',
+            border: '1px solid var(--ccore-host-border, rgba(128,128,128,0.28))',
+            background: 'var(--ccore-host-surface, rgba(128,128,128,0.08))',
+        });
+
+    const syncPreActionForEntry = (g) => {
+        if (g && hasActivePreAction(g)) {
+            activePreAction = normalizePromptPreAction(g.preAction);
+            activeRawTemplate = withAffixes(g);
+            $preActionBox.show();
+            preActionController = renderInlinePreActionFields($preActionBox[0], {
+                preAction: activePreAction,
+                doc: host.doc,
+                isIframeMode: host.isIframe,
+                onChange: (vals) => {
+                    if (!activePreAction) return;
+                    const rendered = applyPreActionValues(activeRawTemplate, activePreAction, vals);
+                    const cur = String($textarea.val() ?? '');
+                    if (!cur.trim() || cur === lastAutoRenderedText || cur === activeRawTemplate) {
+                        $textarea.val(rendered);
+                        lastAutoRenderedText = rendered;
+                    }
+                },
+            });
+            const hasDefaults = activePreAction.fields.some(f => String(f.defaultValue || '').trim());
+            const initialRendered = hasDefaults
+                ? applyPreActionValues(activeRawTemplate, activePreAction, preActionController.getValues())
+                : activeRawTemplate;
+            $textarea.val(initialRendered);
+            lastAutoRenderedText = initialRendered;
+        } else {
+            activePreAction = null;
+            preActionController = null;
+            activeRawTemplate = g ? withAffixes(g) : (defaultPrompt || '');
+            lastAutoRenderedText = activeRawTemplate;
+            $preActionBox.empty().hide();
+        }
+    };
+
     const $restoreBtn = $('<button>')
         .attr('type', 'button')
         .addClass(btnClass)
@@ -2280,7 +2330,10 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         .on('click', () => {
             // 选中了提示词 → 恢复该条目原文（generator 组条目套前后置）；未选 → 回到默认提示词
             const g = groups.find(x => String(x.id) === String($groupSelect.val()));
-            $textarea.val(g ? withAffixes(g) : (defaultPrompt || ''));
+            syncPreActionForEntry(g || null);
+            if (!g || !hasActivePreAction(g)) {
+                $textarea.val(g ? withAffixes(g) : (defaultPrompt || ''));
+            }
         });
     // 放到第二行最右侧，避免单独占一行留出大片空白
     $fieldRow.append($restoreBtn);
@@ -2291,7 +2344,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
         pickedPromptId = g ? (g.promptId || null) : null;
         if (g) {
             // generator 类型组条目套生成内容前后置提示词；simple 组条目原样填入
-            $textarea.val(withAffixes(g));
+            syncPreActionForEntry(g);
             if (g.role) $roleSelect.val(g.role);
             // 该提示词的楼层记忆模式 → 弹窗下拉同步（当前/最新楼层/指定楼层）
             if (g.floorMode === 'latest' || g.floorMode === 'current') {
@@ -2308,6 +2361,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             }
             syncRefsControl(g);
         } else {
+            syncPreActionForEntry(null);
             syncRefsControl(null);
             if (allowNone) $textarea.val(defaultPrompt || '');
         }
@@ -2359,7 +2413,7 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
     // 结果未出现时隐藏，左列自动占满整行
     if (groups.length) $layoutRow.append($matchBox);
     if ($layoutRow.children().length) $body.append($layoutRow);
-    $body.append($groupRow, $fieldRow, $textarea);
+    $body.append($groupRow, $fieldRow, $preActionBox, $textarea);
     // 弹窗挂载后（能量到真实高度）再对齐一次结果池高度
     setTimeout(syncResultHeight, 60);
     try {
@@ -2375,7 +2429,18 @@ async function _askPromptBeforeGenerate(defaultPrompt, promptGroups = [], allowN
             const $sel = $charMacroGroup.find('select');
             setActiveCharMacro(Number($sel.val()), charMacroScope);
         }
-        const text = String($textarea.val() ?? '');
+        let text = String($textarea.val() ?? '');
+        if (activePreAction && preActionController) {
+            const check = preActionController.validate();
+            if (!check.ok) {
+                showToast.warning(`请填写必填项：${check.missing.map(m => m.label).join('、')}`);
+                return null;
+            }
+            const vals = preActionController.getValues();
+            if (text === activeRawTemplate || /\{\{\s*(?:ccore_input|ccore_user_input)/i.test(text)) {
+                text = applyPreActionValues(text, activePreAction, vals);
+            }
+        }
         const role = String($roleSelect.val() || 'user');
         // 弹窗里手动勾选的引用（空数组 = 让生成侧随机）
         const pickedRefs = genRefSelections.map(s => ({ ...s }));
@@ -2615,6 +2680,58 @@ async function onRegenerate(button, mesId, generatorName = 'modules', opts = {})
         options.moduleDataAnchor = edited.moduleDataAnchor ?? null;
         // 弹窗里手动勾选的引用（空 = 随机）
         options.genRefSelections = Array.isArray(edited.genRefSelections) ? edited.genRefSelections : null;
+    } else {
+        // 直出生成（未弹全量提示词弹窗）时，若默认提示词配置了发送前输入（preAction），弹出简洁输入表单
+        let directPrompt = null;
+        let directAffixes = null;
+        if (isModule) {
+            directPrompt = resolveDefaultModulePrompt();
+        } else if (isImage) {
+            await promptLibraryReady();
+            directPrompt = resolveDefaultImagePrompt();
+            const imgPromptCfg = configManager.getImageConfig()?.prompt || {};
+            directAffixes = { prefix: imgPromptCfg.prefixPrompt || '', suffix: imgPromptCfg.suffixPrompt || '' };
+        } else if (isVoice) {
+            await promptLibraryReady();
+            directPrompt = resolveDefaultVoicePrompt();
+            const voicePromptCfg = configManager.getVoiceConfig()?.prompt || {};
+            directAffixes = { prefix: voicePromptCfg.prefixPrompt || '', suffix: voicePromptCfg.suffixPrompt || '' };
+        } else {
+            const gen = configManager.getGeneratorByName(generatorName);
+            if (gen && gen.promptMode === 'fixed') {
+                const groups = getGeneratorPopupGroups(generatorName);
+                const flat = groups.flatMap(g => g.prompts || []);
+                const wantedId = Array.isArray(gen.selectedPromptIds) && gen.selectedPromptIds.length === 1 ? gen.selectedPromptIds[0] : '';
+                if (wantedId) {
+                    directPrompt = flat.find(p => String(p.promptId || p.id) === String(wantedId)) || null;
+                    directAffixes = { prefix: gen.prefixPrompt || '', suffix: gen.suffixPrompt || '' };
+                }
+            }
+        }
+        if (directPrompt && hasActivePreAction(directPrompt)) {
+            const values = await openPreActionInputDialog({
+                doc: opts.hostDoc || document,
+                promptLabel: directPrompt.label || directPrompt.name || '',
+                preAction: directPrompt.preAction,
+                confirmText: '生成',
+                isIframeMode: Boolean(opts.hostDoc),
+            });
+            if (values === null) {
+                debugLog(LOG_TAG, `用户取消发送前输入，中止楼层 ${mesId} ${generatorName} 的生成`);
+                return;
+            }
+            const baseTpl = directAffixes
+                ? [directAffixes.prefix, directPrompt.content || directPrompt.prompt || '', directAffixes.suffix]
+                    .filter(s => typeof s === 'string' && s.trim())
+                    .join('\n\n')
+                : String(options.pipelineModifier || directPrompt.content || directPrompt.prompt || '');
+            const expanded = applyPreActionValues(baseTpl, directPrompt.preAction, values);
+            options.pipelineModifier = expanded;
+            if (isImage || isVoice) options.rawSystemPrompt = expanded;
+            if (!isModule && !isImage && !isVoice && directPrompt.promptId) {
+                options.selectedPromptIds = [directPrompt.promptId];
+            }
+        }
     }
 
     // 外部入口（番外等）确认弹窗后给一条「正在生成」提示（静默模式下没有按钮状态反馈）

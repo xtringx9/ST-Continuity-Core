@@ -71,13 +71,13 @@ export function expandVoiceSlotEditPrompt(template, vars = {}) {
     const safeLang = ['zh', 'ja', 'en', 'auto'].includes(rawLang) ? rawLang : 'auto';
 
     let out = src
-        .replace(/\{\{\s*ccore_voice::request\s*\}\}/gi, () => safeReq)
+        .replace(/\{\{\s*(?:ccore_voice::request|ccore_input(?:::input)?|ccore_user_input)\s*\}\}/gi, () => safeReq)
         .replace(/\{\{\s*ccore_voice::slot\s*\}\}/gi, () => safeSlot)
         .replace(/\{\{\s*ccore_voice::voicelib\s*\}\}/gi, () => safeLib)
         .replace(/\{\{\s*ccore_voice::context\s*\}\}/gi, () => safeCtx)
         .replace(/\{\{\s*ccore_voice::lang\s*\}\}/gi, safeLang);
 
-    if (!/\{\{\s*ccore_voice::request\s*\}\}/i.test(src) && safeReq) {
+    if (!/\{\{\s*(?:ccore_voice::request|ccore_input(?:::input)?|ccore_user_input)\s*\}\}/i.test(src) && safeReq) {
         out = `### 修改要求（最高优先级）\n${safeReq}\n\n${out}`;
     }
     if (!/\{\{\s*ccore_voice::slot\s*\}\}/i.test(src) && safeSlot) {

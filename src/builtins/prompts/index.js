@@ -137,6 +137,17 @@ export function buildDefaultImagePromptSpecs(defaultSize = '832x1216') {
             tag: IMAGE_PROMPT_PURPOSE_TAGS.plan,
             defaultIdField: '',
             content: buildDefaultSupplementImagePrompt(),
+            preAction: {
+                type: 'prompt_input',
+                fallbackPlacement: 'prepend',
+                fields: [{
+                    key: 'input',
+                    label: '补充要求',
+                    type: 'textarea',
+                    placeholder: '可选，留空则自动挑选未配图的关键画面',
+                    required: false,
+                }],
+            },
             postAction: { type: 'image_plan_merge', writeMode: 'append' },
         },
         {
@@ -205,6 +216,17 @@ export function buildDefaultVoicePromptSpecs() {
             tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
             defaultIdField: 'optimizeDefaultPromptId',
             content: buildDefaultOptimizeVoicePlanPromptTemplate(),
+            preAction: {
+                type: 'prompt_input',
+                fallbackPlacement: 'prepend',
+                fields: [{
+                    key: 'input',
+                    label: '优化要求',
+                    type: 'textarea',
+                    placeholder: '可选，填写希望重点调整的句段或语气；留空则自动全面检查',
+                    required: false,
+                }],
+            },
             postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
         },
         {
@@ -214,6 +236,17 @@ export function buildDefaultVoicePromptSpecs() {
             tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
             defaultIdField: 'pronunciationDefaultPromptId',
             content: buildDefaultPronunciationVoicePlanPromptTemplate(),
+            preAction: {
+                type: 'prompt_input',
+                fallbackPlacement: 'prepend',
+                fields: [{
+                    key: 'input',
+                    label: '读音修正要求',
+                    type: 'textarea',
+                    placeholder: '可选，列出需修正读音/音调的生僻字、多音字或专有名词',
+                    required: false,
+                }],
+            },
             postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
         },
         {

@@ -77,7 +77,8 @@ export function buildDefaultImagePlanPrompt({
  */
 export function buildDefaultSupplementImagePrompt() {
     return [
-        '【补充要求】（可选，请在此直接填写想补充的镜头，留空则自动挑选未配图的关键画面）',
+        '【补充要求】',
+        '{{ccore_input}}',
         '',
         '你是一个剧情插画分镜师。请阅读当前正文与下方「已有配图方案」，避开已经出图或规划过的镜头与原句锚点，仅补充输出**新增**的 <ccore_image>...</ccore_image> 块（通常 1~2 张），不要重复输出已有槽位，也不要输出多余解释。',
         '',

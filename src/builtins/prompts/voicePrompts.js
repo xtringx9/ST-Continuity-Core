@@ -129,7 +129,8 @@ export function buildDefaultVoicePlanPrompt({
  */
 export function buildDefaultOptimizeVoicePlanPromptTemplate() {
     return [
-        '【优化要求】（可选，请在此填写希望重点调整的句段/语气；留空则自动全面检查并优化当前配音方案）',
+        '【优化要求】',
+        '{{ccore_input}}',
         '',
         '你是一个专业的有声剧/角色配音导演（适配 Fish Audio S3 Pro / S2 系列）。请对照最新楼层正文与下方「当前已有配音方案」，全面检查并优化输出完整的 `<ccore_voice>...</ccore_voice>` 方案，不要输出分析、思考过程或多余解释。',
         '',
@@ -166,7 +167,8 @@ export function buildDefaultOptimizeVoicePlanPromptTemplate() {
  */
 export function buildDefaultPronunciationVoicePlanPromptTemplate() {
     return [
-        '【读音修正要求】（可选，请在此列出需要修正读音/音调的生僻字、多音字或专有名词；留空则自动检查当前配音方案中的易错读音）',
+        '【读音修正要求】',
+        '{{ccore_input}}',
         '',
         '你是一个专业的配音读音校对师（适配 Fish Audio S3 Pro / S2 系列）。请检查下方「当前已有配音方案」中确实容易读错的生僻字、多音字、难读词汇或同音异调词，仅做必要的读音修正后输出完整的 `<ccore_voice>...</ccore_voice>` 方案，不要输出分析、思考过程或多余解释。',
         '',

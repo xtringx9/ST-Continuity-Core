@@ -14,6 +14,8 @@ import { Popup, POPUP_TYPE, POPUP_RESULT } from '../../../../../../popup.js';
 import * as store from '../../singleton/promptLibraryStore.js';
 import { errorLog } from '../../utils/logger.js';
 import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
+import { hasActivePreAction, applyPreActionValues } from '../../services/preActionCore.js';
+import { openPreActionInputDialog } from '../../shared/PreActionInputDialog.js';
 
 const STYLE_ID = 'ccore-qr-promptlib-styles';
 const GROUP_CLASS = 'ccore-qr-promptlib-group';
@@ -225,6 +227,24 @@ function applyPromptContent(rawContent, clickAction) {
     }
 }
 
+async function triggerQuickReplyPrompt(prompt, group) {
+    if (!prompt) return;
+    if (hasActivePreAction(prompt)) {
+        const values = await openPreActionInputDialog({
+            doc: document,
+            promptLabel: prompt.label || group?.name || '',
+            preAction: prompt.preAction,
+            confirmText: group?.quickReplyClickAction === 'send' ? '填入并发送' : '填入输入框',
+            isIframeMode: false,
+        });
+        if (values === null) return;
+        const expanded = applyPreActionValues(prompt.content, prompt.preAction, values);
+        applyPromptContent(expanded, group?.quickReplyClickAction);
+        return;
+    }
+    applyPromptContent(prompt.content, group?.quickReplyClickAction);
+}
+
 function openPromptPicker(groupId) {
     const group = store.getPromptGroupById(groupId);
     if (!group || !store.isTextGroupType(group.type)) return;
@@ -302,8 +322,10 @@ function openPromptPicker(groupId) {
             `;
             btn.addEventListener('click', () => {
                 const found = store.findPromptInLibrary(prompt.id);
-                if (found) applyPromptContent(found.prompt.content, found.group?.quickReplyClickAction);
                 Promise.resolve(popup?.complete(POPUP_RESULT.AFFIRMATIVE)).catch(() => {});
+                if (found) {
+                    void triggerQuickReplyPrompt(found.prompt, found.group);
+                }
             });
             listEl.appendChild(btn);
         });
@@ -410,7 +432,7 @@ function buildButtons(groups) {
                 formatItemTooltip(groupName, prompt, index),
                 () => {
                     const found = store.findPromptInLibrary(prompt.id);
-                    if (found) applyPromptContent(found.prompt.content, found.group?.quickReplyClickAction);
+                    if (found) void triggerQuickReplyPrompt(found.prompt, found.group);
                 },
                 () => {
                     const found = store.findPromptInLibrary(prompt.id);

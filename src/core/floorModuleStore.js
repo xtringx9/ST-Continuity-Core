@@ -91,17 +91,34 @@ export const FLOOR_MODULES_UPDATED_EVENT = 'ccore-floor-modules-updated';
  * @returns {object|null} gen 数据袋（可能为 null：楼层无效）
  */
 function genBagOf(mesId, genName, { create = false } = {}) {
+    if (create && (!Array.isArray(chat) || !chat[mesId])) return null;
     const bag = floorBridge.get(mesId, GENERATORS_KEY);
     if (!bag || typeof bag !== 'object') {
         if (!create) return null;
+        return {};
     }
-    let gen = bag?.[genName];
+    const gen = bag[genName];
     if (!gen || typeof gen !== 'object') {
         if (!create) return null;
-        gen = {};
-        floorBridge.set(mesId, GENERATORS_KEY, { ...(bag || {}), [genName]: gen });
+        return {};
     }
     return gen;
+}
+
+/**
+ * 在指定的 gen 存储袋内取得（或创建）外层 swipe 节点，确保与 persistGen 使用同一引用。
+ * @param {object} gen
+ * @param {number|string} outerSwipeId
+ * @returns {object}
+ */
+function ensureNodeInGen(gen, outerSwipeId) {
+    const oKey = String(outerSwipeId);
+    let node = gen[oKey];
+    if (!node || typeof node !== 'object' || node[CONTENT_KEY] === undefined) {
+        node = { swipe_id: 0, swipes: {} };
+        gen[oKey] = node;
+    }
+    return node;
 }
 
 /**
@@ -116,12 +133,11 @@ function genBagOf(mesId, genName, { create = false } = {}) {
 function nodeOf(mesId, genName, outerSwipeId, { create = false } = {}) {
     const gen = genBagOf(mesId, genName, { create });
     if (!gen) return null;
+    if (create) return ensureNodeInGen(gen, outerSwipeId);
     const oKey = String(outerSwipeId);
-    let node = gen[oKey];
+    const node = gen[oKey];
     if (!node || typeof node !== 'object' || node[CONTENT_KEY] === undefined) {
-        if (!create) return null;
-        node = { swipe_id: 0, swipes: {} };
-        gen[oKey] = node;
+        return null;
     }
     return node;
 }
@@ -141,7 +157,8 @@ function versionsOf(mesId, genName, outerSwipeId) {
 
 /** 持久化 gen 数据袋到 floor（写后触发 floorBridge.set） */
 function persistGen(mesId, genName, gen) {
-    floorBridge.set(mesId, GENERATORS_KEY, { ...(floorBridge.get(mesId, GENERATORS_KEY) || {}), [genName]: gen });
+    if (!Array.isArray(chat) || !chat[mesId]) return undefined;
+    return floorBridge.set(mesId, GENERATORS_KEY, { ...(floorBridge.get(mesId, GENERATORS_KEY) || {}), [genName]: gen });
 }
 
 /** Object.prototype.hasOwnProperty 简化 */
@@ -171,7 +188,7 @@ export function writeGeneratorContent(mesId, genName, outerSwipeId, innerSwipeId
         errorLog(`[floorModuleStore] 写入失败：楼层 ${mesId} 无效`);
         return false;
     }
-    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const node = ensureNodeInGen(gen, outerSwipeId);
     if (!writeVersionTextOnNode(node, innerSwipeId, text)) return false;
     persistGen(mesId, genName, gen);
     notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
@@ -227,7 +244,7 @@ export function writeGeneratorVersion(mesId, genName, outerSwipeId, innerSwipeId
         errorLog(`[floorModuleStore] 写入版本对象失败：楼层 ${mesId} 无效`);
         return false;
     }
-    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const node = ensureNodeInGen(gen, outerSwipeId);
     if (!writeVersionObjectOnNode(node, innerSwipeId, versionObj)) return false;
     persistGen(mesId, genName, gen);
     notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
@@ -249,7 +266,7 @@ export function appendGeneratorVersion(mesId, genName, outerSwipeId, versionObj)
         errorLog(`[floorModuleStore] 追加版本对象失败：楼层 ${mesId} 无效`);
         return -1;
     }
-    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const node = ensureNodeInGen(gen, outerSwipeId);
     const nextId = appendVersionOnNode(node, versionObj);
     if (nextId < 0) return -1;
     persistGen(mesId, genName, gen);
@@ -325,11 +342,11 @@ export function readGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId) {
  */
 export function writeGeneratorMeta(mesId, genName, outerSwipeId, innerSwipeId, meta) {
     if (!meta || typeof meta !== 'object') return false;
-    const node = nodeOf(mesId, genName, outerSwipeId);
-    if (!node) return false;
-    if (!writeVersionMetaOnNode(node, innerSwipeId, meta)) return false;
     const gen = genBagOf(mesId, genName);
     if (!gen) return false;
+    const node = gen[String(outerSwipeId)];
+    if (!node || typeof node !== 'object' || node[CONTENT_KEY] === undefined) return false;
+    if (!writeVersionMetaOnNode(node, innerSwipeId, meta)) return false;
     persistGen(mesId, genName, gen);
     notifyFloorModulesUpdated(mesId, kindOfGenerator(genName));
     return true;
@@ -426,7 +443,7 @@ export function appendGeneratorContent(mesId, genName, outerSwipeId, text, meta 
         errorLog(`[floorModuleStore] 追加失败：楼层 ${mesId} 无效`);
         return -1;
     }
-    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const node = ensureNodeInGen(gen, outerSwipeId);
     const nextId = appendVersionOnNode(node, text, meta);
     if (nextId < 0) return -1;
     persistGen(mesId, genName, gen);
@@ -507,7 +524,7 @@ export function setActiveGeneratorSwipe(mesId, genName, outerSwipeId, innerSwipe
     if (mesId === undefined || mesId === null) return false;
     const gen = genBagOf(mesId, genName, { create: true });
     if (!gen) return false;
-    const node = nodeOf(mesId, genName, outerSwipeId, { create: true });
+    const node = ensureNodeInGen(gen, outerSwipeId);
     const n = Number(innerSwipeId);
     node[ACTIVE_KEY] = Number.isFinite(n) ? n : innerSwipeId;
     persistGen(mesId, genName, gen);

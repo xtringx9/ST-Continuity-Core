@@ -37,11 +37,11 @@ export function expandSlotEditPrompt(template, {
     const safeSize = String(defaultSize || '832x1216').trim() || '832x1216';
     const safeChars = String(charsOnlyText || charLibText || '');
     const safeOutfits = String(outfitsOnlyText || '');
-    const hasReq = /\{\{\s*(?:ccore_image::edit_request|ccore_image_edit_request)\s*\}\}/i.test(raw);
+    const hasReq = /\{\{\s*(?:ccore_image::edit_request|ccore_image_edit_request|ccore_input(?:::input)?|ccore_user_input)\s*\}\}/i.test(raw);
     const hasSlot = /\{\{\s*(?:ccore_image::slot|ccore_image_current_slot)\s*\}\}/i.test(raw);
 
     let out = raw
-        .replace(/\{\{\s*(?:ccore_image::edit_request|ccore_image_edit_request)\s*\}\}/gi, () => String(userRequest || '').trim() || '（请优化当前镜头构图与标签表现力）')
+        .replace(/\{\{\s*(?:ccore_image::edit_request|ccore_image_edit_request|ccore_input(?:::input)?|ccore_user_input)\s*\}\}/gi, () => String(userRequest || '').trim() || '（请优化当前镜头构图与标签表现力）')
         .replace(/\{\{\s*(?:ccore_image::slot|ccore_image_current_slot)\s*\}\}/gi, () => String(currentSlotText || '').trim() || '（空槽位）')
         .replace(/\{\{\s*(?:ccore_image::charlib|ccore_image_charlib)\s*\}\}/gi, () => String(charLibText || '').trim() || '（当前无激活角色/服装目录）')
         .replace(/\{\{\s*ccore_image::chars\s*\}\}/gi, () => safeChars.trim() || '（当前无激活角色）')

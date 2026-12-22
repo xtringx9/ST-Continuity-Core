@@ -24,6 +24,7 @@ import {
     partitionPromptGroups,
 } from '../builtins/prompts/index.js';
 import { normalizePromptPostAction } from './postActionCore.js';
+import { normalizePromptPreAction, isDefaultPreAction } from './preActionCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
 const MIGRATION_VERSION = 3;
@@ -97,6 +98,7 @@ export function libraryPromptToCandidate(prompt, group) {
         refsMode: prompt.refsMode === 'custom' ? 'custom' : 'none',
         refsPrefix: typeof prompt.refsPrefix === 'string' ? prompt.refsPrefix : '',
         refsSuffix: typeof prompt.refsSuffix === 'string' ? prompt.refsSuffix : '',
+        preAction: prompt.preAction || null,
         postAction: prompt.postAction || null,
         compose: false,
     };
@@ -548,6 +550,9 @@ export async function restoreDefaultImagePrompts({ overwriteExisting = false } =
                     tags: [...specTags],
                     role: '',
                 };
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    entry.preAction = normalizePromptPreAction(spec.preAction);
+                }
                 if (spec.postAction) {
                     entry.postAction = normalizePromptPostAction(spec.postAction);
                 }
@@ -562,6 +567,9 @@ export async function restoreDefaultImagePrompts({ overwriteExisting = false } =
                     if (!tags.includes(t)) tags.push(t);
                 }
                 match.tags = tags;
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    match.preAction = normalizePromptPreAction(spec.preAction);
+                }
                 if (spec.postAction) {
                     match.postAction = normalizePromptPostAction(spec.postAction);
                 }
@@ -1045,6 +1053,9 @@ export async function restoreDefaultVoicePrompts({ overwriteExisting = false } =
                     tags: [...specTags],
                     role: '',
                 };
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    entry.preAction = normalizePromptPreAction(spec.preAction);
+                }
                 if (spec.postAction) {
                     entry.postAction = normalizePromptPostAction(spec.postAction);
                 }
@@ -1059,6 +1070,9 @@ export async function restoreDefaultVoicePrompts({ overwriteExisting = false } =
                     if (!tags.includes(t)) tags.push(t);
                 }
                 match.tags = tags;
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    match.preAction = normalizePromptPreAction(spec.preAction);
+                }
                 if (spec.postAction) {
                     match.postAction = normalizePromptPostAction(spec.postAction);
                 }
