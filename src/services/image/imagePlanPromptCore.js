@@ -40,6 +40,7 @@ export function buildDefaultImagePlanPrompt({
         '- 景别与视角：face close-up / portrait / upper body / cowboy shot / full body / wide shot / from above / from below / from behind / over-the-shoulder shot / pov。',
         '- 光影与氛围：cinematic lighting / rim lighting / dramatic shadows / warm sunlight / dappled sunlight / moonlight / depth of field / bokeh。',
         '- 多人互动：在各自 char 内用 source#动作（施动者）、target#动作（受动者）、mutual#互动（双方共同，如 mutual#holding hands / mutual#kissing）防串位。',
+        '- 第一视角（<user> POV）：对视、牵手、逼近、压迫感或强代入感互动时适度穿插（不要每张都用）。采用 POV 时省略 <user> 的 [char] 行，scene 仅统计画面中可见的他人数（若仅露出 <user> 的手写 pov hands，切勿多加 1boy/1girl 以免误画全身）；scene 加 pov（可按场景选 pov across table / pov doorway 等），对象 [char] 的 tags 用 looking at viewer / reaching towards viewer / holding viewer\'s hand / grabbing viewer\'s clothes 等替代 source#/target#；scene 的 neg 可按需加 extra person、back of head 防穿帮。',
         '- 构图一致性：背影写 view:back；特写不入镜下身写 lower:none；闭眼/侧脸遮眼写 drop:eyes；刘海撩起或遮挡可写 drop:bangs；无头局部特写（只拍下身/躯干无头）写 head:off。',
     ];
 

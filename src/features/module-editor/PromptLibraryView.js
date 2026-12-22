@@ -12,6 +12,8 @@ import {
     restoreDefaultImagePrompts,
     inspectDefaultVoicePromptsStatus,
     restoreDefaultVoicePrompts,
+    classifyPromptGroupKind,
+    partitionPromptGroups,
 } from '../../services/promptLibraryService.js';
 import {
     handlePromptLibraryExport,
@@ -167,6 +169,15 @@ function updateSaveButtonState() {
     btn.classList.toggle('btn-secondary', disabled);
 }
 
+function getGroupClassificationContext() {
+    const imgCfg = configManager.getImageConfig?.() || {};
+    const voiceCfg = configManager.getVoiceConfig?.() || {};
+    return {
+        imageBoundGroupIds: Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : [],
+        voiceBoundGroupIds: Array.isArray(voiceCfg?.prompt?.promptGroupIds) ? voiceCfg.prompt.promptGroupIds : [],
+    };
+}
+
 function ensureGroupSelected() {
     const groups = getDraftGroups();
     if (!groups.length) {
@@ -174,7 +185,8 @@ function ensureGroupSelected() {
         return;
     }
     if (!selectedGroupId || !groups.some(g => g.id === selectedGroupId)) {
-        selectedGroupId = groups[0].id;
+        const { builtinGroups, customGroups } = partitionPromptGroups(groups, getGroupClassificationContext());
+        selectedGroupId = builtinGroups[0]?.id || customGroups[0]?.id || groups[0].id;
     }
 }
 
@@ -208,7 +220,7 @@ function renderGroupList() {
     }
 
     listEl.innerHTML = '';
-    visible.forEach((group) => {
+    const renderGroupItem = (group, kindInfo) => {
         const item = doc.createElement('div');
         item.className = 'module-list-item promptlib-group-item';
         if (group.id === selectedGroupId) item.classList.add('active');
@@ -217,10 +229,14 @@ function renderGroupList() {
         item.draggable = true;
         const groupName = group.name || '未命名提示词组';
         const refs = countGroupReferences(group.id);
+        const badgeHtml = kindInfo?.isBuiltin && kindInfo?.builtinBadge && kindInfo.builtinBadge !== groupName
+            ? `<small class="promptlib-item-meta" style="opacity:0.7;">${escapeHtml(kindInfo.builtinBadge)}</small>`
+            : '';
         item.innerHTML = `
             <div class="module-item-content">
                 <div class="module-item-header">
                     <span class="module-item-name" title="${escapeHtml(groupName)}">${escapeHtml(groupName)}</span>
+                    ${badgeHtml}
                     <small class="promptlib-item-meta">${(group.prompts || []).length}条 · 引用${refs}</small>
                 </div>
             </div>
@@ -246,7 +262,31 @@ function renderGroupList() {
         });
         item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
         listEl.appendChild(item);
-    });
+    };
+
+    const { builtinGroups, customGroups, kindById } = partitionPromptGroups(visible, getGroupClassificationContext());
+
+    if (builtinGroups.length > 0) {
+        const hdr = doc.createElement('div');
+        hdr.className = 'gen-list-group-hdr';
+        hdr.textContent = '内置提示词组';
+        listEl.appendChild(hdr);
+        builtinGroups.forEach(group => renderGroupItem(group, kindById.get(group.id) || classifyPromptGroupKind(group, getGroupClassificationContext())));
+    }
+
+    const customHdr = doc.createElement('div');
+    customHdr.className = 'gen-list-group-hdr';
+    customHdr.textContent = '自定义提示词组';
+    listEl.appendChild(customHdr);
+
+    if (customGroups.length === 0) {
+        const empty = doc.createElement('div');
+        empty.style.cssText = 'padding: 10px; text-align: center; color: var(--text-secondary); font-size: 12px;';
+        empty.textContent = kw ? '无匹配自定义提示词组' : '暂无自定义提示词组，点击上方 + 新建';
+        listEl.appendChild(empty);
+    } else {
+        customGroups.forEach(group => renderGroupItem(group, kindById.get(group.id)));
+    }
 }
 
 /* ===================== 右栏：组详情 ===================== */

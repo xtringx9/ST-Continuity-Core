@@ -4,59 +4,41 @@
 import configManager from '../singleton/configManager.js';
 import * as store from '../singleton/promptLibraryStore.js';
 import {
-    buildDefaultImagePlanPrompt,
-    DEFAULT_SUPPLEMENT_IMAGE_PROMPT_LABEL,
-    buildDefaultSupplementImagePrompt,
-    DEFAULT_SLOT_EDIT_PROMPT_LABEL,
-    buildDefaultSlotEditPrompt,
-} from './image/imagePlanPromptCore.js';
-import {
-    DEFAULT_CHAR_AI_PROMPT_LABEL,
-    DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
-    LEGACY_CHAR_AI_PROMPT_LABELS,
-    buildDefaultCharacterAiPrompt,
-    buildDefaultCharOutfitComboPrompt,
-} from './image/characterAiPromptCore.js';
-import {
-    DEFAULT_OUTFIT_AI_PROMPT_LABEL,
-    LEGACY_OUTFIT_AI_PROMPT_LABELS,
-    buildDefaultOutfitAiPrompt,
-} from './image/outfitAiPromptCore.js';
-import { IMAGE_GROUP_TYPE, DEFAULT_IMAGE_PRESET_GROUP_NAME } from './image/imagePresetCore.js';
-import {
+    IMAGE_GROUP_TYPE,
+    DEFAULT_IMAGE_PRESET_GROUP_NAME,
+    DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+    LEGACY_IMAGE_PROMPT_GROUP_NAME,
+    DEFAULT_IMAGE_PROMPT_LABEL,
+    IMAGE_PROMPT_PURPOSE_TAGS,
+    DEFAULT_VOICE_PROMPT_GROUP_NAME,
     DEFAULT_VOICE_PROMPT_LABEL,
-    DEFAULT_SUPPLEMENT_VOICE_PROMPT_LABEL,
-    DEFAULT_OPTIMIZE_VOICE_PROMPT_LABEL,
-    DEFAULT_PRONUNCIATION_VOICE_PROMPT_LABEL,
+    VOICE_PROMPT_PURPOSE_TAGS,
+    DEFAULT_SLOT_EDIT_PROMPT_LABEL,
+    DEFAULT_CHAR_AI_PROMPT_LABEL,
+    DEFAULT_OUTFIT_AI_PROMPT_LABEL,
     DEFAULT_VOICE_SLOT_EDIT_PROMPT_LABEL,
-    buildDefaultVoicePlanPromptTemplate,
-    buildDefaultSupplementVoicePlanPromptTemplate,
-    buildDefaultOptimizeVoicePlanPromptTemplate,
-    buildDefaultPronunciationVoicePlanPromptTemplate,
-    buildDefaultVoiceSlotEditPrompt,
-} from './voice/voicePlanPromptCore.js';
+    BUILTIN_PROMPT_GROUP_KEYS,
+    buildDefaultImagePromptSpecs,
+    buildDefaultVoicePromptSpecs,
+    classifyPromptGroupKind,
+    partitionPromptGroups,
+} from '../builtins/prompts/index.js';
 import { normalizePromptPostAction } from './postActionCore.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 
 const MIGRATION_VERSION = 3;
 const LEGACY_SIMPLE_GROUP_NAME = '通用提示词组';
-export const DEFAULT_IMAGE_PROMPT_GROUP_NAME = '配图';
-const LEGACY_IMAGE_PROMPT_GROUP_NAME = '生图';
-export const DEFAULT_IMAGE_PROMPT_LABEL = '默认配图规划';
-export const IMAGE_PROMPT_PURPOSE_TAGS = Object.freeze({
-    plan: '配图规划',
-    character: '角色库',
-    outfit: '服装库',
-    slotEdit: '槽位修改',
-});
-export const DEFAULT_VOICE_PROMPT_GROUP_NAME = '配音';
-export { DEFAULT_VOICE_PROMPT_LABEL };
-export const VOICE_PROMPT_PURPOSE_TAGS = Object.freeze({
-    plan: '配音规划',
-    optimize: '方案优化',
-    pronunciation: '读音优化',
-    slotEdit: '槽位修改',
-});
+export {
+    DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+    DEFAULT_IMAGE_PROMPT_LABEL,
+    IMAGE_PROMPT_PURPOSE_TAGS,
+    DEFAULT_VOICE_PROMPT_GROUP_NAME,
+    DEFAULT_VOICE_PROMPT_LABEL,
+    VOICE_PROMPT_PURPOSE_TAGS,
+    BUILTIN_PROMPT_GROUP_KEYS,
+    classifyPromptGroupKind,
+    partitionPromptGroups,
+};
 
 /** 旧 generator.prompts 条目 → 统一候选结构（只读回退用） */
 function legacyGeneratorPromptCandidate(p, gen) {
@@ -462,61 +444,6 @@ export function setImageFeatureDefaultPromptId(slotKey, promptId) {
     });
 }
 
-function buildDefaultImagePromptSpecs(defaultSize = '832x1216') {
-    return [
-        {
-            key: 'plan',
-            label: DEFAULT_IMAGE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: IMAGE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: 'planDefaultPromptId',
-            content: buildDefaultImagePlanPrompt({ defaultSize, includeCharLibGuide: true }),
-        },
-        {
-            key: 'supplement',
-            label: DEFAULT_SUPPLEMENT_IMAGE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: IMAGE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: '',
-            content: buildDefaultSupplementImagePrompt(),
-            postAction: { type: 'image_plan_merge', writeMode: 'append' },
-        },
-        {
-            key: 'slotEdit',
-            label: DEFAULT_SLOT_EDIT_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: IMAGE_PROMPT_PURPOSE_TAGS.slotEdit,
-            defaultIdField: 'slotEditDefaultPromptId',
-            content: buildDefaultSlotEditPrompt(),
-            postAction: { type: 'image_slot_update', writeMode: 'overwrite' },
-        },
-        {
-            key: 'character',
-            label: DEFAULT_CHAR_AI_PROMPT_LABEL,
-            legacyLabels: LEGACY_CHAR_AI_PROMPT_LABELS,
-            tag: IMAGE_PROMPT_PURPOSE_TAGS.character,
-            defaultIdField: 'charAiPromptId',
-            content: buildDefaultCharacterAiPrompt(),
-        },
-        {
-            key: 'outfit',
-            label: DEFAULT_OUTFIT_AI_PROMPT_LABEL,
-            legacyLabels: LEGACY_OUTFIT_AI_PROMPT_LABELS,
-            tag: IMAGE_PROMPT_PURPOSE_TAGS.outfit,
-            defaultIdField: 'outfitAiPromptId',
-            content: buildDefaultOutfitAiPrompt(),
-        },
-        {
-            key: 'charOutfitCombo',
-            label: DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
-            legacyLabels: [],
-            tags: [IMAGE_PROMPT_PURPOSE_TAGS.character, IMAGE_PROMPT_PURPOSE_TAGS.outfit],
-            defaultIdField: '',
-            content: buildDefaultCharOutfitComboPrompt(),
-        },
-    ];
-}
-
 function findTargetImagePromptGroup(promptCfg = {}) {
     const textGroups = store.getTextPromptGroups();
     const existingGroupIds = Array.isArray(promptCfg.promptGroupIds) ? promptCfg.promptGroupIds : [];
@@ -595,6 +522,7 @@ export async function restoreDefaultImagePrompts({ overwriteExisting = false } =
             grp = {
                 id: groupId,
                 name: DEFAULT_IMAGE_PROMPT_GROUP_NAME,
+                builtinKey: BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PLAN,
                 type: 'simple',
                 role: 'user',
                 defaultPromptId: '',
@@ -743,6 +671,7 @@ export async function ensureDefaultImagePresetGroup() {
                 doc.groups.push({
                     id: groupId,
                     name: DEFAULT_IMAGE_PRESET_GROUP_NAME,
+                    builtinKey: BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PRESET,
                     type: IMAGE_GROUP_TYPE,
                     provider: 'nai',
                     tagCatalog: [],
@@ -1017,55 +946,6 @@ export function resolveDefaultVoicePrompt() {
     return null;
 }
 
-function buildDefaultVoicePromptSpecs() {
-    return [
-        {
-            key: 'plan',
-            label: DEFAULT_VOICE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: 'planDefaultPromptId',
-            content: buildDefaultVoicePlanPromptTemplate(),
-        },
-        {
-            key: 'supplement',
-            label: DEFAULT_SUPPLEMENT_VOICE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: '',
-            content: buildDefaultSupplementVoicePlanPromptTemplate(),
-            postAction: { type: 'voice_plan_merge', writeMode: 'append' },
-        },
-        {
-            key: 'optimize',
-            label: DEFAULT_OPTIMIZE_VOICE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: 'optimizeDefaultPromptId',
-            content: buildDefaultOptimizeVoicePlanPromptTemplate(),
-            postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
-        },
-        {
-            key: 'pronunciation',
-            label: DEFAULT_PRONUNCIATION_VOICE_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: VOICE_PROMPT_PURPOSE_TAGS.plan,
-            defaultIdField: 'pronunciationDefaultPromptId',
-            content: buildDefaultPronunciationVoicePlanPromptTemplate(),
-            postAction: { type: 'voice_plan_merge', writeMode: 'replace_by_id' },
-        },
-        {
-            key: 'slotEdit',
-            label: DEFAULT_VOICE_SLOT_EDIT_PROMPT_LABEL,
-            legacyLabels: [],
-            tag: VOICE_PROMPT_PURPOSE_TAGS.slotEdit,
-            defaultIdField: 'slotEditDefaultPromptId',
-            content: buildDefaultVoiceSlotEditPrompt(),
-            postAction: { type: 'voice_slot_update', writeMode: 'overwrite' },
-        },
-    ];
-}
-
 export async function ensureDefaultSlotEditPromptInVoiceGroup() {
     return { seeded: false, reason: 'manual_only' };
 }
@@ -1139,6 +1019,7 @@ export async function restoreDefaultVoicePrompts({ overwriteExisting = false } =
             grp = {
                 id: groupId,
                 name: DEFAULT_VOICE_PROMPT_GROUP_NAME,
+                builtinKey: BUILTIN_PROMPT_GROUP_KEYS.VOICE_PLAN,
                 type: 'simple',
                 role: 'user',
                 defaultPromptId: '',
