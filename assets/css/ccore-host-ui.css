@@ -209,6 +209,13 @@
     transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+#leftSendForm .continuity-entry-menu .continuity-entry-menu-item[hidden],
+#leftSendForm .continuity-entry-menu .continuity-entry-menu-item[data-disabled="true"],
+.continuity-entry-menu .continuity-entry-menu-item[hidden],
+.continuity-entry-menu .continuity-entry-menu-item[data-disabled="true"] {
+    display: none !important;
+}
+
 .continuity-entry-menu-item:hover:not([data-disabled="true"]) {
     background-color: var(--ccore-host-hover-bg);
     color: var(--ccore-host-accent);

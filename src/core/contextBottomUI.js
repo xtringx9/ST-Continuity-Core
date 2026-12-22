@@ -704,7 +704,9 @@ export function removeUIfromContextBottom() {
 export function isInChatPage() {
     try {
         const ctx = getContext();
-        if (ctx.characterId === undefined && ctx.groupId === null) {
+        const hasCharacter = ctx.characterId !== undefined && ctx.characterId !== null && ctx.characterId !== '';
+        const hasGroup = Boolean(ctx.groupId);
+        if (!hasCharacter && !hasGroup) {
             return false;
         }
         // if ($('.mes.fade').length > 0) return false; 这个是可能有用但不确定可靠性的条件检查

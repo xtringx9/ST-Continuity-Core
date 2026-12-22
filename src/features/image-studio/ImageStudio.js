@@ -312,13 +312,40 @@ function rememberGroupLastView(groupId, viewId) {
     writeNavStore(NAV_GROUP_LAST_KEY, stored);
 }
 
+function getStudioFeatureFlags() {
+    const imageGenEnabled = Boolean(configManager.isImageGenerationEnabled?.());
+    const chatu8Enabled = Boolean(configManager.isNaiPresetSwitcherEnabled?.() && configManager.isChatu8Present?.());
+    const hasImageFeature = imageGenEnabled || chatu8Enabled;
+    const hasVoiceFeature = Boolean(configManager.isVoiceEnabled?.());
+    const showCharacters = imageGenEnabled || hasVoiceFeature;
+    const showOutfits = imageGenEnabled;
+    const showSettingsGroup = showCharacters || showOutfits;
+    return {
+        imageGenEnabled,
+        chatu8Enabled,
+        hasImageFeature,
+        hasVoiceFeature,
+        showCharacters,
+        showOutfits,
+        showSettingsGroup,
+    };
+}
+
+function isNavEntryVisible(entry) {
+    if (!entry?.item) return false;
+    if (entry.item.style.display === 'none') return false;
+    if (entry.group && entry.group.style.display === 'none') return false;
+    return true;
+}
+
 function getGroupLastView(groupEntry) {
+    const visibleItems = groupEntry.items.filter(i => i.style.display !== 'none');
     const stored = readNavStore(NAV_GROUP_LAST_KEY, {});
     const remembered = groupEntry.id ? stored[groupEntry.id] : null;
-    if (remembered && groupEntry.items.some(i => i.getAttribute('data-target') === remembered)) {
+    if (remembered && visibleItems.some(i => i.getAttribute('data-target') === remembered)) {
         return remembered;
     }
-    const first = groupEntry.items[0];
+    const first = visibleItems[0];
     return first ? first.getAttribute('data-target') : null;
 }
 
@@ -364,8 +391,8 @@ function activateStudioView(viewId, { skipRefresh = false } = {}) {
     const entries = getNavEntries();
     let target = entries.find(e => e.viewId === viewId);
     let section = doc.getElementById(viewId);
-    if (!target || !section) {
-        target = entries[0];
+    if (!target || !section || !isNavEntryVisible(target)) {
+        target = entries.find(isNavEntryVisible) || entries[0];
         if (!target) return;
         viewId = target.viewId;
         section = doc.getElementById(viewId);
@@ -2624,8 +2651,15 @@ function wirePresetSourceSyncEvents() {
         renderAll();
     });
     window.addEventListener('ccore-image-config-changed', () => {
-        if (!doc || !doc.body || presetSource !== 'library') return;
-        refreshCurrentLibraryPresetUi(getLibraryDefaultPresetId());
+        if (!doc || !doc.body) return;
+        applyNavVisibilityWithSource();
+        if (presetSource === 'library') {
+            refreshCurrentLibraryPresetUi(getLibraryDefaultPresetId());
+        }
+    });
+    window.addEventListener('ccore-voice-config-changed', () => {
+        if (!doc || !doc.body) return;
+        applyNavVisibilityWithSource();
     });
 }
 
@@ -2659,15 +2693,56 @@ export function switchImageStudioTab(iframeDocument, targetView, opts = {}) {
 }
 
 function applyNavVisibilityWithSource() {
-    const showReadTab = hasChatu8MediaSource() && getMediaSource() === 'chatu8';
+    const {
+        hasImageFeature,
+        hasVoiceFeature,
+        showCharacters,
+        showOutfits,
+        showSettingsGroup,
+    } = getStudioFeatureFlags();
+
+    const imageGroup = doc.querySelector('.main-nav .nav-group[data-group="image"]');
+    if (imageGroup) {
+        imageGroup.style.display = hasImageFeature ? '' : 'none';
+    }
+    const showReadTab = hasImageFeature && hasChatu8MediaSource() && getMediaSource() === 'chatu8';
     const readNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-read"]');
     if (readNavItem) {
         readNavItem.style.display = showReadTab ? '' : 'none';
     }
+    const voiceNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-voice-manager"]');
+    if (voiceNavItem) {
+        voiceNavItem.style.display = hasVoiceFeature ? '' : 'none';
+    }
+    const charNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-characters"]');
+    if (charNavItem) {
+        charNavItem.style.display = showCharacters ? '' : 'none';
+    }
+    const outfitNavItem = doc.querySelector('.main-nav .nav-item[data-target="view-outfits"]');
+    if (outfitNavItem) {
+        outfitNavItem.style.display = showOutfits ? '' : 'none';
+    }
+    const settingsGroup = doc.querySelector('.main-nav .nav-group[data-group="settings"]');
+    if (settingsGroup) {
+        settingsGroup.style.display = showSettingsGroup ? '' : 'none';
+    }
+    const divider = doc.querySelector('.main-nav .nav-divider');
+    if (divider) {
+        divider.style.display = hasVoiceFeature ? '' : 'none';
+    }
+
     let activeSection = doc.querySelector('.content-area .view-section.active');
-    if (!showReadTab && activeSection?.id === 'view-read') {
-        activateStudioView('view-vibe');
-        return;
+    const navEntries = getNavEntries();
+    const activeEntry = activeSection ? navEntries.find(e => e.viewId === activeSection.id) : null;
+    if (!activeEntry || !isNavEntryVisible(activeEntry)) {
+        const vibeEntry = navEntries.find(e => e.viewId === 'view-vibe');
+        const fallback = (activeSection?.id === 'view-read' && isNavEntryVisible(vibeEntry))
+            ? vibeEntry
+            : navEntries.find(isNavEntryVisible);
+        if (fallback && fallback.viewId !== activeSection?.id) {
+            activateStudioView(fallback.viewId);
+            return;
+        }
     }
     const target = activeSection ? activeSection.id.replace(/^view-/, '') : 'preset';
     const hasChatu8 = hasChatu8PresetSource();
@@ -2712,6 +2787,7 @@ function applyNavVisibilityWithSource() {
     if (groupSel) {
         groupSel.style.display = presetSource === 'library' ? '' : 'none';
     }
+    renderMobileSubbar(activeSection?.id || '');
 }
 
 function bindPresetSourceControls() {

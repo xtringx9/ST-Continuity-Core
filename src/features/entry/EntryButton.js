@@ -129,7 +129,11 @@ export class EntryButton {
         }
         this._imageConfigListener = () => {
             this._updateMenuVisibility?.();
-            if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
+            if (!configManager.isImageStudioAvailable()) {
+                this.naiPresetModal?.close();
+            } else if (this.naiPresetIframe?.contentDocument) {
+                syncNaiPresetData(this.naiPresetIframe.contentDocument);
+            }
         };
         window.addEventListener('ccore-image-config-changed', this._imageConfigListener);
         if (this._voiceConfigListener) {
@@ -682,10 +686,11 @@ export class EntryButton {
             // reader 有首页（角色→聊天选择）；history 是全局生成记录，均无需先打开聊天。
             const hidden = !inChat && action !== 'editor' && action !== 'nai-preset' && action !== 'reader' && action !== 'history';
             btn.dataset.disabled = hidden ? 'true' : 'false';
+            btn.hidden = hidden;
             if (hidden) {
-                btn.style.display = 'none';
+                btn.style.setProperty('display', 'none', 'important');
             } else {
-                btn.style.display = 'flex';
+                btn.style.removeProperty('display');
                 btn.style.opacity = '';
                 btn.style.cursor = 'pointer';
                 btn.title = title;
@@ -803,7 +808,11 @@ export class EntryButton {
     }
 
     refreshMenu() {
-        if (!configManager.isImageStudioAvailable()) this.naiPresetModal?.close();
+        if (!configManager.isImageStudioAvailable()) {
+            this.naiPresetModal?.close();
+        } else if (this.naiPresetIframe?.contentDocument) {
+            syncNaiPresetData(this.naiPresetIframe.contentDocument);
+        }
         this._updateMenuVisibility();
     }
 

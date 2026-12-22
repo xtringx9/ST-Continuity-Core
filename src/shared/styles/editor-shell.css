@@ -1974,12 +1974,15 @@ input[type="number"]::-webkit-inner-spin-button:hover {
     }
 
     .nav-item {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
         flex-direction: column;
         justify-content: center;
         margin-bottom: 0;
         height: 100%;
         border-radius: 0;
-        padding-left: 0;
+        padding: 2px 4px;
         gap: 3px;
     }
 
@@ -1999,7 +2002,9 @@ input[type="number"]::-webkit-inner-spin-button:hover {
 
     .nav-text {
         font-size: 12px;
-        line-height: 1;
+        line-height: 1.25;
+        text-align: center;
+        text-wrap: balance;
     }
 
     /* 移动端头部通用优化（从 module-editor 抽入共享）：
@@ -2107,15 +2112,23 @@ input[type="number"]::-webkit-inner-spin-button:hover {
 
     .main-nav.has-groups .nav-group-head {
         flex: 1;
+        min-width: 0;
         justify-content: center;
         height: 100%;
         margin-bottom: 0;
-        padding: 0 4px;
+        padding: 2px 4px;
         border-radius: 0;
         border-left: 1px solid var(--border-color);
         font-size: 12px;
         font-weight: 500;
         letter-spacing: 0;
+    }
+
+    .main-nav.has-groups .nav-group-label {
+        white-space: normal;
+        text-align: center;
+        line-height: 1.25;
+        text-wrap: balance;
     }
 
     .main-nav.has-groups .nav-group + .nav-item {
@@ -2149,9 +2162,10 @@ input[type="number"]::-webkit-inner-spin-button:hover {
 
     .main-nav.has-groups > .nav-item {
         flex: 1;
+        min-width: 0;
         height: 100%;
         margin-bottom: 0;
-        padding: 0 4px;
+        padding: 2px 4px;
         border-radius: 0;
         justify-content: center;
         text-align: center;
