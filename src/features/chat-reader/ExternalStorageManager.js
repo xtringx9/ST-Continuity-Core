@@ -326,11 +326,50 @@ async function applyToLiveChatAndReload(nextMeta, nextMessages) {
     moduleCacheManager.updateModuleCacheImmediate(false);
 }
 
+function syncSingleChatActionButtons(stats = null) {
+    const hasSel = hasSelectedChat();
+    if (busy || !hasSel) {
+        if (migrateSingleBtn) {
+            migrateSingleBtn.disabled = true;
+            migrateSingleBtn.title = '';
+        }
+        if (writebackBtn) {
+            writebackBtn.disabled = true;
+            writebackBtn.title = '';
+        }
+        return;
+    }
+    if (stats) {
+        const hasCcoreData = Number(stats.ccoreFloorBytes || 0) > 0 || Number(stats.ccoreMetaBytes || 0) > 0;
+        if (migrateSingleBtn) {
+            migrateSingleBtn.disabled = stats.isExternal || !hasCcoreData;
+            migrateSingleBtn.title = stats.isExternal
+                ? '该聊天已处于外置分体模式'
+                : (!hasCcoreData ? '该聊天当前无 ccore 数据，无需瘦身' : '');
+        }
+        if (writebackBtn) {
+            writebackBtn.disabled = !stats.isExternal;
+            writebackBtn.title = !stats.isExternal ? '仅外置分体模式的聊天可执行内联回写' : '';
+        }
+        return;
+    }
+    if (migrateSingleBtn) {
+        migrateSingleBtn.disabled = false;
+        migrateSingleBtn.title = '';
+    }
+    if (writebackBtn) {
+        writebackBtn.disabled = false;
+        writebackBtn.title = '';
+    }
+}
+
 function setBusy(flag, label = '') {
     busy = flag;
     if (inspectBtn) inspectBtn.disabled = flag || !hasSelectedChat();
-    if (migrateSingleBtn) migrateSingleBtn.disabled = flag || !hasSelectedChat();
-    if (writebackBtn) writebackBtn.disabled = flag || !hasSelectedChat();
+    const matchedStats = (!flag && lastInspect && stripJsonl(lastInspect.chatName) === stripJsonl(getSel().chatName))
+        ? lastInspect.stats
+        : null;
+    syncSingleChatActionButtons(matchedStats);
     if (mergePreviewBtn) mergePreviewBtn.disabled = flag || !hasCharChats();
     if (mergeApplyBtn) mergeApplyBtn.disabled = flag || !lastMergePreview;
     if (relinkScanBtn) relinkScanBtn.disabled = flag || !hasSelectedChat();
@@ -458,8 +497,7 @@ async function onInspectClick() {
         lastInspect = { charName: sel.charObj?.name || '', chatName: sel.chatName, isLive, stats };
         renderInspectReport(stats, { label: sel.chatName });
         busy = false;
-        if (migrateSingleBtn) migrateSingleBtn.disabled = stats.isExternal;
-        if (writebackBtn) writebackBtn.disabled = !stats.isExternal;
+        syncSingleChatActionButtons(stats);
         renderStatusHeader();
     } catch (err) {
         errorLog(LOG_TAG, '体检失败:', err);
@@ -467,8 +505,7 @@ async function onInspectClick() {
         if (reportEl) reportEl.innerHTML = `<div class="reader-loading reader-loading-error">${esc(errMsg)}</div>`;
         showToast.error(errMsg);
         busy = false;
-        if (migrateSingleBtn) migrateSingleBtn.disabled = !hasSelectedChat();
-        if (writebackBtn) writebackBtn.disabled = !hasSelectedChat();
+        syncSingleChatActionButtons(null);
         renderStatusHeader();
     } finally {
         closeToast();
@@ -523,7 +560,22 @@ async function onMigrateSingleClick() {
         }
 
         if (getExternalChatPointer(meta?.chat_metadata)) {
+            const extStats = analyzeChatStorageComposition(messages, meta?.chat_metadata || {});
+            lastInspect = { charName: sel.charObj?.name || charName, chatName: sel.chatName, isLive, stats: extStats };
             showToast.info('该聊天已经是外置分体模式');
+            busy = false;
+            syncSingleChatActionButtons(extStats);
+            renderStatusHeader();
+            return;
+        }
+
+        const preStats = analyzeChatStorageComposition(messages, meta?.chat_metadata || {});
+        if (Number(preStats.ccoreFloorBytes || 0) === 0 && Number(preStats.ccoreMetaBytes || 0) === 0) {
+            lastInspect = { charName: sel.charObj?.name || charName, chatName: sel.chatName, isLive, stats: preStats };
+            renderInspectReport(preStats, { label: chatName });
+            showToast.info('该聊天当前无 ccore 数据，无需外置瘦身');
+            busy = false;
+            syncSingleChatActionButtons(preStats);
             renderStatusHeader();
             return;
         }
@@ -557,9 +609,9 @@ async function onMigrateSingleClick() {
             note.innerHTML = `迁移成功！族 <code>${esc(plan.fid)}</code> · 热卷 <b>${plan.summary.modVolumeCount}</b> 个 · 重卷 <b>${plan.summary.extVolumeCount}</b> 个 · 体积 <b>${fmtBytes(mc.beforeStats.totalBytes)} → ${fmtBytes(mc.afterStats.totalBytes)}</b>。`;
             reportEl.appendChild(note);
         }
+        lastInspect = { charName: sel.charObj?.name || charName, chatName: sel.chatName, isLive, stats: mc.afterStats };
         busy = false;
-        if (migrateSingleBtn) migrateSingleBtn.disabled = true;
-        if (writebackBtn) writebackBtn.disabled = false;
+        syncSingleChatActionButtons(mc.afterStats);
         showToast.success('外置瘦身完成');
     } catch (err) {
         errorLog(LOG_TAG, '外置迁移失败:', err);
@@ -620,6 +672,8 @@ async function onInlineWriteBackClick() {
         const wb = await externalChatStore.executeInlineWriteBack({ meta, messages });
         if (!wb.changed) {
             showToast.info('该聊天未启用外置存储');
+            busy = false;
+            syncSingleChatActionButtons(null);
             return;
         }
 
@@ -631,10 +685,10 @@ async function onInlineWriteBackClick() {
         }
 
         const stats = analyzeChatStorageComposition(wb.inlineMessages, wb.inlineMeta?.chat_metadata || {});
+        lastInspect = { charName: sel.charObj?.name || '', chatName: sel.chatName, isLive, stats };
         renderInspectReport(stats, { label: `${chatName}（已内联回写）` });
         busy = false;
-        if (migrateSingleBtn) migrateSingleBtn.disabled = false;
-        if (writebackBtn) writebackBtn.disabled = true;
+        syncSingleChatActionButtons(stats);
         showToast.success(`内联回写完成（还原 ${wb.stats.restoredFloors} 层）`);
     } catch (err) {
         errorLog(LOG_TAG, '内联回写失败:', err);
@@ -976,8 +1030,7 @@ export function refreshExternalStorageSelection() {
     if (relinkResultEl) relinkResultEl.innerHTML = '';
     renderStatusHeader();
     if (inspectBtn) inspectBtn.disabled = busy || !hasSelectedChat();
-    if (migrateSingleBtn) migrateSingleBtn.disabled = busy || !hasSelectedChat();
-    if (writebackBtn) writebackBtn.disabled = busy || !hasSelectedChat();
+    syncSingleChatActionButtons(null);
     if (relinkScanBtn) relinkScanBtn.disabled = busy || !hasSelectedChat();
     if (relinkApplyBtn) relinkApplyBtn.disabled = true;
     renderMergeControls();
