@@ -196,6 +196,7 @@ export function normalizeSlot(rawSlot, { index = 0, defaultSize = '832x1216' } =
         size: `${parsedDims.width}x${parsedDims.height}`,
         presetId: presetId || (rawPrompt.presetId === '' ? '' : fallbackSizeStr && ''),
         characters,
+        ...(rawPrompt.transparentBg === true ? { transparentBg: true } : {}),
     };
 
     const rawImages = Array.isArray(src.images) ? src.images : [];

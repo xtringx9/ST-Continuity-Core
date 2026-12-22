@@ -13,6 +13,8 @@ import {
     DEFAULT_VOICE_PROMPT_GROUP_NAME,
     DEFAULT_VOICE_PROMPT_LABEL,
     VOICE_PROMPT_PURPOSE_TAGS,
+    DEFAULT_MODULE_PROMPT_GROUP_NAME,
+    MODULE_PROMPT_PURPOSE_TAGS,
     DEFAULT_SLOT_EDIT_PROMPT_LABEL,
     DEFAULT_CHAR_AI_PROMPT_LABEL,
     DEFAULT_OUTFIT_AI_PROMPT_LABEL,
@@ -20,6 +22,7 @@ import {
     BUILTIN_PROMPT_GROUP_KEYS,
     buildDefaultImagePromptSpecs,
     buildDefaultVoicePromptSpecs,
+    buildDefaultModulePromptSpecs,
     classifyPromptGroupKind,
     partitionPromptGroups,
 } from '../builtins/prompts/index.js';
@@ -36,6 +39,8 @@ export {
     DEFAULT_VOICE_PROMPT_GROUP_NAME,
     DEFAULT_VOICE_PROMPT_LABEL,
     VOICE_PROMPT_PURPOSE_TAGS,
+    DEFAULT_MODULE_PROMPT_GROUP_NAME,
+    MODULE_PROMPT_PURPOSE_TAGS,
     BUILTIN_PROMPT_GROUP_KEYS,
     classifyPromptGroupKind,
     partitionPromptGroups,
@@ -1123,6 +1128,166 @@ export async function restoreDefaultVoicePrompts({ overwriteExisting = false } =
         ok: true,
         groupId,
         groupName: finalGroup?.name || DEFAULT_VOICE_PROMPT_GROUP_NAME,
+        createdGroup,
+        addedCount,
+        updatedCount,
+        skippedCount,
+    };
+}
+
+function findTargetModulePromptGroup(moduleAsyncCfg = {}) {
+    const textGroups = store.getTextPromptGroups();
+    const existingGroupIds = Array.isArray(moduleAsyncCfg.promptGroupIds) ? moduleAsyncCfg.promptGroupIds : [];
+    return existingGroupIds.map(id => textGroups.find(g => g.id === id)).find(Boolean)
+        || textGroups.find(g => g.builtinKey === BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE)
+        || textGroups.find(g => g.name === DEFAULT_MODULE_PROMPT_GROUP_NAME)
+        || null;
+}
+
+/**
+ * 检查默认「模块」提示词组与内置提示词的当前状态（只读，供手动恢复弹窗使用）
+ */
+export function inspectDefaultModulePromptsStatus() {
+    const moduleAsyncCfg = configManager.getModuleAsyncConfig?.() || {};
+    const specs = buildDefaultModulePromptSpecs();
+    const targetGroup = findTargetModulePromptGroup(moduleAsyncCfg);
+    if (!targetGroup) {
+        return {
+            groupExists: false,
+            groupId: '',
+            groupName: DEFAULT_MODULE_PROMPT_GROUP_NAME,
+            totalCount: specs.length,
+            existingCount: 0,
+            missingCount: specs.length,
+        };
+    }
+    let existingCount = 0;
+    for (const spec of specs) {
+        if (findMatchingSpecPrompt(targetGroup, spec)) existingCount += 1;
+    }
+    return {
+        groupExists: true,
+        groupId: targetGroup.id,
+        groupName: targetGroup.name || DEFAULT_MODULE_PROMPT_GROUP_NAME,
+        totalCount: specs.length,
+        existingCount,
+        missingCount: specs.length - existingCount,
+    };
+}
+
+/**
+ * 创建或补全默认「模块」提示词组与 3 条内置提示词，并自动关联至 module_config.async.promptGroupIds
+ * @param {{ overwriteExisting?: boolean }} [options]
+ */
+export async function restoreDefaultModulePrompts({ overwriteExisting = false } = {}) {
+    await store.ready();
+    if (store.getPromptLibraryError()) {
+        return { ok: false, reason: 'store_error' };
+    }
+
+    const moduleAsyncCfg = configManager.getModuleAsyncConfig?.() || {};
+    const specs = buildDefaultModulePromptSpecs();
+    const existingGroup = findTargetModulePromptGroup(moduleAsyncCfg);
+    const groupId = existingGroup?.id || store.createPromptGroupId();
+    const createdGroup = !existingGroup;
+
+    let addedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const resolvedIds = {};
+
+    store.mutatePromptLibrary((doc) => {
+        if (!Array.isArray(doc.groups)) doc.groups = [];
+        let grp = doc.groups.find(g => g.id === groupId);
+        if (!grp) {
+            grp = {
+                id: groupId,
+                name: DEFAULT_MODULE_PROMPT_GROUP_NAME,
+                builtinKey: BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE,
+                type: 'simple',
+                role: 'user',
+                defaultPromptId: '',
+                quickReplyMode: 'none',
+                quickReplyClickAction: 'insert',
+                prompts: [],
+            };
+            doc.groups.push(grp);
+        }
+        if (!Array.isArray(grp.prompts)) grp.prompts = [];
+
+        for (const spec of specs) {
+            const match = findMatchingSpecPrompt(grp, spec);
+            const specTags = Array.isArray(spec.tags) && spec.tags.length > 0
+                ? spec.tags
+                : (spec.tag ? [spec.tag] : []);
+            if (!match) {
+                const newId = store.createLibraryPromptId();
+                const entry = {
+                    id: newId,
+                    label: spec.label,
+                    content: spec.content,
+                    tags: [...specTags],
+                    role: '',
+                };
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    entry.preAction = normalizePromptPreAction(spec.preAction);
+                }
+                if (spec.postAction) {
+                    entry.postAction = normalizePromptPostAction(spec.postAction);
+                }
+                grp.prompts.push(entry);
+                resolvedIds[spec.key] = newId;
+                addedCount += 1;
+            } else if (overwriteExisting) {
+                match.label = spec.label;
+                match.content = spec.content;
+                const tags = Array.isArray(match.tags) ? [...match.tags] : [];
+                for (const t of specTags) {
+                    if (!tags.includes(t)) tags.push(t);
+                }
+                match.tags = tags;
+                if (spec.preAction && !isDefaultPreAction(spec.preAction)) {
+                    match.preAction = normalizePromptPreAction(spec.preAction);
+                }
+                if (spec.postAction) {
+                    match.postAction = normalizePromptPostAction(spec.postAction);
+                }
+                resolvedIds[spec.key] = match.id;
+                updatedCount += 1;
+            } else {
+                resolvedIds[spec.key] = match.id;
+                skippedCount += 1;
+            }
+        }
+
+        if (!grp.defaultPromptId && resolvedIds.update) {
+            grp.defaultPromptId = resolvedIds.update;
+        }
+    });
+
+    await store.savePromptLibraryNow();
+
+    const survivingIds = new Set(store.getTextPromptGroups().map(g => g.id));
+    const prevBound = Array.isArray(moduleAsyncCfg.promptGroupIds) ? moduleAsyncCfg.promptGroupIds : [];
+    const nextGroupIds = prevBound.filter(id => survivingIds.has(id));
+    if (!nextGroupIds.includes(groupId)) nextGroupIds.unshift(groupId);
+
+    if (typeof configManager.setModuleAsyncConfig === 'function') {
+        configManager.setModuleAsyncConfig({
+            ...moduleAsyncCfg,
+            promptGroupIds: nextGroupIds,
+        });
+        try {
+            window.dispatchEvent(new CustomEvent('ccore-async-config-changed'));
+        } catch { /* 忽略 */ }
+    }
+
+    const finalGroup = store.getPromptGroupById(groupId);
+    infoLog('[PromptLibrary] 已填入默认「模块」提示词', { groupId, createdGroup, addedCount, updatedCount, skippedCount });
+    return {
+        ok: true,
+        groupId,
+        groupName: finalGroup?.name || DEFAULT_MODULE_PROMPT_GROUP_NAME,
         createdGroup,
         addedCount,
         updatedCount,

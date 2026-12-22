@@ -400,22 +400,22 @@ function ensureStyles(doc) {
         .cc-xt-foot {
             flex: 0 0 auto;
             display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            flex-wrap: wrap;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
             padding: 10px 16px;
             border-top: 1px solid var(--xt-border);
             background: var(--xt-bg-panel);
         }
         .cc-xt-status {
-            flex: 1 1 200px;
+            width: 100%;
             min-width: 0;
             font-size: 12px;
             line-height: 1.5;
             color: var(--xt-text-2);
             word-break: break-word;
         }
+        .cc-xt-status:empty { display: none; }
         .cc-xt-status.is-error { color: #f87171; }
         .cc-xt-status.is-success { color: #4ade80; }
         .cc-xt-status.is-warning { color: #fbbf24; }
@@ -430,10 +430,23 @@ function ensureStyles(doc) {
         dialog.cc-xt-dialog.cc-xt-st-theme .cc-xt-btn-danger {
             color: #ff8080;
         }
-        .cc-xt-foot-btns {
+        .cc-xt-foot-bar {
             display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            width: 100%;
+            flex-wrap: wrap;
+        }
+        .cc-xt-foot-left,
+        .cc-xt-foot-right {
+            display: flex;
+            align-items: center;
             gap: 8px;
             flex-wrap: wrap;
+        }
+        .cc-xt-foot-right {
+            margin-left: auto;
             justify-content: flex-end;
         }
     `;
@@ -826,6 +839,11 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                             </label>
                         </div>
                         <div class="cc-xt-run-row">
+                            <label class="cc-xt-check" title="开启后自动注入 transparent background（仅 NAI V5 模型支持真实透明底，非 V5 自动忽略）">
+                                <input type="checkbox" data-el="transparent-bg" /> 透明底（仅 NAI V5 生效，原图透明时自动勾选）
+                            </label>
+                        </div>
+                        <div class="cc-xt-run-row">
                             <button type="button" class="cc-xt-btn cc-xt-btn-primary" data-act="run-inpaint">🖌 局部重绘</button>
                             <button type="button" class="cc-xt-btn" data-act="abort" style="display:none;">中止</button>
                         </div>
@@ -872,10 +890,14 @@ export function openImageTransformDialog(targetDoc, options = {}) {
         </div>
         <div class="cc-xt-foot">
             <div class="cc-xt-status" data-el="status"></div>
-            <div class="cc-xt-foot-btns">
-                <button type="button" class="cc-xt-btn" data-act="close">取消</button>
-                <button type="button" class="cc-xt-btn cc-xt-btn-primary" data-act="save-new" disabled>💾 保存两张图（另存为新图）</button>
-                <button type="button" class="cc-xt-btn cc-xt-btn-danger" data-act="replace" disabled>♻ 替换原图</button>
+            <div class="cc-xt-foot-bar">
+                <div class="cc-xt-foot-left">
+                    <button type="button" class="cc-xt-btn cc-xt-btn-danger" data-act="replace" disabled title="直接覆盖替换原图">替换</button>
+                    <button type="button" class="cc-xt-btn" data-act="close">取消</button>
+                </div>
+                <div class="cc-xt-foot-right">
+                    <button type="button" class="cc-xt-btn cc-xt-btn-primary" data-act="save-new" disabled title="保留原图并另存为新图">保存</button>
+                </div>
             </div>
         </div>
     `;
@@ -895,6 +917,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
         seed: q('[data-el="seed"]'),
         strength: q('[data-el="strength"]'),
         addOriginal: q('[data-el="add-original"]'),
+        transparentBg: q('[data-el="transparent-bg"]'),
         emotion: q('[data-el="emotion"]'),
         emotionLevel: q('[data-el="emotion-level"]'),
         emotionPrompt: q('[data-el="emotion-prompt"]'),
@@ -1222,10 +1245,42 @@ export function openImageTransformDialog(targetDoc, options = {}) {
         };
     };
 
+    const detectImageHasTransparency = (img, format = '') => {
+        const fmt = String(format || '').toLowerCase();
+        if (fmt === 'jpeg' || fmt === 'jpg') return false;
+        if (!doc || !img) return false;
+        try {
+            const natW = img.naturalWidth || img.width || 0;
+            const natH = img.naturalHeight || img.height || 0;
+            if (!natW || !natH) return false;
+            const maxDim = 128;
+            const scale = Math.min(1, maxDim / Math.max(natW, natH));
+            const w = Math.max(1, Math.round(natW * scale));
+            const h = Math.max(1, Math.round(natH * scale));
+            const c = doc.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext('2d');
+            if (!ctx) return false;
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h).data;
+            for (let i = 3; i < data.length; i += 4) {
+                if (data[i] < 250) return true;
+            }
+            return false;
+        } catch {
+            return false;
+        }
+    };
+
     const initCanvasForSource = async () => {
         if (!els.canvas || !sourceData) return;
         const img = await loadImageElement(sourceData.dataUrl);
         sourceImg = img;
+        if (els.transparentBg) {
+            els.transparentBg.checked = detectImageHasTransparency(img, sourceData.format);
+        }
         els.canvas.width = sourceData.width;
         els.canvas.height = sourceData.height;
         applyMediaMetrics(els.canvas, sourceData.width, sourceData.height);
@@ -1392,6 +1447,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                     mask: sendMask,
                     strength: strengthNum,
                     addOriginalImage: els.addOriginal?.checked === true,
+                    transparentBg: els.transparentBg?.checked === true,
                 },
                 {
                     imageConfig: cfg,

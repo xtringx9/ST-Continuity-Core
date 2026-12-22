@@ -13,6 +13,12 @@ import { renderToolbox } from './Toolbox.js';
 import { initCharacterBinding } from './CharacterBinding.js';
 import { parseModuleString, validateModuleString } from '../../modules/moduleParser.js';
 import { IframeDialog } from '../../shared/IframeDialog.js';
+import { showToast } from '../../shared/Toast.js';
+import {
+    isBuiltinModule,
+    inspectBuiltinModulesStatus,
+    mergeBuiltinModules,
+} from '../../builtins/modules/index.js';
 import { generateChangesSummary } from './ChangesSummary.js';
 import { handleExport, handleImport } from './ImportExport.js';
 import { renderModuleDetail } from './ModuleDetailRenderer.js';
@@ -563,6 +569,68 @@ function bindSidebarEvents() {
             handleSmartAdd(inputValue);
         });
     }
+
+    const fillDefaultsBtn = doc.getElementById('btn-modules-fill-defaults');
+    if (fillDefaultsBtn) {
+        fillDefaultsBtn.addEventListener('click', () => handleFillDefaultModules());
+    }
+}
+
+function applyFillDefaultModules(overwriteExisting) {
+    const res = mergeBuiltinModules(currentModules, { overwriteExisting });
+    currentModules = res.modules;
+    renderModuleList();
+
+    if (selectedModuleId) {
+        const idx = currentModules.findIndex(m => m.name === selectedModuleId);
+        if (idx !== -1) {
+            renderModuleDetail(currentModules[idx], idx, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (name) => { selectedModuleId = name; });
+        }
+    }
+
+    checkForChanges();
+    showToast(
+        doc,
+        `已填入默认模块：新增 ${res.addedCount}，更新 ${res.updatedCount}，跳过 ${res.skippedCount}（请点击右上角「保存」生效）`,
+        'success',
+    );
+}
+
+function handleFillDefaultModules() {
+    const status = inspectBuiltinModulesStatus(currentModules);
+    if (status.existingCount === 0) {
+        applyFillDefaultModules(false);
+        return;
+    }
+
+    const dlg = new IframeDialog(doc);
+    dlg.open({
+        title: '填入默认基础模块',
+        content: `<div style="line-height:1.6;">
+            <p style="margin:0 0 6px;">内置基础模块共 <strong>${status.totalCount}</strong> 个（sum / item / msg / world / env / task / event / fog）。</p>
+            <p style="margin:0 0 4px;">已存在：<strong>${status.existingCount}</strong> 个（${status.existingNames.join('、') || '无'}）</p>
+            <p style="margin:0;">缺失：<strong>${status.missingCount}</strong> 个（${status.missingNames.join('、') || '无'}）</p>
+        </div>`,
+        buttons: [
+            { text: translate('ccore_btn_cancel') || '取消', className: 'btn-secondary', onClick: (d) => d.close() },
+            {
+                text: '仅补全缺失',
+                className: 'btn-secondary',
+                onClick: (d) => {
+                    d.close();
+                    applyFillDefaultModules(false);
+                },
+            },
+            {
+                text: '覆盖更新内置模块',
+                className: 'btn-primary',
+                onClick: (d) => {
+                    d.close();
+                    applyFillDefaultModules(true);
+                },
+            },
+        ],
+    });
 }
 
 /**
@@ -584,20 +652,11 @@ function renderModuleList() {
     const prevScroll = listContainer.scrollTop; // 重渲前记录（刷新 iframe 后此处为 0）
     listContainer.innerHTML = ''; // 清空
 
-    currentModules.forEach((mod, index) => {
-        // 搜索过滤
-        if (searchTerm) {
-            const name = (mod.name || '').toLowerCase();
-            const displayName = (mod.displayName || '').toLowerCase();
-            if (!name.includes(searchTerm) && !displayName.includes(searchTerm)) {
-                return;
-            }
-        }
-
+    const renderModuleItem = (mod, index) => {
         const item = doc.createElement('div');
         item.className = 'module-list-item';
         item.setAttribute('draggable', 'true'); // 启用拖拽
-        item.dataset.index = index; // 存储索引
+        item.dataset.index = String(index); // 存储索引（指向 currentModules 真实下标）
         item.dataset.moduleName = mod.name; // 存储模块名，便于复制后精准定位
         item.__moduleRef = mod; // 存储模块对象引用，供改名后稳定定位列表项
         if (!mod.enabled) item.classList.add('disabled');
@@ -691,7 +750,52 @@ function renderModuleList() {
         item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
 
         listContainer.appendChild(item);
+    };
+
+    const visibleItems = [];
+    currentModules.forEach((mod, index) => {
+        if (searchTerm) {
+            const name = (mod.name || '').toLowerCase();
+            const displayName = (mod.displayName || '').toLowerCase();
+            if (!name.includes(searchTerm) && !displayName.includes(searchTerm)) {
+                return;
+            }
+        }
+        visibleItems.push({ mod, index });
     });
+
+    if (visibleItems.length === 0) {
+        const empty = doc.createElement('div');
+        empty.style.cssText = 'padding: 10px; text-align: center; color: var(--text-secondary); font-size: 12px;';
+        empty.textContent = currentModules.length ? '无匹配模块' : '暂无模块，可点击 + 新建或点击下方「填入默认模块」';
+        listContainer.appendChild(empty);
+    } else {
+        const builtinItems = visibleItems.filter(entry => isBuiltinModule(entry.mod));
+        const customItems = visibleItems.filter(entry => !isBuiltinModule(entry.mod));
+
+        if (builtinItems.length > 0) {
+            const builtinHdr = doc.createElement('div');
+            builtinHdr.className = 'gen-list-group-hdr';
+            builtinHdr.textContent = '内置模块';
+            listContainer.appendChild(builtinHdr);
+            builtinItems.forEach(({ mod, index }) => renderModuleItem(mod, index));
+
+            const customHdr = doc.createElement('div');
+            customHdr.className = 'gen-list-group-hdr';
+            customHdr.textContent = '自定义模块';
+            listContainer.appendChild(customHdr);
+            if (customItems.length === 0) {
+                const empty = doc.createElement('div');
+                empty.style.cssText = 'padding: 10px; text-align: center; color: var(--text-secondary); font-size: 12px;';
+                empty.textContent = searchTerm ? '无匹配自定义模块' : '暂无自定义模块，点击上方 + 新建';
+                listContainer.appendChild(empty);
+            } else {
+                customItems.forEach(({ mod, index }) => renderModuleItem(mod, index));
+            }
+        } else {
+            customItems.forEach(({ mod, index }) => renderModuleItem(mod, index));
+        }
+    }
 
     // 还原滚动位置：
     // - 新 iframe（重新打开编辑器，doc 为不同对象）从 localStorage 读取上次位置；
@@ -720,6 +824,7 @@ function restoreModuleListScroll() {
  */
 function duplicateModule(sourceMod) {
     const copy = JSON.parse(JSON.stringify(sourceMod)); // 深拷贝（含全部属性与变量）
+    delete copy.builtinKey; // 复制副本视为自定义模块
 
     // 生成唯一模块名，避免与现有模块冲突
     const existingNames = currentModules.map(m => m.name);

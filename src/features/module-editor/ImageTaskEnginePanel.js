@@ -266,6 +266,12 @@ export function buildImageTaskEngineHtml() {
                 <label for="gen-img-test-seed">Seed（留空随机）</label>
                 <input type="number" id="gen-img-test-seed" min="0" step="1" placeholder="随机" />
             </div>
+            <div class="form-group" data-test-gen-only>
+                <label class="checkbox-label" for="gen-img-test-transparent-bg" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin-top:6px;">
+                    <input type="checkbox" id="gen-img-test-transparent-bg" />
+                    <span>透明底（仅 NAI V5 生效，非 V5 自动忽略）</span>
+                </label>
+            </div>
             <div class="form-group gen-imgcfg-test-actions">
                 <button type="button" id="gen-img-test-clear-all" class="btn-secondary">🧹 清空测试图</button>
                 <button type="button" id="gen-img-test-abort" class="btn-secondary" style="display:none;">中止</button>
@@ -730,6 +736,41 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
         renderInpaintComposite();
     };
 
+    const detectImageHasTransparency = (img, format = '') => {
+        const fmt = String(format || '').toLowerCase();
+        if (fmt === 'jpeg' || fmt === 'jpg') return false;
+        if (!doc || !img) return false;
+        try {
+            const natW = img.naturalWidth || img.width || 0;
+            const natH = img.naturalHeight || img.height || 0;
+            if (!natW || !natH) return false;
+            const maxDim = 128;
+            const scale = Math.min(1, maxDim / Math.max(natW, natH));
+            const w = Math.max(1, Math.round(natW * scale));
+            const h = Math.max(1, Math.round(natH * scale));
+            const c = doc.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext('2d');
+            if (!ctx) return false;
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h).data;
+            for (let i = 3; i < data.length; i += 4) {
+                if (data[i] < 250) return true;
+            }
+            return false;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncInpaintTransparentBgCheck = () => {
+        const cb = $('gen-img-test-transparent-bg');
+        if (!cb || testMode !== 'inpaint' || !inpaintSourceImg) return;
+        cb.checked = detectImageHasTransparency(inpaintSourceImg, testSourceImage?.format);
+    };
+
     const setupInpaintCanvasForSource = async (source) => {
         if (!source?.base64) {
             inpaintSourceImg = null;
@@ -750,6 +791,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
         });
         if (testSourceImage !== source) return;
         inpaintSourceImg = img;
+        syncInpaintTransparentBgCheck();
         inpaintStrokes = [];
         inpaintDrawing = false;
         inpaintCurrentStroke = null;
@@ -1269,6 +1311,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
         syncSourceUseLastBtn();
         syncSourceUi();
         syncInpaintSessionUi();
+        syncInpaintTransparentBgCheck();
     };
 
     $('gen-img-test-mode')?.addEventListener('change', () => {
@@ -1571,6 +1614,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
 
         const testPresetVal = $('gen-img-test-preset')?.value;
         const presetId = testPresetVal === FOLLOW_DEFAULT_PRESET ? undefined : testPresetVal;
+        const transparentBg = Boolean($('gen-img-test-transparent-bg')?.checked);
         const seedRaw = ($('gen-img-test-seed')?.value || '').trim();
         let seed;
         if (seedRaw !== '') {
@@ -1613,6 +1657,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
                     image: testSourceImage.base64,
                     mask: maskBase64,
                     strength: strengthRaw,
+                    transparentBg,
                 },
                 {
                     imageConfig: normalizedCfg,
@@ -1743,6 +1788,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
         const testPresetVal = $('gen-img-test-preset')?.value;
         const presetId = testPresetVal === FOLLOW_DEFAULT_PRESET ? undefined : testPresetVal;
         const testSize = ($('gen-img-test-size')?.value || '').trim() || undefined;
+        const transparentBg = Boolean($('gen-img-test-transparent-bg')?.checked);
         const seedRaw = ($('gen-img-test-seed')?.value || '').trim();
         let seed;
         if (seedRaw !== '') {
@@ -1761,7 +1807,7 @@ export function bindImageTaskEnginePanel(doc, draftConfig, { hasUnsavedChanges }
 
         try {
             const result = await generateAndSaveImage(
-                { prompt, negative, size: testSize, presetId, seed },
+                { prompt, negative, size: testSize, presetId, seed, transparentBg },
                 {
                     imageConfig: normalizedCfg,
                     folder: IMAGE_TEST_FOLDER,

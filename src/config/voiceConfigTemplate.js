@@ -11,13 +11,13 @@ export const VOICE_PROVIDERS = ['fish', 'gptsovits'];
 export const FISH_MODES = ['direct', 'proxy'];
 export const FISH_DEFAULT_ENDPOINT = 'https://api.fish.audio';
 export const FISH_MODELS = [
-    { value: 's3-pro-free', label: 'Fish S3 Pro Free（免费，[tag] 语法）' },
-    { value: 's2.1-pro-free', label: 'Fish S2.1 Pro Free（免费，[tag] 语法）' },
-    { value: 's2-pro', label: 'Fish S2 Pro（[tag] 语法）' },
-    { value: 's3-pro', label: 'Fish S3 Pro（[tag] 语法）' },
-    { value: 's2.1-pro', label: 'Fish S2.1 Pro（[tag] 语法）' },
-    { value: 'drama-3', label: 'Fish Drama 3（[tag] 语法）' },
-    { value: 's1', label: 'Fish S1（旧版，(tag) 语法）' },
+    { value: 's3-pro-free', label: 's3-pro-free' },
+    { value: 's2.1-pro-free', label: 's2.1-pro-free' },
+    { value: 's2-pro', label: 's2-pro' },
+    { value: 's3-pro', label: 's3-pro' },
+    { value: 's2.1-pro', label: 's2.1-pro' },
+    { value: 'drama-3', label: 'drama-3' },
+    { value: 's1', label: 's1' },
 ];
 export const FISH_FORMATS = ['mp3', 'wav', 'opus'];
 export const FISH_MP3_BITRATES = [64, 128, 192];

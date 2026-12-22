@@ -180,6 +180,7 @@ async function generate(request = {}, options = {}) {
                 strength: request.strength,
                 addOriginalImage: request.addOriginalImage,
                 extraNoiseSeed: request.extraNoiseSeed,
+                transparentBg: Boolean(request.transparentBg),
             })
             : buildNaiDirectPayload({
                 prompt: resolvedPrompt,
@@ -193,6 +194,7 @@ async function generate(request = {}, options = {}) {
                 noiseSchedule,
                 seed,
                 characters: request.characters,
+                transparentBg: Boolean(request.transparentBg),
             });
 
         let buffer;
@@ -262,6 +264,7 @@ async function generate(request = {}, options = {}) {
             noiseSchedule,
             seed,
             characters: request.characters,
+            transparentBg: Boolean(request.transparentBg),
         });
         const stUrl = '/api/novelai/generate-image';
         emitRequestBuilt(stUrl, stPayload);

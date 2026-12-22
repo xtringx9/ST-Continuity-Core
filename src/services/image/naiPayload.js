@@ -119,6 +119,39 @@ function dedupeTokens(str) {
 }
 
 /**
+ * 移除提示词中的纯白/简单背景词（避免与透明底标签冲突）
+ * @param {string} prompt
+ * @returns {string}
+ */
+export function stripSimpleBgTags(prompt) {
+    const raw = String(prompt || '');
+    if (!raw.trim()) return '';
+    return raw
+        .split(',')
+        .map(part => part.trim())
+        .filter(part => part && !/^(?:simple\s+white\s+background|simple\s+background|white\s+background)$/i.test(part))
+        .join(', ');
+}
+
+/**
+ * 在提示词中按需注入透明底标签（NAI V5 通过 transparent background 驱动 RGBA 输出；
+ * 若指定了非 V5 模型则自动忽略以免画出假棋盘格；已含 transparent background / has alpha 时去重）
+ * @param {string} prompt
+ * @param {boolean} [transparentBg=false]
+ * @param {string} [model='']
+ * @returns {string}
+ */
+export function applyTransparentBgTag(prompt, transparentBg = false, model = '') {
+    const raw = String(prompt || '');
+    if (!transparentBg) return raw;
+    if (String(model || '').trim() && !isV5Model(model)) return raw;
+    if (/(?:^|,)\s*(?:transparent\s+background|has\s+alpha)\s*(?:,|$)/i.test(raw)) {
+        return raw;
+    }
+    return joinPromptParts(['transparent background', raw]);
+}
+
+/**
  * 构造 direct / proxy 模式下的 NAI 原生请求 JSON
  * @param {Object} params
  * @returns {Object}
@@ -135,6 +168,7 @@ export function buildNaiDirectPayload({
     noiseSchedule = 'karras',
     seed,
     characters = [],
+    transparentBg = false,
 } = {}) {
     const resolvedSeed = Number.isInteger(seed) && seed >= 0 ? seed : generateRandomSeed();
     const cleanBasePrompt = stripPromptChineseTranslations(String(prompt || ''));
@@ -180,8 +214,9 @@ export function buildNaiDirectPayload({
             });
         }
 
-        const basePrompt = cleanBasePrompt
+        const rawBasePrompt = cleanBasePrompt
             || (charList.length > 0 ? dedupeTokens(joinPromptParts(charList.map(c => c._cleanPrompt))) : '');
+        const basePrompt = applyTransparentBgTag(rawBasePrompt, transparentBg, model);
         const useCoords = charList.length > 0 && hasExplicitCoords;
         return {
             action: 'generate',
@@ -235,9 +270,10 @@ export function buildNaiDirectPayload({
     }
 
     // V3 / 非 V4 模型：将多角色词安全合并进主提示词并去重
-    const mergedPrompt = charList.length > 0
+    const rawMergedPrompt = charList.length > 0
         ? dedupeTokens(joinPromptParts([cleanBasePrompt, ...charList.map(c => c._cleanPrompt)]))
         : cleanBasePrompt;
+    const mergedPrompt = applyTransparentBgTag(rawMergedPrompt, transparentBg, model);
     const mergedNeg = charList.length > 0
         ? dedupeTokens(joinPromptParts([cleanBaseNegative, ...charList.map(c => c._cleanUc)]))
         : cleanBaseNegative;
@@ -336,6 +372,7 @@ export function buildNaiDirectInfillPayload({
     strength = 0.5,
     addOriginalImage = true,
     extraNoiseSeed,
+    transparentBg = false,
 } = {}) {
     const cleanImage = stripDataUrlPrefix(image);
     const cleanMask = stripDataUrlPrefix(mask);
@@ -368,6 +405,7 @@ export function buildNaiDirectInfillPayload({
         noiseSchedule,
         seed,
         characters,
+        transparentBg,
     });
 
     payload.action = 'infill';
@@ -405,6 +443,7 @@ export function buildStNaiPayload({
     noiseSchedule = 'karras',
     seed,
     characters = [],
+    transparentBg = false,
 } = {}) {
     const resolvedSeed = Number.isInteger(seed) && seed >= 0 ? seed : generateRandomSeed();
     const cleanBasePrompt = stripPromptChineseTranslations(String(prompt || ''));
@@ -418,9 +457,10 @@ export function buildStNaiPayload({
             }))
             .filter(c => c._cleanPrompt || c._cleanUc)
         : [];
-    const mergedPrompt = charList.length > 0
+    const rawMergedPrompt = charList.length > 0
         ? dedupeTokens(joinPromptParts([cleanBasePrompt, ...charList.map(c => c._cleanPrompt)]))
         : cleanBasePrompt;
+    const mergedPrompt = applyTransparentBgTag(rawMergedPrompt, transparentBg, model);
     const mergedNeg = charList.length > 0
         ? dedupeTokens(joinPromptParts([cleanBaseNegative, ...charList.map(c => c._cleanUc)]))
         : cleanBaseNegative;

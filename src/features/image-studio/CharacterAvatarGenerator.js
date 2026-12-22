@@ -7,6 +7,7 @@ import { NAI_SIZE_PRESETS } from '../../config/imageConfigTemplate.js';
 import { DIM_OPTIONS, normalizeCharacterEntry } from '../../services/image/imageCharacterModel.js';
 import { resolveCharacterEntryCore } from '../../services/image/characterResolverCore.js';
 import { joinPromptParts } from '../../services/image/presetResolverCore.js';
+import { isV5Model, stripSimpleBgTags } from '../../services/image/naiPayload.js';
 import { listAvailablePresets } from '../../services/image/presetResolver.js';
 import { ready as promptLibraryReady, isPromptLibraryLoaded } from '../../singleton/promptLibraryStore.js';
 import { generateImage } from '../../services/image/imageProvider.js';
@@ -95,6 +96,8 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
     const savedPresetVal = (typeof saved?.presetVal === 'string' && saved.presetVal)
         ? saved.presetVal
         : FOLLOW_DEFAULT_PRESET;
+    let transparentBg = saved?.transparentBg !== false;
+    const isCurrentModelV5 = () => isV5Model(configManager.getImageConfig()?.nai?.model);
     let activeController = null;
     const candidates = [];
     let activeCandIdx = -1;
@@ -119,8 +122,9 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             { fields, characters: poolWithSelf },
         );
         const framing = FRAMING_PRESETS.find(f => f.id === selectedFramingId) || FRAMING_PRESETS[0];
+        const framingTags = (transparentBg && isCurrentModelV5()) ? stripSimpleBgTags(framing.tags) : framing.tags;
         return {
-            prompt: joinPromptParts([resolved.prompt, framing.tags]),
+            prompt: joinPromptParts([resolved.prompt, framingTags]),
             negative: resolved.uc || '',
             resolved,
         };
@@ -213,6 +217,12 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
                         <input type="number" min="0" step="1" data-el="seed" placeholder="留空随机" />
                     </div>
                 </div>
+                <div class="form-group" style="margin:2px 0 4px;">
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+                        <input type="checkbox" data-el="transparent-bg"${transparentBg ? ' checked' : ''} />
+                        <span>透明底（仅 NAI V5 生效，非 V5 自动忽略）</span>
+                    </label>
+                </div>
                 <div class="np-avatar-gen-run-bar">
                     <span class="np-avatar-gen-status" data-el="status"></span>
                     <div class="np-avatar-gen-run-actions">
@@ -263,6 +273,7 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
     }
     const sizeEl = dialog.querySelector('[data-el="size"]');
     const seedEl = dialog.querySelector('[data-el="seed"]');
+    const transparentBgEl = dialog.querySelector('[data-el="transparent-bg"]');
     const statusEl = dialog.querySelector('[data-el="status"]');
     const previewEl = dialog.querySelector('[data-el="preview"]');
     const candsEl = dialog.querySelector('[data-el="cands"]');
@@ -466,6 +477,7 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
             framingId: selectedFramingId,
             presetVal: presetEl?.value || savedPresetVal,
             sizeVal: sizeEl?.value || initialSizeVal,
+            transparentBg,
         });
     };
 
@@ -498,6 +510,13 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
 
     presetEl?.addEventListener('change', persistPrefs);
     sizeEl?.addEventListener('change', persistPrefs);
+    transparentBgEl?.addEventListener('change', () => {
+        transparentBg = Boolean(transparentBgEl.checked);
+        persistPrefs();
+        if (transparentBg && isCurrentModelV5() && promptEl) {
+            promptEl.value = stripSimpleBgTags(promptEl.value);
+        }
+    });
 
     dialog.querySelector('[data-act="refill"]')?.addEventListener('click', syncPromptsFromDims);
 
@@ -545,7 +564,7 @@ export function openCharacterAvatarGenerator(doc, { character, fields = [], allC
 
         try {
             const generated = await generateImage(
-                { prompt, negative, size, presetId, seed },
+                { prompt, negative, size, presetId, seed, transparentBg },
                 {
                     imageConfig,
                     signal: controller.signal,

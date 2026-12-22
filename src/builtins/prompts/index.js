@@ -33,6 +33,14 @@ import {
     buildDefaultPronunciationVoicePlanPromptTemplate,
     buildDefaultVoiceSlotEditPrompt,
 } from './voicePrompts.js';
+import {
+    DEFAULT_MODULE_UPDATE_PROMPT_LABEL,
+    DEFAULT_MODULE_FIX_ALL_PROMPT_LABEL,
+    DEFAULT_MODULE_FIX_SINGLE_PROMPT_LABEL,
+    buildDefaultModuleUpdatePrompt,
+    buildDefaultModuleFixAllPrompt,
+    buildDefaultModuleFixSinglePrompt,
+} from './modulePrompts.js';
 
 export {
     // 配图域
@@ -62,11 +70,19 @@ export {
     buildDefaultOptimizeVoicePlanPromptTemplate,
     buildDefaultPronunciationVoicePlanPromptTemplate,
     buildDefaultVoiceSlotEditPrompt,
+    // 模块域
+    DEFAULT_MODULE_UPDATE_PROMPT_LABEL,
+    DEFAULT_MODULE_FIX_ALL_PROMPT_LABEL,
+    DEFAULT_MODULE_FIX_SINGLE_PROMPT_LABEL,
+    buildDefaultModuleUpdatePrompt,
+    buildDefaultModuleFixAllPrompt,
+    buildDefaultModuleFixSinglePrompt,
 };
 
 export const BUILTIN_PROMPT_GROUP_KEYS = Object.freeze({
     IMAGE_PLAN: 'image_plan',
     VOICE_PLAN: 'voice_plan',
+    MODULE_UPDATE: 'module_update',
     IMAGE_PRESET: 'image_preset',
 });
 
@@ -88,6 +104,12 @@ export const VOICE_PROMPT_PURPOSE_TAGS = Object.freeze({
     slotEdit: '槽位修改',
 });
 
+export const DEFAULT_MODULE_PROMPT_GROUP_NAME = '模块';
+export const MODULE_PROMPT_PURPOSE_TAGS = Object.freeze({
+    update: '模块更新',
+    fix: '模块修正',
+});
+
 export const BUILTIN_PROMPT_GROUPS = Object.freeze([
     Object.freeze({
         key: BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PLAN,
@@ -102,6 +124,12 @@ export const BUILTIN_PROMPT_GROUPS = Object.freeze([
         type: 'simple',
     }),
     Object.freeze({
+        key: BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE,
+        name: DEFAULT_MODULE_PROMPT_GROUP_NAME,
+        badge: '模块',
+        type: 'simple',
+    }),
+    Object.freeze({
         key: BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PRESET,
         name: DEFAULT_IMAGE_PRESET_GROUP_NAME,
         badge: '画风预设',
@@ -112,6 +140,7 @@ export const BUILTIN_PROMPT_GROUPS = Object.freeze([
 const BUILTIN_BADGE_BY_KEY = Object.freeze({
     [BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PLAN]: '配图',
     [BUILTIN_PROMPT_GROUP_KEYS.VOICE_PLAN]: '配音',
+    [BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE]: '模块',
     [BUILTIN_PROMPT_GROUP_KEYS.IMAGE_PRESET]: '画风预设',
 });
 
@@ -262,12 +291,58 @@ export function buildDefaultVoicePromptSpecs() {
 }
 
 /**
+ * 构建默认「模块」提示词组全部 3 条内置条目规格
+ * @returns {Array<Object>}
+ */
+export function buildDefaultModulePromptSpecs() {
+    const fixInputPreAction = {
+        type: 'prompt_input',
+        fallbackPlacement: 'append',
+        fields: [{
+            key: 'input',
+            label: '需要修正的问题',
+            type: 'textarea',
+            placeholder: '描述本轮模块数据哪里有误、遗漏或需要调整…',
+            required: true,
+        }],
+    };
+    return [
+        {
+            key: 'update',
+            label: DEFAULT_MODULE_UPDATE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: MODULE_PROMPT_PURPOSE_TAGS.update,
+            content: buildDefaultModuleUpdatePrompt(),
+        },
+        {
+            key: 'fixAll',
+            label: DEFAULT_MODULE_FIX_ALL_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: MODULE_PROMPT_PURPOSE_TAGS.fix,
+            content: buildDefaultModuleFixAllPrompt(),
+            preAction: fixInputPreAction,
+        },
+        {
+            key: 'fixSingle',
+            label: DEFAULT_MODULE_FIX_SINGLE_PROMPT_LABEL,
+            legacyLabels: [],
+            tag: MODULE_PROMPT_PURPOSE_TAGS.fix,
+            content: buildDefaultModuleFixSinglePrompt(),
+            preAction: {
+                ...fixInputPreAction,
+                fields: fixInputPreAction.fields.map(f => ({ ...f })),
+            },
+        },
+    ];
+}
+
+/**
  * 判断单个提示词组属于「内置」还是「自定义」（不修改原对象）
  * @param {Object} group
- * @param {{ imageBoundGroupIds?: string[], voiceBoundGroupIds?: string[] }} [ctx]
+ * @param {{ imageBoundGroupIds?: string[], voiceBoundGroupIds?: string[], moduleBoundGroupIds?: string[] }} [ctx]
  * @returns {{ isBuiltin: boolean, builtinKey: string, builtinBadge: string }}
  */
-export function classifyPromptGroupKind(group, { imageBoundGroupIds = [], voiceBoundGroupIds = [] } = {}) {
+export function classifyPromptGroupKind(group, { imageBoundGroupIds = [], voiceBoundGroupIds = [], moduleBoundGroupIds = [] } = {}) {
     if (!group || typeof group !== 'object') {
         return { isBuiltin: false, builtinKey: '', builtinBadge: '' };
     }
@@ -295,6 +370,7 @@ export function classifyPromptGroupKind(group, { imageBoundGroupIds = [], voiceB
 
     const imageBoundSet = new Set(Array.isArray(imageBoundGroupIds) ? imageBoundGroupIds : []);
     const voiceBoundSet = new Set(Array.isArray(voiceBoundGroupIds) ? voiceBoundGroupIds : []);
+    const moduleBoundSet = new Set(Array.isArray(moduleBoundGroupIds) ? moduleBoundGroupIds : []);
 
     if (imageBoundSet.has(group.id) || name === DEFAULT_IMAGE_PROMPT_GROUP_NAME || name === LEGACY_IMAGE_PROMPT_GROUP_NAME) {
         return {
@@ -309,6 +385,14 @@ export function classifyPromptGroupKind(group, { imageBoundGroupIds = [], voiceB
             isBuiltin: true,
             builtinKey: BUILTIN_PROMPT_GROUP_KEYS.VOICE_PLAN,
             builtinBadge: BUILTIN_BADGE_BY_KEY[BUILTIN_PROMPT_GROUP_KEYS.VOICE_PLAN],
+        };
+    }
+
+    if (moduleBoundSet.has(group.id) || name === DEFAULT_MODULE_PROMPT_GROUP_NAME) {
+        return {
+            isBuiltin: true,
+            builtinKey: BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE,
+            builtinBadge: BUILTIN_BADGE_BY_KEY[BUILTIN_PROMPT_GROUP_KEYS.MODULE_UPDATE],
         };
     }
 

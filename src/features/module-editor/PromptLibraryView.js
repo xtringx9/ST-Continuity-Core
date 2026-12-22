@@ -12,6 +12,8 @@ import {
     restoreDefaultImagePrompts,
     inspectDefaultVoicePromptsStatus,
     restoreDefaultVoicePrompts,
+    inspectDefaultModulePromptsStatus,
+    restoreDefaultModulePrompts,
     classifyPromptGroupKind,
     partitionPromptGroups,
 } from '../../services/promptLibraryService.js';
@@ -173,9 +175,11 @@ function updateSaveButtonState() {
 function getGroupClassificationContext() {
     const imgCfg = configManager.getImageConfig?.() || {};
     const voiceCfg = configManager.getVoiceConfig?.() || {};
+    const moduleAsyncCfg = configManager.getModuleAsyncConfig?.() || {};
     return {
         imageBoundGroupIds: Array.isArray(imgCfg?.prompt?.promptGroupIds) ? imgCfg.prompt.promptGroupIds : [],
         voiceBoundGroupIds: Array.isArray(voiceCfg?.prompt?.promptGroupIds) ? voiceCfg.prompt.promptGroupIds : [],
+        moduleBoundGroupIds: Array.isArray(moduleAsyncCfg?.promptGroupIds) ? moduleAsyncCfg.promptGroupIds : [],
     };
 }
 
@@ -1519,12 +1523,13 @@ async function handleFillDefaultImagePrompts() {
         try {
             const imgRes = await restoreDefaultImagePrompts({ overwriteExisting });
             const voiceRes = await restoreDefaultVoicePrompts({ overwriteExisting });
-            if (!imgRes?.ok && !voiceRes?.ok) {
+            const moduleRes = await restoreDefaultModulePrompts({ overwriteExisting });
+            if (!imgRes?.ok && !voiceRes?.ok && !moduleRes?.ok) {
                 showToast('填入默认提示词失败，请查看控制台', 'error');
                 return;
             }
             loadDraftFromStore();
-            selectedGroupId = imgRes?.groupId || voiceRes?.groupId || selectedGroupId;
+            selectedGroupId = imgRes?.groupId || voiceRes?.groupId || moduleRes?.groupId || selectedGroupId;
             renderAll();
             const fmtSummary = (res) => {
                 if (!res?.ok) return `${res?.groupName || ''}失败`;
@@ -1535,7 +1540,7 @@ async function handleFillDefaultImagePrompts() {
                 if (res.skippedCount) segs.push(`保留${res.skippedCount}`);
                 return segs.length ? `${res.groupName}(${segs.join('，')})` : `${res.groupName}(无改动)`;
             };
-            showToast(`已填入默认提示词：${fmtSummary(imgRes)}；${fmtSummary(voiceRes)}`, 'success');
+            showToast(`已填入默认提示词：${fmtSummary(imgRes)}；${fmtSummary(voiceRes)}；${fmtSummary(moduleRes)}`, 'success');
         } catch (err) {
             showToast(`填入默认提示词失败：${err?.message || err}`, 'error');
         }
@@ -1543,17 +1548,19 @@ async function handleFillDefaultImagePrompts() {
 
     const imgStatus = inspectDefaultImagePromptsStatus();
     const voiceStatus = inspectDefaultVoicePromptsStatus();
-    if (imgStatus.existingCount === 0 && voiceStatus.existingCount === 0) {
+    const moduleStatus = inspectDefaultModulePromptsStatus();
+    if (imgStatus.existingCount === 0 && voiceStatus.existingCount === 0 && moduleStatus.existingCount === 0) {
         await runRestore(false);
         return;
     }
 
     const dlg = new IframeDialog(doc);
     dlg.open({
-        title: '填入默认生图 / 配音提示词',
+        title: '填入默认提示词',
         content: `<div style="line-height:1.6;">
             <p style="margin:0 0 6px;"><strong>${escapeHtml(imgStatus.groupName)}</strong>：共 ${imgStatus.totalCount} 条，已存在 ${imgStatus.existingCount} 条，缺失 ${imgStatus.missingCount} 条。</p>
-            <p style="margin:0;"><strong>${escapeHtml(voiceStatus.groupName)}</strong>：共 ${voiceStatus.totalCount} 条，已存在 ${voiceStatus.existingCount} 条，缺失 ${voiceStatus.missingCount} 条。</p>
+            <p style="margin:0 0 6px;"><strong>${escapeHtml(voiceStatus.groupName)}</strong>：共 ${voiceStatus.totalCount} 条，已存在 ${voiceStatus.existingCount} 条，缺失 ${voiceStatus.missingCount} 条。</p>
+            <p style="margin:0;"><strong>${escapeHtml(moduleStatus.groupName)}</strong>：共 ${moduleStatus.totalCount} 条，已存在 ${moduleStatus.existingCount} 条，缺失 ${moduleStatus.missingCount} 条。</p>
         </div>`,
         buttons: [
             { text: translate('ccore_btn_cancel') || '取消', className: 'btn-secondary', onClick: (d) => d.close() },

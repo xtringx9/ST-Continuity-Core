@@ -163,6 +163,12 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                 </div>
                 <div class="ccore-slot-warn full" data-el="preset-warn" style="display:none;"></div>
                 <div class="ccore-slot-field full">
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;">
+                        <input type="checkbox" data-field="transparent-bg"${draft.prompt.transparentBg ? ' checked' : ''} />
+                        <span>透明底（仅 NAI V5 生效，非 V5 自动忽略）</span>
+                    </label>
+                </div>
+                <div class="ccore-slot-field full">
                     <label>场景正向提示词 (scene tags)</label>
                     <textarea rows="3" data-field="scene" placeholder="1girl, 1boy, sunlight, ruins, mid shot">${escapeHtml(draft.prompt.scene)}</textarea>
                 </div>
@@ -335,6 +341,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         draft.prompt.presetId = presetSel.value || '';
         draft.prompt.scene = String($q('[data-field="scene"]').value || '').trim();
         draft.prompt.neg = String($q('[data-field="neg"]').value || '').trim();
+        const transparentBg = Boolean($q('[data-field="transparent-bg"]')?.checked);
+        if (transparentBg) draft.prompt.transparentBg = true;
+        else delete draft.prompt.transparentBg;
     };
 
     const refreshPreview = () => {
@@ -389,6 +398,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                 noiseSchedule: naiCfg.noiseSchedule || 'karras',
                 seed: 0,
                 characters: request.characters,
+                transparentBg: Boolean(draft.prompt.transparentBg),
             };
             const payloadObj = naiCfg.mode === 'st'
                 ? buildStNaiPayload(payloadArgs)
@@ -978,7 +988,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
         refreshPreview();
     });
 
-    ['at', 'quote', 'occurrence', 'size-custom', 'preset', 'scene', 'neg'].forEach((field) => {
+    ['at', 'quote', 'occurrence', 'size-custom', 'preset', 'scene', 'neg', 'transparent-bg'].forEach((field) => {
         const el = $q(`[data-field="${field}"]`);
         if (el) {
             el.addEventListener('input', refreshPreview);
@@ -1002,6 +1012,7 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                 nl: draft.prompt.nl,
                 size: draft.prompt.size,
                 presetId: draft.prompt.presetId,
+                ...(draft.prompt.transparentBg ? { transparentBg: true } : {}),
                 characters: draft.prompt.characters.map(c => ({
                     ref: c.ref ? {
                         charId: String(c.ref.charId || ''),
@@ -1019,6 +1030,9 @@ export function openImageSlotEditor({ mesId, outerSwipeId, planSwipeId, slotId, 
                     uc: String(c.uc || '').trim(),
                 })),
             };
+            if (!draft.prompt.transparentBg) {
+                delete slot.prompt.transparentBg;
+            }
             return slot;
         };
         const saved = isExtra

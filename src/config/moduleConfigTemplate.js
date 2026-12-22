@@ -656,6 +656,7 @@ export function normalizeConfig(config, extension_config = null) {
             // id: module.id || generateId(),
             name: module.name || '',
             displayName: module.displayName || '',
+            ...(typeof module.builtinKey === 'string' && module.builtinKey.trim() ? { builtinKey: module.builtinKey.trim() } : {}),
             compatibleModuleNames: module.compatibleModuleNames || '',
             order: module.order !== undefined ? Number(module.order) : 0,
             enabled: module.enabled !== undefined ? module.enabled : true,

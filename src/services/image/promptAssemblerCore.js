@@ -3,6 +3,7 @@
 
 import { parseImageSize } from '../../config/imageConfigTemplate.js';
 import { PRESET_NONE_SENTINEL } from './imagePlanModel.js';
+import { applyTransparentBgTag, isV5Model } from './naiPayload.js';
 import { applyPresetToPrompts, joinPromptParts, stripPromptChineseTranslations } from './presetResolverCore.js';
 
 /**
@@ -87,21 +88,27 @@ export function assembleSlotPromptCore(slot, options = {}) {
         preset: presetInfo,
     });
 
+    const model = naiCfg.model || 'nai-diffusion-4-5-full';
+    const transparentBg = Boolean(promptCfg.transparentBg);
+    const effectiveTransparentBg = transparentBg && isV5Model(model);
     const request = {
         prompt: scenePrompt,
         negative: sceneNeg,
         size: sizeStr,
         presetId: requestPresetId,
         characters,
+        ...(transparentBg ? { transparentBg: true } : {}),
     };
 
+    const rawPreviewPositive = resolvedPositive || joinPromptParts([scenePrompt]);
     const preview = {
         size: sizeStr,
+        transparentBg: effectiveTransparentBg,
         presetName: presetInfo?.status === 'ok'
             ? presetInfo.name
             : (requestPresetId === null ? '不使用画风预设' : (presetInfo?.missing ? `${presetInfo.name}（已缺失）` : '无')),
         presetWarning: presetInfo?.missing ? (presetInfo.reason || `画风预设不可用: ${presetInfo.name}`) : '',
-        positive: resolvedPositive || joinPromptParts([scenePrompt]),
+        positive: applyTransparentBgTag(rawPreviewPositive, transparentBg, model),
         negative: resolvedNegative || joinPromptParts([sceneNeg]),
         characters: characters.map((c, idx) => ({
             pos: c.pos || '自动',

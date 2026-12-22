@@ -11,14 +11,14 @@ export const NAI_MODES = ['direct', 'proxy', 'st'];
 export const NAI_DEFAULT_ENDPOINT = 'https://image.novelai.net';
 
 export const NAI_MODELS = [
-    { value: 'nai-diffusion-5-full', label: 'NAI Diffusion V5 Full' },
-    { value: 'nai-diffusion-5-curated', label: 'NAI Diffusion V5 Curated' },
-    { value: 'nai-diffusion-4-5-full', label: 'NAI Diffusion V4.5 Full' },
-    { value: 'nai-diffusion-4-5-curated', label: 'NAI Diffusion V4.5 Curated' },
-    { value: 'nai-diffusion-4-full', label: 'NAI Diffusion V4 Full' },
-    { value: 'nai-diffusion-4-curated-preview', label: 'NAI Diffusion V4 Curated' },
-    { value: 'nai-diffusion-3', label: 'NAI Diffusion V3' },
-    { value: 'nai-diffusion-furry-3', label: 'NAI Diffusion Furry V3' },
+    { value: 'nai-diffusion-5-full', label: 'nai-diffusion-5-full' },
+    { value: 'nai-diffusion-5-curated', label: 'nai-diffusion-5-curated' },
+    { value: 'nai-diffusion-4-5-full', label: 'nai-diffusion-4-5-full' },
+    { value: 'nai-diffusion-4-5-curated', label: 'nai-diffusion-4-5-curated' },
+    { value: 'nai-diffusion-4-full', label: 'nai-diffusion-4-full' },
+    { value: 'nai-diffusion-4-curated-preview', label: 'nai-diffusion-4-curated-preview' },
+    { value: 'nai-diffusion-3', label: 'nai-diffusion-3' },
+    { value: 'nai-diffusion-furry-3', label: 'nai-diffusion-furry-3' },
 ];
 
 export const NAI_SAMPLERS = [
