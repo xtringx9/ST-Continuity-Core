@@ -10,7 +10,7 @@ const BLOCK_LEAF_TAGS = new Set([
 const BLOCK_CONTAINER_TAGS = new Set([
     'DIV', 'SECTION', 'ARTICLE', 'ASIDE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'UL', 'OL', 'DETAILS',
 ]);
-const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'SVG']);
 
 function isHiddenDomElement(node) {
     if (!node || node.nodeType !== 1) return false;

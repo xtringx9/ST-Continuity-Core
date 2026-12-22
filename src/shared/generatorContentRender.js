@@ -7,7 +7,8 @@
 //   - 整页文档 → 沙盒子 iframe（高度靠 postMessage 回传）
 // 过滤只影响展示，不改落库原文。
 
-import { splitHtmlDocument, buildDocumentIframe } from './htmlDocument.js';
+import { splitHtmlDocuments, buildDocumentIframe } from './htmlDocument.js';
+import { protectSvgBlocks, restoreSvgBlocks } from './htmlDocumentCore.js';
 import { renderMarkdownToSafeHtml } from './messageRenderer.js';
 import configManager from '../singleton/configManager.js';
 import { debugLog, errorLog } from '../utils/logger.js';
@@ -99,11 +100,14 @@ export function getFiltersFor(genName, fallback = []) {
  * 生成内容走自己的管线，必须显式补上，否则只有普通文本。
  * 保留原引号在标签内（ST 同样如此，CSS 只清浏览器额外加的 ::before/::after）。
  */
-const QUOTE_WRAP_RE = /<style>[\s\S]*?<\/style>|```[\s\S]*?```|~~~[\s\S]*?~~~|``[\s\S]*?``|`[\s\S]*?`|(".*?")|(\u201C.*?\u201D)|(\u00AB.*?\u00BB)|(\u300C.*?\u300D)|(\u300E.*?\u300F)|(\uFF02.*?\uFF02)/gim;
+const QUOTE_WRAP_RE = /<svg\b[\s\S]*?<\/svg>|<style\b[^>]*>[\s\S]*?<\/style>|```[\s\S]*?```|~~~[\s\S]*?~~~|``[\s\S]*?``|`[\s\S]*?`|(".*?")|(\u201C.*?\u201D)|(\u00AB.*?\u00BB)|(\u300C.*?\u300D)|(\u300E.*?\u300F)|(\uFF02.*?\uFF02)/gim;
 
 export function wrapQuotesInQ(text) {
-    let src = String(text ?? '');
-    if (!src) return src;
+    const raw = String(text ?? '');
+    if (!raw) return raw;
+    // 先把 <svg>...</svg> 整块摘出占位，彻底杜绝属性/注释（如 `<!-- a -> b -->`）和 <text> 内日文引号被误改
+    const { text: protectedText, blocks: svgBlocks } = protectSvgBlocks(raw);
+    let src = protectedText;
     // 与 ST 相同：先把标签属性里的引号换成占位符，避免把 class="x" 当成对话
     src = src.replace(/<([^>]+)>/g, (_, contents) => '<' + contents.replace(/"/g, '\uFFFE') + '>');
     src = src.replace(QUOTE_WRAP_RE, (match, p1, p2, p3, p4, p5, p6) => {
@@ -115,7 +119,8 @@ export function wrapQuotesInQ(text) {
         if (p6) return `<q>＂${p6.slice(1, -1)}＂</q>`;
         return match;
     });
-    return src.replace(/\uFFFE/g, '"');
+    src = src.replace(/\uFFFE/g, '"');
+    return svgBlocks.length > 0 ? restoreSvgBlocks(src, svgBlocks) : src;
 }
 
 /**
@@ -127,16 +132,16 @@ export function wrapQuotesInQ(text) {
  * @returns {string} HTML
  */
 export function renderContent(text, filters) {
-    const split = splitHtmlDocument(text);
-    if (split) {
+    const segments = splitHtmlDocuments(text);
+    if (segments) {
         try {
             const parts = [];
-            if (split.before) {
-                parts.push(renderMarkdownToSafeHtml(wrapQuotesInQ(applyFilters(split.before, filters)), { stylePrefix: '.ccore-article ' }));
-            }
-            parts.push(buildDocumentIframe(split.doc));
-            if (split.after) {
-                parts.push(renderMarkdownToSafeHtml(wrapQuotesInQ(applyFilters(split.after, filters)), { stylePrefix: '.ccore-article ' }));
+            for (const seg of segments) {
+                if (seg.type === 'doc') {
+                    parts.push(buildDocumentIframe(seg.content));
+                } else if (seg.content) {
+                    parts.push(renderMarkdownToSafeHtml(wrapQuotesInQ(applyFilters(seg.content, filters)), { stylePrefix: '.ccore-article ' }));
+                }
             }
             return parts.join('');
         } catch (e) {

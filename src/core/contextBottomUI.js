@@ -44,7 +44,7 @@ import { IframeModal } from '../shared/IframeModal.js';
 import { withProgress, setProgressLabel } from '../shared/progressOverlay.js';
 import { yieldToMain } from './heavyTaskQueue.js';
 import { renderMarkdownToSafeHtml } from '../shared/messageRenderer.js';
-import { splitHtmlDocument, buildDocumentFrame } from '../shared/htmlDocument.js';
+import { splitHtmlDocuments, buildDocumentFrame } from '../shared/htmlDocument.js';
 import { initModuleSummary, refreshModuleSummary, syncModuleSummaryTheme, cancelModuleSummary } from '../features/module-summary/ModuleSummary.js';
 // context-bottom-ui.css 路径（与原底部汇总一致，复用同一套样式）
 const contextBottomCssUrl = new URL('../../assets/css/context-bottom-ui.css', import.meta.url).href;
@@ -171,13 +171,14 @@ function renderMarkdownFragment(text) {
  * @returns {string} 可安全 innerHTML 的 HTML
  */
 function renderGeneratorText(text) {
-    const split = splitHtmlDocument(text);
-    if (split) {
+    const segments = splitHtmlDocuments(text);
+    if (segments) {
         try {
             const parts = [];
-            if (split.before) parts.push(renderMarkdownFragment(split.before));
-            parts.push(buildDocumentFrame(split.doc));
-            if (split.after) parts.push(renderMarkdownFragment(split.after));
+            for (const seg of segments) {
+                if (seg.type === 'doc') parts.push(buildDocumentFrame(seg.content));
+                else if (seg.content) parts.push(renderMarkdownFragment(seg.content));
+            }
             return parts.join('');
         } catch (e) {
             errorLog('[GeneratorRender] 整页 HTML 渲染失败，整段回退 markdown', e);

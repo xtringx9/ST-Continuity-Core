@@ -85,6 +85,7 @@ import {
     toRegExp,
     applyFilters,
 } from '../../shared/generatorContentRender.js';
+import { enhanceArticleMediaLightbox } from '../../shared/articleMediaLightbox.js';
 import {
     renameGeneratorKey,
     FLOOR_MODULES_UPDATED_EVENT,
@@ -269,6 +270,62 @@ function getActiveEntryAndVersion() {
     return { entry, version };
 }
 
+const READONLY_TITLE = '历史聊天不可修改，请先切换到该聊天';
+
+function setModifyBtn(btn, title) {
+    if (!btn) return;
+    btn.hidden = false;
+    btn.disabled = !isCurrentChat;
+    btn.title = isCurrentChat ? title : READONLY_TITLE;
+}
+
+function syncExtraImageHeaderControls(entry, version, activePlan) {
+    const slots = Array.isArray(activePlan?.plan?.slots) ? activePlan.plan.slots : [];
+    const hasExtraImages = Boolean(slots.length);
+    const emptyCount = slots.filter(s => s && s.slotId && (!Array.isArray(s.images) || s.images.length === 0)).length;
+    const batchState = (isCurrentChat && activePlan)
+        ? getExtraBatchGenState(entry.mesId, entry.genName, entry.outer, version.id, activePlan.planSwipeId)
+        : null;
+    const imageFeatureEnabled = Boolean(configManager.getImageConfig()?.enabled);
+    if (imgMenuEl) {
+        imgMenuEl.hidden = !(imageFeatureEnabled || hasExtraImages);
+    }
+    const imgSummaryEl = imgMenuEl?.querySelector('summary');
+    if (imgSummaryEl) {
+        imgSummaryEl.textContent = batchState?.running ? `配图 ${batchState.done}/${batchState.total}` : '配图';
+    }
+    const planIds = Array.isArray(activePlan?.planIds) ? activePlan.planIds : [];
+    if (imgVerRowEl) {
+        const showVerRow = isCurrentChat && planIds.length > 0;
+        imgVerRowEl.hidden = !showVerRow;
+        if (showVerRow && imgVerLabelEl) {
+            const curIdx = Math.max(0, planIds.indexOf(activePlan.planSwipeId));
+            imgVerLabelEl.textContent = `${curIdx + 1}/${planIds.length}`;
+        }
+        if (imgVerPrevBtn) imgVerPrevBtn.disabled = !isCurrentChat || planIds.length <= 1;
+        if (imgVerNextBtn) imgVerNextBtn.disabled = !isCurrentChat || planIds.length <= 1;
+    }
+    setModifyBtn(imgPlanBtn, '使用「配图」提示词组为当前番外规划配图');
+    setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
+    if (imgGenEmptyBtn) {
+        if (batchState?.running) {
+            imgGenEmptyBtn.hidden = false;
+            imgGenEmptyBtn.disabled = false;
+            imgGenEmptyBtn.textContent = `停止出图 (${batchState.done}/${batchState.total})`;
+            imgGenEmptyBtn.title = '停止当前番外剩余空槽位的批量出图';
+        } else if (isCurrentChat && slots.length > 0) {
+            imgGenEmptyBtn.hidden = false;
+            imgGenEmptyBtn.disabled = emptyCount === 0;
+            imgGenEmptyBtn.textContent = `生成未出图 (${emptyCount})`;
+            imgGenEmptyBtn.title = emptyCount > 0
+                ? `依次为当前番外 ${emptyCount} 个未出图槽位生成图片`
+                : '当前配图方案的所有槽位均已有图';
+        } else {
+            imgGenEmptyBtn.hidden = true;
+        }
+    }
+}
+
 function rerenderActiveExtraReader() {
     if (!doc || isEditing) return;
     if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
@@ -278,6 +335,33 @@ function rerenderActiveExtraReader() {
     renderReader(entry);
 }
 
+function refreshActiveExtraInlineImagesOnly() {
+    if (!doc || isEditing) return;
+    if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
+    const { entry, version } = getActiveEntryAndVersion();
+    if (!entry || !version) return;
+    const articleEl = bodyEl?.querySelector('.ccore-article');
+    if (!articleEl) {
+        rerenderActiveExtraReader();
+        return;
+    }
+    const activePlan = isCurrentChat
+        ? getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id)
+        : getActiveExtraImagePlanFromVersion(version);
+    syncExtraImageHeaderControls(entry, version, activePlan);
+    renderExtraInlineImagesInContainer(doc, articleEl, {
+        mesId: entry.mesId,
+        genName: entry.genName,
+        outerSwipeId: entry.outer,
+        extraVersionId: version.id,
+        plan: activePlan?.plan || { slots: [] },
+        planSwipeId: activePlan?.planSwipeId ?? 0,
+        sourceText: version.text,
+        readOnly: !isCurrentChat,
+        onRefresh: () => refreshActiveExtraInlineImagesOnly(),
+    });
+}
+
 function onExtraImageUpdated(ev) {
     if (!doc || !isCurrentChat || isEditing) return;
     if (!doc.getElementById('reader-view-extras')?.classList.contains('active')) return;
@@ -285,7 +369,7 @@ function onExtraImageUpdated(ev) {
     const { entry, version } = getActiveEntryAndVersion();
     if (!entry || !version || !d) return;
     if (d.mesId === entry.mesId && d.genName === entry.genName && String(d.extraVersionId) === String(version.id)) {
-        rerenderActiveExtraReader();
+        refreshActiveExtraInlineImagesOnly();
     }
 }
 
@@ -301,7 +385,7 @@ function onExtraImageSlotState(ev) {
         && d.extraTarget.genName === entry.genName
         && String(d.extraTarget.extraVersionId) === String(version.id)
     ) {
-        rerenderActiveExtraReader();
+        refreshActiveExtraInlineImagesOnly();
     }
 }
 
@@ -1680,13 +1764,6 @@ function renderReader(entry) {
     if (prevVerBtn) prevVerBtn.disabled = entry.index <= 0;
     if (nextVerBtn) nextVerBtn.disabled = entry.index >= entry.versions.length - 1;
     // 历史聊天只读：所有修改类按钮统一置灰（避免旧快照写回覆盖聊天文件）；生成/续写仅当前聊天可用
-    const readonlyTitle = '历史聊天不可修改，请先切换到该聊天';
-    const setModifyBtn = (btn, title) => {
-        if (!btn) return;
-        btn.hidden = false;
-        btn.disabled = !isCurrentChat;
-        btn.title = isCurrentChat ? title : readonlyTitle;
-    };
     setModifyBtn(editBtn, '编辑当前版本');
     setModifyBtn(newBtn, '新增版本（点保存后才真正写入）');
     setModifyBtn(srcBtn, '设置/重映射提示词来源');
@@ -1707,54 +1784,14 @@ function renderReader(entry) {
     const activePlan = isCurrentChat
         ? getExtraActiveImagePlan(entry.mesId, entry.genName, entry.outer, version.id)
         : getActiveExtraImagePlanFromVersion(version);
-    const slots = Array.isArray(activePlan?.plan?.slots) ? activePlan.plan.slots : [];
-    const hasExtraImages = Boolean(slots.length);
-    const emptyCount = slots.filter(s => s && s.slotId && (!Array.isArray(s.images) || s.images.length === 0)).length;
-    const batchState = (isCurrentChat && activePlan)
-        ? getExtraBatchGenState(entry.mesId, entry.genName, entry.outer, version.id, activePlan.planSwipeId)
-        : null;
-    const imageFeatureEnabled = Boolean(configManager.getImageConfig()?.enabled);
-    if (imgMenuEl) {
-        imgMenuEl.hidden = !(imageFeatureEnabled || hasExtraImages);
-    }
-    const imgSummaryEl = imgMenuEl?.querySelector('summary');
-    if (imgSummaryEl) {
-        imgSummaryEl.textContent = batchState?.running ? `配图 ${batchState.done}/${batchState.total}` : '配图';
-    }
-    const planIds = Array.isArray(activePlan?.planIds) ? activePlan.planIds : [];
-    if (imgVerRowEl) {
-        const showVerRow = isCurrentChat && planIds.length > 0;
-        imgVerRowEl.hidden = !showVerRow;
-        if (showVerRow && imgVerLabelEl) {
-            const curIdx = Math.max(0, planIds.indexOf(activePlan.planSwipeId));
-            imgVerLabelEl.textContent = `${curIdx + 1}/${planIds.length}`;
-        }
-        if (imgVerPrevBtn) imgVerPrevBtn.disabled = !isCurrentChat || planIds.length <= 1;
-        if (imgVerNextBtn) imgVerNextBtn.disabled = !isCurrentChat || planIds.length <= 1;
-    }
-    setModifyBtn(imgPlanBtn, '使用「配图」提示词组为当前番外规划配图');
-    setModifyBtn(imgManageBtn, '切换方案版本或直接编辑 [scene]/[char] 原始标签');
-    if (imgGenEmptyBtn) {
-        if (batchState?.running) {
-            imgGenEmptyBtn.hidden = false;
-            imgGenEmptyBtn.disabled = false;
-            imgGenEmptyBtn.textContent = `停止出图 (${batchState.done}/${batchState.total})`;
-            imgGenEmptyBtn.title = '停止当前番外剩余空槽位的批量出图';
-        } else if (isCurrentChat && slots.length > 0) {
-            imgGenEmptyBtn.hidden = false;
-            imgGenEmptyBtn.disabled = emptyCount === 0;
-            imgGenEmptyBtn.textContent = `生成未出图 (${emptyCount})`;
-            imgGenEmptyBtn.title = emptyCount > 0
-                ? `依次为当前番外 ${emptyCount} 个未出图槽位生成图片`
-                : '当前配图方案的所有槽位均已有图';
-        } else {
-            imgGenEmptyBtn.hidden = true;
-        }
-    }
+    syncExtraImageHeaderControls(entry, version, activePlan);
     renderRemapBar(entry);
 
     bodyEl.innerHTML = `<div class="ccore-article">${renderContent(version.text, getFiltersFor(entry.genName, entry.filters))}</div>`;
     const articleEl = bodyEl.querySelector('.ccore-article');
+    if (articleEl) {
+        enhanceArticleMediaLightbox(doc, articleEl);
+    }
     if (articleEl && activePlan?.plan?.slots?.length) {
         renderExtraInlineImagesInContainer(doc, articleEl, {
             mesId: entry.mesId,
@@ -1765,7 +1802,7 @@ function renderReader(entry) {
             planSwipeId: activePlan.planSwipeId ?? 0,
             sourceText: version.text,
             readOnly: !isCurrentChat,
-            onRefresh: () => rerenderActiveExtraReader(),
+            onRefresh: () => refreshActiveExtraInlineImagesOnly(),
         });
     }
     const activeVoicePlan = isCurrentChat

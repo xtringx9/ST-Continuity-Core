@@ -55,6 +55,7 @@ import { syncStPanelTheme, watchStPanelTheme } from '../../shared/iframeThemeSyn
 import { initProgressBar, progressStart, progressSet, progressAuto, progressDone } from './progress.js';
 import { showToast } from '../../shared/Toast.js';
 import { renderContent, installDocHeightBridge } from '../../shared/generatorContentRender.js';
+import { enhanceArticleMediaLightbox } from '../../shared/articleMediaLightbox.js';
 import { translate } from '../../../../../../i18n.js';
 import { buildTimelineIndex } from './timelineIndex.js';
 
@@ -1761,6 +1762,7 @@ function renderMessage(index) {
     text.className = 'reader-msg-text ccore-article';
     let rawText = mes.extra?.display_text || mes.mes || '';    try {
         text.innerHTML = renderMessageText(rawText, mes, index);
+        enhanceArticleMediaLightbox(doc, text);
     } catch (e) {
         errorLog(LOG_TAG, `楼层 ${index} 渲染失败:`, e);
         text.textContent = rawText;

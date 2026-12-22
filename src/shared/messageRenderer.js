@@ -15,14 +15,31 @@
 import { converter } from '../../../../../../script.js';
 import { encodeStyleTags, decodeStyleTags } from '../../../../../chats.js';
 import { DOMPurify } from '../../../../../../lib.js';
+import { protectSvgBlocks, restoreSvgBlocks } from './htmlDocumentCore.js';
 
-/** 与 ST messageFormatting / ChatReader 保持一致的消毒配置 */
+/** 与 ST messageFormatting / ChatReader 保持一致的消毒配置（开启 SVG / svgFilters） */
 const SANITIZE_CONFIG = {
     RETURN_DOM: false,
     RETURN_DOM_FRAGMENT: false,
     RETURN_TRUSTED_TYPE: false,
     MESSAGE_SANITIZE: true,
+    USE_PROFILES: { html: true, svg: true, svgFilters: true },
     ADD_TAGS: ['custom-style'],
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
+};
+
+/**
+ * 独立 <svg> 块专用消毒配置：
+ * - 必须 MESSAGE_SANITIZE: false，否则 ST 全局 hook 会把 id="gridPaper" 改成 id="custom-gridPaper"，
+ *   导致 url(#gridPaper) / url(#grad) / marker-end="url(#arrowRed)" 全部失效！
+ */
+const SVG_SANITIZE_CONFIG = {
+    RETURN_DOM: false,
+    RETURN_DOM_FRAGMENT: false,
+    RETURN_TRUSTED_TYPE: false,
+    MESSAGE_SANITIZE: false,
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed'],
 };
 
 /**
@@ -35,8 +52,14 @@ const SANITIZE_CONFIG = {
  * @throws 转换或消毒抛错时不吞异常，由调用方决定回退策略（转义纯文本 / 原文）
  */
 export function renderMarkdownToSafeHtml(text, { stylePrefix = '.ccore-generator-block ' } = {}) {
-    let out = converter.makeHtml(String(text ?? ''));
+    const { text: svgSafe, blocks: svgBlocks } = protectSvgBlocks(text);
+    let out = converter.makeHtml(svgSafe);
     out = encodeStyleTags(out);
     out = DOMPurify.sanitize(out, SANITIZE_CONFIG);
-    return decodeStyleTags(out, { prefix: stylePrefix });
+    out = decodeStyleTags(out, { prefix: stylePrefix });
+    if (svgBlocks.length > 0) {
+        const cleanSvgBlocks = svgBlocks.map((svg) => DOMPurify.sanitize(svg, SVG_SANITIZE_CONFIG));
+        out = restoreSvgBlocks(out, cleanSvgBlocks);
+    }
+    return out;
 }

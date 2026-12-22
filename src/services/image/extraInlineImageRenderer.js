@@ -13,6 +13,7 @@ import {
     extractDomParagraphs,
     locateAnchorInParagraphs,
 } from './paragraphAnchor.js';
+import { extractPlainTextFromHtml } from '../../shared/htmlDocumentCore.js';
 import {
     switchExtraSlotActiveImage,
     appendImageToExtraSlot,
@@ -505,16 +506,21 @@ function setBtnIconAndLabel(doc, btn, iconClass, label = '') {
     }
 }
 
-function mountCardAtAnchor(cardEl, articleEl, located, afterCursors) {
+function ensureExtraMountedAtAnchor(cardEl, articleEl, located, afterCursors) {
     // locateAnchorInParagraphs 返回 { matchedBy, para, occurrence, at, paragraph }（无 .matched 属性）
     const para = located?.paragraph || null;
     if (!para || (!para.insertBeforeNode && !para.insertAfterNode)) {
-        articleEl.appendChild(cardEl);
+        if (cardEl.parentNode !== articleEl || cardEl.nextSibling !== null) {
+            articleEl.appendChild(cardEl);
+        }
         return;
     }
 
     if (located.at === 'before' && para.insertBeforeNode && articleEl.contains(para.insertBeforeNode)) {
-        para.insertBeforeNode.parentNode.insertBefore(cardEl, para.insertBeforeNode);
+        const refNode = para.insertBeforeNode;
+        if (cardEl.parentNode !== refNode.parentNode || cardEl.nextSibling !== refNode) {
+            refNode.parentNode.insertBefore(cardEl, refNode);
+        }
         return;
     }
 
@@ -522,11 +528,281 @@ function mountCardAtAnchor(cardEl, articleEl, located, afterCursors) {
     const prevCursor = afterCursors.get(anchorKey);
     const refNode = (prevCursor && articleEl.contains(prevCursor)) ? prevCursor : para.insertAfterNode;
     if (refNode && refNode.parentNode && articleEl.contains(refNode)) {
-        refNode.parentNode.insertBefore(cardEl, refNode.nextSibling);
+        if (cardEl.parentNode !== refNode.parentNode || cardEl !== refNode.nextSibling) {
+            refNode.parentNode.insertBefore(cardEl, refNode.nextSibling);
+        }
         afterCursors.set(anchorKey, cardEl);
         return;
     }
-    articleEl.appendChild(cardEl);
+    if (cardEl.parentNode !== articleEl || cardEl.nextSibling !== null) {
+        articleEl.appendChild(cardEl);
+    }
+}
+
+function swapExtraDomImgSmooth(wrap, imgEl, targetUrl, targetImageId, onDone) {
+    if (!wrap || !imgEl || !targetUrl) return;
+    const curId = imgEl.getAttribute('data-img-id') || '';
+    if (curId === targetImageId && imgEl.getAttribute('data-img-url') === targetUrl && imgEl.complete && imgEl.naturalWidth > 0) {
+        onDone?.();
+        return;
+    }
+    const token = (wrap._ccoreSwapToken || 0) + 1;
+    wrap._ccoreSwapToken = token;
+    const prevH = wrap.getBoundingClientRect ? wrap.getBoundingClientRect().height : 0;
+    if (prevH > 0) wrap.style.minHeight = `${Math.round(prevH)}px`;
+
+    const loader = new Image();
+    loader.src = targetUrl;
+    const apply = () => {
+        if (wrap._ccoreSwapToken !== token) return;
+        imgEl.decoding = 'sync';
+        imgEl.src = targetUrl;
+        imgEl.setAttribute('data-img-id', targetImageId);
+        imgEl.setAttribute('data-img-url', targetUrl);
+        const release = () => {
+            if (wrap._ccoreSwapToken !== token) return;
+            wrap.style.minHeight = '';
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(release);
+        else setTimeout(release, 16);
+        onDone?.();
+    };
+    if (typeof loader.decode === 'function') {
+        loader.decode().then(apply).catch(() => {
+            if (wrap._ccoreSwapToken !== token) return;
+            if (loader.complete && loader.naturalWidth > 0) apply();
+            else {
+                loader.onload = apply;
+                loader.onerror = apply;
+            }
+        });
+    } else {
+        loader.onload = apply;
+        loader.onerror = apply;
+    }
+}
+
+function patchExtraImageWrap(wrap, mDoc, ctx) {
+    wrap._ccoreExtraCtx = ctx;
+    const { slot, activeImg, activeIdx, images, runtime, readOnly } = ctx;
+    wrap.classList.toggle('is-generating', runtime.status === 'generating');
+    wrap.classList.toggle('is-error', runtime.status === 'error' && Boolean(runtime.error));
+
+    const imgEl = wrap.querySelector('img.ccore-inline-image-img');
+    if (imgEl && activeImg) {
+        imgEl.alt = slot.prompt?.scene || slot.slotId;
+        const targetUrl = getExtraImageUrl(activeImg.path);
+        const curImgId = imgEl.getAttribute('data-img-id') || '';
+        if (!curImgId) {
+            imgEl.setAttribute('data-img-id', activeImg.imageId);
+            imgEl.setAttribute('data-img-url', targetUrl);
+            imgEl.src = targetUrl;
+        } else if (curImgId !== activeImg.imageId || imgEl.getAttribute('data-img-url') !== targetUrl) {
+            swapExtraDomImgSmooth(wrap, imgEl, targetUrl, activeImg.imageId);
+        }
+    }
+
+    const favBtn = wrap.querySelector('[data-act="favorite"]');
+    if (favBtn && activeImg) {
+        const favOn = isCcoreImageFavorited(activeImg.path);
+        setBtnIconAndLabel(mDoc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
+        favBtn.title = favOn ? '取消收藏' : '收藏';
+        favBtn.classList.toggle('is-active', favOn);
+    }
+
+    const midGroup = wrap.querySelector('[data-group="switch"]');
+    if (midGroup) {
+        midGroup.style.display = images.length > 1 ? '' : 'none';
+        const counterEl = midGroup.querySelector('.ccore-img-counter');
+        if (counterEl && images.length > 1) {
+            counterEl.textContent = `${activeIdx + 1}/${images.length}`;
+        }
+    }
+
+    if (!readOnly) {
+        const regenBtn = wrap.querySelector('[data-act="regen"]');
+        if (regenBtn) {
+            const regenIcon = runtime.status === 'generating'
+                ? 'fa-solid fa-spinner fa-spin'
+                : (runtime.status === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-play');
+            setBtnIconAndLabel(mDoc, regenBtn, regenIcon);
+            regenBtn.title = runtime.status === 'generating'
+                ? '正在生图（点击中止）'
+                : (runtime.status === 'error' ? `生图失败（点击重试）：${runtime.error}` : '再生成 1 张追加到此槽位');
+            regenBtn.classList.toggle('danger', runtime.status === 'error');
+            if (runtime.status === 'error') regenBtn.setAttribute('data-state', 'error');
+            else regenBtn.removeAttribute('data-state');
+        }
+    }
+}
+
+function buildExtraImageWrap(mDoc, hostDoc, ctx) {
+    const { slot, activeImg } = ctx;
+    const wrap = mDoc.createElement('div');
+    wrap.className = 'ccore-inline-image-wrap';
+    wrap.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
+    wrap.setAttribute(INLINE_IMG_CARD_ATTR, '1');
+    wrap.setAttribute('data-slot-id', slot.slotId);
+    wrap._ccoreExtraCtx = ctx;
+
+    const imgEl = mDoc.createElement('img');
+    imgEl.className = 'ccore-inline-image-img';
+    imgEl.loading = 'lazy';
+    imgEl.decoding = 'async';
+    const initUrl = getExtraImageUrl(activeImg.path);
+    imgEl.setAttribute('data-img-id', activeImg.imageId);
+    imgEl.setAttribute('data-img-url', initUrl);
+    imgEl.src = initUrl;
+    imgEl.alt = slot.prompt?.scene || slot.slotId;
+    imgEl.addEventListener('click', () => {
+        wrap.classList.toggle('is-controls-open');
+    });
+    wrap.appendChild(imgEl);
+
+    const topBar = mDoc.createElement('div');
+    topBar.className = 'ccore-img-bar-top';
+    const expandBtn = buildCcPillButton(mDoc, {
+        iconClass: 'fa-solid fa-expand',
+        title: '查看大图预览',
+        onClick: () => {
+            const cur = wrap._ccoreExtraCtx;
+            if (!cur?.activeImg) return;
+            openExtraLightbox(hostDoc, cur.slot, cur.activeImg.imageId, {
+                mesId: cur.mesId,
+                genName: cur.genName,
+                outerSwipeId: cur.outerSwipeId,
+                extraVersionId: cur.extraVersionId,
+                planSwipeId: cur.planSwipeId,
+                slot: cur.slot,
+                readOnly: cur.readOnly,
+                onRefresh: cur.onRefresh,
+            });
+        },
+    });
+    expandBtn.setAttribute('data-act', 'expand');
+    topBar.appendChild(expandBtn);
+    wrap.appendChild(topBar);
+
+    const bottomBar = mDoc.createElement('div');
+    bottomBar.className = 'ccore-img-bar-bottom';
+
+    const leftGroup = mDoc.createElement('div');
+    leftGroup.className = 'ccore-img-bar-group';
+    const favBtn = buildCcPillButton(mDoc, {
+        iconClass: 'fa-regular fa-heart',
+        title: '收藏',
+        onClick: (_e, btn) => {
+            const cur = wrap._ccoreExtraCtx;
+            if (!cur?.activeImg) return;
+            const nextFav = toggleCcoreImageFavorite({
+                path: cur.activeImg.path,
+                cat: 'ccore_chat',
+                label: `番外 ${cur.genName} · ${cur.slot.slotId}`,
+            });
+            setBtnIconAndLabel(mDoc, btn, nextFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
+            btn.title = nextFav ? '取消收藏' : '收藏';
+            btn.classList.toggle('is-active', nextFav);
+            showToast(hostDoc, nextFav ? '已收藏 ♥' : '已取消收藏', nextFav ? 'success' : 'info');
+        },
+    });
+    favBtn.setAttribute('data-act', 'favorite');
+    leftGroup.appendChild(favBtn);
+    bottomBar.appendChild(leftGroup);
+
+    const midGroup = mDoc.createElement('div');
+    midGroup.className = 'ccore-img-bar-group';
+    midGroup.setAttribute('data-group', 'switch');
+    const counterEl = mDoc.createElement('span');
+    counterEl.className = 'ccore-img-counter';
+
+    const stepImage = (delta) => {
+        const cur = wrap._ccoreExtraCtx;
+        if (!cur || !Array.isArray(cur.images) || cur.images.length <= 1) return;
+        const nextIdx = (cur.activeIdx + delta + cur.images.length) % cur.images.length;
+        const nextImg = cur.images[nextIdx];
+        if (!nextImg) return;
+        if (!cur.readOnly) {
+            switchExtraSlotActiveImage(cur.mesId, cur.genName, cur.outerSwipeId, cur.extraVersionId, cur.planSwipeId, cur.slot.slotId, nextImg.imageId, { silent: true });
+        }
+        const nextCtx = { ...cur, activeIdx: nextIdx, activeImg: nextImg, slot: { ...cur.slot, activeImageId: nextImg.imageId } };
+        wrap._ccoreExtraCtx = nextCtx;
+        swapExtraDomImgSmooth(wrap, imgEl, getExtraImageUrl(nextImg.path), nextImg.imageId, () => {
+            patchExtraImageWrap(wrap, mDoc, wrap._ccoreExtraCtx);
+        });
+    };
+    midGroup.appendChild(buildCcPillButton(mDoc, { label: '‹', title: '上一张', onClick: () => stepImage(-1) }));
+    midGroup.appendChild(counterEl);
+    midGroup.appendChild(buildCcPillButton(mDoc, { label: '›', title: '下一张', onClick: () => stepImage(1) }));
+    bottomBar.appendChild(midGroup);
+
+    const rightGroup = mDoc.createElement('div');
+    rightGroup.className = 'ccore-img-bar-group';
+    if (!ctx.readOnly) {
+        const regenBtn = buildCcPillButton(mDoc, {
+            iconClass: 'fa-solid fa-play',
+            title: '再生成 1 张追加到此槽位',
+            onClick: () => {
+                const cur = wrap._ccoreExtraCtx;
+                if (!cur) return;
+                if (cur.runtime?.status === 'generating') {
+                    abortExtraSlotGeneration(cur.mesId, cur.genName, cur.outerSwipeId, cur.extraVersionId, cur.planSwipeId, cur.slot.slotId);
+                } else {
+                    generateExtraSlotImage(cur.mesId, cur.genName, cur.outerSwipeId, cur.extraVersionId, cur.planSwipeId, cur.slot.slotId);
+                }
+            },
+        });
+        regenBtn.setAttribute('data-act', 'regen');
+        rightGroup.appendChild(regenBtn);
+
+        const editBtn = buildCcPillButton(mDoc, {
+            iconClass: 'fa-solid fa-pen-to-square',
+            title: '编辑配图槽位',
+            onClick: () => {
+                const cur = wrap._ccoreExtraCtx;
+                if (!cur) return;
+                openImageSlotEditor({
+                    mesId: cur.mesId,
+                    outerSwipeId: cur.outerSwipeId,
+                    planSwipeId: cur.planSwipeId,
+                    slotId: cur.slot.slotId,
+                    extraTarget: {
+                        genName: cur.genName,
+                        extraVersionId: cur.extraVersionId,
+                        sourceText: cur.sourceText,
+                        onChanged: () => cur.onRefresh?.(),
+                    },
+                    hostDoc,
+                });
+            },
+        });
+        editBtn.setAttribute('data-act', 'edit');
+        rightGroup.appendChild(editBtn);
+
+        const delBtn = buildCcPillButton(mDoc, {
+            iconClass: 'fa-solid fa-trash-can',
+            title: '删除当前这张图片',
+            className: 'danger',
+            onClick: async () => {
+                const cur = wrap._ccoreExtraCtx;
+                if (!cur?.activeImg) return;
+                const ok = await confirmWithDialog(hostDoc, {
+                    title: '删除当前图片',
+                    message: `确定删除番外槽位 ${escapeHtml(cur.slot.slotId)} 的这张图片？`,
+                    confirmText: '删除',
+                });
+                if (!ok) return;
+                await deleteExtraSlotSingleImage(cur.mesId, cur.genName, cur.outerSwipeId, cur.extraVersionId, cur.planSwipeId, cur.slot.slotId, cur.activeImg.imageId);
+                cur.onRefresh?.();
+            },
+        });
+        delBtn.setAttribute('data-act', 'delete');
+        rightGroup.appendChild(delBtn);
+    }
+    bottomBar.appendChild(rightGroup);
+    wrap.appendChild(bottomBar);
+
+    patchExtraImageWrap(wrap, mDoc, ctx);
+    return wrap;
 }
 
 const BRIDGE_MAP_KEY = '__ccoreExtraIframeBridgeMap';
@@ -582,6 +858,8 @@ function serializeSlotForBridge(slot, { mesId, genName, outerSwipeId, extraVersi
         ? Math.max(0, images.findIndex(im => im.imageId === slot.activeImageId))
         : -1;
     const activeImg = activeIndex >= 0 ? images[activeIndex] : null;
+    const relUrl = activeImg ? getExtraImageUrl(activeImg.path) : '';
+    const cachedDataUrl = relUrl ? (dataUrlCache.get(relUrl) || '') : '';
     return {
         slotId: slot.slotId,
         anchor: slot.anchor || {},
@@ -594,7 +872,7 @@ function serializeSlotForBridge(slot, { mesId, genName, outerSwipeId, extraVersi
         totalImages: images.length,
         activeImage: activeImg ? {
             imageId: activeImg.imageId,
-            url: toAbsoluteFetchUrl(activeImg.path),
+            url: cachedDataUrl || toAbsoluteFetchUrl(activeImg.path),
         } : null,
         favorited: activeImg ? isCcoreImageFavorited(activeImg.path) : false,
     };
@@ -695,19 +973,18 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
     if (!doc || !articleEl) return;
     ensureExtraInlineAssets(doc);
 
-    articleEl.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
-
     const allSlots = Array.isArray(plan?.slots) ? plan.slots : [];
     const docIframes = Array.from(articleEl.querySelectorAll('iframe.ccore-gen-doc[data-doc-id]'));
     const sameOriginIframes = Array.from(articleEl.querySelectorAll('iframe'))
         .map(f => ({ iframe: f, acc: getAccessibleChildIframeBody(f) }))
         .filter(item => item.acc);
-    for (const item of sameOriginIframes) {
-        item.acc.body.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
-    }
 
     const bridgeMap = docIframes.length > 0 ? installExtraIframeBridge(doc) : null;
     if (allSlots.length === 0) {
+        articleEl.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
+        for (const item of sameOriginIframes) {
+            item.acc.body.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
+        }
         if (bridgeMap) {
             for (const f of docIframes) {
                 const docId = f.getAttribute('data-doc-id');
@@ -729,7 +1006,20 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
 
     const outerSlots = [];
     const sameOriginBuckets = new Map();
-    const bridgeSlots = [];
+    const bridgeSlotsByIframe = new Map(docIframes.map(f => [f, []]));
+    const docIframeTexts = docIframes.length > 1
+        ? docIframes.map(f => ({ iframe: f, text: extractPlainTextFromHtml(f.getAttribute('srcdoc') || '') }))
+        : null;
+
+    const pickDocIframeForSlot = (slot) => {
+        if (!docIframeTexts || docIframes.length === 1) return docIframes[0];
+        const quote = String(slot?.anchor?.quote || '').replace(/\s+/g, ' ').trim();
+        if (quote) {
+            const matched = docIframeTexts.find(item => item.text && item.text.includes(quote));
+            if (matched) return matched.iframe;
+        }
+        return docIframes[0];
+    };
 
     for (const slot of allSlots) {
         const outerLoc = locateAnchorInParagraphs(paragraphs, slot.anchor);
@@ -752,7 +1042,8 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             continue;
         }
         if (docIframes.length > 0) {
-            bridgeSlots.push(slot);
+            const targetFrame = pickDocIframeForSlot(slot);
+            bridgeSlotsByIframe.get(targetFrame)?.push(slot);
         } else {
             outerSlots.push({ slot, located: outerLoc });
         }
@@ -762,6 +1053,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         for (const f of docIframes) {
             const docId = f.getAttribute('data-doc-id');
             if (!docId) continue;
+            const bridgeSlots = bridgeSlotsByIframe.get(f) || [];
             const localActiveIdx = new Map();
             const switchSeqBySlot = new Map();
             const getResolvedSlot = (slotId) => {
@@ -774,6 +1066,8 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 }
                 return s;
             };
+            const isExistingCtrl = bridgeMap.has(docId);
+            let pushSeq = 0;
             const ctrl = {
                 doc,
                 docId,
@@ -782,16 +1076,57 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                 genName,
                 extraVersionId,
                 pushSlots: () => {
+                    const seq = ++pushSeq;
                     try {
-                        const payloads = bridgeSlots.map(s =>
-                            serializeSlotForBridge(getResolvedSlot(s.slotId) || s, { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, readOnly })
-                        );
-                        f.contentWindow?.postMessage({
-                            __ccore: 'ccExtraImgRender',
-                            id: docId,
-                            slots: payloads,
-                            display: getDisplayConfigSnapshot(),
-                        }, '*');
+                        const resolvedList = bridgeSlots.map(s => getResolvedSlot(s.slotId) || s);
+                        const postRender = () => {
+                            if (seq !== pushSeq || !f.contentWindow) return;
+                            const payloads = resolvedList.map(s =>
+                                serializeSlotForBridge(s, { mesId, genName, outerSwipeId, extraVersionId, planSwipeId, readOnly })
+                            );
+                            f.contentWindow.postMessage({
+                                __ccore: 'ccExtraImgRender',
+                                id: docId,
+                                slots: payloads,
+                                display: getDisplayConfigSnapshot(),
+                            }, '*');
+                        };
+
+                        // 找出尚未缓存 dataUrl 的活跃图
+                        const missingImgs = [];
+                        for (const s of resolvedList) {
+                            const imgs = Array.isArray(s.images) ? s.images : [];
+                            const im = imgs.find(x => x.imageId === s.activeImageId) || imgs[0];
+                            if (!im?.path) continue;
+                            const rel = getExtraImageUrl(im.path);
+                            if (rel && !dataUrlCache.has(rel)) {
+                                missingImgs.push({ slotId: s.slotId, imageId: im.imageId, path: im.path });
+                            }
+                        }
+
+                        if (isExistingCtrl && missingImgs.length > 0) {
+                            // 原地更新/重生成时：先把新图完整下载成 dataUrl 再发给 iframe，
+                            // 配合 iframe 内 swapImgSmooth 解码完成原子换图，彻底消除从上到下渲染与高度跳动
+                            Promise.allSettled(missingImgs.map(m => fetchImageAsDataUrl(m.path))).then(() => {
+                                postRender();
+                            });
+                            return;
+                        }
+
+                        postRender();
+                        // 首次挂载：立即渲染骨架，同时后台预拉取未缓存的活跃图 dataUrl
+                        for (const m of missingImgs) {
+                            fetchImageAsDataUrl(m.path).then((dataUrl) => {
+                                if (!dataUrl || !f.contentWindow) return;
+                                f.contentWindow.postMessage({
+                                    __ccore: 'ccExtraImgDataUrl',
+                                    id: docId,
+                                    slotId: m.slotId,
+                                    imageId: m.imageId,
+                                    dataUrl,
+                                }, '*');
+                            }).catch(() => { /* 忽略 */ });
+                        }
                     } catch { /* 忽略 */ }
                 },
                 getImagePath: (slotId, imageId) => {
@@ -906,10 +1241,18 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
     const mountTargets = [];
     if (outerSlots.length > 0) {
         mountTargets.push({ targetDoc: doc, targetEl: articleEl, entries: outerSlots, afterCursors: new Map() });
+    } else {
+        // 没有归属外层容器的槽位时，清理外层可能残留的旧卡
+        articleEl.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
     }
-    for (const [item, entries] of sameOriginBuckets.entries()) {
-        ensureExtraInlineAssets(item.acc.subDoc);
-        mountTargets.push({ targetDoc: item.acc.subDoc, targetEl: item.acc.body, entries, afterCursors: item.afterCursors });
+    for (const item of sameOriginIframes) {
+        const matchedEntries = sameOriginBuckets.get(item);
+        if (matchedEntries && matchedEntries.length > 0) {
+            ensureExtraInlineAssets(item.acc.subDoc);
+            mountTargets.push({ targetDoc: item.acc.subDoc, targetEl: item.acc.body, entries: matchedEntries, afterCursors: item.afterCursors || new Map() });
+        } else {
+            item.acc.body.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach(el => el.remove());
+        }
     }
 
     const buildExtraTarget = () => ({
@@ -923,278 +1266,121 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
         const mDoc = target.targetDoc;
         const mEl = target.targetEl;
         const afterCursors = target.afterCursors;
+        // 原地增量复用既有卡片，避免每次刷新/重生成先删再插导致闪烁和高度塌陷
+        const existingBySlot = new Map();
+        mEl.querySelectorAll(`[${EXTRA_IMG_CARD_ATTR}="1"]`).forEach((el) => {
+            const sid = el.getAttribute('data-slot-id');
+            if (sid && !existingBySlot.has(sid)) existingBySlot.set(sid, el);
+            else el.remove();
+        });
+
         for (const { slot, located } of target.entries) {
-        const locatedRef = located;
-        const runtime = readOnly
-            ? { status: 'idle' }
-            : getExtraSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-        const images = Array.isArray(slot.images) ? slot.images : [];
-        let activeIdx = images.length > 0
-            ? Math.max(0, images.findIndex(im => im.imageId === slot.activeImageId))
-            : -1;
+            const runtime = readOnly
+                ? { status: 'idle' }
+                : getExtraSlotRuntimeState(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+            const images = Array.isArray(slot.images) ? slot.images : [];
+            const activeIdx = images.length > 0
+                ? Math.max(0, images.findIndex(im => im.imageId === slot.activeImageId))
+                : -1;
+            const existingEl = existingBySlot.get(slot.slotId);
+            if (existingEl) existingBySlot.delete(slot.slotId);
 
-        if (activeIdx < 0) {
-            if (readOnly) continue;
-            const pill = mDoc.createElement('div');
-            pill.className = 'ccore-cc-pill ccore-inline-image-pill';
-            pill.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
-            pill.setAttribute(INLINE_IMG_CARD_ATTR, '1');
-            pill.setAttribute('data-slot-id', slot.slotId);
+            if (activeIdx < 0) {
+                if (existingEl) existingEl.remove();
+                if (readOnly) continue;
+                const pill = mDoc.createElement('div');
+                pill.className = 'ccore-cc-pill ccore-inline-image-pill';
+                pill.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
+                pill.setAttribute(INLINE_IMG_CARD_ATTR, '1');
+                pill.setAttribute('data-slot-id', slot.slotId);
 
-            const isGen = runtime.status === 'generating';
-            const isErr = runtime.status === 'error' && !!runtime.error;
+                const isGen = runtime.status === 'generating';
+                const isErr = runtime.status === 'error' && !!runtime.error;
 
-            if (isGen) {
-                const abortBtn = buildCcPillButton(mDoc, {
-                    iconClass: 'fa-solid fa-spinner fa-spin',
-                    label: runtime.progressText || '生成中…',
-                    title: '正在生图（点击中止）',
+                if (isGen) {
+                    const abortBtn = buildCcPillButton(mDoc, {
+                        iconClass: 'fa-solid fa-spinner fa-spin',
+                        label: runtime.progressText || '生成中…',
+                        title: '正在生图（点击中止）',
+                        onClick: () => {
+                            abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+                        },
+                    });
+                    abortBtn.setAttribute('data-act', 'abort');
+                    pill.appendChild(abortBtn);
+                } else if (isErr) {
+                    const retryBtn = buildCcPillButton(mDoc, {
+                        iconClass: 'fa-solid fa-triangle-exclamation',
+                        label: '重试',
+                        title: `生图失败（点击重试）：${runtime.error}`,
+                        className: 'danger',
+                        onClick: () => {
+                            generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+                        },
+                    });
+                    retryBtn.setAttribute('data-act', 'generate');
+                    pill.appendChild(retryBtn);
+                } else {
+                    const previewDesc = slot.prompt?.scene || slot.anchor?.quote || slot.slotId;
+                    const genBtn = buildCcPillButton(mDoc, {
+                        iconClass: 'fa-regular fa-image',
+                        label: '生成',
+                        title: `生成配图：${previewDesc}`,
+                        onClick: () => {
+                            generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+                        },
+                    });
+                    genBtn.setAttribute('data-act', 'generate');
+                    pill.appendChild(genBtn);
+                }
+
+                const editBtn = buildCcPillButton(mDoc, {
+                    iconClass: 'fa-solid fa-pen-to-square',
+                    title: `编辑配图槽位 ${slot.slotId}`,
                     onClick: () => {
-                        abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
+                        openImageSlotEditor({
+                            mesId,
+                            outerSwipeId,
+                            planSwipeId,
+                            slotId: slot.slotId,
+                            extraTarget: buildExtraTarget(),
+                            hostDoc: doc,
+                        });
                     },
                 });
-                abortBtn.setAttribute('data-act', 'abort');
-                pill.appendChild(abortBtn);
-            } else if (isErr) {
-                const retryBtn = buildCcPillButton(mDoc, {
-                    iconClass: 'fa-solid fa-triangle-exclamation',
-                    label: '重试',
-                    title: `生图失败（点击重试）：${runtime.error}`,
-                    className: 'danger',
-                    onClick: () => {
-                        generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-                    },
-                });
-                retryBtn.setAttribute('data-act', 'generate');
-                pill.appendChild(retryBtn);
-            } else {
-                const previewDesc = slot.prompt?.scene || slot.anchor?.quote || slot.slotId;
-                const genBtn = buildCcPillButton(mDoc, {
-                    iconClass: 'fa-regular fa-image',
-                    label: '生成',
-                    title: `生成配图：${previewDesc}`,
-                    onClick: () => {
-                        generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-                    },
-                });
-                genBtn.setAttribute('data-act', 'generate');
-                pill.appendChild(genBtn);
+                editBtn.setAttribute('data-act', 'edit');
+                pill.appendChild(editBtn);
+
+                ensureExtraMountedAtAnchor(pill, mEl, located, afterCursors);
+                continue;
             }
 
-            const editBtn = buildCcPillButton(mDoc, {
-                iconClass: 'fa-solid fa-pen-to-square',
-                title: `编辑配图槽位 ${slot.slotId}`,
-                onClick: () => {
-                    openImageSlotEditor({
-                        mesId,
-                        outerSwipeId,
-                        planSwipeId,
-                        slotId: slot.slotId,
-                        extraTarget: buildExtraTarget(),
-                        hostDoc: doc,
-                    });
-                },
-            });
-            editBtn.setAttribute('data-act', 'edit');
-            pill.appendChild(editBtn);
-
-            mountCardAtAnchor(pill, mEl, locatedRef, afterCursors);
-            continue;
-        }
-
-        // 已出图卡片（与 ST 正文行内图同构）
-        let currentImg = images[activeIdx];
-        const wrap = mDoc.createElement('div');
-        wrap.className = 'ccore-inline-image-wrap';
-        wrap.setAttribute(EXTRA_IMG_CARD_ATTR, '1');
-        wrap.setAttribute(INLINE_IMG_CARD_ATTR, '1');
-        wrap.setAttribute('data-slot-id', slot.slotId);
-        if (runtime.status === 'generating') wrap.classList.add('is-generating');
-        if (runtime.status === 'error' && runtime.error) wrap.classList.add('is-error');
-
-        const imgEl = mDoc.createElement('img');
-        imgEl.className = 'ccore-inline-image-img';
-        imgEl.loading = 'lazy';
-        imgEl.decoding = 'async';
-        imgEl.src = getExtraImageUrl(currentImg.path);
-        imgEl.alt = slot.prompt?.scene || slot.slotId;
-        imgEl.addEventListener('click', () => {
-            wrap.classList.toggle('is-controls-open');
-        });
-        wrap.appendChild(imgEl);
-
-        const topBar = mDoc.createElement('div');
-        topBar.className = 'ccore-img-bar-top';
-        const expandBtn = buildCcPillButton(mDoc, {
-            iconClass: 'fa-solid fa-expand',
-            title: '查看大图预览',
-            onClick: () => openExtraLightbox(doc, slot, currentImg.imageId, {
+            const ctx = {
                 mesId,
                 genName,
                 outerSwipeId,
                 extraVersionId,
                 planSwipeId,
+                sourceText,
                 slot,
+                images,
+                activeIdx,
+                activeImg: images[activeIdx],
+                runtime,
                 readOnly,
                 onRefresh,
-            }),
-        });
-        expandBtn.setAttribute('data-act', 'expand');
-        topBar.appendChild(expandBtn);
-        wrap.appendChild(topBar);
-
-        const bottomBar = mDoc.createElement('div');
-        bottomBar.className = 'ccore-img-bar-bottom';
-
-        const leftGroup = mDoc.createElement('div');
-        leftGroup.className = 'ccore-img-bar-group';
-        const initFav = isCcoreImageFavorited(currentImg.path);
-        const favBtn = buildCcPillButton(mDoc, {
-            iconClass: initFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart',
-            title: initFav ? '取消收藏' : '收藏',
-            className: initFav ? 'is-active' : '',
-            onClick: (_e, btn) => {
-                const nextFav = toggleCcoreImageFavorite({
-                    path: currentImg.path,
-                    cat: 'ccore_chat',
-                    label: `番外 ${genName} · ${slot.slotId}`,
-                });
-                setBtnIconAndLabel(mDoc, btn, nextFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
-                btn.title = nextFav ? '取消收藏' : '收藏';
-                btn.classList.toggle('is-active', nextFav);
-                showToast(doc, nextFav ? '已收藏 ♥' : '已取消收藏', nextFav ? 'success' : 'info');
-            },
-        });
-        favBtn.setAttribute('data-act', 'favorite');
-        leftGroup.appendChild(favBtn);
-        bottomBar.appendChild(leftGroup);
-
-        const midGroup = mDoc.createElement('div');
-        midGroup.className = 'ccore-img-bar-group';
-        midGroup.setAttribute('data-group', 'switch');
-        const counterEl = mDoc.createElement('span');
-        counterEl.className = 'ccore-img-counter';
-
-        // 切图：先加载目标图，就绪后再替换 src（旧图保留到新图加载完成，避免高度跳动）
-        let swapToken = 0;
-        const renderActiveImage = () => {
-            counterEl.textContent = `${activeIdx + 1}/${images.length}`;
-            const favOn = isCcoreImageFavorited(currentImg.path);
-            setBtnIconAndLabel(mDoc, favBtn, favOn ? 'fa-solid fa-heart' : 'fa-regular fa-heart');
-            favBtn.title = favOn ? '取消收藏' : '收藏';
-            favBtn.classList.toggle('is-active', favOn);
-        };
-        const swapActiveImage = (nextIdx) => {
-            if (nextIdx < 0 || nextIdx >= images.length) return;
-            if (nextIdx === activeIdx) return;
-            const token = ++swapToken;
-            const url = getExtraImageUrl(images[nextIdx].path);
-            const loader = new Image();
-            const apply = () => {
-                if (token !== swapToken) return;
-                activeIdx = nextIdx;
-                currentImg = images[activeIdx];
-                imgEl.src = url;
-                renderActiveImage();
             };
-            loader.onload = apply;
-            loader.onerror = apply;
-            loader.src = url;
-        };
-
-        if (images.length > 1) {
-            midGroup.appendChild(buildCcPillButton(mDoc, {
-                label: '‹',
-                title: '上一张',
-                onClick: () => {
-                    const nextIdx = (activeIdx - 1 + images.length) % images.length;
-                    if (!readOnly) {
-                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, images[nextIdx].imageId, { silent: true });
-                    }
-                    swapActiveImage(nextIdx);
-                },
-            }));
-            counterEl.textContent = `${activeIdx + 1}/${images.length}`;
-            midGroup.appendChild(counterEl);
-            midGroup.appendChild(buildCcPillButton(mDoc, {
-                label: '›',
-                title: '下一张',
-                onClick: () => {
-                    const nextIdx = (activeIdx + 1) % images.length;
-                    if (!readOnly) {
-                        switchExtraSlotActiveImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, images[nextIdx].imageId, { silent: true });
-                    }
-                    swapActiveImage(nextIdx);
-                },
-            }));
-        } else {
-            midGroup.style.display = 'none';
+            let wrap;
+            if (existingEl && existingEl.classList.contains('ccore-inline-image-wrap')) {
+                patchExtraImageWrap(existingEl, mDoc, ctx);
+                wrap = existingEl;
+            } else {
+                if (existingEl) existingEl.remove();
+                wrap = buildExtraImageWrap(mDoc, doc, ctx);
+            }
+            ensureExtraMountedAtAnchor(wrap, mEl, located, afterCursors);
         }
-        bottomBar.appendChild(midGroup);
 
-        const rightGroup = mDoc.createElement('div');
-        rightGroup.className = 'ccore-img-bar-group';
-        if (!readOnly) {
-            const regenIcon = runtime.status === 'generating'
-                ? 'fa-solid fa-spinner fa-spin'
-                : (runtime.status === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-play');
-            const regenBtn = buildCcPillButton(mDoc, {
-                iconClass: regenIcon,
-                title: runtime.status === 'generating'
-                    ? '正在生图（点击中止）'
-                    : (runtime.status === 'error' ? `生图失败（点击重试）：${runtime.error}` : '再生成 1 张追加到此槽位'),
-                className: runtime.status === 'error' ? 'danger' : '',
-                onClick: () => {
-                    if (runtime.status === 'generating') {
-                        abortExtraSlotGeneration(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-                    } else {
-                        generateExtraSlotImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId);
-                    }
-                },
-            });
-            regenBtn.setAttribute('data-act', 'regen');
-            if (runtime.status === 'error') regenBtn.setAttribute('data-state', 'error');
-            rightGroup.appendChild(regenBtn);
-
-            const editBtn = buildCcPillButton(mDoc, {
-                iconClass: 'fa-solid fa-pen-to-square',
-                title: '编辑配图槽位',
-                onClick: () => {
-                    openImageSlotEditor({
-                        mesId,
-                        outerSwipeId,
-                        planSwipeId,
-                        slotId: slot.slotId,
-                        extraTarget: buildExtraTarget(),
-                        hostDoc: doc,
-                    });
-                },
-            });
-            editBtn.setAttribute('data-act', 'edit');
-            rightGroup.appendChild(editBtn);
-
-            const delBtn = buildCcPillButton(mDoc, {
-                iconClass: 'fa-solid fa-trash-can',
-                title: '删除当前这张图片',
-                className: 'danger',
-                onClick: async () => {
-                    const ok = await confirmWithDialog(doc, {
-                        title: '删除当前图片',
-                        message: `确定删除番外槽位 ${escapeHtml(slot.slotId)} 的这张图片？`,
-                        confirmText: '删除',
-                    });
-                    if (!ok) return;
-                    await deleteExtraSlotSingleImage(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slot.slotId, currentImg.imageId);
-                    onRefresh?.();
-                },
-            });
-            delBtn.setAttribute('data-act', 'delete');
-            rightGroup.appendChild(delBtn);
-        }
-        bottomBar.appendChild(rightGroup);
-        wrap.appendChild(bottomBar);
-
-        mountCardAtAnchor(wrap, mEl, locatedRef, afterCursors);
-        }
+        existingBySlot.forEach(el => el.remove());
     }
 }

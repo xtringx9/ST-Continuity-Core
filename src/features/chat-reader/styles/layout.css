@@ -1966,6 +1966,11 @@
     word-break: break-word;
 }
 
+.ccore-article svg {
+    max-width: 100%;
+    height: auto;
+}
+
 /* 多版本楼层：展开后的版本按钮（附首句摘要） */
 .extras-toc-group {
     display: flex;

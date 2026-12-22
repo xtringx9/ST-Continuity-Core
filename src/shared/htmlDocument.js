@@ -23,128 +23,26 @@
 import { DOMPurify } from '../../../../../../lib.js';
 import { isExternalMediaAllowed } from '../../../../../chats.js';
 import { debugLog } from '../utils/logger.js';
+import {
+    looksLikeHtmlDocument,
+    splitHtmlDocument,
+    splitHtmlDocuments,
+} from './htmlDocumentCore.js';
+
+export { looksLikeHtmlDocument, splitHtmlDocument, splitHtmlDocuments };
 
 const LOG_TAG = '[HtmlDocument]';
 
-/** 整页文档判定（也用于围栏块内容） */
-export function looksLikeHtmlDocument(text) {
-    const t = String(text || '').trim();
-    if (!t) return false;
-    if (/^<!doctype\s+html/i.test(t)) return true;
-    if (/<html[\s>]/i.test(t)) return true;
-    return /<head[\s>]/i.test(t) && /<body[\s>]/i.test(t);
-}
-
-/** 文档完整性：有 </html>，或 <body> 与 </body> 成对。用来识别"被 ``` 提前截断"的半个文档 */
-function isCompleteDocument(text) {
-    const t = String(text || '');
-    return /<\/html\s*>/i.test(t) || (/<body[\s>]/i.test(t) && /<\/body\s*>/i.test(t));
-}
-
-/** 只丢掉"孤零零一行围栏标记"（围栏没配对时残留在前后文里的 ```），不碰真正的代码块 */
-function dropLoneFence(text) {
-    const t = String(text || '').trim();
-    return /^(?:```|~~~)[^\n]*$/.test(t) ? '' : t;
-}
-
-/**
- * 把生成内容切成「前置文字 / 整页文档 / 后置文字」三段。
- * 前后文字（模型的说明、"以下是小剧场"之类）不会被吞掉，调用方按原顺序分别渲染。
- * @param {string} text 已过 filters 的原文
- * @returns {{before:string, doc:string, after:string}|null} 没有整页文档时返回 null
- */
-export function splitHtmlDocument(text) {
-    // 统一换行：模型输出常有 CRLF(\r\n)，围栏/行首匹配都按 \n 来，先归一
-    const raw = String(text || '').replace(/\r\n?/g, '\n');
-    if (!raw.trim()) return null;
-
-    // 1) 围栏块优先：枚举「开围栏 × 闭合围栏」候选，挑最像"文档本体"的那个区间。
-    //    不能只取第一个闭合围栏：页面正文里若自带 ``` 代码块，会被误当成外层闭合而截断半个文档；
-    //    也不能只取第一个开围栏：前面若还有别的代码块，会把它的内容一起卷进来。
-    //    取舍规则：文档起点在区间内的偏移最小（最好就是 0），同等偏移取区间最短的那个。
-    const candidates = [];
-    const openRe = /(?:^|\n)(?:```|~~~)[^\n]*\n/g;
-    let open;
-    while ((open = openRe.exec(raw)) !== null) {
-        const bodyStart = open.index + open[0].length;
-        const closeRe = /(?:^|\n)(?:```|~~~)[ \t]*(?=\n|$)/g;
-        closeRe.lastIndex = bodyStart;
-        let close;
-        while ((close = closeRe.exec(raw)) !== null) {
-            const body = raw.slice(bodyStart, close.index);
-            if (!looksLikeHtmlDocument(body) || !isCompleteDocument(body)) continue;
-            const lead = body.search(/<!doctype\s+html|<html[\s>]/i);
-            candidates.push({
-                openIndex: open.index,
-                openLength: open[0].length,
-                closeIndex: close.index,
-                closeLength: close[0].length,
-                body,
-                lead: lead < 0 ? 0 : lead,
-            });
-        }
-    }
-    if (candidates.length > 0) {
-        candidates.sort((a, b) => (a.lead - b.lead) || (a.body.length - b.body.length));
-        const best = candidates[0];
-        let body = raw.slice(best.openIndex + best.openLength, best.closeIndex);
-        let before = raw.slice(0, best.openIndex);
-        let after = raw.slice(best.closeIndex + best.closeLength);
-
-        // 候选区间里可能混着前置的代码块/说明：把文档起点之前的内容挪回 before，
-        // 把 </html> 之后的内容挪到 after，否则它们会当作文本跑进页面正文里。
-        const docStartInBody = body.search(/<!doctype\s+html|<html[\s>]/i);
-        if (docStartInBody > 0) {
-            before += (before ? '\n' : '') + body.slice(0, docStartInBody);
-            body = body.slice(docStartInBody);
-        }
-        const htmlEnd = /<\/html\s*>/i.exec(body);
-        if (htmlEnd) {
-            const end = htmlEnd.index + htmlEnd[0].length;
-            if (end < body.length) {
-                after = body.slice(end) + (after ? '\n' : '') + after;
-                body = body.slice(0, end);
-            }
-        }
-
-        return {
-            before: dropLoneFence(before),
-            doc: body.trim(),
-            after: dropLoneFence(after),
-        };
-    }
-
-    // 2) 裸文档：从 <!DOCTYPE / <html 的起点切开，最后出现的 </html> 收尾
-    const startMatch = /<!doctype\s+html[^>]*>|<html[\s>]/i.exec(raw);
-    if (!startMatch) return null;
-    const docStart = startMatch.index;
-    let docEnd = raw.length;
-    const endRe = /<\/html\s*>/gi;
-    let endMatch;
-    while ((endMatch = endRe.exec(raw)) !== null) docEnd = endMatch.index + endMatch[0].length;
-
-    const doc = raw.slice(docStart, docEnd).trim();
-    if (!looksLikeHtmlDocument(doc)) return null;
-    // 没有 doctype 时要求有闭合证据，避免正文里只是"提到了 <html> 标签"就被当成整页
-    if (!/^<!doctype/i.test(doc) && !/<\/html\s*>/i.test(doc)) {
-        debugLog(LOG_TAG, '疑似提到 <html> 但缺少 </html> 闭合，按普通文本处理');
-        return null;
-    }
-    return {
-        before: dropLoneFence(raw.slice(0, docStart)),
-        doc,
-        after: dropLoneFence(raw.slice(docEnd)),
-    };
-}
-
 /** 片段消毒配置：
  *  - MESSAGE_SANITIZE:false 关闭 ST 的 class → custom-* 改名（整页 CSS 用原类名）
+ *  - USE_PROFILES 开启 HTML / SVG / SVG Filters 支持
  *  - CCORE_DOC_SANITIZE:true 是自定义标记，配合下方 hook 放行内联事件处理器（onclick 等） */
 const DOC_SANITIZE_CONFIG = {
     RETURN_DOM: false,
     RETURN_DOM_FRAGMENT: false,
     RETURN_TRUSTED_TYPE: false,
     MESSAGE_SANITIZE: false,
+    USE_PROFILES: { html: true, svg: true, svgFilters: true },
     CCORE_DOC_SANITIZE: true,
 };
 
@@ -287,7 +185,7 @@ function makeExtraImageBridgeScript(docId) {
     var CARD_ATTR = 'data-ccore-extra-img-card';
     var BLOCK_LEAF = { P:1, BLOCKQUOTE:1, PRE:1, H1:1, H2:1, H3:1, H4:1, H5:1, H6:1, LI:1, FIGURE:1, TABLE:1 };
     var BLOCK_CONT = { DIV:1, SECTION:1, ARTICLE:1, ASIDE:1, MAIN:1, HEADER:1, FOOTER:1, NAV:1, UL:1, OL:1, DETAILS:1 };
-    var SKIP_TAGS = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1 };
+    var SKIP_TAGS = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, SVG:1 };
     var lastSlots = [];
     var lastDisplay = null;
     var dataUrlMap = {};
@@ -427,24 +325,257 @@ function makeExtraImageBridgeScript(docId) {
         b.addEventListener('click', function (ev) { ev.stopPropagation(); onClick(); });
         return b;
     }
+    function notifyHeight() {
+        if (typeof window.__ccDocNotifyHeight === 'function') {
+            window.__ccDocNotifyHeight();
+        }
+    }
+    function scheduleNotifyHeight() {
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function () { notifyHeight(); });
+        } else {
+            setTimeout(notifyHeight, 16);
+        }
+    }
+    // 锁旧高度 + 预加载解码后再无感替换 src，彻底杜绝切图闪屏和重生高度塌陷
+    function swapImgSmooth(wrap, img, slotId, imageId, url) {
+        if (!wrap || !img || !url) return;
+        var key = slotId + ':' + imageId;
+        var curId = img.getAttribute('data-img-id') || '';
+        if (curId === imageId && img.complete && img.naturalWidth > 0 && img.src === url) {
+            return;
+        }
+        var tok = (wrap.__ccSwapTok || 0) + 1;
+        wrap.__ccSwapTok = tok;
+        var prevH = wrap.getBoundingClientRect ? wrap.getBoundingClientRect().height : 0;
+        if (prevH > 0) wrap.style.minHeight = Math.round(prevH) + 'px';
+
+        var apply = function () {
+            if (wrap.__ccSwapTok !== tok) return;
+            img.decoding = 'sync';
+            img.src = url;
+            img.setAttribute('data-img-id', imageId);
+            var release = function () {
+                if (wrap.__ccSwapTok !== tok) return;
+                wrap.style.minHeight = '';
+                notifyHeight();
+            };
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(release);
+            } else {
+                setTimeout(release, 16);
+            }
+        };
+
+        var loader = new Image();
+        loader.src = url;
+        if (typeof loader.decode === 'function') {
+            loader.decode().then(apply).catch(function () {
+                if (wrap.__ccSwapTok !== tok) return;
+                if (loader.complete && loader.naturalWidth > 0) {
+                    apply();
+                } else if (!requestedDataUrl[key]) {
+                    requestedDataUrl[key] = true;
+                    post({ __ccore: 'ccExtraImgNeedDataUrl', slotId: slotId, imageId: imageId });
+                } else {
+                    wrap.style.minHeight = '';
+                }
+            });
+        } else {
+            loader.onload = apply;
+            loader.onerror = function () {
+                if (wrap.__ccSwapTok !== tok) return;
+                if (!requestedDataUrl[key]) {
+                    requestedDataUrl[key] = true;
+                    post({ __ccore: 'ccExtraImgNeedDataUrl', slotId: slotId, imageId: imageId });
+                } else {
+                    wrap.style.minHeight = '';
+                }
+            };
+        }
+    }
+    function ensureMounted(el, loc, afterCursors) {
+        if (loc.para && loc.para.el && loc.para.el.parentNode) {
+            if (loc.at === 'before') {
+                var pEl = loc.para.el;
+                if (el.parentNode !== pEl.parentNode || el.nextSibling !== pEl) {
+                    pEl.parentNode.insertBefore(el, pEl);
+                }
+            } else {
+                var ck = loc.para.index + ':after';
+                var ref = afterCursors[ck] && document.body.contains(afterCursors[ck]) ? afterCursors[ck] : loc.para.el;
+                if (el.parentNode !== ref.parentNode || el !== ref.nextSibling) {
+                    ref.parentNode.insertBefore(el, ref.nextSibling);
+                }
+                afterCursors[ck] = el;
+            }
+        } else if (el.parentNode !== document.body || el.nextSibling !== null) {
+            document.body.appendChild(el);
+        }
+    }
+    function patchCardBars(el, s) {
+        el.__ccSlot = s;
+        el.classList.toggle('gen', s.status === 'generating');
+        el.classList.toggle('err', s.status === 'error');
+        var imgInfo = s.activeImage;
+        var getCurImgId = function () {
+            var cs = el.__ccSlot;
+            return (cs && cs.activeImage && cs.activeImage.imageId) || '';
+        };
+        var top = el.querySelector('.ccore-xb-top');
+        if (!top) {
+            top = document.createElement('div');
+            top.className = 'ccore-xb-top';
+            top.appendChild(mkBtn('⤢', '查看大图', '', function () { post({ action: 'zoom', slotId: s.slotId, imageId: getCurImgId() }); }));
+            el.appendChild(top);
+        }
+        var bot = el.querySelector('.ccore-xb-bottom');
+        if (!bot) {
+            bot = document.createElement('div');
+            bot.className = 'ccore-xb-bottom';
+            el.appendChild(bot);
+        }
+        var gL = bot.querySelector('[data-grp="left"]');
+        if (!gL) {
+            gL = document.createElement('div');
+            gL.className = 'ccore-xb-grp';
+            gL.setAttribute('data-grp', 'left');
+            var fb = mkBtn('', '', '', function () { post({ action: 'fav', slotId: s.slotId, imageId: getCurImgId() }); });
+            fb.setAttribute('data-act', 'fav');
+            gL.appendChild(fb);
+            bot.appendChild(gL);
+        }
+        var favBtn = gL.querySelector('[data-act="fav"]');
+        if (favBtn) {
+            favBtn.textContent = s.favorited ? '♥' : '♡';
+            favBtn.title = s.favorited ? '取消收藏' : '收藏';
+            favBtn.classList.toggle('fav-on', Boolean(s.favorited));
+        }
+
+        var gM = bot.querySelector('[data-grp="mid"]');
+        if (!gM) {
+            gM = document.createElement('div');
+            gM.className = 'ccore-xb-grp';
+            gM.setAttribute('data-grp', 'mid');
+            bot.appendChild(gM);
+        }
+        if (s.totalImages > 1) {
+            if (!gM.querySelector('[data-act="prev"]')) {
+                gM.innerHTML = '';
+                var prevB = mkBtn('‹', '上一张', '', function () { post({ action: 'prev', slotId: s.slotId }); });
+                prevB.setAttribute('data-act', 'prev');
+                var cntEl = document.createElement('span');
+                cntEl.className = 'ccore-xb-cnt';
+                cntEl.setAttribute('data-act', 'cnt');
+                var nextB = mkBtn('›', '下一张', '', function () { post({ action: 'next', slotId: s.slotId }); });
+                nextB.setAttribute('data-act', 'next');
+                gM.appendChild(prevB);
+                gM.appendChild(cntEl);
+                gM.appendChild(nextB);
+            }
+            var cnt = gM.querySelector('[data-act="cnt"]');
+            if (cnt) cnt.textContent = (s.activeIndex + 1) + '/' + s.totalImages;
+            gM.style.display = '';
+        } else {
+            gM.style.display = 'none';
+        }
+
+        var gR = bot.querySelector('[data-grp="right"]');
+        if (!gR) {
+            gR = document.createElement('div');
+            gR.className = 'ccore-xb-grp';
+            gR.setAttribute('data-grp', 'right');
+            bot.appendChild(gR);
+        }
+        if (s.readOnly) {
+            gR.innerHTML = '';
+            return;
+        }
+        var actBtn = gR.querySelector('[data-act="gen"]');
+        if (!actBtn) {
+            actBtn = mkBtn('', '', '', function () {
+                var cs = el.__ccSlot;
+                post({ action: cs && cs.status === 'generating' ? 'abort' : 'generate', slotId: s.slotId });
+            });
+            actBtn.setAttribute('data-act', 'gen');
+            gR.appendChild(actBtn);
+        }
+        if (s.status === 'generating') {
+            actBtn.textContent = '…';
+            actBtn.title = s.progressText || '点击中止';
+            actBtn.className = 'ccore-xb-btn';
+        } else if (s.status === 'error') {
+            actBtn.textContent = '⚠';
+            actBtn.title = s.error || '重试';
+            actBtn.className = 'ccore-xb-btn danger';
+        } else {
+            actBtn.textContent = '▶';
+            actBtn.title = '再生成1张';
+            actBtn.className = 'ccore-xb-btn';
+        }
+        if (!gR.querySelector('[data-act="edit"]')) {
+            var eb = mkBtn('✎', '编辑槽位', '', function () { post({ action: 'edit', slotId: s.slotId }); });
+            eb.setAttribute('data-act', 'edit');
+            gR.appendChild(eb);
+        }
+        if (!gR.querySelector('[data-act="delete"]')) {
+            var db = mkBtn('🗑', '删除当前图片', 'danger', function () { post({ action: 'delete', slotId: s.slotId, imageId: getCurImgId() }); });
+            db.setAttribute('data-act', 'delete');
+            gR.appendChild(db);
+        }
+        if (imgInfo) {
+            var img = el.querySelector('img.ccore-xb-img');
+            var imgKey = s.slotId + ':' + imgInfo.imageId;
+            var targetUrl = dataUrlMap[imgKey] || imgInfo.url;
+            if (img) {
+                var curImgId = img.getAttribute('data-img-id') || '';
+                if (!curImgId) {
+                    img.setAttribute('data-img-id', imgInfo.imageId);
+                    img.src = targetUrl;
+                } else if (curImgId !== imgInfo.imageId || (dataUrlMap[imgKey] && img.src !== dataUrlMap[imgKey])) {
+                    swapImgSmooth(el, img, s.slotId, imgInfo.imageId, targetUrl);
+                }
+            }
+        }
+    }
     function renderAll() {
         if (!document.body) return;
         isMounting = true;
         try {
             ensureStyle();
+            var existingBySlot = {};
             var old = document.body.querySelectorAll('[' + CARD_ATTR + '="1"]');
-            for (var o = 0; o < old.length; o++) old[o].remove();
-            if (!lastSlots || !lastSlots.length) return;
+            for (var o = 0; o < old.length; o++) {
+                var oldEl = old[o];
+                var osid = oldEl.getAttribute('data-slot-id');
+                if (osid && !existingBySlot[osid]) {
+                    existingBySlot[osid] = oldEl;
+                } else {
+                    oldEl.remove();
+                }
+            }
+            if (!lastSlots || !lastSlots.length) {
+                for (var rem in existingBySlot) {
+                    if (Object.prototype.hasOwnProperty.call(existingBySlot, rem)) existingBySlot[rem].remove();
+                }
+                scheduleNotifyHeight();
+                return;
+            }
             var paras = extractParas(document.body);
             var afterCursors = {};
             for (var i = 0; i < lastSlots.length; i++) {
                 var s = lastSlots[i];
                 var loc = locate(paras, s.anchor);
+                var existing = existingBySlot[s.slotId];
+                if (existing) delete existingBySlot[s.slotId];
                 var el;
                 if (!s.activeImage) {
+                    if (existing) existing.remove();
                     if (s.readOnly) continue;
                     el = document.createElement('div');
                     el.className = 'ccore-xb-pill';
+                    el.setAttribute(CARD_ATTR, '1');
+                    el.setAttribute('data-slot-id', s.slotId);
                     if (s.status === 'generating') {
                         el.appendChild(mkBtn(s.progressText || '生成中…', '点击中止', '', function (slotId) { return function () { post({ action: 'abort', slotId: slotId }); }; }(s.slotId)));
                     } else if (s.status === 'error') {
@@ -453,16 +584,24 @@ function makeExtraImageBridgeScript(docId) {
                         el.appendChild(mkBtn('🖼 生成', '生成配图：' + (s.desc || s.slotId), '', function (slotId) { return function () { post({ action: 'generate', slotId: slotId }); }; }(s.slotId)));
                     }
                     el.appendChild(mkBtn('✎ 编辑', '编辑配图槽位', '', function (slotId) { return function () { post({ action: 'edit', slotId: slotId }); }; }(s.slotId)));
+                } else if (existing && existing.classList.contains('ccore-xb-wrap')) {
+                    el = existing;
+                    patchCardBars(el, s);
                 } else {
+                    if (existing) existing.remove();
                     var imgInfo = s.activeImage;
                     el = document.createElement('div');
-                    el.className = 'ccore-xb-wrap' + (s.status === 'generating' ? ' gen' : '') + (s.status === 'error' ? ' err' : '');
+                    el.className = 'ccore-xb-wrap';
+                    el.setAttribute(CARD_ATTR, '1');
+                    el.setAttribute('data-slot-id', s.slotId);
                     var img = document.createElement('img');
                     img.className = 'ccore-xb-img';
                     img.decoding = 'async';
                     img.alt = s.desc || s.slotId;
                     var imgKey = s.slotId + ':' + imgInfo.imageId;
+                    img.setAttribute('data-img-id', imgInfo.imageId);
                     img.src = dataUrlMap[imgKey] || imgInfo.url;
+                    img.addEventListener('load', scheduleNotifyHeight);
                     img.addEventListener('error', (function (slotId, imageId, key) {
                         return function () {
                             if (requestedDataUrl[key]) return;
@@ -472,73 +611,33 @@ function makeExtraImageBridgeScript(docId) {
                     })(s.slotId, imgInfo.imageId, imgKey));
                     img.addEventListener('click', (function (w) { return function () { w.classList.toggle('open'); }; })(el));
                     el.appendChild(img);
-
-                    var top = document.createElement('div');
-                    top.className = 'ccore-xb-top';
-                    top.appendChild(mkBtn('⤢', '查看大图', '', (function (slotId, imageId) { return function () { post({ action: 'zoom', slotId: slotId, imageId: imageId }); }; })(s.slotId, imgInfo.imageId)));
-                    el.appendChild(top);
-
-                    var bot = document.createElement('div');
-                    bot.className = 'ccore-xb-bottom';
-                    var gL = document.createElement('div'); gL.className = 'ccore-xb-grp';
-                    var favBtn = mkBtn(s.favorited ? '♥' : '♡', s.favorited ? '取消收藏' : '收藏', s.favorited ? 'fav-on' : '', (function (slotId, imageId) { return function () { post({ action: 'fav', slotId: slotId, imageId: imageId }); }; })(s.slotId, imgInfo.imageId));
-                    favBtn.setAttribute('data-act', 'fav');
-                    gL.appendChild(favBtn);
-                    bot.appendChild(gL);
-
-                    var gM = document.createElement('div'); gM.className = 'ccore-xb-grp';
-                    if (s.totalImages > 1) {
-                        gM.appendChild(mkBtn('‹', '上一张', '', (function (slotId) { return function () { post({ action: 'prev', slotId: slotId }); }; })(s.slotId)));
-                        var cnt = document.createElement('span'); cnt.className = 'ccore-xb-cnt';
-                        cnt.setAttribute('data-act', 'cnt');
-                        cnt.textContent = (s.activeIndex + 1) + '/' + s.totalImages;
-                        gM.appendChild(cnt);
-                        gM.appendChild(mkBtn('›', '下一张', '', (function (slotId) { return function () { post({ action: 'next', slotId: slotId }); }; })(s.slotId)));
-                    }
-                    bot.appendChild(gM);
-
-                    var gR = document.createElement('div'); gR.className = 'ccore-xb-grp';
-                    if (!s.readOnly) {
-                        if (s.status === 'generating') {
-                            gR.appendChild(mkBtn('…', '点击中止', '', (function (slotId) { return function () { post({ action: 'abort', slotId: slotId }); }; })(s.slotId)));
-                        } else {
-                            gR.appendChild(mkBtn(s.status === 'error' ? '⚠' : '▶', s.status === 'error' ? (s.error || '重试') : '再生成1张', s.status === 'error' ? 'danger' : '', (function (slotId) { return function () { post({ action: 'generate', slotId: slotId }); }; })(s.slotId)));
-                        }
-                        gR.appendChild(mkBtn('✎', '编辑槽位', '', (function (slotId) { return function () { post({ action: 'edit', slotId: slotId }); }; })(s.slotId)));
-                        gR.appendChild(mkBtn('🗑', '删除当前图片', 'danger', (function (slotId, imageId) { return function () { post({ action: 'delete', slotId: slotId, imageId: imageId }); }; })(s.slotId, imgInfo.imageId)));
-                    }
-                    bot.appendChild(gR);
-                    el.appendChild(bot);
+                    patchCardBars(el, s);
                 }
-                el.setAttribute(CARD_ATTR, '1');
-                el.setAttribute('data-slot-id', s.slotId);
-                if (loc.para && loc.para.el && loc.para.el.parentNode) {
-                    if (loc.at === 'before') {
-                        loc.para.el.parentNode.insertBefore(el, loc.para.el);
-                    } else {
-                        var ck = loc.para.index + ':after';
-                        var ref = afterCursors[ck] && document.body.contains(afterCursors[ck]) ? afterCursors[ck] : loc.para.el;
-                        ref.parentNode.insertBefore(el, ref.nextSibling);
-                        afterCursors[ck] = el;
-                    }
-                } else {
-                    document.body.appendChild(el);
-                }
+                ensureMounted(el, loc, afterCursors);
             }
-            if (typeof window.__ccDocNotifyHeight === 'function') {
-                setTimeout(window.__ccDocNotifyHeight, 20);
+            for (var stale in existingBySlot) {
+                if (Object.prototype.hasOwnProperty.call(existingBySlot, stale)) existingBySlot[stale].remove();
             }
+            scheduleNotifyHeight();
         } finally {
             isMounting = false;
         }
     }
-    // 切图：原地换图（先加载目标图，解码完成后再替换 src），避免整卡重建导致闪动/高度跳动
-    var switchToken = 0;
+    // 切图：原地无感换图（锁旧高度 + 解码完成后再替换 src），避免闪动/高度跳动
     function switchInPlace(d) {
         var wrap = document.querySelector('[' + CARD_ATTR + '="1"][data-slot-id="' + d.slotId + '"]');
         var img = wrap && wrap.querySelector('img.ccore-xb-img');
         if (!img) { scheduleRender(); return; }
+        if (wrap.__ccSlot && wrap.__ccSlot.activeImage) {
+            wrap.__ccSlot = Object.assign({}, wrap.__ccSlot, {
+                activeIndex: typeof d.activeIndex === 'number' ? d.activeIndex : wrap.__ccSlot.activeIndex,
+                totalImages: d.totalImages || wrap.__ccSlot.totalImages,
+                favorited: typeof d.favorited === 'boolean' ? d.favorited : wrap.__ccSlot.favorited,
+                activeImage: Object.assign({}, wrap.__ccSlot.activeImage, { imageId: d.imageId, url: d.url }),
+            });
+        }
         var key = d.slotId + ':' + d.imageId;
+        if (d.url && /^data:/i.test(d.url)) dataUrlMap[key] = d.url;
         var url = dataUrlMap[key] || d.url;
         var cnt = wrap.querySelector('[data-act="cnt"]');
         if (cnt && typeof d.activeIndex === 'number' && d.totalImages) {
@@ -548,25 +647,9 @@ function makeExtraImageBridgeScript(docId) {
         if (favBtn) {
             favBtn.textContent = d.favorited ? '♥' : '♡';
             favBtn.title = d.favorited ? '取消收藏' : '收藏';
-            if (d.favorited) favBtn.classList.add('fav-on');
-            else favBtn.classList.remove('fav-on');
+            favBtn.classList.toggle('fav-on', Boolean(d.favorited));
         }
-        var token = ++switchToken;
-        var loader = new Image();
-        loader.src = url;
-        var apply = function () {
-            if (token !== switchToken) return;
-            img.src = url;
-        };
-        if (typeof loader.decode === 'function') {
-            loader.decode().then(apply).catch(function () {
-                if (loader.complete && loader.naturalWidth > 0) apply();
-                else { loader.onload = apply; loader.onerror = apply; }
-            });
-        } else {
-            loader.onload = apply;
-            loader.onerror = apply;
-        }
+        swapImgSmooth(wrap, img, d.slotId, d.imageId, url);
     }
     function scheduleRender() {
         if (isMounting || !lastSlots || !lastSlots.length) return;
@@ -583,8 +666,12 @@ function makeExtraImageBridgeScript(docId) {
         } else if (d.__ccore === 'ccExtraImgDataUrl' && d.slotId && d.imageId && d.dataUrl) {
             var k = d.slotId + ':' + d.imageId;
             dataUrlMap[k] = d.dataUrl;
-            var imgs = document.querySelectorAll('[' + CARD_ATTR + '="1"][data-slot-id="' + d.slotId + '"] img.ccore-xb-img');
-            for (var i = 0; i < imgs.length; i++) imgs[i].src = d.dataUrl;
+            var wraps = document.querySelectorAll('[' + CARD_ATTR + '="1"][data-slot-id="' + d.slotId + '"]');
+            for (var i = 0; i < wraps.length; i++) {
+                var w = wraps[i];
+                var im = w.querySelector('img.ccore-xb-img');
+                if (im) swapImgSmooth(w, im, d.slotId, d.imageId, d.dataUrl);
+            }
         } else if (d.__ccore === 'ccExtraImgSwitch' && d.slotId && d.imageId) {
             switchInPlace(d);
         }
@@ -604,6 +691,19 @@ function makeExtraImageBridgeScript(docId) {
             }
         }).observe(document.body, { childList: true, subtree: true });
     }
+    // 双击沙盒内大尺寸 <svg> 图表时，通知外层打开统一可缩放/平移的 SVG 全屏灯箱
+    document.addEventListener('dblclick', function (ev) {
+        var t = ev && ev.target;
+        var svg = t && t.closest ? t.closest('svg') : null;
+        if (!svg || svg.closest('button')) return;
+        var r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
+        if (r && r.width < 100 && r.height < 100) return;
+        try {
+            if (window.parent && window.parent.postMessage) {
+                window.parent.postMessage({ __ccore: 'ccExtraSvgZoom', id: DOC_ID, svgHtml: svg.outerHTML }, '*');
+            }
+        } catch (e) {}
+    });
     function ready() { post({ __ccore: 'ccDocReady' }); }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
     else ready();
@@ -713,5 +813,6 @@ export function buildDocumentIframe(rawHtml) {
     // 固定成某个 vh 值反而会多出一点外层滚动条
     const vhAttr = usesViewportHeight ? ' data-doc-vh="1"' : '';
     const vhStyle = usesViewportHeight ? ' style="height:100%"' : '';
-    return `<iframe class="ccore-gen-doc" sandbox="${DOC_SANDBOX_TOKEN}" frameborder="0" data-doc-id="${docId}"${vhAttr}${vhStyle} srcdoc="${srcdoc}"></iframe>`;
+    const wrapClass = usesViewportHeight ? 'ccore-doc-frame-wrap is-vh-doc' : 'ccore-doc-frame-wrap';
+    return `<div class="${wrapClass}"><iframe class="ccore-gen-doc" sandbox="${DOC_SANDBOX_TOKEN}" frameborder="0" data-doc-id="${docId}"${vhAttr}${vhStyle} srcdoc="${srcdoc}"></iframe></div>`;
 }
