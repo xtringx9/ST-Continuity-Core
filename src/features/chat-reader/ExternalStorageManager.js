@@ -100,6 +100,65 @@ function isSameAsLiveChat(charName, chatName) {
     return Boolean(curChar && curChat && charName === curChar && stripJsonl(chatName) === curChat);
 }
 
+const chatHeaderPeekCache = new Map();
+
+function getChatIdHash(chatMetadata) {
+    return String(chatMetadata?.chat_id_hash ?? '').trim();
+}
+
+function invalidateChatHeaderCache(charName, chatName) {
+    const c = String(charName || '').trim();
+    const n = stripJsonl(chatName);
+    if (c && n) chatHeaderPeekCache.delete(`${c}::${n}`);
+}
+
+async function getCachedChatHeaderInfo(charObj, chatName, { force = false } = {}) {
+    const cleanChar = String(charObj?.name || '').trim();
+    const cleanChat = stripJsonl(chatName);
+    if (!cleanChar || !cleanChat) {
+        return { ok: false, chatIdHash: '', fid: '', reason: '缺少角色或聊天名' };
+    }
+    if (isSameAsLiveChat(cleanChar, cleanChat)) {
+        const liveMeta = getContext?.()?.chatMetadata || chat_metadata || {};
+        return {
+            ok: true,
+            chatIdHash: getChatIdHash(liveMeta),
+            fid: getExternalChatPointer(liveMeta)?.fid || '',
+            reason: '',
+        };
+    }
+    const key = `${cleanChar}::${cleanChat}`;
+    if (!force && chatHeaderPeekCache.has(key)) {
+        return chatHeaderPeekCache.get(key);
+    }
+    const res = await peekChatMetadataFast(charObj, cleanChat);
+    const info = {
+        ok: Boolean(res.ok),
+        chatIdHash: res.ok ? getChatIdHash(res.chatMetadata) : '',
+        fid: res.ok ? (getExternalChatPointer(res.chatMetadata)?.fid || '') : '',
+        reason: res.reason || '',
+    };
+    if (res.ok) {
+        chatHeaderPeekCache.set(key, info);
+    }
+    return info;
+}
+
+function getPeekedHeaderSync(charObj, chatName) {
+    const cleanChar = String(charObj?.name || '').trim();
+    const cleanChat = stripJsonl(chatName);
+    if (!cleanChar || !cleanChat) return null;
+    if (isSameAsLiveChat(cleanChar, cleanChat)) {
+        const liveMeta = getContext?.()?.chatMetadata || chat_metadata || {};
+        return {
+            ok: true,
+            chatIdHash: getChatIdHash(liveMeta),
+            fid: getExternalChatPointer(liveMeta)?.fid || '',
+        };
+    }
+    return chatHeaderPeekCache.get(`${cleanChar}::${cleanChat}`) || null;
+}
+
 /** 流式读取 JSON，实时回报下载字节数（大聊天文件避免看起来像卡死没反应） */
 async function readJsonStreaming(resp, onDownloadProgress) {
     const total = Number(resp.headers.get('content-length') || 0);
@@ -600,6 +659,7 @@ async function onMigrateSingleClick() {
             await saveRawChat(sel.charObj, chatName, mc.strippedMeta, mc.strippedMessages);
             hooks?.invalidateChatFileCache?.(chatName, sel.charObj);
         }
+        invalidateChatHeaderCache(charName, chatName);
 
         renderInspectReport(mc.afterStats, { label: `${chatName}（迁移完成）` });
         if (reportEl) {
@@ -683,6 +743,7 @@ async function onInlineWriteBackClick() {
             await saveRawChat(sel.charObj, chatName, wb.inlineMeta, wb.inlineMessages);
             hooks?.invalidateChatFileCache?.(chatName, sel.charObj);
         }
+        invalidateChatHeaderCache(sel.charObj?.name || getCurrentChatDetails?.()?.characterName || '', chatName);
 
         const stats = analyzeChatStorageComposition(wb.inlineMessages, wb.inlineMeta?.chat_metadata || {});
         lastInspect = { charName: sel.charObj?.name || '', chatName: sel.chatName, isLive, stats };
@@ -743,44 +804,145 @@ function renderMergeControls() {
     if (mergePreviewBtn) mergePreviewBtn.disabled = busy;
 }
 
-function renderMergeBranchCheckboxes() {
+function renderMergeBranchCheckboxes(checkedSet = new Set()) {
     if (!mergeBaseSel || !mergeBranchesEl) return;
     const sel = getSel();
     const baseName = mergeBaseSel.value;
-    const items = (sel.charObj && Array.isArray(sel.chatList))
+    const baseInfo = getPeekedHeaderSync(sel.charObj, baseName);
+    const baseHash = baseInfo?.ok ? baseInfo.chatIdHash : '';
+    const checked = checkedSet instanceof Set ? checkedSet : new Set(Array.isArray(checkedSet) ? checkedSet : []);
+
+    const rawItems = (sel.charObj && Array.isArray(sel.chatList))
         ? sel.chatList.filter(c => {
             const n = stripJsonl(c?.file_name);
             return n && n !== baseName;
         })
         : [];
-    if (items.length === 0) {
+    if (rawItems.length === 0) {
         mergeBranchesEl.innerHTML = '<div class="cc-manage-section-note">无其他可选分支聊天。</div>';
         return;
     }
+
+    const enriched = rawItems.map(c => {
+        const name = stripJsonl(c?.file_name);
+        const info = getPeekedHeaderSync(sel.charObj, name);
+        const brHash = info?.ok ? info.chatIdHash : '';
+        let lineage = 'unscanned'; // 'same' | 'diff' | 'nohash' | 'unscanned'
+        if (info?.ok) {
+            if (baseHash && brHash) {
+                lineage = brHash === baseHash ? 'same' : 'diff';
+            } else if (!brHash) {
+                lineage = 'nohash';
+            }
+        }
+        return { c, name, info, brHash, lineage };
+    });
+
+    const sortRank = { same: 0, unscanned: 1, nohash: 1, diff: 2 };
+    enriched.sort((a, b) => sortRank[a.lineage] - sortRank[b.lineage]);
+
+    const badgeHtml = (lineage) => {
+        if (lineage === 'same') {
+            return '<span style="display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(16,185,129,0.16);color:#059669;border:1px solid rgba(16,185,129,0.35);">同源 fork</span>';
+        }
+        if (lineage === 'diff') {
+            return '<span style="display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(239,68,68,0.12);color:#dc2626;border:1px solid rgba(239,68,68,0.3);">非同源（禁止归并）</span>';
+        }
+        if (lineage === 'nohash') {
+            return '<span style="display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;background:rgba(107,114,128,0.14);color:#6b7280;border:1px solid rgba(107,114,128,0.3);">无 chat_id_hash</span>';
+        }
+        return '';
+    };
+
     mergeBranchesEl.innerHTML = `
-        <div style="display:flex;gap:6px;margin-bottom:4px;align-items:center;">
-            <button type="button" class="btn-secondary" data-storage-act="branch-all" style="padding:2px 8px;font-size:12px;">全选</button>
+        <div style="display:flex;gap:6px;margin-bottom:4px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" data-storage-act="branch-same-lineage" style="padding:2px 8px;font-size:12px;">自动筛选同源分支</button>
             <button type="button" class="btn-secondary" data-storage-act="branch-none" style="padding:2px 8px;font-size:12px;">全不选</button>
-            <span style="font-size:12px;color:var(--text-muted,#9ca3af);">请手动勾选有血缘关系的分支（默认不勾选以防误扫大量文件）</span>
+            <span style="font-size:12px;color:var(--text-muted,#9ca3af);">点击「自动筛选同源分支」将按 chat_id_hash 快速识别并勾选同源 fork；不同 chat_id_hash 的平行聊天会被自动拦截。</span>
         </div>
-        ${items.map(c => {
-            const n = stripJsonl(c?.file_name);
+        ${enriched.map(({ c, name, lineage }) => {
             const sizeLabel = c?.file_size ? ` (${c.file_size})` : '';
-            const label = `${isSameAsLiveChat(sel.charObj.name, n) ? '● ' : ''}${n}${sizeLabel}`;
+            const label = `${isSameAsLiveChat(sel.charObj.name, name) ? '● ' : ''}${name}${sizeLabel}`;
+            const isDiff = lineage === 'diff';
+            const isChecked = !isDiff && checked.has(name);
+            const titleAttr = isDiff ? ' title="chat_id_hash 与基准主线不一致，禁止归并"' : '';
+            const rowStyle = isDiff ? 'opacity:0.65;cursor:not-allowed;' : 'cursor:pointer;';
             return `
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;cursor:pointer;">
-                    <input type="checkbox" class="storage-branch-cb" value="${esc(n)}" />
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;${rowStyle}"${titleAttr}>
+                    <input type="checkbox" class="storage-branch-cb" value="${esc(name)}" ${isChecked ? 'checked' : ''} ${isDiff ? 'disabled' : ''} />
                     <span>${esc(label)}</span>
+                    ${badgeHtml(lineage)}
                 </label>
             `;
         }).join('')}
     `;
-    mergeBranchesEl.querySelector('[data-storage-act="branch-all"]')?.addEventListener('click', () => {
-        mergeBranchesEl.querySelectorAll('.storage-branch-cb').forEach(cb => { cb.checked = true; });
+    mergeBranchesEl.querySelector('[data-storage-act="branch-same-lineage"]')?.addEventListener('click', () => {
+        void onAutoSelectSameLineageClick();
     });
     mergeBranchesEl.querySelector('[data-storage-act="branch-none"]')?.addEventListener('click', () => {
-        mergeBranchesEl.querySelectorAll('.storage-branch-cb').forEach(cb => { cb.checked = false; });
+        mergeBranchesEl.querySelectorAll('.storage-branch-cb:not(:disabled)').forEach(cb => { cb.checked = false; });
     });
+}
+
+async function onAutoSelectSameLineageClick() {
+    if (busy || !hasCharChats() || !mergeBaseSel || !mergeBranchesEl) return;
+    const sel = getSel();
+    const baseName = mergeBaseSel.value;
+    if (!baseName) return;
+
+    const others = (sel.charObj && Array.isArray(sel.chatList))
+        ? sel.chatList.map(c => stripJsonl(c?.file_name)).filter(n => n && n !== baseName)
+        : [];
+    const closeToast = showProgressToast(`正在按 chat_id_hash 筛选同源分支…`);
+    progressStart({ delay: 0 });
+    setBusy(true, '正在快速读取各聊天文件头校验血缘…');
+    await nextFrame();
+    try {
+        const baseInfo = await getCachedChatHeaderInfo(sel.charObj, baseName);
+        if (!baseInfo.ok) {
+            showToast.error(`读取基准主线文件头失败：${baseInfo.reason || '未知错误'}`);
+            return;
+        }
+        const matchedSet = new Set();
+        let diffCount = 0;
+        let noHashCount = 0;
+        let failCount = 0;
+
+        for (let i = 0; i < others.length; i++) {
+            const name = others[i];
+            closeToast.update(`正在校验血缘 (${i + 1}/${others.length})：「${name}」…`);
+            const info = await getCachedChatHeaderInfo(sel.charObj, name);
+            if (!info.ok) {
+                failCount += 1;
+                continue;
+            }
+            if (!baseInfo.chatIdHash || !info.chatIdHash) {
+                noHashCount += 1;
+            } else if (info.chatIdHash === baseInfo.chatIdHash) {
+                matchedSet.add(name);
+            } else {
+                diffCount += 1;
+            }
+            if (i % 6 === 5) await nextFrame();
+        }
+
+        renderMergeBranchCheckboxes(matchedSet);
+        if (!baseInfo.chatIdHash) {
+            showToast.warning('基准主线缺少 chat_id_hash，无法自动判断同源分支，请手动核对勾选');
+        } else if (matchedSet.size > 0) {
+            showToast.success(`已自动勾选 ${matchedSet.size} 个同源 fork（拦截非同源 ${diffCount} 个${failCount ? `，读取失败 ${failCount} 个` : ''}）`);
+        } else {
+            showToast.info(`未发现与基准同源的 fork（非同源 ${diffCount} 个${noHashCount ? `，无 hash ${noHashCount} 个` : ''}）`);
+        }
+    } catch (err) {
+        errorLog(LOG_TAG, '筛选同源分支失败:', err);
+        showToast.error(`筛选同源分支失败：${err?.message || err}`);
+    } finally {
+        closeToast();
+        progressDone();
+        setBusy(false);
+        renderStatusHeader();
+    }
 }
 
 async function onMergePreviewClick() {
@@ -797,13 +959,52 @@ async function onMergePreviewClick() {
         return;
     }
 
-    const closeToast = showProgressToast(`正在读取基准主线「${baseName}」…`);
+    const closeToast = showProgressToast(`正在校验基准主线「${baseName}」chat_id_hash…`);
     if (mergePreviewBtn) mergePreviewBtn.textContent = '扫描中…';
-    if (mergeResultEl) mergeResultEl.innerHTML = `<div class="reader-loading">正在读取基准主线「${esc(baseName)}」…</div>`;
+    if (mergeResultEl) mergeResultEl.innerHTML = `<div class="reader-loading">正在快速校验所选分支的 chat_id_hash 血缘…</div>`;
     progressStart({ delay: 0 });
-    setBusy(true, '正在加载并计算 chainHash 公共历史…');
+    setBusy(true, '正在校验 chat_id_hash 并计算 chainHash 公共历史…');
     await nextFrame();
     try {
+        // 先流式只读文件头，在下载完整 .jsonl 前硬拦截非同源平行聊天
+        const baseInfo = await getCachedChatHeaderInfo(sel.charObj, baseName);
+        if (!baseInfo.ok) {
+            throw new Error(`读取基准主线文件头失败：${baseInfo.reason || '未知错误'}`);
+        }
+        const rejectedBranches = [];
+        const acceptedBranchNames = [];
+        const branchHashStatus = new Map();
+        for (let i = 0; i < branchNames.length; i++) {
+            const bName = branchNames[i];
+            closeToast.update(`正在校验血缘 (${i + 1}/${branchNames.length})：「${bName}」…`);
+            const brInfo = await getCachedChatHeaderInfo(sel.charObj, bName);
+            const brHash = brInfo.ok ? brInfo.chatIdHash : '';
+            if (baseInfo.chatIdHash && brHash && brHash !== baseInfo.chatIdHash) {
+                rejectedBranches.push({ chatName: bName, brHash, baseHash: baseInfo.chatIdHash });
+            } else {
+                acceptedBranchNames.push(bName);
+                branchHashStatus.set(bName, (baseInfo.chatIdHash && brHash && brHash === baseInfo.chatIdHash) ? 'same' : 'nohash');
+            }
+        }
+
+        renderMergeBranchCheckboxes(new Set(acceptedBranchNames));
+
+        if (acceptedBranchNames.length === 0) {
+            lastMergePreview = null;
+            if (mergeApplyBtn) mergeApplyBtn.disabled = true;
+            if (mergeResultEl) {
+                mergeResultEl.innerHTML = `<div class="cc-manage-section-note" style="border-left:3px solid #ef4444;padding-left:10px;">
+                    <b style="color:#dc2626;">已拦截全部所选聊天（chat_id_hash 与基准主线不一致）</b><br>
+                    基准「${esc(baseName)}」hash：<code>${esc(baseInfo.chatIdHash)}</code>
+                    <div style="margin-top:4px;font-size:12px;">
+                        ${rejectedBranches.map(r => `• ${esc(r.chatName)}（hash：<code>${esc(r.brHash)}</code>）`).join('<br>')}
+                    </div>
+                </div>`;
+            }
+            showToast.warning('所选聊天与基准 chat_id_hash 不一致，已拦截归并');
+            return;
+        }
+
         const loadOne = async (name, labelPrefix) => {
             const isLive = isSameAsLiveChat(sel.charObj.name, name);
             if (isLive) {
@@ -834,20 +1035,20 @@ async function onMergePreviewClick() {
         const baseChat = await loadOne(baseName, '正在读取基准主线');
         const branchChats = [];
         const previews = [];
-        for (let i = 0; i < branchNames.length; i++) {
-            const bName = branchNames[i];
-            const prefix = `正在读取分支 (${i + 1}/${branchNames.length})`;
+        for (let i = 0; i < acceptedBranchNames.length; i++) {
+            const bName = acceptedBranchNames[i];
+            const prefix = `正在读取分支 (${i + 1}/${acceptedBranchNames.length})`;
             if (mergeResultEl) mergeResultEl.innerHTML = `<div class="reader-loading">${esc(`${prefix}「${bName}」…`)}</div>`;
             closeToast.update(`${prefix}「${bName}」…`);
             await nextFrame();
             const b = await loadOne(bName, prefix);
-            const hashMsg = `正在计算分支 (${i + 1}/${branchNames.length})「${bName}」的 chainHash 匹配…`;
+            const hashMsg = `正在计算分支 (${i + 1}/${acceptedBranchNames.length})「${bName}」的 chainHash 匹配…`;
             if (mergeResultEl) mergeResultEl.innerHTML = `<div class="reader-loading">${esc(hashMsg)}</div>`;
             closeToast.update(hashMsg);
             await nextFrame();
             const match = matchForkBranchesByChainHash(baseChat.messages, b.messages, { minEditTextLen: 20 });
             branchChats.push(b);
-            previews.push({ branchIdx: i, chatName: b.chatName, match });
+            previews.push({ branchIdx: i, chatName: b.chatName, hashStatus: branchHashStatus.get(bName) || 'nohash', match });
         }
 
         lastMergePreview = {
@@ -861,7 +1062,16 @@ async function onMergePreviewClick() {
             selectedEditKeys: new Set(),
         };
         if (mergeResultEl) {
-            mergeResultEl.innerHTML = lastMergePreview.previews.map(p => {
+            const rejectedBanner = rejectedBranches.length > 0
+                ? `<div class="cc-manage-section-note" style="margin-bottom:8px;border-left:3px solid #ef4444;padding-left:10px;">
+                    <b style="color:#dc2626;">已自动跳过 ${rejectedBranches.length} 个非同源聊天（chat_id_hash 与基准不一致）：</b><br>
+                    <span style="font-size:12px;">${rejectedBranches.map(r => esc(r.chatName)).join('、')}</span>
+                </div>`
+                : '';
+            mergeResultEl.innerHTML = rejectedBanner + lastMergePreview.previews.map(p => {
+                const hashBadge = p.hashStatus === 'same'
+                    ? '<span style="display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(16,185,129,0.16);color:#059669;border:1px solid rgba(16,185,129,0.35);margin-left:4px;">同源 chat_id_hash 一致</span>'
+                    : '<span style="display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;background:rgba(107,114,128,0.14);color:#6b7280;border:1px solid rgba(107,114,128,0.3);margin-left:4px;">无 chat_id_hash，仅按正文比对</span>';
                 const maxExactFloor = p.match.exactMatches.length > 0
                     ? Math.max(...p.match.exactMatches.map(m => m.floor))
                     : -1;
@@ -886,7 +1096,7 @@ async function onMergePreviewClick() {
                     </div>`
                     : '';
                 return `<div class="cc-manage-section-note" style="margin-bottom:8px;">
-                    <b>分支「${esc(p.chatName)}」</b> → 基准「${esc(baseChat.chatName)}」：
+                    <b>分支「${esc(p.chatName)}」</b> → 基准「${esc(baseChat.chatName)}」${hashBadge}：
                     精确链式匹配 <b>${p.match.exactMatches.length}</b> 个外层 swipe（自动共享 sid），
                     改字候选 <b>${p.match.editCandidates.length}</b> 个，
                     分支独有 <b>${p.match.branchOnly.length}</b> 个。
@@ -955,6 +1165,19 @@ async function onMergeApplyClick() {
     const { charObj, baseChat, branchChats } = lastMergePreview;
     const confirmedEditKeys = new Set(lastMergePreview.selectedEditKeys || []);
 
+    // 二次兜底校验：禁止不同 chat_id_hash 的聊天强行写入同一族
+    const baseHash = getChatIdHash(baseChat.meta?.chat_metadata);
+    if (baseHash) {
+        const mismatched = branchChats.filter(br => {
+            const brHash = getChatIdHash(br.meta?.chat_metadata);
+            return brHash && brHash !== baseHash;
+        });
+        if (mismatched.length > 0) {
+            showToast.error(`检测到非同源聊天（chat_id_hash 不一致）：${mismatched.map(b => b.chatName).join('、')}，已中止归并`);
+            return;
+        }
+    }
+
     const ok = await confirmWithDialog(doc, {
         title: '确认归并并外置所选分支',
         message: `即将把基准「${baseChat.chatName}」与 ${branchChats.length} 个分支归并到同一聊天族并写入外置分卷。`,
@@ -995,6 +1218,7 @@ async function onMergeApplyClick() {
                 await saveRawChat(charObj, mc.chatName, mc.strippedMeta, mc.strippedMessages);
                 hooks?.invalidateChatFileCache?.(mc.chatName, charObj);
             }
+            invalidateChatHeaderCache(mc.charName, mc.chatName);
         }
 
         if (mergeResultEl) {
