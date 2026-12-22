@@ -623,8 +623,9 @@
     margin-bottom: 12px;
 }
 
-/* 内容修正：首个小标题去除顶部间距（与 editor-shell 的 form-section-title 规则一致） */
-#manage-tab-correct>.form-section-title:first-child {
+/* 内容修正 / 外置存储：首个小标题去除顶部间距（与 editor-shell 的 form-section-title 规则一致） */
+#manage-tab-correct>.form-section-title:first-child,
+#manage-tab-storage>.form-section-title:first-child {
     margin-top: 0;
 }
 
@@ -650,6 +651,28 @@
     flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
+}
+
+/* 聊天管理区内主/次按钮统一紧凑规格，避免 .btn-primary 比同行 .btn-secondary 大一圈 */
+.extract-controls .btn-primary,
+.extract-controls .btn-secondary,
+.reader-manage-actions .btn-primary,
+.reader-manage-actions .btn-secondary {
+    padding: 4px 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    font-weight: 500;
+    border-radius: 5px;
+}
+
+.extract-controls .btn-primary,
+.reader-manage-actions .btn-primary {
+    font-weight: 600;
+}
+
+.extract-controls .btn-primary:disabled,
+.reader-manage-actions .btn-primary:disabled {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.3));
 }
 
 .extract-field input[type="text"],

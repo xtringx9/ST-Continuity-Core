@@ -285,8 +285,26 @@ export function initChatReader(iframeDoc) {
 
     // 番外 tab（生成内容）：复用阅读器已加载的消息与聊天选择能力
     initGeneratorExtras(doc, {
-        loadMessages: (chatName, char) => fetchChatByCharacter(chatName, char),
-        saveMessages: (chatName, char, messages) => saveChatByCharacter(chatName, char, messages),
+        loadMessages: async (chatName, char) => {
+            if (char?.name && chatName) {
+                try {
+                    const fastMsgs = await externalChatStore.tryLoadExternalExtrasOnly(char.name, chatName);
+                    if (fastMsgs) {
+                        infoLog(LOG_TAG, `番外页已直读外置分卷（跳过 .jsonl）：${char.name} / ${chatName}`);
+                        return fastMsgs;
+                    }
+                } catch (err) {
+                    debugLog(LOG_TAG, '番外直读外置分卷失败，回退常规加载:', err);
+                }
+            }
+            return fetchChatByCharacter(chatName, char);
+        },
+        saveMessages: async (chatName, char, messages) => {
+            if (await externalChatStore.trySaveExternalExtrasOnly(messages)) {
+                return;
+            }
+            return saveChatByCharacter(chatName, char, messages);
+        },
         jumpToMesId: (mesId) => {
             doc.getElementById('reader-nav-read')?.click();
             openCurrentChat();

@@ -41,6 +41,14 @@ import {
     analyzeChatStorageComposition,
     buildExternalMigrationPlan,
     buildInlineWriteBackPlan,
+    buildChatFloorSidsCatalog,
+    buildVirtualMessagesFromExternalExtras,
+    planOriginRelink,
+    applyOriginRelinkToMessages,
+    inspectOrphanRecords,
+    removeFamilyFromStoresIndex,
+    extractFirstJsonObjectFromArrayPrefix,
+    createFirstJsonObjectStreamParser,
 } from '../src/services/storage/externalChatStoreCore.js';
 
 let passed = 0;
@@ -642,6 +650,210 @@ test('S2 externalize base first, then merge fork branch later without wiping met
         Object.values(plan2.extVolumes[0].doc.swipes[sid0Base].images.swipes).map(v => v.text),
         ['v0', 'base-v1', 'branch-v2'],
     );
+});
+
+test('S3 buildChatFloorSidsCatalog and buildVirtualMessagesFromExternalExtras (Case A/B/C)', () => {
+    const baseChat = {
+        charName: '角色A',
+        chatName: '主线',
+        meta: { chat_metadata: {} },
+        messages: [
+            { is_user: true, swipe_id: 0, mes: '你好', swipes: ['你好'] },
+            {
+                is_user: false,
+                swipe_id: 1,
+                mes: '回二',
+                swipes: ['回一', '回二'],
+                ccore: {
+                    generators: {
+                        modules: { '0': { swipe_id: 0, swipes: { '0': { text: 'MOD' } } } },
+                        images: { '0': { swipe_id: 0, swipes: { '0': { text: 'IMG' } } } },
+                        theater: { '1': { swipe_id: 0, swipes: { '0': { text: '番外内容' } } } },
+                    },
+                },
+            },
+        ],
+    };
+    const plan = buildExternalMigrationPlan({ fid: 'f_fast', baseChat, now: 100 });
+    const cid = plan.migratedChats[0].cid;
+    const mod0 = plan.modVolumes[0].doc;
+    assert.ok(mod0.chats[cid].floorSids['1']);
+
+    const family = {
+        chats: new Map(Object.entries(mod0.chats)),
+        swipesMod: new Map(Object.entries(mod0.swipes)),
+        swipesExt: new Map(Object.entries(plan.extVolumes[0].doc.swipes)),
+    };
+
+    // Case A: authoritative floorSids catalog
+    const vA = buildVirtualMessagesFromExternalExtras({ family, cid, totalFamilyChats: 2 });
+    assert.equal(vA.usedCatalog, true);
+    assert.equal(vA.messages[1].swipe_id, 1);
+    assert.equal(vA.messages[1].ccore.generators.theater['1'].swipes['0'].text, '番外内容');
+    assert.equal(vA.messages[1].ccore.generators.modules, undefined);
+    assert.equal(vA.messages[1].ccore.generators.images, undefined);
+
+    // Case B: single-chat family fallback without floorSids
+    const familyNoCatalog = {
+        chats: new Map([[cid, { ownerChatKey: '角色A::主线' }]]),
+        swipesMod: family.swipesMod,
+        swipesExt: family.swipesExt,
+    };
+    const vB = buildVirtualMessagesFromExternalExtras({ family: familyNoCatalog, cid, chatName: '主线', totalFamilyChats: 1 });
+    assert.equal(vB.usedCatalog, false);
+    assert.equal(vB.messages[1].ccore.generators.theater['1'].swipes['0'].text, '番外内容');
+
+    // Case C: multi-chat family without floorSids returns null
+    const vC = buildVirtualMessagesFromExternalExtras({ family: familyNoCatalog, cid, totalFamilyChats: 2 });
+    assert.equal(vC, null);
+    assert.ok(buildChatFloorSidsCatalog(plan.migratedChats[0].strippedMessages)['1']);
+});
+
+test('S3 planOriginRelink and applyOriginRelinkToMessages recover lost pointers', () => {
+    const baseChat = {
+        charName: '角色A',
+        chatName: '主线',
+        meta: { chat_metadata: {} },
+        messages: [
+            {
+                is_user: false,
+                swipe_id: 0,
+                send_date: '2026-12-20@10:00',
+                mes: '第一楼独特的故事正文内容。',
+                swipes: ['第一楼独特的故事正文内容。'],
+                ccore: { generators: { modules: { '0': { swipe_id: 0, swipes: { '0': { text: 'M0' } } } } } },
+            },
+            {
+                is_user: false,
+                swipe_id: 0,
+                send_date: '2026-12-20@10:05',
+                mes: '第二楼另一段独特剧情。',
+                swipes: ['第二楼另一段独特剧情。'],
+                ccore: { generators: { theater: { '0': { swipe_id: 0, swipes: { '0': { text: 'T1' } } } } } },
+            },
+        ],
+    };
+    const plan = buildExternalMigrationPlan({ fid: 'f_relink', baseChat, now: 100 });
+    const family = {
+        chats: new Map(Object.entries(plan.modVolumes[0].doc.chats)),
+        swipesMod: new Map(Object.entries(plan.modVolumes[0].doc.swipes)),
+        swipesExt: new Map(Object.entries(plan.extVolumes[0].doc.swipes)),
+    };
+
+    // Simulate disaster: wipe ALL ccore pointers
+    const wipedMessages = baseChat.messages.map(({ ccore: _drop, ...rest }) => ({ ...rest }));
+    const relinkPlan = planOriginRelink(wipedMessages, family);
+    assert.equal(relinkPlan.candidates.length, 2);
+    assert.equal(relinkPlan.unmatchedSids.length, 0);
+    assert.ok(relinkPlan.candidates.every(c => c.matchedHash && c.score >= 100));
+
+    const applied = applyOriginRelinkToMessages(wipedMessages, {}, {
+        fid: 'f_relink',
+        cid: plan.migratedChats[0].cid,
+        acceptedCandidates: relinkPlan.candidates,
+    });
+    assert.equal(applied.linkedCount, 2);
+    assert.equal(applied.relinkedMeta.ccore.fid, 'f_relink');
+    assert.equal(
+        parseSwipePointer(applied.relinkedMessages[1].ccore.sids['0']).sid,
+        parseSwipePointer(plan.migratedChats[0].strippedMessages[1].ccore.sids['0']).sid,
+    );
+});
+
+test('S3 inspectOrphanRecords and removeFamilyFromStoresIndex', () => {
+    const family = {
+        swipesMod: new Map([
+            ['s_keep', { _origin: { floor: 0, updatedAt: 100 }, modules: { swipe_id: 0, swipes: {} } }],
+            ['s_orph', { _origin: { floor: 1, updatedAt: 200, snippet: '旧记录' }, modules: { swipe_id: 0, swipes: {} } }],
+        ]),
+        swipesExt: new Map([
+            ['s_orph', { _origin: { floor: 1, updatedAt: 200 }, theater: { swipe_id: 0, swipes: {} } }],
+        ]),
+    };
+    const info = inspectOrphanRecords({ family, referencedSids: new Set(['s_keep']) });
+    assert.equal(info.totalSids, 2);
+    assert.equal(info.orphans.length, 1);
+    assert.equal(info.orphans[0].sid, 's_orph');
+    assert.equal(info.orphans[0].hasMod, true);
+    assert.equal(info.orphans[0].hasExt, true);
+    assert.ok(info.totalOrphanBytes > 0);
+
+    const idx = {
+        version: 1,
+        updatedAt: 1,
+        families: { f_del: { charName: 'A', chats: ['c1'] }, f_keep: { charName: 'B', chats: ['c2'] } },
+        byChatHash: { h1: 'f_del', h2: 'f_keep' },
+        byChatKey: { 'A::c1': 'f_del', 'B::c2': 'f_keep' },
+    };
+    const nextIdx = removeFamilyFromStoresIndex(idx, 'f_del');
+    assert.equal(nextIdx.families.f_del, undefined);
+    assert.ok(nextIdx.families.f_keep);
+    assert.equal(nextIdx.byChatHash.h1, undefined);
+    assert.equal(nextIdx.byChatHash.h2, 'f_keep');
+    assert.equal(nextIdx.byChatKey['A::c1'], undefined);
+    assert.equal(nextIdx.byChatKey['B::c2'], 'f_keep');
+});
+
+test('S3 extractFirstJsonObjectFromArrayPrefix parses element 0 from streaming prefixes', () => {
+    // 1. Normal array prefix followed by truncated second message
+    const normal = '[{"user_name":"U","chat_metadata":{"ccore":{"schema":2,"fid":"f1","cid":"c1"}}},{"mes":"trunc';
+    const r1 = extractFirstJsonObjectFromArrayPrefix(normal);
+    assert.equal(r1.done, true);
+    assert.equal(Boolean(r1.invalid), false);
+    assert.equal(r1.obj.chat_metadata.ccore.fid, 'f1');
+    assert.equal(r1.obj.chat_metadata.ccore.cid, 'c1');
+
+    // 2. Escaped quotes and braces inside string values
+    const escaped = '  [ { "note": "a \\"quoted\\" {brace} } end", "chat_metadata": { "ccore": { "fid": "f2" } } }, {"x":1';
+    const r2 = extractFirstJsonObjectFromArrayPrefix(escaped);
+    assert.equal(r2.done, true);
+    assert.equal(Boolean(r2.invalid), false);
+    assert.equal(r2.obj.note, 'a "quoted" {brace} } end');
+    assert.equal(r2.obj.chat_metadata.ccore.fid, 'f2');
+
+    // 3. Incomplete element 0 chunk
+    const incomplete = '[{"user_name":"U","chat_metadata":{"ccore":{"fi';
+    const r3 = extractFirstJsonObjectFromArrayPrefix(incomplete);
+    assert.equal(r3.done, false);
+    assert.equal(r3.obj, null);
+
+    // 4. Empty array
+    const r4 = extractFirstJsonObjectFromArrayPrefix('  []');
+    assert.equal(r4.done, true);
+    assert.equal(r4.obj, null);
+    assert.equal(Boolean(r4.invalid), false);
+
+    // 5. Non-array JSON
+    const r5 = extractFirstJsonObjectFromArrayPrefix('{"error":true}');
+    assert.equal(r5.done, true);
+    assert.equal(r5.obj, null);
+    assert.equal(r5.invalid, true);
+});
+
+test('S3 createFirstJsonObjectStreamParser handles multi-chunk boundaries and split escapes', () => {
+    const parser = createFirstJsonObjectStreamParser();
+    const header = '{"note":"hi \\"world\\" {a}}b","nested":{"x":1},"chat_metadata":{"ccore":{"schema":2,"fid":"f_stream","cid":"c_1"}}}';
+    const full = `  [ ${header} , {"mes":"should not be needed"} ]`;
+
+    // Feed 1–3 chars at a time to force split `\"` escapes and nested braces across chunks
+    const stepSizes = [1, 2, 3, 1, 2, 1, 3, 2];
+    let pos = 0;
+    let step = 0;
+    let last = { done: false, obj: null };
+    while (pos < full.length && !last.done) {
+        const size = stepSizes[step % stepSizes.length];
+        step += 1;
+        last = parser.push(full.slice(pos, pos + size));
+        pos += size;
+    }
+
+    assert.equal(last.done, true);
+    assert.equal(Boolean(last.invalid), false);
+    assert.equal(last.obj.note, 'hi "world" {a}}b');
+    assert.equal(last.obj.nested.x, 1);
+    assert.equal(last.obj.chat_metadata.ccore.fid, 'f_stream');
+    // Must stop right after element 0 closes, before trailing array content finishes
+    assert.ok(pos < full.length - 5, `expected early stop, stopped at ${pos}/${full.length}`);
 });
 
 console.log(`\nALL ${passed} TESTS PASSED`);

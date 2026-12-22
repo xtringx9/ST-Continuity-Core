@@ -323,6 +323,39 @@
                                 </div>
                             </div>
                             <div class="reader-manage-report" id="storage-merge-result"></div>
+
+                            <div class="form-section-title">断链灾难反向重绑（Re-link）</div>
+                            <div class="extract-controls">
+                                <div class="extract-row">
+                                    <label class="extract-label">目标族 fid</label>
+                                    <div class="extract-field" style="display:flex;flex-wrap:wrap;gap:6px;">
+                                        <select class="manage-chat-select" id="storage-relink-fid-select" style="flex:1;min-width:180px;">
+                                            <option value="">（刷新外置族列表或手动输入 fid）</option>
+                                        </select>
+                                        <input type="text" id="storage-relink-fid-input" placeholder="手动输入 fid（可选）" style="width:170px;" />
+                                    </div>
+                                </div>
+                                <div class="extract-row">
+                                    <label class="extract-label">重绑</label>
+                                    <div class="extract-field" style="display:flex;flex-wrap:wrap;gap:6px;">
+                                        <button type="button" class="btn-secondary" id="storage-relink-scan-btn" disabled>扫描断链楼层</button>
+                                        <button type="button" class="btn-primary" id="storage-relink-apply-btn" disabled>确认重绑所选楼层</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="reader-manage-report" id="storage-relink-result"></div>
+
+                            <div class="form-section-title">外置族管理与孤儿记录只读查看器</div>
+                            <div class="cc-manage-section-note">孤儿数据绝不会自动删除。可在此查看未关联旧族（如内联回写后的残留分卷）或族内孤儿 sid 记录，支持导出 JSON 备份与二次确认后手动清理。</div>
+                            <div class="extract-controls" style="margin-top:8px;">
+                                <div class="extract-row">
+                                    <label class="extract-label">扫描</label>
+                                    <div class="extract-field" style="display:flex;flex-wrap:wrap;gap:6px;">
+                                        <button type="button" class="btn-secondary" id="storage-orphans-scan-btn">扫描全部外置族与未关联记录</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="reader-manage-report" id="storage-orphans-result"></div>
                         </div>
                     </section>
                 </div>

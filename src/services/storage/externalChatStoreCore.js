@@ -11,6 +11,7 @@ export const EXT_VOLUME_KIND = 'ext';
 export const HOT_GENERATOR_NAMES = new Set(['modules']);
 export const RESERVED_GENERATOR_NAMES = new Set(['_origin', '__proto__', 'constructor', 'prototype']);
 export const EXTERNAL_META_POINTER_KEYS = new Set(['schema', 'fid', 'cid']);
+export const INTERNAL_CHAT_SLOT_KEYS = new Set(['ownerChatKey', 'floorSids']);
 export const DEFAULT_VOLUME_SOFT_LIMIT_BYTES = 7 * 1024 * 1024;
 
 const SHORT_ID_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -1058,7 +1059,7 @@ function extractChatMetaBusinessKeys(chatMetadata) {
     const ccore = chatMetadata?.ccore;
     if (!isPlainObject(ccore)) return out;
     for (const [k, v] of Object.entries(ccore)) {
-        if (k === 'ownerChatKey' || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
+        if (INTERNAL_CHAT_SLOT_KEYS.has(k) || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
         out[k] = deepCloneJson(v);
     }
     return out;
@@ -1573,6 +1574,13 @@ export function buildExternalMigrationPlan({
         });
     }
 
+    // 将轻量 floorSids 目录写入各聊天的 chats[cid]，供番外页免读 .jsonl 极速直读
+    for (const mc of migratedChats) {
+        if (chatsObj[mc.cid]) {
+            chatsObj[mc.cid].floorSids = buildChatFloorSidsCatalog(mc.strippedMessages);
+        }
+    }
+
     // 3. 打包热卷与重卷并生成自包含 manifest
     const packedMod = packSwipesIntoVolumes({
         fid: resolvedFid,
@@ -1660,7 +1668,7 @@ export function buildInlineWriteBackPlan({ meta, messages, family } = {}) {
     const restoredMetaKeys = {};
     if (isPlainObject(slot)) {
         for (const [k, v] of Object.entries(slot)) {
-            if (k === 'ownerChatKey' || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
+            if (INTERNAL_CHAT_SLOT_KEYS.has(k) || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
             restoredMetaKeys[k] = deepCloneJson(v);
         }
     }
@@ -1710,4 +1718,524 @@ export function buildInlineWriteBackPlan({ meta, messages, family } = {}) {
             afterBytes,
         },
     };
+}
+
+// ============================================================
+// S3 & 番外免读 .jsonl 极速直读：floorSids 目录、断链反向重绑、孤儿查看、索引清理
+// ============================================================
+
+/**
+ * 构建轻量楼层 → { o: 激活外层 swipe, s: { [outerKey]: sid } } 目录（存入 chats[cid].floorSids）。
+ * 1,640 楼约 15-25 KB，供番外阅读器免加载 .jsonl 本体极速直读外置分卷。
+ */
+export function buildChatFloorSidsCatalog(messages) {
+    const list = Array.isArray(messages) ? messages : [];
+    const catalog = {};
+    for (let floor = 0; floor < list.length; floor++) {
+        const msg = list[floor];
+        const sids = msg?.ccore?.sids;
+        if (!isPlainObject(sids)) continue;
+        const cleanMap = {};
+        let hasAny = false;
+        for (const [ok, rawPtr] of Object.entries(sids)) {
+            const parsed = parseSwipePointer(rawPtr);
+            if (!parsed) continue;
+            cleanMap[ok] = parsed.sid;
+            hasAny = true;
+        }
+        if (!hasAny) continue;
+        catalog[String(floor)] = {
+            o: toNonNegInt(msg.swipe_id) ?? 0,
+            s: cleanMap,
+        };
+    }
+    return catalog;
+}
+
+function pickExtraGeneratorsFromExtRec(extRec) {
+    if (!isPlainObject(extRec)) return null;
+    const out = {};
+    let count = 0;
+    for (const [genName, node] of Object.entries(extRec)) {
+        if (isReservedGeneratorName(genName) || isHotGenerator(genName) || genName === 'images' || genName === 'voices') continue;
+        if (!isPlainObject(node)) continue;
+        out[genName] = node;
+        count += 1;
+    }
+    return count > 0 ? out : null;
+}
+
+/**
+ * 仅从外置分卷（_mod 的 chats[cid].floorSids + _p* 的 swipesExt）构建番外阅读器所需的虚拟消息数组。
+ * - Case A: chats[cid].floorSids 存在 → 100% 精确按本分支楼层与激活 swipe 构建；
+ * - Case B: 单聊天族且无 floorSids → 兼容早期迁移聊天，按 _origin.floor / _origin.outerSwipe 重建；
+ * - Case C: 多聊天族且无 floorSids → 返回 null（调用方回退读取 .jsonl）。
+ */
+export function buildVirtualMessagesFromExternalExtras({
+    family,
+    cid = '',
+    chatName = '',
+    totalFamilyChats = 1,
+} = {}) {
+    if (!family || !(family.swipesExt instanceof Map)) return null;
+    const slot = cid ? family.chats?.get?.(cid) : null;
+    const catalog = isPlainObject(slot?.floorSids) && Object.keys(slot.floorSids).length > 0
+        ? slot.floorSids
+        : null;
+
+    if (catalog) {
+        let maxFloor = -1;
+        let extraSidCount = 0;
+        const floorEntries = [];
+        for (const [floorKey, entry] of Object.entries(catalog)) {
+            const floor = toNonNegInt(floorKey);
+            if (floor === null || !isPlainObject(entry) || !isPlainObject(entry.s)) continue;
+            if (floor > maxFloor) maxFloor = floor;
+            floorEntries.push({ floor, activeOuter: toNonNegInt(entry.o) ?? 0, sidMap: entry.s });
+        }
+        const messages = Array.from({ length: maxFloor + 1 }, () => ({}));
+        for (const { floor, activeOuter, sidMap } of floorEntries) {
+            const sids = {};
+            const generators = {};
+            let hasExtra = false;
+            for (const [ok, rawSid] of Object.entries(sidMap)) {
+                const sid = parseSwipePointer(rawSid)?.sid || String(rawSid || '');
+                if (!sid) continue;
+                sids[ok] = encodeSwipePointer(sid);
+                const extRec = family.swipesExt.get(sid);
+                const extras = pickExtraGeneratorsFromExtRec(extRec);
+                if (!extras) continue;
+                hasExtra = true;
+                extraSidCount += 1;
+                for (const [genName, node] of Object.entries(extras)) {
+                    if (!generators[genName]) generators[genName] = {};
+                    generators[genName][ok] = deepCloneJson(node);
+                }
+            }
+            messages[floor] = {
+                swipe_id: activeOuter,
+                ccore: {
+                    sids,
+                    ...(hasExtra ? { generators } : {}),
+                },
+            };
+        }
+        return { messages, maxFloor, extraSidCount, usedCatalog: true };
+    }
+
+    if (totalFamilyChats > 1) return null;
+
+    // Case B: 单聊天族向后兼容（根据 _origin.floor / _origin.outerSwipe 还原番外楼层）
+    let maxFloor = -1;
+    let extraSidCount = 0;
+    const byFloor = new Map();
+    for (const [sid, extRec] of family.swipesExt.entries()) {
+        const extras = pickExtraGeneratorsFromExtRec(extRec);
+        if (!extras) continue;
+        const origin = extRec?._origin;
+        const floor = toNonNegInt(origin?.floor);
+        if (floor === null) continue;
+        if (chatName && origin?.chatName && String(origin.chatName) !== String(chatName) && totalFamilyChats > 1) continue;
+        const outer = String(toNonNegInt(origin?.outerSwipe) ?? 0);
+        if (floor > maxFloor) maxFloor = floor;
+        let bucket = byFloor.get(floor);
+        if (!bucket) {
+            bucket = { activeOuter: toNonNegInt(origin?.outerSwipe) ?? 0, sids: {}, generators: {} };
+            byFloor.set(floor, bucket);
+        }
+        bucket.sids[outer] = encodeSwipePointer(sid);
+        for (const [genName, node] of Object.entries(extras)) {
+            if (!bucket.generators[genName]) bucket.generators[genName] = {};
+            bucket.generators[genName][outer] = deepCloneJson(node);
+        }
+        extraSidCount += 1;
+    }
+    const messages = Array.from({ length: Math.max(0, maxFloor + 1) }, () => ({}));
+    for (const [floor, bucket] of byFloor.entries()) {
+        messages[floor] = {
+            swipe_id: bucket.activeOuter,
+            ccore: {
+                sids: bucket.sids,
+                generators: bucket.generators,
+            },
+        };
+    }
+    return { messages, maxFloor, extraSidCount, usedCatalog: false };
+}
+
+/**
+ * 基于 _origin 线索为断链聊天生成反向重绑（Re-link）候选方案（O(N+M) 哈希桶加速）。
+ */
+export function planOriginRelink(messages, family, { minScore = 90 } = {}) {
+    const list = Array.isArray(messages) ? messages : [];
+    const alreadyLinkedSids = new Set();
+    const occupiedFloorOuters = new Set();
+    const byHash = new Map();
+
+    for (let floor = 0; floor < list.length; floor++) {
+        const msg = list[floor];
+        if (!msg || typeof msg !== 'object') continue;
+        const sids = msg.ccore?.sids;
+        if (isPlainObject(sids)) {
+            for (const [ok, rawPtr] of Object.entries(sids)) {
+                const parsed = parseSwipePointer(rawPtr);
+                if (parsed) {
+                    alreadyLinkedSids.add(parsed.sid);
+                    occupiedFloorOuters.add(`${floor}:${ok}`);
+                }
+            }
+        }
+        const swCount = Array.isArray(msg.swipes) && msg.swipes.length > 0 ? msg.swipes.length : 1;
+        for (let outer = 0; outer < swCount; outer++) {
+            const text = extractOuterSwipeText(msg, outer);
+            if (!text) continue;
+            const h = computeTextHash(text);
+            let bucket = byHash.get(h);
+            if (!bucket) {
+                bucket = [];
+                byHash.set(h, bucket);
+            }
+            bucket.push({ floor, outerSwipe: outer, msg });
+        }
+    }
+
+    const allSids = new Set([
+        ...(family?.swipesMod instanceof Map ? family.swipesMod.keys() : []),
+        ...(family?.swipesExt instanceof Map ? family.swipesExt.keys() : []),
+    ]);
+
+    const candidates = [];
+    const unmatchedSids = [];
+    const claimedFloorOuters = new Set(occupiedFloorOuters);
+
+    for (const sid of allSids) {
+        if (alreadyLinkedSids.has(sid)) continue;
+        const modRec = family?.swipesMod?.get?.(sid) || null;
+        const extRec = family?.swipesExt?.get?.(sid) || null;
+        const origin = modRec?._origin || extRec?._origin || null;
+        const gens = new Set();
+        if (isPlainObject(modRec) && hasOwn(modRec, 'modules')) gens.add('modules');
+        if (isPlainObject(extRec)) {
+            for (const k of Object.keys(extRec)) {
+                if (!isReservedGeneratorName(k)) gens.add(k);
+            }
+        }
+        if (!isPlainObject(origin)) {
+            unmatchedSids.push(sid);
+            continue;
+        }
+
+        const pool = [];
+        const seenPos = new Set();
+        const addPos = (floor, outerSwipe, msg) => {
+            const pk = `${floor}:${outerSwipe}`;
+            if (seenPos.has(pk) || claimedFloorOuters.has(pk)) return;
+            seenPos.add(pk);
+            pool.push({ floor, outerSwipe, msg });
+        };
+
+        if (origin.textHash && byHash.has(origin.textHash)) {
+            for (const hit of byHash.get(origin.textHash)) addPos(hit.floor, hit.outerSwipe, hit.msg);
+        }
+        const origFloor = toNonNegInt(origin.floor);
+        if (origFloor !== null) {
+            for (let f = Math.max(0, origFloor - 2); f <= Math.min(list.length - 1, origFloor + 2); f++) {
+                const msg = list[f];
+                if (!msg || typeof msg !== 'object') continue;
+                const swCount = Array.isArray(msg.swipes) && msg.swipes.length > 0 ? msg.swipes.length : 1;
+                for (let outer = 0; outer < swCount; outer++) addPos(f, outer, msg);
+            }
+        }
+
+        let best = null;
+        for (const pos of pool) {
+            const m = scoreOriginMatch(origin, pos.msg, pos.floor, pos.outerSwipe);
+            if (m.score < minScore) continue;
+            if (!best || m.score > best.score || (m.score === best.score && Math.abs(pos.floor - (origFloor ?? 0)) < Math.abs(best.floor - (origFloor ?? 0)))) {
+                best = { ...pos, ...m };
+            }
+        }
+
+        if (best) {
+            claimedFloorOuters.add(`${best.floor}:${best.outerSwipe}`);
+            candidates.push({
+                sid,
+                floor: best.floor,
+                outerSwipe: best.outerSwipe,
+                score: best.score,
+                matchedHash: best.matchedHash,
+                matchedDate: best.matchedDate,
+                matchedFloor: best.matchedFloor,
+                snippet: origin.snippet || '',
+                generators: [...gens],
+            });
+        } else {
+            unmatchedSids.push(sid);
+        }
+    }
+
+    candidates.sort((a, b) => a.floor - b.floor || a.outerSwipe - b.outerSwipe);
+    return { candidates, unmatchedSids };
+}
+
+/** 将用户确认的 Re-link 候选指针写回聊天消息与元数据 */
+export function applyOriginRelinkToMessages(
+    messages,
+    chatMetadata,
+    { fid, cid = '', acceptedCandidates = [] } = {},
+) {
+    const cleanFid = String(fid || '').trim();
+    if (!cleanFid) throw new Error('applyOriginRelinkToMessages: 缺少 fid');
+
+    const prevPtr = getExternalChatPointer(chatMetadata);
+    const resolvedCid = String(cid || prevPtr?.cid || generateShortId('c')).trim();
+    const relinkedMeta = {
+        ...(isPlainObject(chatMetadata) ? chatMetadata : {}),
+        ccore: {
+            schema: EXTERNAL_SCHEMA_VERSION,
+            fid: cleanFid,
+            cid: resolvedCid,
+        },
+    };
+
+    const list = Array.isArray(messages) ? messages.map(m => (m && typeof m === 'object' ? { ...m } : m)) : [];
+    let linkedCount = 0;
+
+    for (const c of (Array.isArray(acceptedCandidates) ? acceptedCandidates : [])) {
+        const floor = toNonNegInt(c?.floor);
+        const outerSwipe = toNonNegInt(c?.outerSwipe);
+        const sid = String(c?.sid || '').trim();
+        if (floor === null || outerSwipe === null || !sid || !list[floor]) continue;
+
+        const msg = list[floor];
+        const prevCcore = isPlainObject(msg.ccore) ? { ...msg.ccore } : {};
+        const prevSids = isPlainObject(prevCcore.sids) ? { ...prevCcore.sids } : {};
+        const oKey = String(outerSwipe);
+        if (hasOwn(prevSids, oKey)) continue;
+
+        const fp4 = computeTextFp4(extractOuterSwipeText(msg, outerSwipe));
+        prevSids[oKey] = encodeSwipePointer(sid, fp4);
+        prevCcore.sids = prevSids;
+        delete prevCcore.generators;
+        msg.ccore = prevCcore;
+        linkedCount += 1;
+    }
+
+    return { relinkedMeta, relinkedMessages: list, linkedCount };
+}
+
+/** 扫描外置族内所有未被引用集合覆盖的孤儿 sid 记录（只读） */
+export function inspectOrphanRecords({ family, referencedSids = new Set() } = {}) {
+    const refSet = referencedSids instanceof Set ? referencedSids : new Set(referencedSids || []);
+    const allSids = new Set([
+        ...(family?.swipesMod instanceof Map ? family.swipesMod.keys() : []),
+        ...(family?.swipesExt instanceof Map ? family.swipesExt.keys() : []),
+    ]);
+
+    const orphans = [];
+    let totalOrphanBytes = 0;
+
+    for (const sid of allSids) {
+        if (refSet.has(sid)) continue;
+        const modRecord = family?.swipesMod?.get?.(sid) || null;
+        const extRecord = family?.swipesExt?.get?.(sid) || null;
+        const origin = modRecord?._origin || extRecord?._origin || null;
+        const gens = new Set();
+        if (isPlainObject(modRecord) && hasOwn(modRecord, 'modules')) gens.add('modules');
+        if (isPlainObject(extRecord)) {
+            for (const k of Object.keys(extRecord)) {
+                if (!isReservedGeneratorName(k)) gens.add(k);
+            }
+        }
+        const estimatedBytes = (modRecord ? estimateJsonBytes(modRecord) : 0) + (extRecord ? estimateJsonBytes(extRecord) : 0);
+        totalOrphanBytes += estimatedBytes;
+        orphans.push({
+            sid,
+            origin,
+            generators: [...gens],
+            hasMod: Boolean(modRecord),
+            hasExt: Boolean(extRecord),
+            estimatedBytes,
+            modRecord,
+            extRecord,
+        });
+    }
+
+    orphans.sort((a, b) => (Number(b.origin?.updatedAt || 0) - Number(a.origin?.updatedAt || 0)) || ((a.origin?.floor ?? 0) - (b.origin?.floor ?? 0)));
+    return {
+        orphans,
+        totalOrphanBytes,
+        totalSids: allSids.size,
+    };
+}
+
+/** 从全局索引中移除指定 fid 及其全部反向映射条目 */
+export function removeFamilyFromStoresIndex(indexDoc, fid) {
+    const next = normalizeStoresIndex(indexDoc);
+    const cleanFid = String(fid || '').trim();
+    if (!cleanFid) return next;
+
+    delete next.families[cleanFid];
+    for (const [k, v] of Object.entries(next.byChatHash)) {
+        if (v === cleanFid) delete next.byChatHash[k];
+    }
+    for (const [k, v] of Object.entries(next.byChatKey)) {
+        if (v === cleanFid) delete next.byChatKey[k];
+    }
+    next.updatedAt = Date.now();
+    return next;
+}
+
+/**
+ * 创建增量 O(N) 流式解析器，用于从 JSON 数组前缀（例如 ST `/api/chats/get`）
+ * 逐块提取第 0 个 JSON 对象。每块只扫描新到达的字符，大文件头（数 MB）也不会退化为 O(N²)。
+ */
+export function createFirstJsonObjectStreamParser() {
+    let stage = 'before_arr'; // 'before_arr' | 'before_obj' | 'in_obj' | 'done'
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let chunks = [];
+    let result = { done: false, obj: null };
+
+    return {
+        /**
+         * 推入一段新解码的 UTF-8 字符串，返回当前是否已完成第 0 个对象的提取。
+         * @param {string} chunkStr
+         * @returns {{ done: boolean, obj: object|null, invalid?: boolean }}
+         */
+        push(chunkStr) {
+            if (stage === 'done') return result;
+            if (typeof chunkStr !== 'string' || chunkStr.length === 0) return result;
+
+            const len = chunkStr.length;
+            let i = 0;
+
+            while (i < len && stage !== 'done') {
+                if (stage === 'before_arr') {
+                    while (i < len && /\s/.test(chunkStr[i])) i += 1;
+                    if (i >= len) break;
+                    if (chunkStr[i] !== '[') {
+                        stage = 'done';
+                        result = { done: true, obj: null, invalid: true };
+                        return result;
+                    }
+                    i += 1;
+                    stage = 'before_obj';
+                    continue;
+                }
+
+                if (stage === 'before_obj') {
+                    while (i < len && /\s/.test(chunkStr[i])) i += 1;
+                    if (i >= len) break;
+                    const ch = chunkStr[i];
+                    if (ch === ']') {
+                        stage = 'done';
+                        result = { done: true, obj: null };
+                        return result;
+                    }
+                    if (ch !== '{') {
+                        stage = 'done';
+                        result = { done: true, obj: null, invalid: true };
+                        return result;
+                    }
+                    stage = 'in_obj';
+                    depth = 1;
+                    inString = false;
+                    escaped = false;
+                    chunks = [];
+                    const objStart = i;
+                    i += 1;
+                    // 继续在 in_obj 分支中处理本块剩余字符，但切片起点为 objStart
+                    let closed = false;
+                    for (; i < len; i += 1) {
+                        const c = chunkStr[i];
+                        if (inString) {
+                            if (escaped) escaped = false;
+                            else if (c === '\\') escaped = true;
+                            else if (c === '"') inString = false;
+                            continue;
+                        }
+                        if (c === '"') {
+                            inString = true;
+                        } else if (c === '{') {
+                            depth += 1;
+                        } else if (c === '}') {
+                            depth -= 1;
+                            if (depth === 0) {
+                                chunks.push(chunkStr.slice(objStart, i + 1));
+                                closed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (closed) {
+                        stage = 'done';
+                        const raw = chunks.join('');
+                        chunks = [];
+                        try {
+                            result = { done: true, obj: JSON.parse(raw) };
+                        } catch {
+                            result = { done: true, obj: null, invalid: true };
+                        }
+                        return result;
+                    }
+                    chunks.push(chunkStr.slice(objStart));
+                    break;
+                }
+
+                if (stage === 'in_obj') {
+                    const segStart = i;
+                    let closed = false;
+                    for (; i < len; i += 1) {
+                        const c = chunkStr[i];
+                        if (inString) {
+                            if (escaped) escaped = false;
+                            else if (c === '\\') escaped = true;
+                            else if (c === '"') inString = false;
+                            continue;
+                        }
+                        if (c === '"') {
+                            inString = true;
+                        } else if (c === '{') {
+                            depth += 1;
+                        } else if (c === '}') {
+                            depth -= 1;
+                            if (depth === 0) {
+                                chunks.push(chunkStr.slice(segStart, i + 1));
+                                closed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (closed) {
+                        stage = 'done';
+                        const raw = chunks.join('');
+                        chunks = [];
+                        try {
+                            result = { done: true, obj: JSON.parse(raw) };
+                        } catch {
+                            result = { done: true, obj: null, invalid: true };
+                        }
+                        return result;
+                    }
+                    chunks.push(chunkStr.slice(segStart));
+                    break;
+                }
+            }
+
+            return result;
+        },
+    };
+}
+
+/**
+ * 从流式 JSON 数组前缀文本中提取第 0 个 JSON 对象（例如 ST `/api/chats/get` 返回的元数据头）。
+ * 只要第 0 个对象闭合即可立即返回，无需等待后续数十/数百 MB 消息正文下载完。
+ * @param {string} text
+ * @returns {{ done: boolean, obj: object|null, invalid?: boolean }}
+ */
+export function extractFirstJsonObjectFromArrayPrefix(text) {
+    if (typeof text !== 'string') return { done: false, obj: null };
+    return createFirstJsonObjectStreamParser().push(text);
 }

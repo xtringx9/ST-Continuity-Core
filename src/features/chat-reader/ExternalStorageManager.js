@@ -5,13 +5,16 @@
 //   3) 旧分支归并外置向导（同角色多分支 chainHash 自动归并 + 二层改字人工确认）
 
 import {
+    characters,
     chat,
     chat_metadata,
+    getPastCharacterChats,
     getRequestHeaders,
     getCurrentChatDetails,
     saveChatConditional,
     reloadCurrentChat,
 } from '../../../../../../../script.js';
+import { getContext } from '../../../../../../extensions.js';
 import configManager from '../../singleton/configManager.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
 import externalChatStore from '../../singleton/externalChatStore.js';
@@ -21,11 +24,16 @@ import {
     analyzeChatStorageComposition,
     getExternalChatPointer,
     matchForkBranchesByChainHash,
+    planOriginRelink,
+    applyOriginRelinkToMessages,
+    inspectOrphanRecords,
+    parseSwipePointer,
+    createFirstJsonObjectStreamParser,
 } from '../../services/storage/externalChatStoreCore.js';
 import { progressStart, progressDone, progressSet, progressAuto } from './progress.js';
 import { confirmWithDialog } from '../../shared/IframeDialog.js';
 import { showToast, showProgressToast } from '../../shared/Toast.js';
-import { errorLog } from '../../utils/logger.js';
+import { errorLog, warnLog } from '../../utils/logger.js';
 
 const LOG_TAG = '[ExternalStorageManager]';
 
@@ -46,9 +54,19 @@ let mergePreviewBtn = null;
 let mergeApplyBtn = null;
 let mergeResultEl = null;
 
+// S3: Re-link & Orphan Viewer DOM refs
+let relinkFidSel = null;
+let relinkFidInput = null;
+let relinkScanBtn = null;
+let relinkApplyBtn = null;
+let relinkResultEl = null;
+let orphansScanBtn = null;
+let orphansResultEl = null;
+
 let busy = false;
 let lastInspect = null;
 let lastMergePreview = null;
+let lastRelinkPlan = null;
 
 function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -138,6 +156,130 @@ async function fetchRawChat(charObj, chatName, onDownloadProgress = null) {
     return { meta, messages };
 }
 
+function normalizeChatNameList(raw) {
+    const list = Array.isArray(raw)
+        ? raw
+        : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+    const seen = new Set();
+    const names = [];
+    for (const item of list) {
+        const name = stripJsonl(item?.file_name || item?.name || '');
+        if (name && !seen.has(name)) {
+            seen.add(name);
+            names.push(name);
+        }
+    }
+    return names;
+}
+
+async function fetchCharChatNames(charObj, charIdx = -1) {
+    let lastReason = '';
+    if (charIdx >= 0 && typeof getPastCharacterChats === 'function') {
+        try {
+            const raw = await getPastCharacterChats(charIdx);
+            if (raw && typeof raw === 'object') {
+                return { ok: true, names: normalizeChatNameList(raw) };
+            }
+            lastReason = 'getPastCharacterChats 返回空值';
+        } catch (err) {
+            lastReason = `getPastCharacterChats 异常: ${err?.message || err}`;
+        }
+    }
+
+    if (!charObj?.avatar) {
+        return { ok: false, reason: lastReason || '角色缺少 avatar 字段' };
+    }
+    try {
+        const resp = await fetch('/api/characters/chats', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ avatar_url: charObj.avatar }),
+            cache: 'no-cache',
+        });
+        if (!resp.ok) return { ok: false, reason: `读取聊天列表失败（HTTP ${resp.status}）` };
+        const data = await resp.json();
+        if (data?.error) return { ok: false, reason: `读取聊天列表失败: ${data.error}` };
+        return { ok: true, names: normalizeChatNameList(data) };
+    } catch (err) {
+        return { ok: false, reason: `读取聊天列表异常: ${err?.message || err}` };
+    }
+}
+
+/** 流式只读聊天文件头（第 0 个对象），增量 O(N) 提取 chat_metadata 后立即中止下载，避免拉取整份超大 .jsonl */
+async function peekChatMetadataFast(charObj, chatName, maxBytes = 16 * 1024 * 1024) {
+    if (isSameAsLiveChat(charObj.name, chatName)) {
+        const liveMeta = getContext?.()?.chatMetadata || chat_metadata || {};
+        return { ok: true, chatMetadata: liveMeta, isLive: true, bytesRead: 0 };
+    }
+    const controller = new AbortController();
+    let totalRead = 0;
+    try {
+        const resp = await fetch('/api/chats/get', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({
+                ch_name: charObj.name,
+                file_name: stripJsonl(chatName),
+                avatar_url: charObj.avatar,
+            }),
+            cache: 'no-cache',
+            signal: controller.signal,
+        });
+        if (!resp.ok) {
+            return { ok: false, reason: `读取「${chatName}」失败（HTTP ${resp.status}）`, bytesRead: 0, chatMetadata: null };
+        }
+        if (!resp.body || typeof resp.body.getReader !== 'function') {
+            const data = await resp.json();
+            if (!Array.isArray(data)) {
+                return { ok: false, reason: `「${chatName}」文件头 JSON 格式异常`, bytesRead: 0, chatMetadata: null };
+            }
+            return {
+                ok: true,
+                chatMetadata: data[0]?.chat_metadata || {},
+                bytesRead: 0,
+            };
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        const parser = createFirstJsonObjectStreamParser();
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+                totalRead += value.byteLength;
+                const chunkStr = decoder.decode(value, { stream: true });
+                const res = parser.push(chunkStr);
+                if (res.done) {
+                    await reader.cancel().catch(() => {});
+                    try { controller.abort(); } catch { /* ignore */ }
+                    if (res.invalid) {
+                        return { ok: false, reason: `「${chatName}」文件头 JSON 格式异常`, bytesRead: totalRead, chatMetadata: null };
+                    }
+                    return { ok: true, chatMetadata: res.obj?.chat_metadata || {}, bytesRead: totalRead };
+                }
+                if (totalRead >= maxBytes) {
+                    await reader.cancel().catch(() => {});
+                    try { controller.abort(); } catch { /* ignore */ }
+                    return { ok: false, reason: `「${chatName}」文件头超过 16 MB`, bytesRead: totalRead, chatMetadata: null };
+                }
+            }
+        }
+        const tail = decoder.decode();
+        const res = parser.push(tail);
+        if (!res.done || res.invalid) {
+            return { ok: false, reason: `「${chatName}」文件头 JSON 格式异常`, bytesRead: totalRead, chatMetadata: null };
+        }
+        return { ok: true, chatMetadata: res.obj?.chat_metadata || {}, bytesRead: totalRead };
+    } catch (err) {
+        return {
+            ok: false,
+            reason: `「${chatName}」请求异常: ${err?.message || err}`,
+            bytesRead: totalRead,
+            chatMetadata: null,
+        };
+    }
+}
+
 async function saveRawChat(charObj, chatName, meta, messages) {
     const resp = await fetch('/api/chats/save', {
         method: 'POST',
@@ -191,6 +333,8 @@ function setBusy(flag, label = '') {
     if (writebackBtn) writebackBtn.disabled = flag || !hasSelectedChat();
     if (mergePreviewBtn) mergePreviewBtn.disabled = flag || !hasCharChats();
     if (mergeApplyBtn) mergeApplyBtn.disabled = flag || !lastMergePreview;
+    if (relinkScanBtn) relinkScanBtn.disabled = flag || !hasSelectedChat();
+    if (orphansScanBtn) orphansScanBtn.disabled = flag;
     if (statusNoteEl && label) {
         statusNoteEl.textContent = label;
     }
@@ -827,12 +971,549 @@ async function onMergeApplyClick() {
 export function refreshExternalStorageSelection() {
     if (!doc) return;
     lastInspect = null;
+    lastRelinkPlan = null;
     if (reportEl) reportEl.innerHTML = '';
+    if (relinkResultEl) relinkResultEl.innerHTML = '';
     renderStatusHeader();
     if (inspectBtn) inspectBtn.disabled = busy || !hasSelectedChat();
     if (migrateSingleBtn) migrateSingleBtn.disabled = busy || !hasSelectedChat();
     if (writebackBtn) writebackBtn.disabled = busy || !hasSelectedChat();
+    if (relinkScanBtn) relinkScanBtn.disabled = busy || !hasSelectedChat();
+    if (relinkApplyBtn) relinkApplyBtn.disabled = true;
     renderMergeControls();
+    void refreshRelinkFamilyOptions();
+}
+
+async function refreshRelinkFamilyOptions() {
+    if (!relinkFidSel) return;
+    try {
+        const families = await externalChatStore.listAllExternalFamilies();
+        const prevVal = relinkFidSel.value;
+        relinkFidSel.innerHTML = '<option value="">— 选择已有外置族 —</option>' + families.map(f => {
+            const label = `${f.fid} · ${f.charName || '未命名'} (${f.chats.join(' / ') || '无聊天名'})`;
+            return `<option value="${esc(f.fid)}">${esc(label)}</option>`;
+        }).join('');
+        if (prevVal && families.some(f => f.fid === prevVal)) {
+            relinkFidSel.value = prevVal;
+        }
+    } catch { /* 忽略索引拉取失败，用户仍可手动输入 fid */ }
+}
+
+function downloadJsonBlob(fileName, data) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+async function onRelinkScanClick() {
+    if (busy || !hasSelectedChat()) return;
+    const fid = String(relinkFidInput?.value || relinkFidSel?.value || '').trim();
+    if (!fid) {
+        showToast.warning('请先选择或手动输入目标族 fid');
+        return;
+    }
+    const sel = getSel();
+    const isLive = sel.isCurrent || (sel.charObj && isSameAsLiveChat(sel.charObj.name, sel.chatName));
+    const closeToast = showProgressToast(`正在扫描断链楼层（族 ${fid}）…`);
+    if (relinkScanBtn) relinkScanBtn.textContent = '扫描中…';
+    if (relinkResultEl) relinkResultEl.innerHTML = `<div class="reader-loading">正在加载族 ${esc(fid)} 与聊天正文…</div>`;
+    progressStart({ delay: 0 });
+    setBusy(true, '正在扫描断链楼层…');
+    await nextFrame();
+    try {
+        let meta;
+        let messages;
+        if (isLive) {
+            meta = { chat_metadata: { ...(chat_metadata || {}) } };
+            messages = chat;
+        } else {
+            const loaded = await fetchRawChat(sel.charObj, sel.chatName);
+            meta = loaded.meta;
+            messages = loaded.messages;
+        }
+        const family = await externalChatStore.loadFamilyForInspection(fid);
+        if (family.swipesMod.size === 0 && family.swipesExt.size === 0) {
+            throw new Error(`未在外置族 ${fid} 中读取到任何 sid 记录`);
+        }
+        const plan = planOriginRelink(messages, family, { minScore: 90 });
+        lastRelinkPlan = {
+            fid,
+            isLive,
+            charObj: sel.charObj,
+            chatName: stripJsonl(sel.chatName),
+            meta,
+            messages,
+            candidates: plan.candidates,
+            selectedIndices: new Set(plan.candidates.map((_, i) => i)),
+        };
+
+        if (relinkResultEl) {
+            if (plan.candidates.length === 0) {
+                relinkResultEl.innerHTML = `<div class="cc-manage-section-note">未发现可重绑的断链楼层（未匹配孤儿 sid：${plan.unmatchedSids.length} 条）。</div>`;
+            } else {
+                relinkResultEl.innerHTML = `
+                    <div class="cc-manage-section-note" style="margin-bottom:6px;">
+                        找到 <b>${plan.candidates.length}</b> 条可恢复的断链指针（未匹配：${plan.unmatchedSids.length} 条）。
+                    </div>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 0;cursor:pointer;">
+                        <input type="checkbox" class="storage-relink-all-cb" checked />
+                        <span>全选全部 ${plan.candidates.length} 条候选</span>
+                    </label>
+                    <div style="max-height:260px;overflow:auto;">
+                        ${plan.candidates.slice(0, 100).map((c, idx) => `
+                            <label style="display:flex;align-items:flex-start;gap:6px;font-size:12px;padding:3px 0;cursor:pointer;">
+                                <input type="checkbox" class="storage-relink-item-cb" data-idx="${idx}" checked />
+                                <span>#${c.floor} (swipe ${c.outerSwipe}) · 分数 ${c.score} · [${esc(c.generators.join(', '))}] · ${esc(c.snippet)}</span>
+                            </label>
+                        `).join('')}
+                        ${plan.candidates.length > 100 ? `<div class="cc-manage-section-note">…共 ${plan.candidates.length} 条，上方全选已包含全部</div>` : ''}
+                    </div>
+                `;
+                const master = relinkResultEl.querySelector('.storage-relink-all-cb');
+                master?.addEventListener('change', () => {
+                    const checked = Boolean(master.checked);
+                    lastRelinkPlan.selectedIndices.clear();
+                    if (checked) lastRelinkPlan.candidates.forEach((_, i) => lastRelinkPlan.selectedIndices.add(i));
+                    relinkResultEl.querySelectorAll('.storage-relink-item-cb').forEach(cb => { cb.checked = checked; });
+                    master.indeterminate = false;
+                });
+                relinkResultEl.querySelectorAll('.storage-relink-item-cb').forEach(cb => {
+                    cb.addEventListener('change', () => {
+                        const idx = Number(cb.getAttribute('data-idx'));
+                        if (cb.checked) lastRelinkPlan.selectedIndices.add(idx);
+                        else lastRelinkPlan.selectedIndices.delete(idx);
+                        if (master) {
+                            const total = lastRelinkPlan.candidates.length;
+                            const n = lastRelinkPlan.selectedIndices.size;
+                            master.checked = total > 0 && n === total;
+                            master.indeterminate = n > 0 && n < total;
+                        }
+                    });
+                });
+            }
+        }
+        if (relinkApplyBtn) relinkApplyBtn.disabled = plan.candidates.length === 0;
+    } catch (err) {
+        errorLog(LOG_TAG, 'Re-link 扫描失败:', err);
+        const msg = `扫描失败：${err?.message || err}`;
+        if (relinkResultEl) relinkResultEl.innerHTML = `<div class="reader-loading reader-loading-error">${esc(msg)}</div>`;
+        showToast.error(msg);
+    } finally {
+        closeToast();
+        progressDone();
+        if (relinkScanBtn) relinkScanBtn.textContent = '扫描断链楼层';
+        setBusy(false);
+        if (relinkScanBtn) relinkScanBtn.disabled = !hasSelectedChat();
+        if (relinkApplyBtn) relinkApplyBtn.disabled = !lastRelinkPlan || lastRelinkPlan.selectedIndices.size === 0;
+        renderStatusHeader();
+    }
+}
+
+async function onRelinkApplyClick() {
+    if (busy || !lastRelinkPlan || lastRelinkPlan.selectedIndices.size === 0) return;
+    const accepted = lastRelinkPlan.candidates.filter((_, i) => lastRelinkPlan.selectedIndices.has(i));
+    const ok = await confirmWithDialog(doc, {
+        title: '确认反向重绑断链楼层',
+        message: `即将把 ${accepted.length} 条外置 sid 指针重新绑定到「${lastRelinkPlan.chatName}」（族 ${lastRelinkPlan.fid}）。`,
+        hint: '建议先备份对应 .jsonl 文件。不会修改或删除任何外置数据文件。',
+        confirmText: '确认重绑',
+    });
+    if (!ok) return;
+
+    const closeToast = showProgressToast('正在写回重绑指针…');
+    if (relinkApplyBtn) relinkApplyBtn.textContent = '重绑中…';
+    progressStart({ delay: 0 });
+    setBusy(true, '正在写回重绑指针…');
+    await nextFrame();
+    try {
+        const prevChatMeta = lastRelinkPlan.meta?.chat_metadata || {};
+        const applied = applyOriginRelinkToMessages(lastRelinkPlan.messages, prevChatMeta, {
+            fid: lastRelinkPlan.fid,
+            acceptedCandidates: accepted,
+        });
+        const nextMeta = { ...(lastRelinkPlan.meta || {}), chat_metadata: applied.relinkedMeta };
+        if (lastRelinkPlan.isLive) {
+            await applyToLiveChatAndReload(nextMeta, applied.relinkedMessages);
+        } else {
+            await saveRawChat(lastRelinkPlan.charObj, lastRelinkPlan.chatName, nextMeta, applied.relinkedMessages);
+            hooks?.invalidateChatFileCache?.(lastRelinkPlan.chatName, lastRelinkPlan.charObj);
+        }
+        if (relinkResultEl) {
+            relinkResultEl.innerHTML = `<div class="cc-manage-section-note">反向重绑完成！已恢复 <b>${applied.linkedCount}</b> 条楼层 swipe 指针。</div>`;
+        }
+        lastRelinkPlan = null;
+        if (relinkApplyBtn) relinkApplyBtn.disabled = true;
+        showToast.success(`已恢复 ${applied.linkedCount} 条断链指针`);
+    } catch (err) {
+        errorLog(LOG_TAG, 'Re-link 写回失败:', err);
+        const msg = `重绑失败：${err?.message || err}`;
+        if (relinkResultEl) relinkResultEl.innerHTML = `<div class="reader-loading reader-loading-error">${esc(msg)}</div>`;
+        showToast.error(msg);
+    } finally {
+        closeToast();
+        progressDone();
+        if (relinkApplyBtn) relinkApplyBtn.textContent = '确认重绑所选楼层';
+        setBusy(false);
+        if (relinkScanBtn) relinkScanBtn.disabled = !hasSelectedChat();
+        renderStatusHeader();
+    }
+}
+
+async function onOrphansScanClick() {
+    if (busy || !orphansResultEl) return;
+    const closeToast = showProgressToast('正在扫描全部外置族…');
+    if (orphansScanBtn) orphansScanBtn.textContent = '扫描中…';
+    orphansResultEl.innerHTML = '<div class="reader-loading">正在读取全局索引与各外置族信息…</div>';
+    progressStart({ delay: 0 });
+    setBusy(true, '正在扫描全部外置族…');
+    await nextFrame();
+    try {
+        const families = await externalChatStore.listAllExternalFamilies();
+        if (families.length === 0) {
+            orphansResultEl.innerHTML = '<div class="cc-manage-section-note">当前 user/files/ 索引中没有已登记的外置聊天族。</div>';
+            return;
+        }
+        const liveMeta = getContext?.()?.chatMetadata || chat_metadata || {};
+        const livePtr = getExternalChatPointer(liveMeta);
+        const liveDetails = getCurrentChatDetails?.();
+        const liveCharName = String(liveDetails?.characterName || '').trim();
+        const liveChatName = stripJsonl(liveDetails?.sessionName || '');
+
+        const boundChatsByFid = new Map();
+        const incompleteChars = new Set();
+        const incompleteReasonsByChar = new Map();
+        const addIncomplete = (charName, reason) => {
+            const key = String(charName || '').trim();
+            if (!key) return;
+            incompleteChars.add(key);
+            if (reason) {
+                let list = incompleteReasonsByChar.get(key);
+                if (!list) {
+                    list = [];
+                    incompleteReasonsByChar.set(key, list);
+                }
+                if (!list.includes(reason)) list.push(reason);
+                warnLog(LOG_TAG, '[OrphansScan]', key, reason);
+            }
+        };
+        const recordBinding = (fid, entry) => {
+            if (!fid) return;
+            let list = boundChatsByFid.get(fid);
+            if (!list) {
+                list = [];
+                boundChatsByFid.set(fid, list);
+            }
+            const key = `${entry.charName}::${entry.chatName}`;
+            if (!list.some(x => `${x.charName}::${x.chatName}` === key)) {
+                list.push(entry);
+            }
+        };
+
+        // 先登记当前已打开聊天（即使有未落盘的指针变更也不漏）
+        if (livePtr?.fid && liveCharName && liveChatName) {
+            recordBinding(livePtr.fid, {
+                charName: liveCharName,
+                chatName: liveChatName,
+                cid: livePtr.cid || '',
+                isLive: true,
+            });
+        }
+
+        // 收集需要校验绑定关系的角色列表
+        const charNamesToCheck = new Set();
+        for (const f of families) {
+            const cn = String(f.charName || '').trim();
+            if (cn) charNamesToCheck.add(cn);
+        }
+        if (liveCharName) charNamesToCheck.add(liveCharName);
+
+        const allChars = (Array.isArray(characters) && characters.length > 0)
+            ? characters
+            : (Array.isArray(getContext?.()?.characters) ? getContext().characters : []);
+        const scanTargets = [];
+        for (const charName of charNamesToCheck) {
+            const matched = [];
+            for (let ci = 0; ci < allChars.length; ci++) {
+                const c = allChars[ci];
+                if (c && String(c.name || '').trim() === charName) {
+                    matched.push({ charObj: c, charIdx: ci });
+                }
+            }
+            if (matched.length === 0) {
+                addIncomplete(charName, `角色列表未找到「${charName}」`);
+                continue;
+            }
+            for (const { charObj, charIdx } of matched) {
+                const res = await fetchCharChatNames(charObj, charIdx);
+                if (!res.ok) {
+                    addIncomplete(charName, res.reason || '读取角色聊天列表失败');
+                    continue;
+                }
+                for (const chatName of res.names) {
+                    scanTargets.push({ charName, charObj, chatName });
+                }
+            }
+        }
+
+        // 流式只读各聊天文件头（第 0 个对象），反查哪些真实聊天仍指向哪个 fid
+        for (let i = 0; i < scanTargets.length; i++) {
+            const { charName, charObj, chatName } = scanTargets[i];
+            const label = `正在校验聊天绑定关系 (${i + 1}/${scanTargets.length})：${charObj.name} / ${chatName}…`;
+            closeToast.update(label);
+            if (orphansResultEl && (i === 0 || i % 8 === 0)) {
+                orphansResultEl.innerHTML = `<div class="reader-loading">${esc(label)}</div>`;
+                await nextFrame();
+            }
+            const res = await peekChatMetadataFast(charObj, chatName);
+            if (!res.ok) {
+                addIncomplete(charName, res.reason || `读取「${chatName}」文件头失败`);
+                continue;
+            }
+            const ptr = getExternalChatPointer(res.chatMetadata);
+            if (ptr?.fid) {
+                recordBinding(ptr.fid, {
+                    charName: String(charObj.name || '').trim(),
+                    chatName,
+                    cid: ptr.cid || '',
+                    isLive: Boolean(res.isLive),
+                });
+            }
+        }
+
+        const cards = [];
+
+        for (let i = 0; i < families.length; i++) {
+            const f = families[i];
+            const famCharName = String(f.charName || '').trim();
+            closeToast.update(`正在分析外置族 (${i + 1}/${families.length})：${f.fid}…`);
+            const family = await externalChatStore.loadFamilyForInspection(f.fid);
+            const refSids = new Set();
+            let hasFloorSidsCatalog = false;
+            for (const slot of family.chats.values()) {
+                if (slot?.floorSids && typeof slot.floorSids === 'object' && Object.keys(slot.floorSids).length > 0) {
+                    hasFloorSidsCatalog = true;
+                    for (const entry of Object.values(slot.floorSids)) {
+                        if (entry?.s && typeof entry.s === 'object') {
+                            for (const rawSid of Object.values(entry.s)) {
+                                const sid = parseSwipePointer(rawSid)?.sid || String(rawSid || '');
+                                if (sid) refSids.add(sid);
+                            }
+                        }
+                    }
+                }
+            }
+            const boundChats = boundChatsByFid.get(f.fid) || [];
+            const status = boundChats.length > 0
+                ? 'active'
+                : ((!famCharName || incompleteChars.has(famCharName)) ? 'unverified' : 'detached');
+            const incompleteReasons = incompleteReasonsByChar.get(famCharName) || [];
+            const isCurrentActive = livePtr?.fid === f.fid;
+            const totalVolBytes = [...family.partBytesMod.values(), ...family.partBytesExt.values()].reduce((s, v) => s + Number(v || 0), 0);
+            const orphanInfo = inspectOrphanRecords({ family, referencedSids: refSids });
+            cards.push({ f, family, totalVolBytes, isCurrentActive, boundChats, status, incompleteReasons, hasFloorSidsCatalog, orphanInfo, refSidCount: refSids.size });
+        }
+
+        const statusOrder = { active: 0, detached: 1, unverified: 2 };
+        cards.sort((a, b) => (statusOrder[a.status] - statusOrder[b.status]) || (Number(b.f.updatedAt || 0) - Number(a.f.updatedAt || 0)));
+
+        const renderCards = () => {
+            const renderBadge = (c) => {
+                if (c.status === 'active') {
+                    return `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(16,185,129,0.16);color:#059669;border:1px solid rgba(16,185,129,0.35);">活跃绑定中（${c.boundChats.length} 个聊天）</span>`;
+                }
+                if (c.status === 'detached') {
+                    return `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(245,158,11,0.16);color:#b45309;border:1px solid rgba(245,158,11,0.38);">已脱钩旧族（可安全清理）</span>`;
+                }
+                return `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(107,114,128,0.16);color:#4b5563;border:1px solid rgba(107,114,128,0.35);">状态未完全确认</span>`;
+            };
+            const renderBindingLine = (c) => {
+                const indexChats = c.f.chats.join('、') || '（无）';
+                if (c.status === 'active') {
+                    const boundText = c.boundChats.map(b => b.isLive ? `${b.chatName}（当前打开）` : b.chatName).join('、');
+                    const boundSet = new Set(c.boundChats.map(b => b.chatName));
+                    const extraIdx = c.f.chats.filter(n => !boundSet.has(n));
+                    const histHint = extraIdx.length > 0 ? ` · 索引曾记录：${esc(extraIdx.join('、'))}` : '';
+                    return `<span style="color:#059669;font-weight:500;">当前真实绑定聊天：${esc(boundText)}</span>${histHint}`;
+                }
+                if (c.status === 'detached') {
+                    return `<span style="color:#b45309;">该角色下已无任何聊天指向此族（例如内联回写或重新迁移后的旧残留），可安全清理。索引曾记录：${esc(indexChats)}</span>`;
+                }
+                let reasonHint = '';
+                if (c.incompleteReasons && c.incompleteReasons.length > 0) {
+                    const shown = c.incompleteReasons.slice(0, 2).join('；');
+                    const extra = c.incompleteReasons.length > 2 ? ` 等共 ${c.incompleteReasons.length} 项` : '';
+                    reasonHint = ` · 未能完全确认原因：${esc(shown + extra)}`;
+                }
+                return `<span style="color:var(--text-secondary,#6b7280);">部分聊天文件头未能读取或角色已不在当前列表，无法完全确认是否仍有引用，清理前请先导出备份。索引记录：${esc(indexChats)}${reasonHint}</span>`;
+            };
+            const renderStatsLine = (c) => {
+                const base = `热卷 ${c.f.modParts.length} / 重卷 ${c.f.extParts.length} · 总计 <b>${fmtBytes(c.totalVolBytes)}</b> · 总 sid ${c.orphanInfo.totalSids}`;
+                if (!c.hasFloorSidsCatalog) {
+                    if (c.status === 'active') {
+                        return `${base} · 早期外置族（尚未建立楼层引用目录，打开该聊天触发一次保存后自动补建；当前数据正常使用中，并非孤儿）`;
+                    }
+                    if (c.status === 'detached') {
+                        return `${base}（整族已脱钩、无任何聊天引用，可直接点右侧「清理整族分卷」）`;
+                    }
+                    return `${base} · 未建楼层目录，无法区分孤儿`;
+                }
+                return `${base} · 已登记引用 ${c.refSidCount} · 未登记孤儿 <b>${c.orphanInfo.orphans.length}</b> (${fmtBytes(c.orphanInfo.totalOrphanBytes)})`;
+            };
+            const renderOrphanBtn = (c, idx) => {
+                if (!c.hasFloorSidsCatalog && c.status === 'active') {
+                    return `<button type="button" class="btn-secondary" data-fam-act="orphans" data-idx="${idx}" disabled title="早期 S2 外置族尚未建立楼层引用目录，请先打开该聊天触发一次保存以自动补建">查看孤儿 (需先补建目录)</button>`;
+                }
+                return `<button type="button" class="btn-secondary" data-fam-act="orphans" data-idx="${idx}" ${c.orphanInfo.orphans.length === 0 ? 'disabled' : ''}>查看孤儿 (${c.orphanInfo.orphans.length})</button>`;
+            };
+            const cardBorder = (c) => {
+                if (c.status === 'active') return 'border-left:3px solid #10b981;';
+                if (c.status === 'detached') return 'border-left:3px solid #f59e0b;';
+                return 'border-left:3px solid #9ca3af;';
+            };
+            orphansResultEl.innerHTML = cards.map((c, idx) => `
+                <div class="cc-manage-section-note" data-fam-card="${idx}" style="margin-bottom:8px;${cardBorder(c)}padding-left:10px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                        <div>
+                            <b>${esc(c.f.charName || '未命名角色')}</b> · <code>${esc(c.f.fid)}</code>
+                            ${renderBadge(c)}
+                            ${c.isCurrentActive ? '<span style="color:var(--accent,#3b82f6);font-weight:600;margin-left:4px;">[当前打开]</span>' : ''}
+                            <br>
+                            <span style="font-size:12px;">${renderBindingLine(c)}</span>
+                            <br>
+                            <span style="font-size:12px;color:var(--text-secondary,#6b7280);">
+                                ${renderStatsLine(c)}
+                            </span>
+                        </div>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="btn-secondary" data-fam-act="export" data-idx="${idx}">导出 JSON</button>
+                            ${renderOrphanBtn(c, idx)}
+                            <button type="button" class="btn-secondary" data-fam-act="delete" data-idx="${idx}" ${c.status === 'active' ? 'disabled title="仍有活跃聊天绑定此族，禁止删除以免断链；请先对上述聊天执行「一键内联回写」"' : 'style="color:var(--danger-color,#ef4444);"'} >清理整族分卷</button>
+                        </div>
+                    </div>
+                    <div data-fam-orphans="${idx}" style="margin-top:6px;"></div>
+                </div>
+            `).join('');
+
+            orphansResultEl.querySelectorAll('[data-fam-act="export"]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const c = cards[Number(btn.getAttribute('data-idx'))];
+                    if (!c) return;
+                    downloadJsonBlob(`ccore_family_${c.f.fid}_backup.json`, {
+                        fid: c.f.fid,
+                        manifest: c.family.manifest,
+                        chats: Object.fromEntries(c.family.chats.entries()),
+                        swipesMod: Object.fromEntries(c.family.swipesMod.entries()),
+                        swipesExt: Object.fromEntries(c.family.swipesExt.entries()),
+                    });
+                    showToast.success(`已导出族 ${c.f.fid} 完整备份 JSON`);
+                });
+            });
+
+            orphansResultEl.querySelectorAll('[data-fam-act="orphans"]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.getAttribute('data-idx'));
+                    const c = cards[idx];
+                    const container = orphansResultEl.querySelector(`[data-fam-orphans="${idx}"]`);
+                    if (!c || !container) return;
+                    if (container.innerHTML) { container.innerHTML = ''; return; }
+                    const list = c.orphanInfo.orphans;
+                    container.innerHTML = `
+                        <div style="font-size:12px;color:var(--text-secondary,#6b7280);margin-bottom:4px;">
+                            注：仅基于 chats[cid].floorSids 判定未登记项（早期未生成 floorSids 的族会显示为未登记，<b>清理前务必确认对应聊天已内联回写或不再引用</b>）：
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px;">
+                            <button type="button" class="btn-secondary" data-orph-all="${idx}" style="padding:2px 8px;font-size:12px;">全选</button>
+                            <button type="button" class="btn-secondary" data-orph-none="${idx}" style="padding:2px 8px;font-size:12px;">全不选</button>
+                            <button type="button" class="btn-secondary" data-orph-purge="${idx}" style="padding:2px 8px;font-size:12px;color:var(--danger-color,#ef4444);">清理所选孤儿 sid</button>
+                        </div>
+                        <div style="max-height:220px;overflow:auto;">
+                            ${list.slice(0, 100).map(o => `
+                                <label style="display:flex;align-items:flex-start;gap:6px;font-size:12px;padding:2px 0;cursor:pointer;">
+                                    <input type="checkbox" class="storage-orph-cb-${idx}" value="${esc(o.sid)}" />
+                                    <span><code>${esc(o.sid)}</code> · #${o.origin?.floor ?? '?'} · [${esc(o.generators.join(', '))}] · ${fmtBytes(o.estimatedBytes)} · ${esc(o.origin?.snippet || '')}</span>
+                                </label>
+                            `).join('')}
+                        </div>
+                    `;
+                    container.querySelector(`[data-orph-all="${idx}"]`)?.addEventListener('click', () => {
+                        container.querySelectorAll(`.storage-orph-cb-${idx}`).forEach(cb => { cb.checked = true; });
+                    });
+                    container.querySelector(`[data-orph-none="${idx}"]`)?.addEventListener('click', () => {
+                        container.querySelectorAll(`.storage-orph-cb-${idx}`).forEach(cb => { cb.checked = false; });
+                    });
+                    container.querySelector(`[data-orph-purge="${idx}"]`)?.addEventListener('click', async () => {
+                        const sids = [...container.querySelectorAll(`.storage-orph-cb-${idx}:checked`)].map(cb => cb.value);
+                        if (sids.length === 0) { showToast.warning('请先勾选要清理的孤儿 sid'); return; }
+                        const ok = await confirmWithDialog(doc, {
+                            title: '确认清理孤儿 sid',
+                            message: `即将从族 ${c.f.fid} 中永久删除 ${sids.length} 条记录，不可撤销。`,
+                            hint: '建议先点「导出 JSON」备份。确认没有任何聊天引用这些 sid 后再执行。',
+                            confirmText: '确认删除',
+                            danger: true,
+                        });
+                        if (!ok) return;
+                        try {
+                            const res = await externalChatStore.purgeOrphanSidsFromFamily(c.f.fid, sids);
+                            showToast.success(`已清理 ${res.removedCount} 条孤儿记录`);
+                            void onOrphansScanClick();
+                        } catch (e) {
+                            showToast.error(`清理失败：${e?.message || e}`);
+                        }
+                    });
+                });
+            });
+
+            orphansResultEl.querySelectorAll('[data-fam-act="delete"]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const c = cards[Number(btn.getAttribute('data-idx'))];
+                    if (!c || c.status === 'active') return;
+                    const warnExtra = c.status === 'unverified'
+                        ? '\n【注意】部分聊天文件头未能读取或角色已不在当前列表，状态未完全确认！请务必先点「导出 JSON」备份。'
+                        : '';
+                    const ok = await confirmWithDialog(doc, {
+                        title: `确认清理整族分卷：${c.f.fid}`,
+                        message: `即将永久删除族 ${c.f.fid} 的全部热卷(${c.f.modParts.length})/重卷(${c.f.extParts.length})，共 ${fmtBytes(c.totalVolBytes)}，并从全局索引移除。${warnExtra}`,
+                        hint: '仅当确认关联聊天均已「一键内联回写」或已删除不再需要时执行；建议先点「导出 JSON」备份。',
+                        confirmText: '确认永久删除',
+                        danger: true,
+                    });
+                    if (!ok) return;
+                    try {
+                        const res = await externalChatStore.deleteExternalFamilyFiles(c.f.fid);
+                        if (res.failedFiles.length > 0) {
+                            showToast.error(`部分文件删除失败（${res.failedFiles.length} 个），请检查控制台`);
+                        } else {
+                            showToast.success(`已清理族 ${c.f.fid}（共删除 ${res.deletedFiles.length} 个分卷）`);
+                        }
+                        await refreshRelinkFamilyOptions();
+                        void onOrphansScanClick();
+                    } catch (e) {
+                        showToast.error(`清理整族失败：${e?.message || e}`);
+                    }
+                });
+            });
+        };
+
+        renderCards();
+        await refreshRelinkFamilyOptions();
+    } catch (err) {
+        errorLog(LOG_TAG, '扫描外置族失败:', err);
+        const msg = `扫描外置族失败：${err?.message || err}`;
+        orphansResultEl.innerHTML = `<div class="reader-loading reader-loading-error">${esc(msg)}</div>`;
+        showToast.error(msg);
+    } finally {
+        closeToast();
+        progressDone();
+        if (orphansScanBtn) orphansScanBtn.textContent = '扫描全部外置族与未关联记录';
+        setBusy(false);
+        renderStatusHeader();
+    }
 }
 
 export function initExternalStorageManager(iframeDoc, managerHooks) {
@@ -852,6 +1533,14 @@ export function initExternalStorageManager(iframeDoc, managerHooks) {
     mergePreviewBtn = doc.getElementById('storage-merge-preview-btn');
     mergeApplyBtn = doc.getElementById('storage-merge-apply-btn');
     mergeResultEl = doc.getElementById('storage-merge-result');
+
+    relinkFidSel = doc.getElementById('storage-relink-fid-select');
+    relinkFidInput = doc.getElementById('storage-relink-fid-input');
+    relinkScanBtn = doc.getElementById('storage-relink-scan-btn');
+    relinkApplyBtn = doc.getElementById('storage-relink-apply-btn');
+    relinkResultEl = doc.getElementById('storage-relink-result');
+    orphansScanBtn = doc.getElementById('storage-orphans-scan-btn');
+    orphansResultEl = doc.getElementById('storage-orphans-result');
 
     if (defaultNewCb) {
         defaultNewCb.checked = configManager.isExternalStorageDefaultForNewChats();
@@ -876,6 +1565,9 @@ export function initExternalStorageManager(iframeDoc, managerHooks) {
     });
     mergePreviewBtn?.addEventListener('click', onMergePreviewClick);
     mergeApplyBtn?.addEventListener('click', onMergeApplyClick);
+    relinkScanBtn?.addEventListener('click', onRelinkScanClick);
+    relinkApplyBtn?.addEventListener('click', onRelinkApplyClick);
+    orphansScanBtn?.addEventListener('click', onOrphansScanClick);
 
     refreshExternalStorageSelection();
 }

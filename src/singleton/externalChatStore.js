@@ -23,6 +23,7 @@ import {
     MOD_VOLUME_KIND,
     EXT_VOLUME_KIND,
     EXTERNAL_META_POINTER_KEYS,
+    INTERNAL_CHAT_SLOT_KEYS,
     DEFAULT_VOLUME_SOFT_LIMIT_BYTES,
     isReservedGeneratorName,
     isHotGenerator,
@@ -55,6 +56,9 @@ import {
     analyzeChatStorageComposition,
     buildExternalMigrationPlan,
     buildInlineWriteBackPlan,
+    buildChatFloorSidsCatalog,
+    buildVirtualMessagesFromExternalExtras,
+    removeFamilyFromStoresIndex,
 } from '../services/storage/externalChatStoreCore.js';
 
 const LOG_TAG = '[ExternalChatStore]';
@@ -193,6 +197,22 @@ function enqueueIndexWrite(task) {
 
 /** 记录 hydrateChatData 产出的每条消息基线哈希，供 prepareHistorySave 精准计算 diff */
 const hydratedBaselineMap = new WeakMap();
+/** 记录 tryLoadExternalExtrasOnly 产出的虚拟消息数组对应的外置元数据（免写 .jsonl） */
+const extrasOnlyMetaMap = new WeakMap();
+
+async function deleteUserJsonFile(fileName) {
+    const response = await fetch('/api/files/delete', {
+        method: 'POST',
+        headers: getRequestHeaders(),
+        body: JSON.stringify({ path: `user/files/${fileName}` }),
+    });
+    if (response.status === 404) return { ok: true, notFound: true };
+    if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`${LOG_TAG} 删除 ${fileName} 失败: HTTP ${response.status}${text ? ` (${text})` : ''}`);
+    }
+    return { ok: true, notFound: false };
+}
 
 class ExternalChatStore {
     constructor() {
@@ -601,6 +621,7 @@ class ExternalChatStore {
         if (pointerChanged) {
             msg.ccore = { ...(isPlainObject(msg.ccore) ? msg.ccore : {}), sids: currentSids };
             delete msg.ccore.generators;
+            this._syncActiveFloorSidsCatalog(floor, msg);
             if (save) saveChatDebounced();
         }
 
@@ -624,6 +645,7 @@ class ExternalChatStore {
         if (!res.changed) return false;
         msg.ccore = { ...msg.ccore, sids: res.nextSids };
         this._floorViewCache.delete(floor);
+        this._syncActiveFloorSidsCatalog(floor, msg);
         if (save) saveChatDebounced();
         debugLog(LOG_TAG, `楼层 ${floor} 外层 swipe 删除后指针平移（保留孤儿 sid=${res.orphanedSid}）`);
         return true;
@@ -637,6 +659,7 @@ class ExternalChatStore {
         if (!res.changed) return false;
         msg.ccore = { ...msg.ccore, sids: res.nextSids };
         this._floorViewCache.delete(floor);
+        this._syncActiveFloorSidsCatalog(floor, msg);
         if (save) saveChatDebounced();
         return true;
     }
@@ -696,6 +719,7 @@ class ExternalChatStore {
             if (!res.changed) return false;
             msg.ccore = { ...msg.ccore, sids: res.nextSids };
             this._floorViewCache.delete(idx);
+            this._syncActiveFloorSidsCatalog(idx, msg);
             if (res.orphanedSids.length > 0) {
                 debugLog(LOG_TAG, `楼层 ${idx} 删 swipe 自动对齐完成，保留孤儿 sid:`, res.orphanedSids);
             }
@@ -772,7 +796,7 @@ class ExternalChatStore {
         if (!slot) return {};
         const out = {};
         for (const [k, v] of Object.entries(slot)) {
-            if (k === 'ownerChatKey' || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
+            if (INTERNAL_CHAT_SLOT_KEYS.has(k) || EXTERNAL_META_POINTER_KEYS.has(k)) continue;
             out[k] = v;
         }
         return out;
@@ -1108,7 +1132,7 @@ class ExternalChatStore {
             ...(chatMetadata || {}),
             ccore: {
                 ...(isPlainObject(chatMetadata?.ccore) ? chatMetadata.ccore : {}),
-                ...(slot ? Object.fromEntries(Object.entries(slot).filter(([k]) => k !== 'ownerChatKey' && !EXTERNAL_META_POINTER_KEYS.has(k))) : {}),
+                ...(slot ? Object.fromEntries(Object.entries(slot).filter(([k]) => !INTERNAL_CHAT_SLOT_KEYS.has(k) && !EXTERNAL_META_POINTER_KEYS.has(k))) : {}),
             },
         };
 
@@ -1594,6 +1618,293 @@ class ExternalChatStore {
             throw new Error(`以下外置分卷读取失败，已中止内联回写以防数据丢失：${[...family.lockedVolumes].join(', ')}`);
         }
         return buildInlineWriteBackPlan({ meta, messages, family });
+    }
+
+    // ============================================================
+    // S3 & 番外免读 .jsonl 极速直读
+    // ============================================================
+
+    /** 同步更新 chats[cid].floorSids 中指定楼层的轻量指针目录 */
+    _syncActiveFloorSidsCatalog(floor, msg) {
+        if (!this.isCurrentChatExternal()) return;
+        const slot = this._ensureChatSlot({ create: true });
+        if (!slot) return;
+        if (!isPlainObject(slot.floorSids)) {
+            slot.floorSids = buildChatFloorSidsCatalog(chat);
+            this._markChatSlotDirty(slot);
+            return;
+        }
+        const fKey = String(floor);
+        const sids = msg?.ccore?.sids;
+        const cleanMap = {};
+        let hasAny = false;
+        if (isPlainObject(sids)) {
+            for (const [ok, rawPtr] of Object.entries(sids)) {
+                const parsed = parseSwipePointer(rawPtr);
+                if (!parsed) continue;
+                cleanMap[ok] = parsed.sid;
+                hasAny = true;
+            }
+        }
+        if (hasAny) {
+            slot.floorSids[fKey] = {
+                o: Number.isInteger(Number(msg?.swipe_id)) && Number(msg.swipe_id) >= 0 ? Number(msg.swipe_id) : 0,
+                s: cleanMap,
+            };
+        } else {
+            delete slot.floorSids[fKey];
+        }
+        this._markChatSlotDirty(slot);
+    }
+
+    /**
+     * 番外页免读 .jsonl 极速直读：仅拉取轻量 _mod.json + _p*.json 构建虚拟消息数组。
+     * 索引不存在、非外置聊天、或多分支缺 floorSids 时返回 null（由调用方回退 /api/chats/get）。
+     */
+    async tryLoadExternalExtrasOnly(charName, chatName) {
+        const cleanChar = String(charName || '').trim();
+        const cleanChat = String(chatName || '').trim().replace(/\.jsonl$/i, '');
+        if (!cleanChar || !cleanChat) return null;
+
+        const indexDoc = await this.fetchStoresIndex();
+        const chatKey = `${cleanChar}::${cleanChat}`;
+        const fid = indexDoc?.byChatKey?.[chatKey] || '';
+        if (!fid) return null;
+
+        const isActive = this._loaded && this._activeFid === fid;
+        const family = isActive
+            ? {
+                manifest: this._manifest,
+                chats: this._chats,
+                swipesMod: this._swipesMod,
+                swipesExt: this._swipesExt,
+            }
+            : await this._fetchFamilyVolumes(fid, { failSoftPerVolume: true });
+
+        let cid = '';
+        for (const [candCid, slot] of family.chats.entries()) {
+            if (slot?.ownerChatKey === chatKey) {
+                cid = candCid;
+                break;
+            }
+        }
+        const totalFamilyChats = Math.max(
+            family.chats.size,
+            Array.isArray(indexDoc?.families?.[fid]?.chats) ? indexDoc.families[fid].chats.length : 0,
+        );
+        if (!cid && totalFamilyChats <= 1 && family.chats.size > 0) {
+            cid = family.chats.keys().next().value;
+        }
+
+        const virtual = buildVirtualMessagesFromExternalExtras({
+            family,
+            cid,
+            chatName: cleanChat,
+            totalFamilyChats,
+        });
+        if (!virtual) return null;
+
+        // 建立每条虚拟消息的基线哈希（供 trySaveExternalExtrasOnly 增量回写）
+        for (const msg of virtual.messages) {
+            if (!msg?.ccore?.generators || !isPlainObject(msg.ccore?.sids)) continue;
+            const baseline = new Map();
+            for (const [genName, genMap] of Object.entries(msg.ccore.generators)) {
+                if (isReservedGeneratorName(genName) || !isPlainObject(genMap)) continue;
+                for (const [outerKey, node] of Object.entries(genMap)) {
+                    const sid = parseSwipePointer(msg.ccore.sids[outerKey])?.sid || '';
+                    baseline.set(`${outerKey}\0${genName}`, { sid, hash: hashNodeValue(node) });
+                }
+            }
+            hydratedBaselineMap.set(msg, baseline);
+        }
+
+        extrasOnlyMetaMap.set(virtual.messages, {
+            fid,
+            cid,
+            charName: cleanChar,
+            chatName: cleanChat,
+            meta: { chat_metadata: { ccore: { schema: EXTERNAL_SCHEMA_VERSION, fid, cid } } },
+        });
+        return virtual.messages;
+    }
+
+    /** 若消息数组来自 tryLoadExternalExtrasOnly，直接将改动写回外置重卷（零 /api/chats/save） */
+    async trySaveExternalExtrasOnly(messages) {
+        const info = messages ? extrasOnlyMetaMap.get(messages) : null;
+        if (!info) return false;
+        await this.prepareHistorySave(info.meta, messages, {
+            charName: info.charName,
+            chatName: info.chatName,
+        });
+        // 刷新基线哈希，确保同一次阅读会话内连续多次编辑均准确 diff
+        for (const msg of messages) {
+            if (!msg?.ccore?.generators || !isPlainObject(msg.ccore?.sids)) continue;
+            const baseline = new Map();
+            for (const [genName, genMap] of Object.entries(msg.ccore.generators)) {
+                if (isReservedGeneratorName(genName) || !isPlainObject(genMap)) continue;
+                for (const [outerKey, node] of Object.entries(genMap)) {
+                    const sid = parseSwipePointer(msg.ccore.sids[outerKey])?.sid || '';
+                    baseline.set(`${outerKey}\0${genName}`, { sid, hash: hashNodeValue(node) });
+                }
+            }
+            hydratedBaselineMap.set(msg, baseline);
+        }
+        return true;
+    }
+
+    /** 列出全局索引中全部外置聊天族 */
+    async listAllExternalFamilies() {
+        const indexDoc = await this.fetchStoresIndex();
+        const families = isPlainObject(indexDoc?.families) ? indexDoc.families : {};
+        return Object.entries(families)
+            .map(([fid, info]) => ({
+                fid,
+                charName: String(info?.charName || ''),
+                chats: Array.isArray(info?.chats) ? info.chats.slice() : [],
+                modParts: Array.isArray(info?.modParts) ? info.modParts.slice() : [0],
+                extParts: Array.isArray(info?.extParts) ? info.extParts.slice() : [],
+                updatedAt: Number(info?.updatedAt || 0),
+            }))
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    /** 只读加载指定外置族全部分卷（供 Re-link / 孤儿查看器 / 导出使用） */
+    async loadFamilyForInspection(fid) {
+        return await this._fetchFamilyVolumes(String(fid || '').trim(), { failSoftPerVolume: true });
+    }
+
+    /** 显式手动清理整个外置聊天族的所有磁盘分卷并移除索引（仅在用户二次确认后调用） */
+    async deleteExternalFamilyFiles(fid) {
+        const cleanFid = String(fid || '').trim();
+        if (!cleanFid) throw new Error('缺少 fid');
+
+        const indexDoc = await this.fetchStoresIndex();
+        const idxInfo = indexDoc?.families?.[cleanFid] || null;
+        const modPartsSet = new Set([0, ...(Array.isArray(idxInfo?.modParts) ? idxInfo.modParts : [])]);
+        const extPartsSet = new Set(Array.isArray(idxInfo?.extParts) ? idxInfo.extParts : []);
+
+        try {
+            const mod0 = await fetchUserJsonFile(buildModFileName(cleanFid, 0));
+            if (mod0.exists && mod0.data?.manifest) {
+                const m = normalizeManifest(mod0.data.manifest);
+                for (const p of m.modParts) modPartsSet.add(p);
+                for (const p of m.extParts) extPartsSet.add(p);
+            }
+        } catch { /* 即使 mod0 损坏仍按索引尝试清理 */ }
+
+        const fileNames = [
+            ...[...modPartsSet].sort((a, b) => a - b).map(p => buildModFileName(cleanFid, p)),
+            ...[...extPartsSet].sort((a, b) => a - b).map(p => buildExtFileName(cleanFid, p)),
+        ];
+
+        const deletedFiles = [];
+        const failedFiles = [];
+        for (const name of fileNames) {
+            try {
+                await deleteUserJsonFile(name);
+                deletedFiles.push(name);
+            } catch (err) {
+                failedFiles.push({ name, error: String(err?.message || err) });
+            }
+        }
+
+        if (failedFiles.length === 0) {
+            await enqueueIndexWrite(async () => {
+                const remoteIdx = await fetchUserJsonFile(STORES_INDEX_FILE);
+                const nextIdx = removeFamilyFromStoresIndex(remoteIdx.data || createEmptyStoresIndex(), cleanFid);
+                await uploadUserJsonFile(STORES_INDEX_FILE, nextIdx);
+            });
+            if (this._activeFid === cleanFid) {
+                this._resetState();
+            }
+        }
+
+        return { deletedFiles, failedFiles };
+    }
+
+    /** 显式手动从外置族删除用户勾选确认的孤儿 sid（绝不自动调用） */
+    async purgeOrphanSidsFromFamily(fid, sidsToDelete = []) {
+        const cleanFid = String(fid || '').trim();
+        const delSet = new Set((Array.isArray(sidsToDelete) ? sidsToDelete : []).map(s => String(s || '').trim()).filter(Boolean));
+        if (!cleanFid || delSet.size === 0) return { removedCount: 0, updatedFiles: [] };
+
+        let removedCount = 0;
+        const updatedFiles = [];
+
+        await enqueueFidWrite(cleanFid, async () => {
+            const loaded = await this._fetchFamilyVolumes(cleanFid, { failSoftPerVolume: false });
+            if (loaded.lockedVolumes.size > 0) {
+                throw new Error(`分卷读取失败，中止清理：${[...loaded.lockedVolumes].join(', ')}`);
+            }
+            const manifest = normalizeManifest(loaded.manifest);
+            const now = Date.now();
+            let manifestChanged = false;
+
+            for (const part of manifest.extParts) {
+                const fileName = buildExtFileName(cleanFid, part);
+                const remote = await fetchUserJsonFile(fileName);
+                if (!remote.exists || !remote.data?.swipes) continue;
+                let changed = false;
+                for (const sid of delSet) {
+                    if (hasOwn(remote.data.swipes, sid)) {
+                        delete remote.data.swipes[sid];
+                        delete manifest.sidExtPart[sid];
+                        removedCount += 1;
+                        changed = true;
+                        manifestChanged = true;
+                    }
+                }
+                if (changed) {
+                    remote.data.updatedAt = now;
+                    await uploadUserJsonFile(fileName, remote.data);
+                    updatedFiles.push(fileName);
+                }
+            }
+
+            const modPartsDesc = [...manifest.modParts].sort((a, b) => b - a);
+            for (const part of modPartsDesc) {
+                const fileName = buildModFileName(cleanFid, part);
+                const remote = await fetchUserJsonFile(fileName);
+                if (!remote.exists || !remote.data) continue;
+                let changed = false;
+                if (isPlainObject(remote.data.swipes)) {
+                    for (const sid of delSet) {
+                        if (hasOwn(remote.data.swipes, sid)) {
+                            delete remote.data.swipes[sid];
+                            delete manifest.sidModPart[sid];
+                            removedCount += 1;
+                            changed = true;
+                            manifestChanged = true;
+                        }
+                    }
+                }
+                if (part === 0 && manifestChanged) {
+                    remote.data.manifest = manifest;
+                    changed = true;
+                }
+                if (changed) {
+                    remote.data.updatedAt = now;
+                    await uploadUserJsonFile(fileName, remote.data);
+                    updatedFiles.push(fileName);
+                }
+            }
+
+            if (this._loaded && this._activeFid === cleanFid) {
+                for (const sid of delSet) {
+                    this._swipesMod.delete(sid);
+                    this._swipesExt.delete(sid);
+                    this._committedModHash.delete(sid);
+                }
+                for (const key of [...this._committedExtHash.keys()]) {
+                    const sid = key.slice(0, key.indexOf('\0'));
+                    if (delSet.has(sid)) this._committedExtHash.delete(key);
+                }
+                this._manifest = manifest;
+                this._floorViewCache.clear();
+            }
+        });
+
+        return { removedCount, updatedFiles };
     }
 }
 
