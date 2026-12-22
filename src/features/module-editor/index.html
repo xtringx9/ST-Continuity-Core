@@ -137,6 +137,48 @@
                 <div class="detail-content">
                     <div class="toolbox-container">
                         <div class="cc-form-section">
+                        <div class="form-section-title">整插件配置备份</div>
+                        <div style="font-size:12px;opacity:0.78;margin-bottom:8px;line-height:1.45;">一键导出或导入本插件全部配置与资产库；默认自动剥离 API Key / Token / 私有端点等隐私字段。</div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                            <button type="button" id="btn-plugin-backup-export" class="btn-primary" style="padding:6px 14px;font-size:13px;line-height:1.4;border:1px solid transparent;min-height:32px;">导出整插件配置</button>
+                            <button type="button" id="btn-plugin-backup-import" class="btn-secondary" style="padding:6px 14px;font-size:13px;line-height:1.4;min-height:32px;">导入整插件配置</button>
+                        </div>
+                        </div>
+
+                        <!-- 提示词预览容器 -->
+                        <div id="tool-prompt-preview-container" class="cc-form-section"></div>
+
+                        <div class="cc-form-section">
+                        <div class="form-section-title" data-i18n="ccore_label_source_settings">来源设置</div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label data-i18n="ccore_label_floor_start">起始楼层</label>
+                                <input type="number" id="tool-floor-start" value="1">
+                            </div>
+                            <div class="form-group">
+                                <label data-i18n="ccore_label_floor_end">结束楼层</label>
+                                <input type="number" id="tool-floor-end" data-i18n-placeholder="ccore_placeholder_latest" placeholder="最新">
+                            </div>
+                        </div>
+                        </div>
+
+                        <div class="cc-form-section">
+                        <div class="form-section-title" data-i18n="ccore_label_select_modules">选择模块</div>
+                        <div id="tool-module-list">
+                            <!-- 模块选择列表由 ModulePickList 生成 -->
+                        </div>
+
+                        <div style="margin-top: 20px; text-align: right;">
+                            <button id="btn-extract" class="btn-primary" data-i18n="ccore_btn_extract">开始提取</button>
+                        </div>
+                        </div>
+
+                        <div class="cc-form-section">
+                        <div class="form-section-title results-title" data-i18n="ccore_label_results">提取结果</div>
+                        <textarea id="tool-results" rows="10" class="results-textarea" readonly></textarea>
+                        </div>
+
+                        <div class="cc-form-section">
                         <div class="form-section-title" id="title-debug-tools" data-i18n="ccore_title_debug_tools">调试工具</div>
                         <div class="debug-tools">
                             <div class="debug-tool-group">
@@ -174,39 +216,6 @@
                                 <button id="btn-debug-storage-list" class="btn-debug" data-i18n="ccore_btn_debug_storage_list">列出聊天</button>
                             </div>
                         </div>
-                        </div>
-
-                        <!-- 提示词预览容器 -->
-                        <div id="tool-prompt-preview-container" class="cc-form-section"></div>
-
-                        <div class="cc-form-section">
-                        <div class="form-section-title" data-i18n="ccore_label_source_settings">来源设置</div>
-                        <div class="form-grid">
-                            <div class="form-group">
-                                <label data-i18n="ccore_label_floor_start">起始楼层</label>
-                                <input type="number" id="tool-floor-start" value="1">
-                            </div>
-                            <div class="form-group">
-                                <label data-i18n="ccore_label_floor_end">结束楼层</label>
-                                <input type="number" id="tool-floor-end" data-i18n-placeholder="ccore_placeholder_latest" placeholder="最新">
-                            </div>
-                        </div>
-                        </div>
-
-                        <div class="cc-form-section">
-                        <div class="form-section-title" data-i18n="ccore_label_select_modules">选择模块</div>
-                        <div id="tool-module-list">
-                            <!-- 模块选择列表由 ModulePickList 生成 -->
-                        </div>
-
-                        <div style="margin-top: 20px; text-align: right;">
-                            <button id="btn-extract" class="btn-primary" data-i18n="ccore_btn_extract">开始提取</button>
-                        </div>
-                        </div>
-
-                        <div class="cc-form-section">
-                        <div class="form-section-title results-title" data-i18n="ccore_label_results">提取结果</div>
-                        <textarea id="tool-results" rows="10" class="results-textarea" readonly></textarea>
                         </div>
                     </div>
                 </div>

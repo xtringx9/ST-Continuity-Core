@@ -8,19 +8,15 @@ import {
     buildDefaultSupplementImagePrompt,
     DEFAULT_SLOT_EDIT_PROMPT_LABEL,
     buildDefaultSlotEditPrompt,
-} from '../../services/image/imagePlanPromptCore.js';
-import {
     DEFAULT_CHAR_AI_PROMPT_LABEL,
     DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
     LEGACY_CHAR_AI_PROMPT_LABELS,
     buildDefaultCharacterAiPrompt,
     buildDefaultCharOutfitComboPrompt,
-} from '../../services/image/characterAiPromptCore.js';
-import {
     DEFAULT_OUTFIT_AI_PROMPT_LABEL,
     LEGACY_OUTFIT_AI_PROMPT_LABELS,
     buildDefaultOutfitAiPrompt,
-} from '../../services/image/outfitAiPromptCore.js';
+} from './imagePrompts.js';
 import {
     IMAGE_GROUP_TYPE,
     DEFAULT_IMAGE_PRESET_GROUP_NAME,
@@ -36,7 +32,7 @@ import {
     buildDefaultOptimizeVoicePlanPromptTemplate,
     buildDefaultPronunciationVoicePlanPromptTemplate,
     buildDefaultVoiceSlotEditPrompt,
-} from '../../services/voice/voicePlanPromptCore.js';
+} from './voicePrompts.js';
 
 export {
     // 配图域

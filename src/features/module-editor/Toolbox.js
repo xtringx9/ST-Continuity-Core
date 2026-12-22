@@ -27,6 +27,7 @@ import { outputSnapshots, getSnapshotStats, clearSnapshots } from '../../core/sn
 import { isInChatPage } from '../../core/contextBottomUI.js';
 import { inspectLegacyChatGenerators, migrateAllChatGenerators } from '../../core/floorModuleStore.js';
 import { saveNow as saveFloorChatNow } from '../../shared/floorBridge.js';
+import { openPluginBackupExportDialog, openPluginBackupImportDialog } from './PluginBackupDialog.js';
 
 /**
  * 渲染工具箱界面
@@ -125,6 +126,18 @@ export function renderToolbox(doc, currentModules) {
         if (btnExtract.parentNode) {
             btnExtract.parentNode.replaceChild(container, btnExtract);
         }
+    }
+
+    // === 整插件配置备份按钮 ===
+    const backupExportBtn = doc.getElementById('btn-plugin-backup-export');
+    if (backupExportBtn && !backupExportBtn.dataset.bound) {
+        backupExportBtn.dataset.bound = '1';
+        backupExportBtn.addEventListener('click', () => openPluginBackupExportDialog(doc));
+    }
+    const backupImportBtn = doc.getElementById('btn-plugin-backup-import');
+    if (backupImportBtn && !backupImportBtn.dataset.bound) {
+        backupImportBtn.dataset.bound = '1';
+        backupImportBtn.addEventListener('click', () => openPluginBackupImportDialog(doc));
     }
 
     // === 调试按钮绑定 ===

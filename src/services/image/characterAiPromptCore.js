@@ -9,9 +9,21 @@ import {
     resolveEffectiveCharacter,
 } from './imageCharacterModel.js';
 
-export const DEFAULT_CHAR_AI_PROMPT_LABEL = '角色库默认提示词';
-export const DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL = '角色与服装联合生成';
-export const LEGACY_CHAR_AI_PROMPT_LABELS = Object.freeze(['角色库AI建卡与改字段']);
+import {
+    DEFAULT_CHAR_AI_PROMPT_LABEL,
+    DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
+    LEGACY_CHAR_AI_PROMPT_LABELS,
+    buildDefaultCharacterAiPrompt,
+    buildDefaultCharOutfitComboPrompt,
+} from '../../builtins/prompts/imagePrompts.js';
+
+export {
+    DEFAULT_CHAR_AI_PROMPT_LABEL,
+    DEFAULT_CHAR_OUTFIT_COMBO_PROMPT_LABEL,
+    LEGACY_CHAR_AI_PROMPT_LABELS,
+    buildDefaultCharacterAiPrompt,
+    buildDefaultCharOutfitComboPrompt,
+};
 
 function splitTagItems(raw) {
     return String(raw ?? '')
@@ -129,85 +141,6 @@ export function buildCharacterCurrentContextText(draftChar, fields = [], allChar
         lines.push(`当前空缺字段：${emptyIds.join(', ')}`);
     }
     return lines.join('\n');
-}
-
-/**
- * 默认的「角色库AI建卡与改字段」提示词模板（默认放入「生图」提示词组）
- * @returns {string}
- */
-export function buildDefaultCharacterAiPrompt() {
-    return [
-        '你是一名精通 NovelAI V4/V4.5 与 Danbooru 标签体系的角色视觉设定整理助手。',
-        '请根据下方「可用字段 Schema」「当前角色状态」与「用户需求 / 角色资料」，将外貌、服饰、隐私与负面特征精确拆分到对应字段中。',
-        '',
-        '【核心规则】',
-        '1. 标签语言：所有字段值必须使用英文 Danbooru / NovelAI 标签并用英文逗号 `, ` 分隔（可按需使用 NAI 权重语法如 `1.1::tag::`），禁止输出自然语言长句、换行或编号。',
-        '2. 知名作品角色精简原则：若该角色是 NovelAI 可通过 Danbooru 角色标签直接识别的知名动漫/游戏/作品角色，优先填写 `canon`（官方角色名与作品名 Tag）和 `gender`，其他外貌字段尽量精简——避免重复堆砌 `canon` 已隐含的常规外貌细节，仅保留最具辨识度、易出错或与原作设定存在差异的补充/覆写特征。',
-        '3. 职责隔离：',
-        '   - 发型拆分：主发色与整体发型（长度、扎法）写入 `hair`，刘海与前发/鬓发单独写入 `bangs`（仅正面/侧面命中），后脑发尾与背面发饰写入 `head_back`；',
-        '   - 头部五官/发型特征勿写入躯干或服装字段；',
-        '   - 身体体型与皮肤细节勿混入服装字段；',
-        '   - 仅背面可见的特征（如后脑发饰、背部疤痕/纹身、背影隐私）放入对应背面字段；',
-        '   - 易串味或需要屏蔽的元素（如短发角色排斥 `long hair`）写入负面字段 `uc`。',
-        '4. 增量与变体意识：若当前角色已有字段或继承自基底角色，仅输出需要新增或修改的字段；无需改变或继承即可的字段不要重复输出。',
-        '5. 分组由用户手动管理：不要在 `[char_meta|...]` 中输出 `group` 字段。',
-        '6. 若无法从资料确定某字段内容且用户未要求编造，可省略该行。',
-        '',
-        '【严格输出格式（每个角色用 <ccore_character>...</ccore_character> 包裹；可一次输出多个角色块，若需附带服装也可用 <ccore_outfit>...</ccore_outfit> 混合输出；不要输出多余寒暄或 JSON）】',
-        '<ccore_character>',
-        '[char_meta|name:角色名|aliases:别名1,别名2|notes:一句话说明本次改动]',
-        '[field|id:字段id|mode:replace|tags:tag1, tag2, tag3]',
-        '</ccore_character>',
-        '（注：若仅想在原有字段基础上补充标签，可将 `mode:replace` 改为 `mode:append`；`tags:` 必须放在每行最后一列。）',
-        '',
-        '【可用字段 Schema】',
-        '{{ccore_image::char_schema}}',
-        '',
-        '【当前角色状态】',
-        '{{ccore_image::char_current}}',
-        '',
-        '【用户需求 / 角色参考资料】',
-        '{{ccore_image::char_request}}',
-    ].join('\n');
-}
-
-/**
- * 默认的「角色与服装联合生成」提示词模板（一次输出多个 <ccore_character> 与多个 <ccore_outfit>）
- * @returns {string}
- */
-export function buildDefaultCharOutfitComboPrompt() {
-    return [
-        '你是一名精通 NovelAI V4/V4.5 与 Danbooru 标签体系的角色与服装联合拆解助手。',
-        '请根据下方「角色字段 Schema」「服装字段 Schema」与「用户需求 / 参考资料」，**一次性提取资料中出现的全部角色与全部服装**，并严格分离角色身体外貌与衣物配饰。',
-        '',
-        '【核心规则】',
-        '1. 标签语言：所有字段值必须使用英文 Danbooru / NovelAI 标签并用英文逗号 `, ` 分隔（可按需使用 NAI 权重语法如 `1.1::tag::`），禁止输出自然语言长句、换行或编号。',
-        '2. 角色与服装职责隔离：',
-        '   - `<ccore_character>` 仅放角色本体特征（作品/官方名 `canon`、性别、发色发型 `hair`、刘海 `bangs`、后发/背饰 `head_back`、瞳色、体型、肤色、固定胎记/疤痕等）；**严禁**混入衣物、制服、鞋袜、可摘配饰。',
-        '   - `<ccore_outfit>` 仅放衣物与配饰（官方制服名 `canon`、头饰 `headwear`、上装 `upper`、背面结构 `back_upper`、下装鞋袜 `lower`、背面下装 `back_lower`、独立配饰 `accessories`、负面 `uc`）；**严禁**混入发色、瞳色、性别、体型。',
-        '3. 知名作品精简原则：若角色/制服可由 Danbooru 专有 Tag 直接识别，优先填入各自 `canon` 字段，其他字段只保留最具辨识度或易错的补充细节。',
-        '4. 分组由用户手动管理：不要输出 `group` 字段；若资料含多名角色或多套服装，请按顺序全部输出，不要遗漏。',
-        '',
-        '【严格输出格式（不要输出多余寒暄、解释或 JSON）】',
-        '<ccore_character>',
-        '[char_meta|name:角色名|aliases:别名1,别名2|notes:可选说明]',
-        '[field|id:字段id|mode:replace|tags:tag1, tag2]',
-        '</ccore_character>',
-        '',
-        '<ccore_outfit>',
-        '[outfit_meta|name:服装名|aliases:别名1,别名2|notes:可选说明]',
-        '[field|id:字段id|mode:replace|tags:tag1, tag2]',
-        '</ccore_outfit>',
-        '',
-        '【角色字段 Schema】',
-        '{{ccore_image::char_schema}}',
-        '',
-        '【服装字段 Schema】',
-        '{{ccore_image::outfit_schema}}',
-        '',
-        '【用户需求 / 参考资料】',
-        '{{ccore_image::char_request}}',
-    ].join('\n');
 }
 
 /**

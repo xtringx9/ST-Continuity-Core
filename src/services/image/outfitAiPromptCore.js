@@ -10,8 +10,17 @@ import {
 } from './imageOutfitModel.js';
 import { cleanJoinedTags, mergeFieldTags } from './characterAiPromptCore.js';
 
-export const DEFAULT_OUTFIT_AI_PROMPT_LABEL = '服装库默认提示词';
-export const LEGACY_OUTFIT_AI_PROMPT_LABELS = Object.freeze(['服装库AI建卡与改字段']);
+import {
+    DEFAULT_OUTFIT_AI_PROMPT_LABEL,
+    LEGACY_OUTFIT_AI_PROMPT_LABELS,
+    buildDefaultOutfitAiPrompt,
+} from '../../builtins/prompts/imagePrompts.js';
+
+export {
+    DEFAULT_OUTFIT_AI_PROMPT_LABEL,
+    LEGACY_OUTFIT_AI_PROMPT_LABELS,
+    buildDefaultOutfitAiPrompt,
+};
 
 function splitTagItems(raw) {
     return String(raw ?? '')
@@ -79,47 +88,6 @@ export function buildOutfitCurrentContextText(draftOutfit) {
         lines.push(`当前空缺字段：${emptyIds.join(', ')}`);
     }
     return lines.join('\n');
-}
-
-/**
- * 默认的「服装库AI建卡与改字段」提示词模板
- * @returns {string}
- */
-export function buildDefaultOutfitAiPrompt() {
-    return [
-        '你是一名精通 NovelAI V4/V4.5 与 Danbooru 标签体系的服装拆解整理助手。',
-        '请根据下方「服装字段 Schema」「当前服装状态」与「用户需求 / 参考资料」，将整套服装拆解到对应字段中。',
-        '',
-        '【核心规则】',
-        '1. 标签语言：所有字段值必须使用英文 Danbooru / NovelAI 标签并用英文逗号 `, ` 分隔（可按需使用 NAI 权重语法如 `1.1::tag::`），禁止输出自然语言长句、换行或编号。',
-        '2. 职责隔离：',
-        '   - 不要写入角色本身的外貌特征（如发色、瞳色、体型、性别）；',
-        '   - 若属知名作品制服或角色专属服装，将官方/Danbooru 专有服装或作品 Tag 填入 `canon`（普通日常/原创服装留空）；',
-        '   - 帽子、发带、头饰等放 `headwear`；',
-        '   - 上衣/外套/领结放 `upper`；仅背面可见的上衣结构（如水手服后领、露背拉链）放 `back_upper`；',
-        '   - 裙裤/腿袜/鞋靴放 `lower`；仅背面可见的下装特征放 `back_lower`；',
-        '   - 包、围巾、首饰、手套等可独立配饰放 `accessories`；',
-        '   - 易误生成的相反服饰词（如短袖填 `long sleeves`）放入负面字段 `uc`。',
-        '3. 增量意识：修改已有服装时，仅输出需要新增或修改的字段；无需改变的字段不要重复输出。',
-        '4. 分组由用户手动管理：不要在 `[outfit_meta|...]` 中输出 `group` 字段。',
-        '5. 若背面与正面视觉完全一致且用户未要求补充背面细节，可省略 `back_upper` / `back_lower`（渲染时会自动回退复用正面）。',
-        '',
-        '【严格输出格式（每套服装用 <ccore_outfit>...</ccore_outfit> 包裹；可一次输出多套服装块，若需附带角色也可用 <ccore_character>...</ccore_character> 混合输出；不要输出多余寒暄或 JSON）】',
-        '<ccore_outfit>',
-        '[outfit_meta|name:服装名|aliases:别名1,别名2|notes:一句话说明本次改动]',
-        '[field|id:字段id|mode:replace|tags:tag1, tag2, tag3]',
-        '</ccore_outfit>',
-        '（注：若仅想在原有字段基础上补充标签，可将 `mode:replace` 改为 `mode:append`；`tags:` 必须放在每行最后一列。）',
-        '',
-        '【服装字段 Schema】',
-        '{{ccore_image::outfit_schema}}',
-        '',
-        '【当前服装状态】',
-        '{{ccore_image::outfit_current}}',
-        '',
-        '【用户需求 / 参考资料】',
-        '{{ccore_image::outfit_request}}',
-    ].join('\n');
 }
 
 /**
