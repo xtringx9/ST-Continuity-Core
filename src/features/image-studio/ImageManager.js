@@ -35,7 +35,7 @@ import {
 } from '../../services/image/imageFavoriteBridge.js';
 import { toFetchUrl, IMAGE_FOLDERS, listImages, deleteImage } from '../../shared/imageBridge.js';
 import { computeOrphanDiskImages, expandAllIndexedImageRefs, getImageIndexRefs } from '../../services/image/imageIndexCore.js';
-import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, countOtherIndexedRefs, syncCurrentOpenChatToImageIndex, saveImageIndexNow, getArchivedImages, removeArchivedImages, recordArchivedImage, recordIndexedImage } from '../../singleton/imageIndexStore.js';
+import { IMAGE_INDEX_UPDATED_EVENT, ready as imageIndexReady, getImageIndex, countOtherIndexedRefs, syncCurrentOpenChatToImageIndex, saveImageIndexNow, getArchivedImages, removeArchivedImages, recordArchivedImage, recordIndexedImage, setIndexedImageAssetMeta } from '../../singleton/imageIndexStore.js';
 import { switchSlotActiveImage, appendImageToSlot, updateSlotInPlan } from '../../services/image/imagePlanStore.js';
 import { deleteSlotSingleImage } from '../../services/image/slotImageService.js';
 import { switchExtraSlotActiveImage, appendImageToExtraSlot } from '../../services/image/extraImageStore.js';
@@ -50,7 +50,7 @@ import { saveChatConditional } from '../../../../../../../script.js';
 import { renderInlineImagesForMessage } from '../../core/context-ui/inlineImageRenderer.js';
 import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
 import { ensureUnifiedLightboxCss, supportsHoverFine } from '../../shared/imageLightboxUtils.js';
-import { resolvePresetDisplayLabel } from '../../services/image/presetResolver.js';
+import { resolvePresetDisplayLabel, resolveImageEffectivePresetId } from '../../services/image/presetResolver.js';
 
 const CHATU8 = 'st-chatu8';
 
@@ -1863,7 +1863,8 @@ async function inheritEditedImageRelations(item, res) {
         if (!sameChat || !Number.isFinite(mesId) || !slotId) return false;
         const outerSwipeId = cc.outerSwipeId ?? item.outerSwipeId ?? 0;
         const planSwipeId = cc.planSwipeId ?? item.planSwipeId ?? 0;
-        const imageRecord = { imageId: newImageId, path: newPath, seed, createdAt };
+        const effectivePresetId = String(res?.presetId || cc.presetId || item.meta?.yushe || '').trim();
+        const imageRecord = { imageId: newImageId, path: newPath, seed, createdAt, ...(effectivePresetId ? { presetId: effectivePresetId } : {}) };
         const extraGenName = String(cc.extraGenName || item.extraGenName || '').trim();
         let written = false;
         if (extraGenName) {
@@ -1894,7 +1895,7 @@ async function inheritEditedImageRelations(item, res) {
                 extraGenName,
                 ...(extraGenName ? { extraVersionId: cc.extraVersionId ?? item.extraVersionId ?? null } : {}),
                 promptSummary: String(cc.promptSummary || item.meta?.resolvedPrompt || '').trim(),
-                presetId: String(cc.presetId || item.meta?.yushe || '').trim(),
+                presetId: String(res?.presetId || cc.presetId || item.meta?.yushe || '').trim(),
                 seed,
                 createdAt,
                 isActive: true,
@@ -1918,12 +1919,13 @@ async function inheritEditedImageRelations(item, res) {
             if (!list.includes(newPath)) list.push(newPath);
             ch.avatarPaths = list;
             if (!ch.avatarPath) ch.avatarPath = newPath;
-            const inheritedPreset = String(cc.presetId || '').trim();
+            const inheritedPreset = String(res?.presetId || cc.presetId || '').trim();
             if (inheritedPreset) {
                 ch.avatarPresetMap = {
                     ...(ch.avatarPresetMap && typeof ch.avatarPresetMap === 'object' ? ch.avatarPresetMap : {}),
                     [newPath]: inheritedPreset,
                 };
+                setIndexedImageAssetMeta(newPath, { presetId: inheritedPreset });
             }
             changed = true;
             return true;
@@ -1952,12 +1954,13 @@ async function inheritEditedImageRelations(item, res) {
                     [newPath]: tryOnCharId,
                 };
             }
-            const inheritedPreset = String(cc.presetId || '').trim();
+            const inheritedPreset = String(res?.presetId || cc.presetId || '').trim();
             if (inheritedPreset) {
                 outfit.previewPresetMap = {
                     ...(outfit.previewPresetMap && typeof outfit.previewPresetMap === 'object' ? outfit.previewPresetMap : {}),
                     [newPath]: inheritedPreset,
                 };
+                setIndexedImageAssetMeta(newPath, { presetId: inheritedPreset });
             }
             changed = true;
             return true;
@@ -1969,12 +1972,15 @@ async function inheritEditedImageRelations(item, res) {
     return false;
 }
 
-// 读取工作台图片条目记录的预设引用（优先 ccoreItem.presetId，回退 meta.yushe）
+// 读取工作台图片条目记录的预设引用（单点收口：assetMeta/items/archived > ccoreItem.presetId > meta.yushe）
 function getLightboxItemPresetRef(item) {
     const cc = item?.ccoreItem && typeof item.ccoreItem === 'object' ? item.ccoreItem : {};
-    if (Object.prototype.hasOwnProperty.call(cc, 'presetId')) return String(cc.presetId || '').trim();
-    if (item?.meta && Object.prototype.hasOwnProperty.call(item.meta, 'yushe')) return String(item.meta.yushe || '').trim();
-    return '';
+    const ccPreset = Object.prototype.hasOwnProperty.call(cc, 'presetId') ? String(cc.presetId || '').trim() : '';
+    const rawPath = item?.path || cc?.path || '';
+    return resolveImageEffectivePresetId({
+        image: { presetId: ccPreset, yushe: item?.meta?.yushe },
+        path: rawPath,
+    });
 }
 
 // 编辑弹窗顶栏的短标签：不把长提示词塞进顶栏，避免换行
@@ -2018,9 +2024,15 @@ async function openLightboxTransformDialog(mode = 'inpaint') {
                 replacedImageVersions.set(normPath, String(Date.now()));
                 invalidateImageCachesAfterReplace(replacedPath);
                 if (!item.path && replacedPath) item.path = replacedPath;
-                // 正文配图替换后若带回了新 seed，同步更新当前聊天对应槽位的图片记录
+                if (normPath && (res.presetId || (Number.isInteger(res.seed) && res.seed >= 0))) {
+                    const metaPatch = {};
+                    if (res.presetId) metaPatch.presetId = res.presetId;
+                    if (Number.isInteger(res.seed) && res.seed >= 0) metaPatch.seed = res.seed;
+                    setIndexedImageAssetMeta(normPath, metaPatch);
+                }
+                // 正文配图替换后若带回了新 seed / presetId，同步更新当前聊天对应槽位的图片记录
                 const cc = item.ccoreItem || {};
-                if (cc.cat === 'ccore_chat' && Number.isInteger(res.seed) && res.seed >= 0) {
+                if (cc.cat === 'ccore_chat' && ((Number.isInteger(res.seed) && res.seed >= 0) || res.presetId)) {
                     try {
                         const ctx = getStContextForManager();
                         const curChar = String(ctx?.characters?.[ctx?.characterId]?.name || ctx?.name2 || '').trim();
@@ -2036,7 +2048,8 @@ async function openLightboxTransformDialog(mode = 'inpaint') {
                                 const rec = list.find(im => im && (normalizeMediaPath(im.path) === normalizeMediaPath(replacedPath)
                                     || im.imageId === cc.imageId));
                                 if (!rec) return false;
-                                rec.seed = res.seed;
+                                if (Number.isInteger(res.seed) && res.seed >= 0) rec.seed = res.seed;
+                                if (res.presetId) rec.presetId = res.presetId;
                                 return slot;
                             });
                             try { renderInlineImagesForMessage(mesId); } catch { /* 忽略 */ }

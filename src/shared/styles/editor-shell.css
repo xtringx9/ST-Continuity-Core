@@ -860,8 +860,11 @@ dialog textarea:focus {
 .cc-section-head-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     font-weight: 400;
 }
 

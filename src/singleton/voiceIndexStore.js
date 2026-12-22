@@ -11,8 +11,7 @@ import {
 } from '../core/foreignChatData.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
 import externalChatStore from './externalChatStore.js';
-import imageCharacterStore from './imageCharacterStore.js';
-import { findCharacterInStore } from '../services/image/characterResolverCore.js';
+import characterStore from './characterStore.js';
 import {
     createEmptyVoiceIndex,
     normalizeVoiceIndex,
@@ -45,12 +44,12 @@ function emitChanged() {
     try { document.dispatchEvent(new CustomEvent(VOICE_INDEX_EVENT)); } catch { /* 忽略 */ }
 }
 
-/** 按角色名解析角色库稳定 charId（非 ST avatar；找不到返回空串） */
+/** 按角色名解析核心角色库稳定 charId（非 ST avatar；找不到返回空串） */
 function resolveCharIdByName(charName) {
     const name = String(charName || '').trim();
     if (!name) return '';
     try {
-        const hit = findCharacterInStore(imageCharacterStore.getImageCharacterStore(), name);
+        const hit = characterStore.findCoreCharacter(name);
         return String(hit?.id || '').trim();
     } catch {
         return '';
@@ -146,7 +145,7 @@ function ensureWritableDoc() {
 /** 记录一条新合成的音频及来源引用 */
 export async function recordSynthesizedAudio(audioMeta, refOverride = {}) {
     await ready().catch(() => {});
-    await imageCharacterStore.ready().catch(() => {});
+    await characterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return null;
     const chatMeta = getChatMeta();
@@ -165,7 +164,7 @@ export async function recordSynthesizedAudio(audioMeta, refOverride = {}) {
 /** 记录一条无聊天引用的孤立音声（如角色库试听音频），可带角色 id 便于分类 */
 export async function recordOrphanVoice(audioMeta = {}) {
     await ready().catch(() => {});
-    await imageCharacterStore.ready().catch(() => {});
+    await characterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return null;
     const res = upsertOrphanVoiceInIndex(doc, audioMeta);
@@ -180,7 +179,7 @@ export async function recordOrphanVoice(audioMeta = {}) {
 /** 扫描当前聊天并同步其全部语音引用（保留其他聊天引用与未关联条目） */
 export async function syncCurrentChatVoices({ silent = false } = {}) {
     await ready().catch(() => {});
-    await imageCharacterStore.ready().catch(() => {});
+    await characterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return { addedRefs: 0, removedRefs: 0, totalItems: 0 };
     const chatMeta = getChatMeta();
@@ -207,7 +206,7 @@ export async function syncAllChatsVoices(optionsOrOnProgress = null) {
         : null;
 
     await ready().catch(() => {});
-    await imageCharacterStore.ready().catch(() => {});
+    await characterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) {
         return { scannedChars: 0, scannedChats: 0, addedRefs: 0, removedRefs: 0, failedChats: 0, totalItems: 0, aborted: false };
@@ -306,7 +305,7 @@ export async function removeAudioRef(path, refScope = {}) {
  */
 export async function backfillVoiceIndexCharIds() {
     await ready().catch(() => {});
-    await imageCharacterStore.ready().catch(() => {});
+    await characterStore.ready().catch(() => {});
     const doc = ensureWritableDoc();
     if (!doc) return { filled: 0, total: 0 };
     let filled = 0;

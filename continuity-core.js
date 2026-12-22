@@ -24,7 +24,8 @@ import { initTabGroup } from "./src/core/context-ui/tabGroup.js";
 import { initMessageAiButton, addAiButtonsToAllMessages } from "./src/ui/messageAiButton.js";
 import { initInlineImageRenderer } from "./src/core/context-ui/inlineImageRenderer.js";
 import { initInlineVoiceRenderer } from "./src/core/context-ui/inlineVoiceRenderer.js";
-import { ready as voiceProfileStoreReady, registerActiveCharacterBridge } from "./src/singleton/voiceProfileStore.js";
+import voiceProfileStore, { ready as voiceProfileStoreReady, registerActiveCharacterBridge } from "./src/singleton/voiceProfileStore.js";
+import { ready as characterStoreReady, isCharacterStoreLoaded, getCharacterStoreError, getActiveCoreCharacters, consumePendingVoiceCharIdBackfills } from "./src/singleton/characterStore.js";
 import { isImageCharacterStoreLoaded, getImageCharacterStoreError, getActiveCharacters } from "./src/singleton/imageCharacterStore.js";
 import { initImageFavoriteBridge } from "./src/services/image/imageFavoriteBridge.js";
 import { initImageCharacterResolver } from "./src/services/image/characterResolver.js";
@@ -106,8 +107,11 @@ jQuery(async function () {
     // 初始化 M3 文生图角色库解析钩子与资产预热（工作台与正文配图共用）
     initImageCharacterResolver();
 
-    // 选项 A：配音域复用角色库的角色卡/聊天激活勾选（保持 voiceProfileStore 零跨库 import）
+    // 选项 A：配音域优先复用顶层核心角色库的角色卡/聊天激活勾选（保持 voiceProfileStore 零跨库 import）
     registerActiveCharacterBridge((ctx) => {
+        if (isCharacterStoreLoaded() && !getCharacterStoreError()) {
+            return getActiveCoreCharacters(ctx || null);
+        }
         if (!isImageCharacterStoreLoaded() || getImageCharacterStoreError()) return null;
         return getActiveCharacters(ctx || null);
     });
@@ -115,8 +119,30 @@ jQuery(async function () {
     // 预热持久化媒体索引（供图片管理 / 阅读 / 孤立图片秒开与离线浏览）
     imageIndexStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
 
-    // 预热独立声线资产库
-    voiceProfileStoreReady().catch(() => { /* 失败不阻塞主流程 */ });
+    // 预热独立顶层核心角色库与声线资产库，并在首次迁移后回填声线 charId
+    Promise.all([
+        characterStoreReady().catch(() => {}),
+        voiceProfileStoreReady().catch(() => {}),
+    ]).then(() => {
+        try {
+            const backfills = consumePendingVoiceCharIdBackfills();
+            if (!backfills.length || voiceProfileStore.getVoiceProfileStoreError()) return;
+            let changed = 0;
+            voiceProfileStore.mutateVoiceProfileStore((doc) => {
+                const map = new Map(backfills.map(b => [b.voiceId, b.charId]));
+                for (const v of (doc.voices || [])) {
+                    const targetCharId = v?.id ? map.get(v.id) : '';
+                    if (targetCharId && !String(v.charId || '').trim()) {
+                        v.charId = targetCharId;
+                        changed += 1;
+                    }
+                }
+            });
+            if (changed > 0) {
+                voiceProfileStore.saveVoiceProfileStoreNow().catch(() => {});
+            }
+        } catch { /* 迁移回填失败不阻塞启动 */ }
+    }).catch(() => { /* 失败不阻塞主流程 */ });
 
     // 旧提示词数据（generator.prompts / 三处 promptGroups）自动迁入提示词库（幂等）
     runLegacyPromptLibraryMigration().catch(() => { /* 失败保留旧数据回退 */ });

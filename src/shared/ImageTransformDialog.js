@@ -5,10 +5,9 @@
 //   保存时支持：另存为新图（保留原图，两张图）或替换原图。
 
 import configManager from '../singleton/configManager.js';
-import { getIndexedImagePresetId } from '../singleton/imageIndexStore.js';
 import { getRequestHeaders } from '../../../../../../script.js';
 import { normalizeImageConfig } from '../config/imageConfigTemplate.js';
-import { listAvailablePresets } from '../services/image/presetResolver.js';
+import { listAvailablePresets, resolveImageEffectivePresetId } from '../services/image/presetResolver.js';
 import { generateImage, augmentImage } from '../services/image/imageProvider.js';
 import { NAI_EMOTIONS, NAI_EMOTION_LEVELS } from '../services/image/naiDirectorPayload.js';
 import {
@@ -921,7 +920,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
     els.emotionLevel.value = '0';
 
     // 填充画风预设下拉（默认跟随原图预设；原图无记录或预设已不可用时回退默认画风预设）
-    const imagePresetRef = String(options.source?.presetId || getIndexedImagePresetId(options.source?.path) || '').trim();
+    const imagePresetRef = resolveImageEffectivePresetId({ image: options.source, path: options.source?.path });
     let presetInitialized = false;
     const fillPresets = () => {
         if (!els.preset) return;
@@ -1400,6 +1399,11 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                     recordMeta: { source: 'image_transform', sourceLabel: '图片编辑 · 局部重绘' },
                 },
             );
+            const effectivePresetId = String(
+                rawResult?.presetInfo?.id
+                || (presetVal === '' ? '__none__' : (presetVal === FOLLOW_DEFAULT_PRESET ? String(cfg?.nai?.defaultPresetId || '').trim() : presetVal))
+                || ''
+            ).trim();
             inpaintResult = {
                 base64: rawResult.base64,
                 format: rawResult.format || 'png',
@@ -1407,6 +1411,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                 height: sourceData.height,
                 kind: 'inpaint',
                 seed: Number.isInteger(rawResult.seed) && rawResult.seed >= 0 ? rawResult.seed : null,
+                presetId: effectivePresetId,
             };
             setStatus(`重绘完成（Seed: ${Number.isInteger(rawResult.seed) ? rawResult.seed : '未知'}），结果可直接保存。`, 'success');
             updateResultUi();
@@ -1463,6 +1468,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                 emotion: result.emotion || emotion,
                 emotionLevel: result.emotionLevel ?? emotionLevel,
                 seed: null,
+                presetId: imagePresetRef,
             };
             const label = NAI_EMOTIONS.find(item => item.value === emotion)?.label || '';
             setStatus(`表情差分完成：${emotion}${label ? `（${label}）` : ''} · 强度 ${emotionLevel} · 请选择保存方式。`, 'success');
@@ -1490,6 +1496,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
             height: result.height,
             transformKind: result.kind,
             seed: (Number.isInteger(result.seed) && result.seed >= 0) ? result.seed : null,
+            presetId: String(result.presetId || '').trim(),
             source: {
                 path: sourceData.path || '',
                 label: sourceData.label || '',
@@ -1550,6 +1557,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
                 source: payload.source,
                 transformKind: payload.transformKind,
                 seed: payload.seed ?? null,
+                presetId: payload.presetId || '',
             };
             showToast(doc, mode === 'replace' ? '已替换原图' : `已另存为新图：${saved.path}`, 'success');
             try { await options.onSaved?.(resultPayload); } catch (err) { errorLog('[ImageTransformDialog] onSaved 回调异常:', err); }

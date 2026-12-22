@@ -63,9 +63,25 @@ function notifySafe(targetDoc, msg, type = 'info') {
     }
 }
 
+const LAST_MODE_STORAGE_KEY = 'ccore_outfit_ai_last_mode';
+
+function loadLastMode() {
+    try {
+        return localStorage.getItem(LAST_MODE_STORAGE_KEY) === 'edit' ? 'edit' : 'create';
+    } catch {
+        return 'create';
+    }
+}
+
+function saveLastMode(mode) {
+    try {
+        localStorage.setItem(LAST_MODE_STORAGE_KEY, mode === 'edit' ? 'edit' : 'create');
+    } catch { /* ignore */ }
+}
+
 const sessionState = {
     running: false,
-    mode: 'create',
+    mode: loadLastMode(),
     targetId: '',
     requestText: '',
     templateId: '',
@@ -91,7 +107,7 @@ function resetSessionResult({ clearRequest = false } = {}) {
     if (clearRequest) {
         sessionState.requestText = '';
         sessionState.targetId = '';
-        sessionState.mode = 'create';
+        sessionState.mode = loadLastMode();
     }
 }
 
@@ -207,7 +223,7 @@ function collectOutfitAiPromptCandidates() {
  * @param {(savedOutfit: Object) => void} [options.onApplied]
  */
 export async function openOutfitAiAssistant(doc, {
-    mode = 'create',
+    mode = null,
     outfit = null,
     defaultGroup = '',
     onApplied,
@@ -230,9 +246,10 @@ export async function openOutfitAiAssistant(doc, {
     const existingGroups = listOutfitGroups(allOutfits);
     const hasTargetOutfit = Boolean(outfit && outfit.id);
     const hasSessionData = sessionState.running || Boolean(sessionState.parsedResult) || Boolean(sessionState.rawReply);
+    const preferredMode = (mode === 'create' || mode === 'edit') ? mode : loadLastMode();
     let currentMode = (hasSessionData && sessionState.mode === 'edit' && hasTargetOutfit && sessionState.targetId === outfit.id)
         ? 'edit'
-        : ((mode === 'edit' && hasTargetOutfit) ? 'edit' : 'create');
+        : ((preferredMode === 'edit' && hasTargetOutfit) ? 'edit' : 'create');
 
     const promptCandidates = collectOutfitAiPromptCandidates();
     if (!sessionState.applyMetaState) {
@@ -639,6 +656,7 @@ export async function openOutfitAiAssistant(doc, {
             if (nextMode === 'edit' && !hasTargetOutfit) return;
             currentMode = nextMode;
             sessionState.mode = nextMode;
+            saveLastMode(nextMode);
             sessionState.targetId = nextMode === 'edit' ? (outfit?.id || '') : '';
             applyMetaState.name = currentMode === 'create';
             applyMetaState.group = false;

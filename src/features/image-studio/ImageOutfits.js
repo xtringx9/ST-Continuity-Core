@@ -52,6 +52,8 @@ import {
     toFetchUrl,
 } from '../../shared/imageBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
+import { resolveImageEffectivePresetId } from '../../services/image/presetResolver.js';
+import { setIndexedImageAssetMeta } from '../../singleton/imageIndexStore.js';
 import { openSharedLightbox } from './ImageManager.js';
 import { fetchChatListForCharacter } from '../../core/foreignChatData.js';
 import { openOutfitPreviewGenerator } from './OutfitPreviewGenerator.js';
@@ -1104,7 +1106,7 @@ function openPreviewLightbox(paths, startIndex, titleName, outfitId = '', previe
             outfitName: titleName || '',
             path: p,
             tryOnCharId: String(map?.[p] || '').trim(),
-            presetId: String(presetMap?.[p] || '').trim(),
+            presetId: resolveImageEffectivePresetId({ path: p, assetPresetMap: presetMap }),
         },
         key: `ccore:${p}`,
         title: titleName || '服装预览',
@@ -1379,6 +1381,7 @@ function renderOutfitDetail() {
                 ...(draftOutfit.previewPresetMap && typeof draftOutfit.previewPresetMap === 'object' ? draftOutfit.previewPresetMap : {}),
                 [newPath]: cleanPresetRef,
             };
+            setIndexedImageAssetMeta(newPath, { presetId: cleanPresetRef });
         }
         if (setAsActive || !draftOutfit.previewPath) draftOutfit.previewPath = newPath;
 
@@ -1731,7 +1734,7 @@ function bindStaticControls() {
 
     $('np-outfit-ai-btn')?.addEventListener('click', () => {
         openOutfitAiAssistant(doc, {
-            mode: 'create',
+            mode: null,
             outfit: draftOutfit ? normalizeOutfitEntry(draftOutfit) : null,
             defaultGroup: (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '',
             onApplied: (saved) => {

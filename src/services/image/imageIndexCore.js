@@ -18,7 +18,28 @@ export function createEmptyImageIndex() {
         updatedAt: 0,
         items: {},
         archived: {},
+        assetMeta: {},
         contentHashes: {},
+    };
+}
+
+/**
+ * 规范化单条媒体资产固有元数据（presetId / seed / updatedAt），
+ * 适用于头像、服装预览等非聊天资产或跨处覆盖真源；两者均为空返回 null
+ * @param {Object} raw
+ * @returns {{ presetId: string, seed: number|null, updatedAt: number }|null}
+ */
+export function normalizeAssetMetaRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const presetId = String(raw.presetId ?? '').trim();
+    const rawSeed = raw.seed;
+    const hasSeed = rawSeed !== null && rawSeed !== undefined && rawSeed !== '' && Number.isFinite(Number(rawSeed));
+    const seed = hasSeed ? Number(rawSeed) : null;
+    if (!presetId && seed === null) return null;
+    return {
+        presetId,
+        seed,
+        updatedAt: Number(raw.updatedAt) || 0,
     };
 }
 
@@ -190,6 +211,13 @@ export function normalizeImageIndex(raw) {
         const rec = normalizeArchivedImageRecord(v && typeof v === 'object' ? { ...v, path: v.path || k } : null);
         if (rec) out.archived[rec.path] = rec;
     }
+    const srcAssetMeta = (raw.assetMeta && typeof raw.assetMeta === 'object') ? raw.assetMeta : {};
+    for (const [k, v] of Object.entries(srcAssetMeta)) {
+        const cleanPath = normalizeMediaPath(k);
+        if (!cleanPath) continue;
+        const metaRec = normalizeAssetMetaRecord(v);
+        if (metaRec) out.assetMeta[cleanPath] = metaRec;
+    }
     const srcHashes = (raw.contentHashes && typeof raw.contentHashes === 'object') ? raw.contentHashes : {};
     for (const [rawHash, rawPath] of Object.entries(srcHashes)) {
         const hash = String(rawHash || '').trim().toLowerCase();
@@ -357,6 +385,9 @@ export function removeImageIndexByPaths(index, paths = []) {
             delete index.items[clean];
             removed += 1;
         }
+        if (index.assetMeta && typeof index.assetMeta === 'object' && Object.prototype.hasOwnProperty.call(index.assetMeta, clean)) {
+            delete index.assetMeta[clean];
+        }
     }
     if (index.contentHashes && typeof index.contentHashes === 'object' && removedSet.size > 0) {
         for (const [h, mappedPath] of Object.entries(index.contentHashes)) {
@@ -473,14 +504,75 @@ export function replaceChatImagesInIndex(index, { charName = '', chatName = '', 
 }
 
 /**
- * 批量为索引内指定路径的图片补录/更新 presetId（兼容 items 引用与 archived 归档条目）
+ * 写入/合并指定路径图片的固有元数据（presetId / seed）到 index.assetMeta
+ * @param {Object} index
+ * @param {string} rawPath
+ * @param {{ presetId?: string, seed?: number|null }} [patch]
+ * @returns {boolean}
+ */
+export function setImageAssetMeta(index, rawPath, patch = {}) {
+    if (!index || typeof index !== 'object' || !patch || typeof patch !== 'object') return false;
+    const clean = normalizeMediaPath(rawPath);
+    if (!clean) return false;
+    if (!index.assetMeta || typeof index.assetMeta !== 'object') index.assetMeta = {};
+
+    const prev = index.assetMeta[clean] && typeof index.assetMeta[clean] === 'object'
+        ? index.assetMeta[clean]
+        : { presetId: '', seed: null, updatedAt: 0 };
+
+    const nextPresetId = patch.presetId !== undefined ? String(patch.presetId ?? '').trim() : String(prev.presetId || '').trim();
+    const rawSeed = patch.seed !== undefined ? patch.seed : prev.seed;
+    const hasSeed = rawSeed !== null && rawSeed !== undefined && rawSeed !== '' && Number.isFinite(Number(rawSeed));
+    const nextSeed = hasSeed ? Number(rawSeed) : null;
+
+    if (!nextPresetId && nextSeed === null) {
+        if (Object.prototype.hasOwnProperty.call(index.assetMeta, clean)) {
+            delete index.assetMeta[clean];
+            index.updatedAt = Date.now();
+            return true;
+        }
+        return false;
+    }
+
+    if (prev.presetId === nextPresetId && prev.seed === nextSeed && Object.prototype.hasOwnProperty.call(index.assetMeta, clean)) {
+        return false;
+    }
+
+    const now = Date.now();
+    index.assetMeta[clean] = {
+        presetId: nextPresetId,
+        seed: nextSeed,
+        updatedAt: now,
+    };
+    index.updatedAt = now;
+    return true;
+}
+
+/**
+ * 读取指定路径图片的预设 ID（真源优先级：assetMeta > items > archived）
+ * @param {Object} index
+ * @param {string} rawPath
+ * @returns {string}
+ */
+export function getImageAssetPresetId(index, rawPath) {
+    const clean = normalizeMediaPath(rawPath);
+    if (!clean || !index || typeof index !== 'object') return '';
+    const metaPreset = String(index.assetMeta?.[clean]?.presetId || '').trim();
+    if (metaPreset) return metaPreset;
+    const itemPreset = String(index.items?.[clean]?.presetId || '').trim();
+    if (itemPreset) return itemPreset;
+    return String(index.archived?.[clean]?.yushe || '').trim();
+}
+
+/**
+ * 批量为索引内指定路径的图片补录/更新 presetId（兼容 items 引用、archived 归档条目与 assetMeta）
  * @param {Object} index
  * @param {string[]} paths
  * @param {string} presetId
- * @param {{ overwrite?: boolean }} [opts]
+ * @param {{ overwrite?: boolean, upsertAssetMeta?: boolean }} [opts]
  * @returns {{ updated: number, matched: number }}
  */
-export function batchSetImageIndexPreset(index, paths = [], presetId = '', { overwrite = true } = {}) {
+export function batchSetImageIndexPreset(index, paths = [], presetId = '', { overwrite = true, upsertAssetMeta = false } = {}) {
     if (!index || typeof index !== 'object') return { updated: 0, matched: 0 };
     const cleanPreset = String(presetId ?? '').trim();
     const seen = new Set();
@@ -492,32 +584,51 @@ export function batchSetImageIndexPreset(index, paths = [], presetId = '', { ove
         if (!path || seen.has(path)) continue;
         seen.add(path);
 
+        let entryMatched = false;
+        let entryUpdated = false;
+
         if (index.items && Object.prototype.hasOwnProperty.call(index.items, path)) {
             const prevRec = index.items[path];
-            if (!prevRec || typeof prevRec !== 'object') continue;
-            matched += 1;
-            const prevRefs = extractEntryRefs(prevRec);
-            let changed = false;
-            const nextRefs = prevRefs.map((r) => {
-                if (!r) return r;
-                if (!overwrite && String(r.presetId || '').trim()) return r;
-                if (String(r.presetId || '').trim() === cleanPreset) return r;
-                changed = true;
-                return { ...r, presetId: cleanPreset };
-            });
-            if (changed) {
-                index.items[path] = buildIndexRecordFromRefs(path, nextRefs);
-                updated += 1;
+            if (prevRec && typeof prevRec === 'object') {
+                entryMatched = true;
+                const prevRefs = extractEntryRefs(prevRec);
+                let changed = false;
+                const nextRefs = prevRefs.map((r) => {
+                    if (!r) return r;
+                    if (!overwrite && String(r.presetId || '').trim()) return r;
+                    if (String(r.presetId || '').trim() === cleanPreset) return r;
+                    changed = true;
+                    return { ...r, presetId: cleanPreset };
+                });
+                if (changed) {
+                    index.items[path] = buildIndexRecordFromRefs(path, nextRefs);
+                    entryUpdated = true;
+                }
             }
         } else if (index.archived && Object.prototype.hasOwnProperty.call(index.archived, path)) {
             const arch = index.archived[path];
-            if (!arch || typeof arch !== 'object') continue;
-            matched += 1;
-            if ((overwrite || !String(arch.yushe || '').trim()) && String(arch.yushe || '').trim() !== cleanPreset) {
-                arch.yushe = cleanPreset;
-                updated += 1;
+            if (arch && typeof arch === 'object') {
+                entryMatched = true;
+                if ((overwrite || !String(arch.yushe || '').trim()) && String(arch.yushe || '').trim() !== cleanPreset) {
+                    arch.yushe = cleanPreset;
+                    entryUpdated = true;
+                }
             }
         }
+
+        const hasAssetMeta = Boolean(index.assetMeta && Object.prototype.hasOwnProperty.call(index.assetMeta, path));
+        if (hasAssetMeta || (upsertAssetMeta && !entryMatched)) {
+            entryMatched = true;
+            const prevMetaPreset = String(index.assetMeta?.[path]?.presetId || '').trim();
+            if (overwrite || !prevMetaPreset) {
+                if (setImageAssetMeta(index, path, { presetId: cleanPreset })) {
+                    entryUpdated = true;
+                }
+            }
+        }
+
+        if (entryMatched) matched += 1;
+        if (entryUpdated) updated += 1;
     }
 
     if (updated > 0) index.updatedAt = Date.now();

@@ -546,6 +546,7 @@ export function normalizeCharacterEntry(rawChar) {
         id,
         name,
         group,
+        kind: src.kind === 'npc' ? 'npc' : 'main',
         extendsCharId,
         aliases,
         imageEnabled: src.imageEnabled !== false,

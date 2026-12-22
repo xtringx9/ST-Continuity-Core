@@ -9,7 +9,7 @@ import imageIndexStore from '../../singleton/imageIndexStore.js';
 import imageCharacterStore from '../../singleton/imageCharacterStore.js';
 import imageOutfitStore from '../../singleton/imageOutfitStore.js';
 import promptLibraryStore from '../../singleton/promptLibraryStore.js';
-import { listAvailablePresets, resolvePresetDisplayLabel } from '../../services/image/presetResolver.js';
+import { listAvailablePresets, resolvePresetDisplayLabel, resolveImageEffectivePresetId } from '../../services/image/presetResolver.js';
 import { PRESET_NONE_SENTINEL } from '../../services/image/imagePlanModel.js';
 import { normalizeMediaPath } from '../../services/image/ccoreMediaCore.js';
 import { toAudioFetchUrl } from '../../shared/audioBridge.js';
@@ -375,7 +375,7 @@ export async function openImagePresetBackfillDialog(doc, { onDone } = {}) {
                         group: String(ch.group || '未分组'),
                         title: String(ch.name || '未命名角色'),
                         sub: p.split('/').pop() || p,
-                        presetId: String(map[p] || '').trim(),
+                        presetId: resolveImageEffectivePresetId({ path: p, assetPresetMap: map }),
                     });
                 }
             }
@@ -394,7 +394,7 @@ export async function openImagePresetBackfillDialog(doc, { onDone } = {}) {
                     group: String(o.group || '未分组'),
                     title: String(o.name || '未命名服装'),
                     sub: p.split('/').pop() || p,
-                    presetId: String(map[p] || '').trim(),
+                    presetId: resolveImageEffectivePresetId({ path: p, assetPresetMap: map }),
                 });
             }
         }
@@ -581,10 +581,14 @@ export async function openImagePresetBackfillDialog(doc, { onDone } = {}) {
                                 ch.avatarPresetMap[normP] = targetPresetId;
                                 updated += 1;
                             }
+                            if (normP) {
+                                imageIndexStore.setIndexedImageAssetMeta(normP, { presetId: targetPresetId });
+                            }
                         }
                     }
                 });
                 if (updated > 0) await imageCharacterStore.saveImageCharacterStoreNow();
+                await imageIndexStore.saveImageIndexNow().catch(() => {});
             } else {
                 const outErr = imageOutfitStore.getImageOutfitStoreError?.();
                 if (outErr) throw outErr;
@@ -608,10 +612,14 @@ export async function openImagePresetBackfillDialog(doc, { onDone } = {}) {
                                 o.previewPresetMap[normP] = targetPresetId;
                                 updated += 1;
                             }
+                            if (normP) {
+                                imageIndexStore.setIndexedImageAssetMeta(normP, { presetId: targetPresetId });
+                            }
                         }
                     }
                 });
                 if (updated > 0) await imageOutfitStore.saveImageOutfitStoreNow();
+                await imageIndexStore.saveImageIndexNow().catch(() => {});
             }
 
             selectedKeys.clear();

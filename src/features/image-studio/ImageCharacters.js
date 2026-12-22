@@ -20,6 +20,9 @@ import {
     reloadImageCharacterStore,
     saveImageCharacterStoreNow,
 } from '../../singleton/imageCharacterStore.js';
+import characterStore, { CHARACTERS_EVENT } from '../../singleton/characterStore.js';
+import { resolveImageEffectivePresetId } from '../../services/image/presetResolver.js';
+import { setIndexedImageAssetMeta } from '../../singleton/imageIndexStore.js';
 import {
     IMAGE_OUTFITS_EVENT,
     ready as outfitStoreReady,
@@ -92,6 +95,37 @@ const UNGROUPED_KEY = '__UNGROUPED__';
 const GLOBAL_SCOPE_KEY = '__GLOBAL__';
 const CARD_ASIDE_COLLAPSED_KEY = 'ccore_img_char_card_aside_collapsed';
 const SUB_ASIDE_OPEN_KEY = 'ccore_img_char_sub_aside_open';
+const FILTER_KIND_KEY = 'ccore_img_char_filter_kind';
+
+function loadFilterKindPref() {
+    try {
+        const raw = localStorage.getItem(FILTER_KIND_KEY);
+        if (raw === 'main' || raw === 'npc' || raw === 'all') return raw;
+    } catch { /* ignore */ }
+    return 'all';
+}
+
+function saveFilterKindPref(val) {
+    try {
+        const norm = (val === 'main' || val === 'npc') ? val : 'all';
+        localStorage.setItem(FILTER_KIND_KEY, norm);
+    } catch { /* ignore */ }
+}
+
+function hasCharacterAppearance(ch) {
+    if (!ch || typeof ch !== 'object') return false;
+    if (String(ch.extendsCharId || '').trim()) return true;
+    const fields = ch.fields && typeof ch.fields === 'object' ? ch.fields : {};
+    return Object.values(fields).some(v => String(v ?? '').trim().length > 0);
+}
+
+function hasVoiceBackendConfig(v) {
+    if (!v || typeof v !== 'object') return false;
+    if (String(v.fish?.referenceId || '').trim()) return true;
+    if (String(v.gptsovits?.defaultRef?.refAudioPath || '').trim()) return true;
+    const emoRefs = v.gptsovits?.emotionRefs;
+    return Boolean(emoRefs && typeof emoRefs === 'object' && Object.keys(emoRefs).length > 0);
+}
 
 function loadBoolPref(key, fallback) {
     try {
@@ -117,6 +151,7 @@ let selectedHostScope = '';
 let selectedChatFile = '';
 let selectedCharId = '';
 let filterMode = 'all'; // 'all' | 'active'
+let filterKind = loadFilterKindPref(); // 'all' | 'main' | 'npc'
 let filterGroup = ''; // '' | UNGROUPED_KEY | groupName
 let cardAsideCollapsed = loadBoolPref(CARD_ASIDE_COLLAPSED_KEY, false);
 let subAsideOpen = loadBoolPref(SUB_ASIDE_OPEN_KEY, true);
@@ -161,7 +196,7 @@ function buildVoiceDraftFromEntry(existing, charObj) {
         charId: String(charObj?.id || base.charId || '').trim(),
         name: String(charObj?.name || base.name || '').trim(),
         nameReading: String(base.nameReading || '').trim(),
-        enabled: base.enabled !== false,
+        enabled: existing ? (existing.enabled !== false && hasVoiceBackendConfig(existing)) : false,
         aliases: Array.isArray(charObj?.aliases) ? [...charObj.aliases] : (Array.isArray(base.aliases) ? [...base.aliases] : []),
         avatarPath: String(base.avatarPath || charObj?.avatarPath || '').trim(),
         hint: String(base.hint || '').trim(),
@@ -296,7 +331,11 @@ function formatWhenBadge(when) {
 }
 
 function cloneCharDraft(ch) {
-    return normalizeCharacterEntry(JSON.parse(JSON.stringify(ch || {})));
+    const norm = normalizeCharacterEntry(JSON.parse(JSON.stringify(ch || {})));
+    if (!hasCharacterAppearance(norm)) {
+        norm.imageEnabled = false;
+    }
+    return norm;
 }
 
 function isItemDirty(charId) {
@@ -319,13 +358,39 @@ function isDraftDirty() {
 }
 
 function getMergedCharacters() {
-    const base = getImageCharacterStore().characters || [];
+    const imgChars = getImageCharacterStore().characters || [];
+    const coreReady = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
+    const coreChars = coreReady ? characterStore.getCoreCharacters() : [];
+    const coreById = new Map(coreChars.map(c => [c.id, c]));
     const merged = [];
     const seen = new Set();
-    for (const ch of base) {
+    for (const ch of imgChars) {
         if (!ch?.id) continue;
         seen.add(ch.id);
-        merged.push(draftMap.has(ch.id) ? normalizeCharacterEntry(draftMap.get(ch.id)) : ch);
+        const coreMeta = coreById.get(ch.id);
+        const raw = draftMap.has(ch.id)
+            ? draftMap.get(ch.id)
+            : (coreMeta && ch.kind !== coreMeta.kind ? { ...ch, kind: coreMeta.kind } : ch);
+        merged.push(normalizeCharacterEntry(raw));
+    }
+    for (const coreCh of coreChars) {
+        if (!coreCh?.id || seen.has(coreCh.id)) continue;
+        seen.add(coreCh.id);
+        const raw = draftMap.has(coreCh.id)
+            ? draftMap.get(coreCh.id)
+            : {
+                id: coreCh.id,
+                name: coreCh.name,
+                aliases: coreCh.aliases,
+                group: coreCh.group,
+                kind: coreCh.kind || 'npc',
+                avatarPath: coreCh.avatarPath || '',
+                avatarPaths: coreCh.avatarPath ? [coreCh.avatarPath] : [],
+                imageEnabled: false,
+                fields: {},
+                defaultOverrides: {},
+            };
+        merged.push(normalizeCharacterEntry(raw));
     }
     for (const [id, draft] of draftMap.entries()) {
         if (!seen.has(id) && draft) {
@@ -433,7 +498,10 @@ function compressAvatarFile(file) {
 }
 
 function getBindingEditingState() {
-    const store = getImageCharacterStore();
+    const imgStore = getImageCharacterStore();
+    const useCore = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
+    const bindingStore = useCore ? characterStore.getCharacterStore() : imgStore;
+    const store = imgStore;
     const liveCtx = getCurrentBindingContext();
     const knownCards = listKnownHostCards();
 
@@ -456,21 +524,23 @@ function getBindingEditingState() {
     const targetCtx = isGlobal
         ? liveCtx
         : { cardKey, cardLabel, chatId, chatFile, chatLabel };
-    const active = resolveActiveCharacterIds(store, targetCtx);
+    const active = useCore
+        ? characterStore.getActiveCoreCharacters(targetCtx)
+        : resolveActiveCharacterIds(bindingStore, targetCtx);
 
     const chatOverrideExists = !isGlobal
         && Boolean(chatId)
-        && Boolean(store.bindings?.chatOverrides)
-        && Object.prototype.hasOwnProperty.call(store.bindings.chatOverrides, chatId);
+        && Boolean(bindingStore.bindings?.chatOverrides)
+        && Object.prototype.hasOwnProperty.call(bindingStore.bindings.chatOverrides, chatId);
 
     const editingIds = isGlobal
         ? []
         : (chatId
             ? (chatOverrideExists
-                ? [...(store.bindings.chatOverrides[chatId] || [])]
+                ? [...(bindingStore.bindings.chatOverrides[chatId] || [])]
                 : [...active.charIds])
-            : (Array.isArray(store.bindings?.cardDefaults?.[cardKey])
-                ? [...store.bindings.cardDefaults[cardKey]]
+            : (Array.isArray(bindingStore.bindings?.cardDefaults?.[cardKey])
+                ? [...bindingStore.bindings.cardDefaults[cardKey]]
                 : []));
 
     return {
@@ -881,6 +951,11 @@ function renderFilterBar() {
                 <button type="button" class="np-char-filter-btn${filterMode === 'active' ? ' active' : ''}" data-filter="active">仅已激活</button>
             </div>
         `}
+        <select class="np-char-group-filter" data-el="kind-filter" title="按角色类型筛选">
+            <option value="all"${filterKind === 'all' ? ' selected' : ''}>全部类型</option>
+            <option value="main"${filterKind === 'main' ? ' selected' : ''}>主要角色</option>
+            <option value="npc"${filterKind === 'npc' ? ' selected' : ''}>NPC</option>
+        </select>
         <select class="np-char-group-filter" data-el="group-filter" title="按角色分组筛选">
             ${groupOpts.join('')}
         </select>
@@ -894,6 +969,12 @@ function renderFilterBar() {
         });
     });
 
+    bar.querySelector('[data-el="kind-filter"]')?.addEventListener('change', (e) => {
+        filterKind = e.target.value || 'all';
+        saveFilterKindPref(filterKind);
+        renderCharacterList();
+    });
+
     bar.querySelector('[data-el="group-filter"]')?.addEventListener('change', (e) => {
         filterGroup = e.target.value || '';
         renderCharacterList();
@@ -903,10 +984,19 @@ function renderFilterBar() {
 function applyBindingIds(nextIds) {
     const { isGlobal, ctx, hasChat, hasCard } = getBindingEditingState();
     if (isGlobal) return;
+    const useCore = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
     if (hasChat) {
-        setChatOverrideBinding(ctx.chatId, nextIds);
+        if (useCore) {
+            characterStore.setCoreChatOverrideBinding(ctx.chatId, nextIds);
+            characterStore.saveCharacterStoreNow().catch(() => {});
+        }
+        setChatOverrideBinding(ctx.chatId, nextIds, { skipCoreSync: useCore });
     } else if (hasCard) {
-        setCardDefaultBinding(ctx.cardKey, nextIds);
+        if (useCore) {
+            characterStore.setCoreCardDefaultBinding(ctx.cardKey, nextIds);
+            characterStore.saveCharacterStoreNow().catch(() => {});
+        }
+        setCardDefaultBinding(ctx.cardKey, nextIds, { skipCoreSync: useCore });
     } else {
         return;
     }
@@ -932,6 +1022,8 @@ function renderCharacterList() {
     const kw = searchTerm.trim().toLowerCase();
     const filtered = chars.filter((ch) => {
         if (!isGlobal && filterMode === 'active' && !activeSet.has(ch.id)) return false;
+        const chKind = ch.kind === 'npc' ? 'npc' : 'main';
+        if (filterKind !== 'all' && chKind !== filterKind) return false;
         const chGroup = String(ch.group || '').trim();
         if (filterGroup === UNGROUPED_KEY && chGroup) return false;
         if (filterGroup && filterGroup !== UNGROUPED_KEY && chGroup !== filterGroup) return false;
@@ -1055,6 +1147,7 @@ function renderCharacterList() {
                     <div class="module-item-header">
                         <div class="np-char-item-title-row">
                             <span class="module-item-name">${escapeHtml(ch.name)}</span>
+                            ${ch.kind === 'npc' ? '<span class="np-bind-badge" style="font-size:10px;padding:0 4px;" title="NPC">NPC</span>' : ''}
                             ${showVoiceBadge ? '<span class="np-char-voice-badge" title="已配置声线">🔊</span>' : ''}
                             <span class="np-char-dirty-dot" title="有未保存修改"></span>
                         </div>
@@ -1062,7 +1155,7 @@ function renderCharacterList() {
                             baseTagText ? `${escapeHtml(baseTagText)} · ` : ''
                         }${
                             ch.aliases?.length ? `${escapeHtml(ch.aliases.slice(0, 2).join(', '))} · ` : ''
-                        }${filledCount} 字段</small>
+                        }${(ch.imageEnabled === false && filledCount === 0) ? '仅配音' : `${filledCount} 字段`}</small>
                     </div>
                 </div>
             `;
@@ -1167,7 +1260,7 @@ function openAvatarGalleryLightbox(paths, startIndex, titleName, charId = '', pr
             charId: charId || '',
             charName: titleName || '',
             path: p,
-            presetId: String(map?.[p] || '').trim(),
+            presetId: resolveImageEffectivePresetId({ path: p, assetPresetMap: map }),
         },
         key: `ccore:${p}`,
         title: titleName || '角色头像预览',
@@ -1383,11 +1476,14 @@ function renderCharacterDetail() {
                 <div class="form-section-title cc-section-head">
                     <span>基础信息</span>
                     <div class="cc-section-head-actions">
+                        <select data-base="kind" style="height:24px;font-size:12px;padding:0 6px;" title="角色类型：NPC 默认不参与生图目录">
+                            <option value="main"${draftChar.kind !== 'npc' ? ' selected' : ''}>主要角色</option>
+                            <option value="npc"${draftChar.kind === 'npc' ? ' selected' : ''}>NPC</option>
+                        </select>
                         <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:normal;margin:0;cursor:pointer;white-space:nowrap;" title="关闭后此角色不会出现在 [charlib] 配图目录中">
                             <input type="checkbox" data-base="image-enabled" ${draftChar.imageEnabled !== false ? 'checked' : ''} style="margin:0;width:auto;" />
                             参与配图
                         </label>
-                        <span class="np-char-id-pill">ID: ${escapeHtml(draftChar.id)}</span>
                         <button type="button" class="btn-secondary" data-act="create-variant" title="以当前角色为基底创建变体（仅填需要覆盖的字段）">创建变体</button>
                         <button type="button" class="btn-secondary" data-act="duplicate-char">复制角色</button>
                         <button type="button" class="btn-danger" data-act="delete-char" style="padding:2px 8px;font-size:12px;">删除角色</button>
@@ -1585,8 +1681,22 @@ function renderCharacterDetail() {
             voiceDraft.nameReading = e.target.value.trim();
             updateSaveButtonState();
         });
+        const syncVoiceAutoEnabled = (hadVoice) => {
+            const nowHasVoice = hasVoiceBackendConfig(voiceDraft);
+            if (!hadVoice && nowHasVoice) {
+                voiceDraft.enabled = true;
+                const cb = detailEl.querySelector('[data-voice="enabled"]');
+                if (cb) cb.checked = true;
+            } else if (hadVoice && !nowHasVoice) {
+                voiceDraft.enabled = false;
+                const cb = detailEl.querySelector('[data-voice="enabled"]');
+                if (cb) cb.checked = false;
+            }
+        };
         detailEl.querySelector('[data-voice="fish-ref"]')?.addEventListener('input', (e) => {
+            const hadVoice = hasVoiceBackendConfig(voiceDraft);
             voiceDraft.fish.referenceId = e.target.value.trim();
+            syncVoiceAutoEnabled(hadVoice);
             updateSaveButtonState();
         });
         detailEl.querySelector('[data-voice="fish-model"]')?.addEventListener('input', (e) => {
@@ -1599,7 +1709,9 @@ function renderCharacterDetail() {
             updateSaveButtonState();
         });
         detailEl.querySelector('[data-voice="gpt-ref-path"]')?.addEventListener('input', (e) => {
+            const hadVoice = hasVoiceBackendConfig(voiceDraft);
             voiceDraft.gptsovits.defaultRef.refAudioPath = e.target.value.trim();
+            syncVoiceAutoEnabled(hadVoice);
             updateSaveButtonState();
         });
         detailEl.querySelector('[data-voice="gpt-ref-text"]')?.addEventListener('input', (e) => {
@@ -1676,7 +1788,9 @@ function renderCharacterDetail() {
                     }
                 });
                 delBtn?.addEventListener('click', () => {
+                    const hadVoice = hasVoiceBackendConfig(voiceDraft);
                     delete voiceDraft.gptsovits.emotionRefs[currentKey];
+                    syncVoiceAutoEnabled(hadVoice);
                     updateSaveButtonState();
                     renderEmotionRefs();
                 });
@@ -1684,6 +1798,7 @@ function renderCharacterDetail() {
         };
         renderEmotionRefs();
         detailEl.querySelector('[data-act="gpt-emo-add"]')?.addEventListener('click', () => {
+            const hadVoice = hasVoiceBackendConfig(voiceDraft);
             voiceDraft.gptsovits.emotionRefs ||= {};
             const candidates = ['happy', 'sad', 'angry', 'excited', 'whisper', 'calm', 'nervous', 'shy'];
             let pick = candidates.find(k => !Object.prototype.hasOwnProperty.call(voiceDraft.gptsovits.emotionRefs, k));
@@ -1693,6 +1808,7 @@ function renderCharacterDetail() {
                 pick = `emo_${n}`;
             }
             voiceDraft.gptsovits.emotionRefs[pick] = { refAudioPath: '', promptText: '', promptLang: voiceDraft.gptsovits.defaultRef.promptLang || 'zh' };
+            syncVoiceAutoEnabled(hadVoice);
             updateSaveButtonState();
             renderEmotionRefs();
         });
@@ -1836,6 +1952,17 @@ function renderCharacterDetail() {
     }
 
     // 基础输入绑定
+    detailEl.querySelector('[data-base="kind"]')?.addEventListener('change', (e) => {
+        const nextKind = e.target.value === 'npc' ? 'npc' : 'main';
+        draftChar.kind = nextKind;
+        const hasFields = draftChar.fields && Object.values(draftChar.fields).some(v => String(v ?? '').trim().length > 0);
+        if (nextKind === 'npc' && !hasFields) {
+            draftChar.imageEnabled = false;
+            const imgCb = detailEl.querySelector('[data-base="image-enabled"]');
+            if (imgCb) imgCb.checked = false;
+        }
+        updateSaveButtonState();
+    });
     detailEl.querySelector('[data-base="image-enabled"]')?.addEventListener('change', (e) => {
         draftChar.imageEnabled = Boolean(e.target.checked);
         updateSaveButtonState();
@@ -1875,7 +2002,11 @@ function renderCharacterDetail() {
         renderCharacterDetailPreview(detailEl);
     });
     detailEl.querySelector('[data-base="extends"]')?.addEventListener('change', (e) => {
+        const hadApp = hasCharacterAppearance(draftChar);
         draftChar.extendsCharId = e.target.value || '';
+        const nowHasApp = hasCharacterAppearance(draftChar);
+        if (!hadApp && nowHasApp) draftChar.imageEnabled = true;
+        else if (hadApp && !nowHasApp) draftChar.imageEnabled = false;
         renderCharacterDetail();
     });
     detailEl.querySelector('[data-act="quick-new-outfit"]')?.addEventListener('click', () => {
@@ -1938,6 +2069,7 @@ function renderCharacterDetail() {
                 ...(draftChar.avatarPresetMap && typeof draftChar.avatarPresetMap === 'object' ? draftChar.avatarPresetMap : {}),
                 [newPath]: cleanPresetRef,
             };
+            setIndexedImageAssetMeta(newPath, { presetId: cleanPresetRef });
         }
         if (setAsActive || !draftChar.avatarPath) {
             draftChar.avatarPath = newPath;
@@ -2154,8 +2286,12 @@ function renderCharacterDetail() {
         voiceDraftMap.delete(targetId);
         voiceBaselineMap.delete(targetId);
         draftUploadedAvatarPathsById.delete(targetId);
-        deleteCharacter(targetId);
+        deleteCharacter(targetId, { skipCoreSync: true });
         await saveImageCharacterStoreNow().catch(() => {});
+        if (characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError()) {
+            characterStore.deleteCoreCharacter(targetId);
+            await characterStore.saveCharacterStoreNow().catch(() => {});
+        }
         const linkedVoice = voiceProfileStore.getVoiceForCharacter(prevSaved || draftChar);
         if (linkedVoice && (linkedVoice.charId === targetId || linkedVoice.name === (prevSaved?.name || draftChar?.name))) {
             try {
@@ -2183,11 +2319,22 @@ function renderCharacterDetail() {
     // 字段输入与单角色 override 绑定
     detailEl.querySelectorAll('[data-val-for]').forEach((ta) => {
         ta.addEventListener('input', () => {
+            const hadApp = hasCharacterAppearance(draftChar);
             const fid = ta.getAttribute('data-val-for');
             draftChar.fields ||= {};
             const val = ta.value;
             if (val.trim()) draftChar.fields[fid] = val;
             else delete draftChar.fields[fid];
+            const nowHasApp = hasCharacterAppearance(draftChar);
+            if (!hadApp && nowHasApp) {
+                draftChar.imageEnabled = true;
+                const imgCb = detailEl.querySelector('[data-base="image-enabled"]');
+                if (imgCb) imgCb.checked = true;
+            } else if (hadApp && !nowHasApp) {
+                draftChar.imageEnabled = false;
+                const imgCb = detailEl.querySelector('[data-base="image-enabled"]');
+                if (imgCb) imgCb.checked = false;
+            }
             updateSaveButtonState();
             renderCharacterDetailPreview(detailEl);
         });
@@ -2239,8 +2386,22 @@ function selectCharacter(charId) {
         selectedCharId = charId;
         draftChar = draftMap.get(charId);
     } else {
-        const chars = getImageCharacterStore().characters;
-        const hit = chars.find(c => c && c.id === charId) || null;
+        const imgHit = (getImageCharacterStore().characters || []).find(c => c && c.id === charId) || null;
+        const coreHit = (!imgHit && characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError())
+            ? characterStore.getCoreCharacterById(charId)
+            : null;
+        const hit = imgHit || (coreHit ? {
+            id: coreHit.id,
+            name: coreHit.name,
+            aliases: coreHit.aliases,
+            group: coreHit.group,
+            kind: coreHit.kind || 'npc',
+            avatarPath: coreHit.avatarPath || '',
+            avatarPaths: coreHit.avatarPath ? [coreHit.avatarPath] : [],
+            imageEnabled: false,
+            fields: {},
+            defaultOverrides: {},
+        } : null);
         if (!hit) {
             selectedCharId = '';
             draftChar = null;
@@ -2274,7 +2435,9 @@ async function handleSaveCharacter() {
     try {
         const storeChars = getImageCharacterStore().characters || [];
         const cleanupCandidates = [...getAllDraftUploadedPaths()];
+        const useCore = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
         let anyCharSaved = false;
+        let anyCoreSaved = false;
         let anyVoiceSaved = false;
 
         for (const id of dirtyIds) {
@@ -2284,9 +2447,29 @@ async function handleSaveCharacter() {
             const charDraft = draftMap.get(id) || prevSaved;
             if (!charDraft) continue;
 
-            if (charDirty) {
+            const hasImageFields = charDraft.fields && Object.values(charDraft.fields).some(v => String(v ?? '').trim().length > 0);
+            const needsImageStore = Boolean(prevSaved)
+                || charDraft.imageEnabled !== false
+                || hasImageFields
+                || (Array.isArray(charDraft.avatarPaths) && charDraft.avatarPaths.length > 0)
+                || (Array.isArray(charDraft.outfitIds) && charDraft.outfitIds.length > 0)
+                || Boolean(charDraft.extendsCharId);
+
+            if (charDirty && useCore) {
+                characterStore.upsertCoreCharacter({
+                    id,
+                    name: charDraft.name,
+                    aliases: Array.isArray(charDraft.aliases) ? charDraft.aliases : [],
+                    group: charDraft.group || '',
+                    kind: charDraft.kind === 'npc' ? 'npc' : 'main',
+                    avatarPath: charDraft.avatarPath || '',
+                });
+                anyCoreSaved = true;
+            }
+
+            if (charDirty && needsImageStore) {
                 cleanupCandidates.push(...collectCharacterAvatarPaths(prevSaved));
-                upsertCharacter(normalizeCharacterEntry(charDraft));
+                upsertCharacter(normalizeCharacterEntry(charDraft), { skipCoreSync: useCore });
                 anyCharSaved = true;
             }
 
@@ -2306,6 +2489,9 @@ async function handleSaveCharacter() {
             }
         }
 
+        if (anyCoreSaved) {
+            await characterStore.saveCharacterStoreNow();
+        }
         if (anyCharSaved) {
             await saveImageCharacterStoreNow();
         }
@@ -2362,26 +2548,55 @@ async function handleCreateCharacter() {
     }
 
     const initialGroup = (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '';
-    const created = upsertCharacter({
-        id: createCharacterId(),
-        name,
-        group: initialGroup,
-        aliases: [],
-        avatarPath: '',
-        avatarPaths: [],
-        fields: {},
-        defaultOverrides: {},
-    });
+    const isNpcFilter = filterKind === 'npc';
+    const newId = createCharacterId();
+    const useCore = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
+    let created;
+    if (isNpcFilter && useCore) {
+        created = characterStore.upsertCoreCharacter({
+            id: newId,
+            name,
+            group: initialGroup,
+            kind: 'npc',
+            aliases: [],
+            avatarPath: '',
+        });
+        const editState = getBindingEditingState();
+        if (!editState.isGlobal && (editState.hasChat || editState.hasCard)) {
+            const nextIds = [...new Set([...editState.editingIds, created.id])];
+            if (editState.hasChat) characterStore.setCoreChatOverrideBinding(editState.ctx.chatId, nextIds);
+            else if (editState.hasCard) characterStore.setCoreCardDefaultBinding(editState.ctx.cardKey, nextIds);
+        }
+        await characterStore.saveCharacterStoreNow().catch(() => {});
+    } else {
+        created = upsertCharacter({
+            id: newId,
+            name,
+            group: initialGroup,
+            kind: 'main',
+            imageEnabled: false,
+            aliases: [],
+            avatarPath: '',
+            avatarPaths: [],
+            fields: {},
+            defaultOverrides: {},
+        });
 
-    // 若当前选中了某个角色卡/聊天（非全局），顺便为其激活新建的角色
-    const editState = getBindingEditingState();
-    if (!editState.isGlobal && (editState.hasChat || editState.hasCard)) {
-        const nextIds = [...new Set([...editState.editingIds, created.id])];
-        if (editState.hasChat) setChatOverrideBinding(editState.ctx.chatId, nextIds);
-        else if (editState.hasCard) setCardDefaultBinding(editState.ctx.cardKey, nextIds);
+        // 若当前选中了某个角色卡/聊天（非全局），顺便为其激活新建的角色
+        const editState = getBindingEditingState();
+        if (!editState.isGlobal && (editState.hasChat || editState.hasCard)) {
+            const nextIds = [...new Set([...editState.editingIds, created.id])];
+            if (useCore) {
+                if (editState.hasChat) characterStore.setCoreChatOverrideBinding(editState.ctx.chatId, nextIds);
+                else if (editState.hasCard) characterStore.setCoreCardDefaultBinding(editState.ctx.cardKey, nextIds);
+                characterStore.saveCharacterStoreNow().catch(() => {});
+            }
+            if (editState.hasChat) setChatOverrideBinding(editState.ctx.chatId, nextIds, { skipCoreSync: useCore });
+            else if (editState.hasCard) setCardDefaultBinding(editState.ctx.cardKey, nextIds, { skipCoreSync: useCore });
+        }
+
+        await saveImageCharacterStoreNow().catch(() => {});
     }
-
-    await saveImageCharacterStoreNow().catch(() => {});
 
     selectCharacter(created.id);
     renderHostCardTree();
@@ -2761,12 +2976,12 @@ function openQuickNewOutfitDialog() {
     dlg.querySelector('[data-q="name"]')?.focus();
 }
 
-function openAiAssistantForCharacters(preferredMode = 'create') {
+function openAiAssistantForCharacters(preferredMode = null) {
     if (getImageCharacterStoreError()) return;
     const defaultGroup = (filterGroup && filterGroup !== UNGROUPED_KEY) ? filterGroup : '';
     const activeCardKey = (selectedHostScope && selectedHostScope !== GLOBAL_SCOPE_KEY) ? selectedHostScope : '';
     openCharacterAiAssistant(doc, {
-        mode: preferredMode === 'edit' && draftChar ? 'edit' : 'create',
+        mode: preferredMode,
         character: draftChar ? normalizeCharacterEntry(draftChar) : null,
         defaultGroup,
         activeCardKey,
@@ -2850,7 +3065,12 @@ function bindEventsOnce() {
     $('np-char-clear-chat-override')?.addEventListener('click', () => {
         const { isGlobal, ctx } = getBindingEditingState();
         if (isGlobal || !ctx.chatId) return;
-        setChatOverrideBinding(ctx.chatId, null);
+        const useCore = characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError();
+        if (useCore) {
+            characterStore.setCoreChatOverrideBinding(ctx.chatId, null);
+            characterStore.saveCharacterStoreNow().catch(() => {});
+        }
+        setChatOverrideBinding(ctx.chatId, null, { skipCoreSync: useCore });
         saveImageCharacterStoreNow().catch(() => {});
         renderHostCardTree();
         renderScopeHeader();
@@ -2870,7 +3090,7 @@ function bindEventsOnce() {
     $('np-char-preview-lib')?.addEventListener('click', openCharLibPreviewDialog);
     $('np-char-bindings-btn')?.addEventListener('click', openBindingsManagerDialog);
     $('np-char-ai-btn')?.addEventListener('click', () => {
-        openAiAssistantForCharacters('create');
+        openAiAssistantForCharacters();
     });
 
     $('np-char-fields-btn')?.addEventListener('click', () => {
@@ -2932,6 +3152,18 @@ function bindEventsOnce() {
         }
     });
 
+    window.addEventListener(CHARACTERS_EVENT, () => {
+        if (!doc) return;
+        const active = doc.querySelector('.content-area .view-section.active');
+        if (active?.id === 'view-characters') {
+            renderHostCardTree();
+            renderBindingBar();
+            renderFilterBar();
+            renderCharacterList();
+            updateBindingsButtonBadge();
+        }
+    });
+
     window.addEventListener(IMAGE_CHARACTERS_EVENT, () => {
         if (!doc) return;
         const chars = getImageCharacterStore().characters || [];
@@ -2979,6 +3211,7 @@ export async function refreshImageCharacters(iframeDocument) {
     if (!isImageOutfitStoreLoaded()) {
         await outfitStoreReady().catch(() => {});
     }
+    await characterStore.ready().catch(() => {});
     await voiceProfileStore.ready().catch(() => {});
 
     renderStoreErrorBanner();

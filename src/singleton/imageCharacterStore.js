@@ -8,6 +8,7 @@
 import { getContext } from '../../../../../extensions.js';
 import { readRawDocument, writeRawDocument } from '../shared/userFileBridge.js';
 import { debugLog, errorLog, infoLog } from '../utils/logger.js';
+import characterStore from './characterStore.js';
 import {
     createEmptyImageCharacterStore,
     createCharacterId,
@@ -26,6 +27,16 @@ export const IMAGE_CHARACTERS_SAVED_EVENT = 'ccore:image-characters-saved';
 
 const LOG_TAG = '[ImageCharacterStore]';
 const SAVE_DEBOUNCE_MS = 300;
+
+function withCoreStore(fn) {
+    try {
+        if (characterStore.isCharacterStoreLoaded() && !characterStore.getCharacterStoreError()) {
+            fn(characterStore);
+        }
+    } catch (err) {
+        debugLog(LOG_TAG, '同步核心角色库失败（不影响主写）:', err);
+    }
+}
 
 let storeDoc = null;
 let loaded = false;
@@ -189,6 +200,7 @@ export async function commitImageCharacterStoreDocument(doc) {
     storeDoc = snapshot;
     dirty = false;
     lastSaveError = null;
+    withCoreStore((cs) => cs.syncFromImageCharacterStoreDocument(snapshot));
     infoLog(LOG_TAG, '角色库已提交保存', {
         characters: snapshot.characters.length,
         fields: snapshot.fields.length,
@@ -218,8 +230,8 @@ export function reloadImageCharacterStore() {
  * @param {Object} charDraft
  * @returns {Object} 规范化后的角色副本
  */
-export function upsertCharacter(charDraft) {
-    return mutateImageCharacterStore((doc) => {
+export function upsertCharacter(charDraft, { skipCoreSync = false } = {}) {
+    const saved = mutateImageCharacterStore((doc) => {
         const draftId = typeof charDraft?.id === 'string' ? charDraft.id.trim() : '';
         const normalized = normalizeCharacterEntry({
             ...(charDraft || {}),
@@ -233,6 +245,10 @@ export function upsertCharacter(charDraft) {
         }
         return JSON.parse(JSON.stringify(normalized));
     });
+    if (!skipCoreSync) {
+        withCoreStore((cs) => cs.syncFromImageCharacter(saved));
+    }
+    return saved;
 }
 
 /**
@@ -240,9 +256,9 @@ export function upsertCharacter(charDraft) {
  * @param {string} charId
  * @returns {boolean}
  */
-export function deleteCharacter(charId) {
+export function deleteCharacter(charId, { skipCoreSync = false } = {}) {
     if (!charId) return false;
-    return mutateImageCharacterStore((doc) => {
+    const removed = mutateImageCharacterStore((doc) => {
         const before = doc.characters.length;
         doc.characters = doc.characters.filter(c => c && c.id !== charId);
         if (doc.characters.length === before) return false;
@@ -263,6 +279,10 @@ export function deleteCharacter(charId) {
         }
         return true;
     });
+    if (removed && !skipCoreSync) {
+        withCoreStore((cs) => cs.deleteCoreCharacter(charId));
+    }
+    return removed;
 }
 
 /**
@@ -282,10 +302,10 @@ export function replaceFields(nextFields) {
  * @param {string} cardKey
  * @param {string[]} charIds
  */
-export function setCardDefaultBinding(cardKey, charIds) {
+export function setCardDefaultBinding(cardKey, charIds, { skipCoreSync = false } = {}) {
     const key = String(cardKey || '').trim();
     if (!key) return [];
-    return mutateImageCharacterStore((doc) => {
+    const res = mutateImageCharacterStore((doc) => {
         const validIds = new Set(doc.characters.map(c => c.id));
         const clean = [...new Set((Array.isArray(charIds) ? charIds : []).filter(id => validIds.has(id)))];
         doc.bindings ||= { cardDefaults: {}, chatOverrides: {} };
@@ -297,17 +317,22 @@ export function setCardDefaultBinding(cardKey, charIds) {
         }
         return [...clean];
     });
+    if (!skipCoreSync) {
+        withCoreStore((cs) => cs.setCoreCardDefaultBinding(key, charIds));
+    }
+    return res;
 }
 
 /**
  * 设置或清除当前聊天的独立激活覆盖（传 null/undefined 清除覆盖以恢复跟随角色卡默认）
  * @param {string} chatId
  * @param {string[]|null|undefined} charIdsOrNull
+ * @param {{ skipCoreSync?: boolean }} [options]
  */
-export function setChatOverrideBinding(chatId, charIdsOrNull) {
+export function setChatOverrideBinding(chatId, charIdsOrNull, { skipCoreSync = false } = {}) {
     const key = String(chatId || '').trim();
     if (!key) return null;
-    return mutateImageCharacterStore((doc) => {
+    const res = mutateImageCharacterStore((doc) => {
         doc.bindings ||= { cardDefaults: {}, chatOverrides: {} };
         doc.bindings.chatOverrides ||= {};
         if (charIdsOrNull === null || charIdsOrNull === undefined) {
@@ -319,6 +344,10 @@ export function setChatOverrideBinding(chatId, charIdsOrNull) {
         doc.bindings.chatOverrides[key] = clean;
         return [...clean];
     });
+    if (!skipCoreSync) {
+        withCoreStore((cs) => cs.setCoreChatOverrideBinding(key, charIdsOrNull));
+    }
+    return res;
 }
 
 /**
@@ -430,7 +459,7 @@ export function listKnownHostCards() {
  * @returns {{ movedCardDefault: boolean, movedChatOverrides: number }}
  */
 export function remapCardBinding(oldCardKey, newCardKey, options = {}) {
-    return mutateImageCharacterStore((doc) => {
+    const out = mutateImageCharacterStore((doc) => {
         const res = remapCardBindingInBindings(doc.bindings, oldCardKey, newCardKey, options);
         doc.bindings = res.bindings;
         return {
@@ -438,15 +467,20 @@ export function remapCardBinding(oldCardKey, newCardKey, options = {}) {
             movedChatOverrides: res.movedChatOverrides,
         };
     });
+    if (!options?.skipCoreSync) {
+        withCoreStore((cs) => cs.remapCoreCardBinding(oldCardKey, newCardKey, options));
+    }
+    return out;
 }
 
 /**
  * 删除指定角色卡 cardKey 下的默认绑定及关联聊天覆盖
  * @param {string} cardKey
+ * @param {{ skipCoreSync?: boolean }} [options]
  * @returns {{ removedCardDefault: boolean, removedChatOverrides: number }}
  */
-export function deleteCardBinding(cardKey) {
-    return mutateImageCharacterStore((doc) => {
+export function deleteCardBinding(cardKey, options = {}) {
+    const out = mutateImageCharacterStore((doc) => {
         const res = deleteCardBindingInBindings(doc.bindings, cardKey);
         doc.bindings = res.bindings;
         return {
@@ -454,6 +488,10 @@ export function deleteCardBinding(cardKey) {
             removedChatOverrides: res.removedChatOverrides,
         };
     });
+    if (!options?.skipCoreSync) {
+        withCoreStore((cs) => cs.deleteCoreCardBinding(cardKey));
+    }
+    return out;
 }
 
 /**

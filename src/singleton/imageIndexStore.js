@@ -20,6 +20,8 @@ import {
     removeImageIndexRefs,
     replaceChatImagesInIndex,
     batchSetImageIndexPreset,
+    setImageAssetMeta,
+    getImageAssetPresetId,
     pruneMissingChatsInIndex,
     findPathByContentHash,
     setContentHashMapping,
@@ -398,16 +400,36 @@ export async function scanAllChatsToImageIndex({ onProgress } = {}) {
 }
 
 /**
- * 按路径从已加载的持久化媒体索引（items / archived）读取预设 ID（供回退补录预设使用）
+ * 按路径从已加载的持久化媒体索引（assetMeta / items / archived）读取预设 ID
  * @param {string} rawPath
  * @returns {string}
  */
 export function getIndexedImagePresetId(rawPath) {
-    const clean = normalizeMediaPath(rawPath);
-    if (!clean || !_cache) return '';
-    const itemPreset = String(_cache.items?.[clean]?.presetId || '').trim();
-    if (itemPreset) return itemPreset;
-    return String(_cache.archived?.[clean]?.yushe || '').trim();
+    return getImageAssetPresetId(_cache, rawPath);
+}
+
+/**
+ * 写入/合并指定图片路径的固有元数据（presetId / seed）到 assetMeta
+ * @param {string} rawPath
+ * @param {{ presetId?: string, seed?: number|null }} [patch]
+ * @returns {boolean}
+ */
+export function setIndexedImageAssetMeta(rawPath, patch = {}) {
+    if (!_loaded) {
+        ready().then(() => {
+            if (setImageAssetMeta(_cache, rawPath, patch)) {
+                scheduleSave();
+                emitUpdated({ reason: 'asset-meta' });
+            }
+        }).catch(() => {});
+        return false;
+    }
+    const ok = setImageAssetMeta(_cache, rawPath, patch);
+    if (ok) {
+        scheduleSave();
+        emitUpdated({ reason: 'asset-meta' });
+    }
+    return ok;
 }
 
 export function findIndexedPathByHash(hash) {
@@ -472,6 +494,7 @@ export default {
     countOtherIndexedRefs,
     removeIndexedImageRef,
     getIndexedImagePresetId,
+    setIndexedImageAssetMeta,
     findIndexedPathByHash,
     registerImageContentHash,
     getArchivedImages,

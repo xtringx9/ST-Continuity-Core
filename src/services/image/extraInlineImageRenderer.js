@@ -5,10 +5,10 @@
 import configManager from '../../singleton/configManager.js';
 import { toFetchUrl, uploadImage, generateImageId, IMAGE_FOLDERS } from '../../shared/imageBridge.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
-import { recordIndexedImage, getIndexedImagePresetId } from '../../singleton/imageIndexStore.js';
+import { recordIndexedImage, setIndexedImageAssetMeta } from '../../singleton/imageIndexStore.js';
 import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
 import { ensureUnifiedLightboxCss, downloadLightboxImageResource } from '../../shared/imageLightboxUtils.js';
-import { resolvePresetDisplayLabel } from './presetResolver.js';
+import { resolvePresetDisplayLabel, resolveImageEffectivePresetId } from './presetResolver.js';
 import {
     extractDomParagraphs,
     locateAnchorInParagraphs,
@@ -220,7 +220,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         if (isReadOnly) return;
         const targetImg = images[currentIdx];
         if (!targetImg) return;
-        const resolvedPresetId = String(targetImg?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(targetImg?.path) || '').trim();
+        const resolvedPresetId = resolveImageEffectivePresetId({ image: targetImg, slot, path: targetImg?.path });
         openImageTransformDialog(doc, {
             initialMode: mode,
             theme: 'iframe',
@@ -238,13 +238,14 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                     folder: IMAGE_FOLDERS.images,
                 });
                 if (ctx && !ctx.readOnly && ctx.mesId !== undefined && ctx.mesId !== null && ctx.genName) {
+                    const savedPresetId = String(payload?.presetId || resolvedPresetId || '').trim();
                     const recordSeed = (Number.isInteger(payload.seed) && payload.seed >= 0) ? payload.seed : null;
                     const record = {
                         imageId: saved.imageId,
                         path: saved.path,
                         seed: recordSeed,
                         createdAt: saved.createdAt || Date.now(),
-                        ...(resolvedPresetId ? { presetId: resolvedPresetId } : {}),
+                        ...(savedPresetId ? { presetId: savedPresetId } : {}),
                     };
                     const written = appendImageToExtraSlot(
                         ctx.mesId,
@@ -271,7 +272,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                             extraGenName: ctx.genName,
                             extraVersionId: ctx.extraVersionId,
                             promptSummary: String(ctx.slot?.prompt?.scene || ctx.slot?.prompt?.nl || ctx.slot?.slotId || '').trim(),
-                            presetId: resolvedPresetId,
+                            presetId: savedPresetId,
                             seed: recordSeed,
                             createdAt: record.createdAt,
                             isActive: true,
@@ -287,9 +288,15 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                     if (p) {
                         const key = String(p).trim().replace(/\\/g, '/').replace(/^\/+/, '');
                         replacedImageVersions.set(key, String(Date.now()));
+                        const metaPatch = {};
+                        if (res.presetId) metaPatch.presetId = res.presetId;
+                        if (Number.isInteger(res.seed) && res.seed >= 0) metaPatch.seed = res.seed;
+                        if (Object.keys(metaPatch).length > 0) {
+                            setIndexedImageAssetMeta(p, metaPatch);
+                        }
                     }
                     dataUrlCache.clear();
-                    if (ctx && !ctx.readOnly && Number.isInteger(res.seed) && res.seed >= 0) {
+                    if (ctx && !ctx.readOnly && ((Number.isInteger(res.seed) && res.seed >= 0) || res.presetId)) {
                         try {
                             updateSlotInExtraPlan(
                                 ctx.mesId,
@@ -302,7 +309,8 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                                     const list = Array.isArray(slot.images) ? slot.images : [];
                                     const rec = list.find(im => im && (im.path === p || im.imageId === targetImg.imageId));
                                     if (!rec) return false;
-                                    rec.seed = res.seed;
+                                    if (Number.isInteger(res.seed) && res.seed >= 0) rec.seed = res.seed;
+                                    if (res.presetId) rec.presetId = res.presetId;
                                     return slot;
                                 },
                             );
@@ -323,7 +331,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         const hasValidSeed = img.seed !== null && img.seed !== undefined && Number.isFinite(Number(img.seed));
         const seedText = hasValidSeed ? `Seed: ${img.seed}` : 'Seed: 未知';
         const sizeText = String(slot?.prompt?.size || '').trim() || '未知';
-        const presetText = getExtraPresetLabel(img?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(img?.path));
+        const presetText = getExtraPresetLabel(resolveImageEffectivePresetId({ image: img, slot, path: img?.path }));
         const slotText = String(slot?.slotId || '').trim();
         const genText = String(ctx?.genName || '').trim();
         const favOn = isCcoreImageFavorited(img.path);

@@ -328,7 +328,15 @@ export function buildCharLibDirectory(characters = [], fields = [], allCharacter
     if (!Array.isArray(characters) || characters.length === 0) return '';
     const pool = Array.isArray(allCharacters) ? allCharacters : characters;
     return characters
-        .filter(ch => ch && ch.imageEnabled !== false)
+        .filter((ch) => {
+            if (!ch || ch.imageEnabled === false) return false;
+            if (ch.kind === 'npc') {
+                const hasFields = ch.fields && typeof ch.fields === 'object'
+                    && Object.values(ch.fields).some(v => String(v ?? '').trim().length > 0);
+                if (!hasFields) return false;
+            }
+            return true;
+        })
         .map(ch => buildCharLibEntry(ch, fields, pool, outfitStore, options))
         .filter(Boolean)
         .join('\n');

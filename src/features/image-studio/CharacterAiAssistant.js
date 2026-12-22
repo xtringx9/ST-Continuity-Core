@@ -68,9 +68,25 @@ function notifySafe(targetDoc, msg, type = 'info') {
     }
 }
 
+const LAST_MODE_STORAGE_KEY = 'ccore_char_ai_last_mode';
+
+function loadLastMode() {
+    try {
+        return localStorage.getItem(LAST_MODE_STORAGE_KEY) === 'edit' ? 'edit' : 'create';
+    } catch {
+        return 'create';
+    }
+}
+
+function saveLastMode(mode) {
+    try {
+        localStorage.setItem(LAST_MODE_STORAGE_KEY, mode === 'edit' ? 'edit' : 'create');
+    } catch { /* ignore */ }
+}
+
 const sessionState = {
     running: false,
-    mode: 'create',
+    mode: loadLastMode(),
     targetId: '',
     requestText: '',
     templateId: '',
@@ -100,7 +116,7 @@ function resetSessionResult({ clearRequest = false } = {}) {
     if (clearRequest) {
         sessionState.requestText = '';
         sessionState.targetId = '';
-        sessionState.mode = 'create';
+        sessionState.mode = loadLastMode();
     }
 }
 
@@ -235,7 +251,7 @@ function collectCharAiPromptCandidates() {
  * @param {(savedChar: Object) => void} [options.onApplied]
  */
 export async function openCharacterAiAssistant(doc, {
-    mode = 'create',
+    mode = null,
     character = null,
     defaultGroup = '',
     activeCardKey = '',
@@ -260,9 +276,10 @@ export async function openCharacterAiAssistant(doc, {
     const existingGroups = listCharacterGroups(allChars);
     const hasTargetChar = Boolean(character && character.id);
     const hasSessionData = sessionState.running || Boolean(sessionState.parsedResult) || Boolean(sessionState.rawReply);
+    const preferredMode = (mode === 'create' || mode === 'edit') ? mode : loadLastMode();
     let currentMode = (hasSessionData && sessionState.mode === 'edit' && hasTargetChar && sessionState.targetId === character.id)
         ? 'edit'
-        : ((mode === 'edit' && hasTargetChar) ? 'edit' : 'create');
+        : ((preferredMode === 'edit' && hasTargetChar) ? 'edit' : 'create');
 
     const promptCandidates = collectCharAiPromptCandidates();
     if (!sessionState.applyMetaState) {
@@ -737,6 +754,7 @@ export async function openCharacterAiAssistant(doc, {
             if (nextMode === 'edit' && !hasTargetChar) return;
             currentMode = nextMode;
             sessionState.mode = nextMode;
+            saveLastMode(nextMode);
             sessionState.targetId = nextMode === 'edit' ? (character?.id || '') : '';
             applyMetaState.name = currentMode === 'create';
             applyMetaState.group = false;

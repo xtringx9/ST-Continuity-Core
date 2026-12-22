@@ -10,10 +10,10 @@ import { Popup, POPUP_TYPE, POPUP_RESULT } from '../../../../../../popup.js';
 import { showToast } from '../../shared/Toast.js';
 import { debugLog } from '../../utils/logger.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
-import { resolvePresetDisplayLabel } from '../../services/image/presetResolver.js';
+import { resolvePresetDisplayLabel, resolveImageEffectivePresetId } from '../../services/image/presetResolver.js';
 import { ensureUnifiedLightboxCss, downloadLightboxImageResource } from '../../shared/imageLightboxUtils.js';
 import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
-import { recordIndexedImage, getIndexedImagePresetId } from '../../singleton/imageIndexStore.js';
+import { recordIndexedImage, setIndexedImageAssetMeta } from '../../singleton/imageIndexStore.js';
 import {
     IMAGE_CARD_ATTR,
     extractDomParagraphs,
@@ -148,7 +148,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
     const openEditor = (mode) => {
         const targetImg = images[currentIdx];
         if (!targetImg) return;
-        const resolvedPresetId = String(targetImg?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(targetImg?.path) || '').trim();
+        const resolvedPresetId = resolveImageEffectivePresetId({ image: targetImg, slot, path: targetImg?.path });
         openImageTransformDialog(document, {
             initialMode: mode,
             theme: 'st',
@@ -166,13 +166,14 @@ function openImageLightbox(slot, startImageId, ctx = null) {
                     folder: IMAGE_FOLDERS.images,
                 });
                 if (ctx) {
+                    const savedPresetId = String(payload?.presetId || resolvedPresetId || '').trim();
                     const recordSeed = (Number.isInteger(payload.seed) && payload.seed >= 0) ? payload.seed : null;
                     const record = {
                         imageId: saved.imageId,
                         path: saved.path,
                         seed: recordSeed,
                         createdAt: saved.createdAt || Date.now(),
-                        ...(resolvedPresetId ? { presetId: resolvedPresetId } : {}),
+                        ...(savedPresetId ? { presetId: savedPresetId } : {}),
                     };
                     const written = appendImageToSlot(
                         ctx.mesId,
@@ -197,7 +198,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
                             slotIndex: slotIdx,
                             imageId: saved.imageId,
                             promptSummary: String(ctx.slot?.prompt?.scene || ctx.slot?.prompt?.nl || ctx.slot?.slotId || '').trim(),
-                            presetId: resolvedPresetId,
+                            presetId: savedPresetId,
                             seed: recordSeed,
                             createdAt: record.createdAt,
                             isActive: true,
@@ -213,14 +214,21 @@ function openImageLightbox(slot, startImageId, ctx = null) {
                     if (p) {
                         const key = String(p).trim().replace(/\\/g, '/').replace(/^\/+/, '');
                         replacedImageVersions.set(key, String(Date.now()));
+                        const metaPatch = {};
+                        if (res.presetId) metaPatch.presetId = res.presetId;
+                        if (Number.isInteger(res.seed) && res.seed >= 0) metaPatch.seed = res.seed;
+                        if (Object.keys(metaPatch).length > 0) {
+                            setIndexedImageAssetMeta(p, metaPatch);
+                        }
                     }
-                    if (ctx && Number.isInteger(res.seed) && res.seed >= 0) {
+                    if (ctx && ((Number.isInteger(res.seed) && res.seed >= 0) || res.presetId)) {
                         try {
                             updateSlotInPlan(ctx.mesId, ctx.outerSwipeId, ctx.planSwipeId, ctx.slot.slotId, (slot) => {
                                 const list = Array.isArray(slot.images) ? slot.images : [];
                                 const rec = list.find(im => im && (im.path === p || im.imageId === targetImg.imageId));
                                 if (!rec) return false;
-                                rec.seed = res.seed;
+                                if (Number.isInteger(res.seed) && res.seed >= 0) rec.seed = res.seed;
+                                if (res.presetId) rec.presetId = res.presetId;
                                 return slot;
                             });
                         } catch { /* 忽略 */ }
@@ -254,7 +262,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
         const hasValidSeed = img.seed !== null && img.seed !== undefined && Number.isFinite(Number(img.seed));
         const seedText = hasValidSeed ? `Seed: ${img.seed}` : 'Seed: 未知';
         const sizeText = String(slot?.prompt?.size || '').trim() || '未知';
-        const presetText = resolvePresetDisplayLabel(img?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(img?.path));
+        const presetText = resolvePresetDisplayLabel(resolveImageEffectivePresetId({ image: img, slot, path: img?.path }));
         const slotText = String(slot?.slotId || '').trim();
         const favOn = isFavState(img);
         const charPrompts = (Array.isArray(slot?.prompt?.characters) ? slot.prompt.characters : [])

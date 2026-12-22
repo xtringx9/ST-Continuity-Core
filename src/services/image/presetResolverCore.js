@@ -186,3 +186,49 @@ export function applyPresetToPrompts({ prompt = '', negative = '', preset = null
         negative: stripPromptChineseTranslations(String(negative || '')),
     };
 }
+
+/**
+ * 单点解析图片或槽位的有效画风预设 ID（零 ST 依赖）。
+ * - mode='slot'：用于槽位重新生成，优先 slot.prompt.presetId，空则按需回退 defaultPresetId
+ * - mode='asset'：用于图片展示 / 局部重绘，优先级为：
+ *     1) 媒体元数据真源（indexedPresetId）
+ *     2) 资产映射表（assetPresetMap[normPath]）
+ *     3) 图片记录轻量兜底（image.presetId / image.yushe）
+ *     4) 槽位草稿（slot.prompt.presetId）
+ *     5) 按需回退 defaultPresetId
+ * @param {Object} [params]
+ * @returns {string}
+ */
+export function resolveImageEffectivePresetIdCore({
+    image = null,
+    slot = null,
+    indexedPresetId = '',
+    assetPresetMap = null,
+    path = '',
+    defaultPresetId = '',
+    mode = 'asset',
+    fallbackToDefault = false,
+} = {}) {
+    if (mode === 'slot') {
+        const slotPreset = String(slot?.prompt?.presetId ?? '').trim();
+        if (slotPreset) return slotPreset;
+        return fallbackToDefault ? String(defaultPresetId || '').trim() : '';
+    }
+
+    const normPath = String(path || image?.path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const fromIndex = String(indexedPresetId || '').trim();
+    if (fromIndex) return fromIndex;
+
+    if (normPath && assetPresetMap && typeof assetPresetMap === 'object') {
+        const fromMap = String(assetPresetMap[normPath] || '').trim();
+        if (fromMap) return fromMap;
+    }
+
+    const fromImage = String(image?.presetId || image?.yushe || '').trim();
+    if (fromImage) return fromImage;
+
+    const fromSlot = String(slot?.prompt?.presetId || '').trim();
+    if (fromSlot) return fromSlot;
+
+    return fallbackToDefault ? String(defaultPresetId || '').trim() : '';
+}

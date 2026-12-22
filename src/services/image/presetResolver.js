@@ -5,6 +5,7 @@
 import { extension_settings } from '../../../../../../extensions.js';
 import configManager from '../../singleton/configManager.js';
 import promptLibraryStore from '../../singleton/promptLibraryStore.js';
+import { getIndexedImagePresetId } from '../../singleton/imageIndexStore.js';
 import {
     flattenLibraryImagePresets,
     resolveLibraryImagePreset,
@@ -17,6 +18,7 @@ import {
     mergePresetList,
     resolvePresetFromSources,
     applyPresetToPrompts,
+    resolveImageEffectivePresetIdCore,
 } from './presetResolverCore.js';
 
 export {
@@ -25,6 +27,7 @@ export {
     joinPromptParts,
     stripPromptChineseTranslations,
     applyPresetToPrompts,
+    resolveImageEffectivePresetIdCore,
 };
 
 function hasLegacySources(deps = {}) {
@@ -134,6 +137,44 @@ export function resolvePresetDisplayLabel(presetRef, options = {}) {
         if (stripped) return stripped;
     }
     return target || (isDefaultFallback ? '未设置默认预设' : raw);
+}
+
+/**
+ * 单点解析图片或槽位的有效画风预设 ID（自动读取媒体索引与全局默认预设）
+ * @param {Object} [params]
+ * @returns {string}
+ */
+export function resolveImageEffectivePresetId({
+    image = null,
+    slot = null,
+    path = '',
+    assetPresetMap = null,
+    mode = 'asset',
+    fallbackToDefault = false,
+    deps = null,
+} = {}) {
+    const rawPath = path || image?.path || '';
+    const indexedPresetId = deps?.indexedPresetId !== undefined
+        ? deps.indexedPresetId
+        : (rawPath ? getIndexedImagePresetId(rawPath) : '');
+    let defaultPresetId = '';
+    if (deps?.defaultPresetId !== undefined) {
+        defaultPresetId = deps.defaultPresetId;
+    } else if (fallbackToDefault) {
+        try {
+            defaultPresetId = String(configManager.getImageConfig()?.nai?.defaultPresetId || '').trim();
+        } catch { /* 忽略 */ }
+    }
+    return resolveImageEffectivePresetIdCore({
+        image,
+        slot,
+        indexedPresetId,
+        assetPresetMap,
+        path: rawPath,
+        defaultPresetId,
+        mode,
+        fallbackToDefault,
+    });
 }
 
 /**
