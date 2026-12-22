@@ -22,6 +22,7 @@ import {
     removeRefFromVoiceIndex,
     countOtherVoiceRefsInIndex,
     deleteEntryFromVoiceIndex,
+    batchUpdateVoiceIndexMetadata,
 } from '../services/voice/voiceIndexCore.js';
 
 export const VOICE_INDEX_SCOPE = 'voice-index';
@@ -95,6 +96,10 @@ export function ready() {
 
 export function getVoiceIndexStore() {
     return storeDoc || createEmptyVoiceIndex();
+}
+
+export function getVoiceIndexLoadError() {
+    return loadError;
 }
 
 export function getAllVoiceIndexItems() {
@@ -335,6 +340,20 @@ export function countOtherVoiceRefs(path, refScope = {}) {
     });
 }
 
+/** 手动批量补录/更新音声索引的 referenceId / model / voiceId */
+export async function batchSetVoiceMetadata(paths = [], patch = {}) {
+    await ready().catch(() => {});
+    const doc = ensureWritableDoc();
+    if (!doc) return { updated: 0, matched: 0 };
+    const res = batchUpdateVoiceIndexMetadata(doc, paths, patch);
+    if (res.updated > 0) {
+        dirty = true;
+        await saveVoiceIndexStoreNow().catch(() => {});
+        emitChanged();
+    }
+    return res;
+}
+
 /** 删除索引条目（仅在磁盘文件被显式确认删除后调用） */
 export async function deleteIndexEntry(path) {
     await ready().catch(() => {});
@@ -355,6 +374,7 @@ ready().catch(() => { /* 忽略 */ });
 export default {
     ready,
     getVoiceIndexStore,
+    getVoiceIndexLoadError,
     getAllVoiceIndexItems,
     saveVoiceIndexStoreNow,
     recordSynthesizedAudio,
@@ -362,6 +382,7 @@ export default {
     syncCurrentChatVoices,
     syncAllChatsVoices,
     backfillVoiceIndexCharIds,
+    batchSetVoiceMetadata,
     removeAudioRef,
     countOtherVoiceRefs,
     deleteIndexEntry,

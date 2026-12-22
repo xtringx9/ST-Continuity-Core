@@ -677,11 +677,12 @@ function enableContinuityCore() {
         initMessageScrollToTop();
         initMemoPanel();
         initWorldBookBinding();
-        initPromptBinding();
+        // 暂缓启用：提示词预设条目绑定 / 预设绑定（保留 wbBindings 世界书条目绑定）
+        // initPromptBinding();
         initPromptEntryActions();
         initPromptEntrySearch();
         initPresetSaveDiff();
-        initPresetBinding();
+        // initPresetBinding();
         initChatu8Launcher();
         if (configManager.isApiManagerEnabled()) initApiManager();
         initVariableBinding();
@@ -758,7 +759,8 @@ function updateAsyncActionsVisibility(visible) {
 }
 
 /**
- * 提取当前聊天所有楼层的模块数据到存储
+ * [已弃用 / 旧版保留] 提取当前聊天所有楼层的模块数据到旧版 perMessageStorage。
+ * 当前正式流程已改为经 floorModuleStore 写入楼层数据，UI 入口已隐藏；保留仅供历史参考。
  */
 export async function onAsyncExtractChat() {
     try {
@@ -809,7 +811,8 @@ export async function onAsyncExtractChat() {
 }
 
 /**
- * 提取指定楼层的模块数据到存储
+ * [已弃用 / 旧版保留] 提取指定楼层的模块数据到旧版 perMessageStorage。
+ * 当前正式流程已改为经 floorModuleStore 写入楼层数据，UI 入口已隐藏；保留仅供历史参考。
  */
 export async function onAsyncExtractFloor() {
     const input = prompt('输入楼层范围，楼层从0开始（如 5 或 5-10）:');

@@ -9,6 +9,7 @@ import {
     upsertImageIndexRecord,
     removeImageIndexByPaths,
     replaceChatImagesInIndex,
+    batchSetImageIndexPreset,
     pruneMissingChatsInIndex,
     listIndexedCharactersAndChats,
     getIndexedImagesForChat,
@@ -656,6 +657,68 @@ test('archived image records persist through normalize, exclude orphans, and cle
     assert.equal(removeArchivedImageRecords(norm, ['user/images/ccore_images/shared_with_chat.png']), 1);
     assert.equal(findPathByContentHash(norm, 'h_shared'), 'user/images/ccore_images/shared_with_chat.png');
     assert.equal(listArchivedImages(norm).length, 1);
+});
+
+test('batchSetImageIndexPreset updates items/refs/archived and replaceChatImagesInIndex preserves backfilled presetId', () => {
+    const idx = createEmptyImageIndex();
+    upsertImageIndexRecord(idx, {
+        path: 'user/images/ccore_images/legacy_1.png',
+        charName: 'Alice',
+        chatName: 'c1',
+        mesId: 1,
+        slotId: 's1',
+        imageId: 'im1',
+        presetId: '',
+    });
+    upsertImageIndexRecord(idx, {
+        path: 'user/images/ccore_images/has_preset.png',
+        charName: 'Alice',
+        chatName: 'c1',
+        mesId: 2,
+        slotId: 's2',
+        imageId: 'im2',
+        presetId: 'preset_old',
+    });
+    upsertArchivedImageRecord(idx, {
+        path: 'user/images/ccore_images/arch_no_preset.png',
+        prompt: '1girl',
+        yushe: '',
+    });
+
+    // overwrite=false 不覆盖已有 presetId
+    const resKeep = batchSetImageIndexPreset(
+        idx,
+        [
+            'user/images/ccore_images/legacy_1.png',
+            'user/images/ccore_images/has_preset.png',
+            'user/images/ccore_images/arch_no_preset.png',
+            'user/images/ccore_images/missing.png',
+        ],
+        'preset_new',
+        { overwrite: false },
+    );
+    assert.deepEqual(resKeep, { updated: 2, matched: 3 });
+    assert.equal(idx.items['user/images/ccore_images/legacy_1.png'].presetId, 'preset_new');
+    assert.equal(idx.items['user/images/ccore_images/legacy_1.png'].refs[0].presetId, 'preset_new');
+    assert.equal(idx.items['user/images/ccore_images/has_preset.png'].presetId, 'preset_old');
+    assert.equal(idx.archived['user/images/ccore_images/arch_no_preset.png'].yushe, 'preset_new');
+
+    // overwrite=true 允许覆盖
+    const resOv = batchSetImageIndexPreset(idx, ['user/images/ccore_images/has_preset.png'], 'preset_override', { overwrite: true });
+    assert.deepEqual(resOv, { updated: 1, matched: 1 });
+    assert.equal(idx.items['user/images/ccore_images/has_preset.png'].presetId, 'preset_override');
+
+    // 重扫旧聊天（presetId 为空）时应保留已补录 presetId
+    replaceChatImagesInIndex(idx, {
+        charName: 'Alice',
+        chatName: 'c1',
+        items: [
+            { path: 'user/images/ccore_images/legacy_1.png', mesId: 1, slotId: 's1', imageId: 'im1', presetId: '' },
+            { path: 'user/images/ccore_images/has_preset.png', mesId: 2, slotId: 's2', imageId: 'im2', presetId: '' },
+        ],
+    });
+    assert.equal(idx.items['user/images/ccore_images/legacy_1.png'].presetId, 'preset_new');
+    assert.equal(idx.items['user/images/ccore_images/has_preset.png'].presetId, 'preset_override');
 });
 
 console.log(`\nAll ${passed} image-index & merge checks passed.`);

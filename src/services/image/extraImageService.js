@@ -153,11 +153,13 @@ export async function generateExtraSlotImage(mesId, genName, outerSwipeId, extra
             },
         });
 
+        const resolvedPresetId = String(saved?.presetInfo?.id || latestSlot?.prompt?.presetId || '').trim();
         const imageRecord = {
             imageId: saved.imageId,
             path: saved.path,
             seed: Number.isInteger(saved.seed) && saved.seed >= 0 ? saved.seed : null,
             createdAt: saved.createdAt || Date.now(),
+            ...(resolvedPresetId ? { presetId: resolvedPresetId } : {}),
         };
 
         if (getCurrentChatKey() !== originChatKey) {
@@ -189,7 +191,7 @@ export async function generateExtraSlotImage(mesId, genName, outerSwipeId, extra
                 extraGenName: genName,
                 extraVersionId,
                 promptSummary: String(latestSlot?.prompt?.scene || latestSlot?.prompt?.nl || slotId).trim(),
-                presetId: latestSlot?.prompt?.presetId || '',
+                presetId: resolvedPresetId,
                 seed: imageRecord.seed,
                 createdAt: imageRecord.createdAt,
                 isActive: true,

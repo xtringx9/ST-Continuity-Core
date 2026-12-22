@@ -8,7 +8,7 @@ import { eventSource, event_types, getCurrentChatDetails, chat } from "../../../
 import { checkUItoContextBottom, scheduleMsgBottom, checkRenderCurrentMessageContext, isInChatPage, updateUItoMsgBottom } from "./contextBottomUI.js"
 import { renderInlineImagesForAllMessages, scheduleInlineImagesRender } from "./context-ui/inlineImageRenderer.js";
 import { renderInlineVoicesForAllMessages } from "./context-ui/inlineVoiceRenderer.js";
-import { stopPlayback } from "../services/voice/voicePlayer.js";
+import { getPlaybackState, stopPlayback } from "../services/voice/voicePlayer.js";
 import { addAiButtonToMessage, addAiButtonsToAllMessages } from "../ui/messageAiButton.js";
 import { moduleAiGenerator } from "../services/moduleAiGenerator.js";
 import { debugLog, errorLog, infoLog } from "../utils/logger.js";
@@ -695,8 +695,34 @@ export class EventHandler {
         this.registerEvent(event_types.MESSAGE_SENT, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheImmediate(true); }, true, "Module Cache", true);
         this.registerEvent(event_types.MESSAGE_RECEIVED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
         this.registerEvent(event_types.MESSAGE_EDITED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_DELETED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
-        this.registerEvent(event_types.MESSAGE_SWIPED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
+        const stopFloorPlaybackForEvent = (mesid, { matchSuffix = false } = {}) => {
+            const pb = getPlaybackState();
+            const seq = pb?.sequence;
+            const meta = pb?.currentMeta;
+            const isFloorPlaying = (seq?.active && !seq.extraGenName) || (pb?.status !== 'idle' && meta && !meta.extraGenName);
+            if (!isFloorPlaying) return;
+            if (mesid === undefined || mesid === null || mesid === '') {
+                stopPlayback();
+                return;
+            }
+            const target = Number(mesid);
+            if (!Number.isFinite(target)) {
+                stopPlayback();
+                return;
+            }
+            const activeMesId = Number(seq?.active ? seq.mesId : meta?.mesId);
+            if (!Number.isFinite(activeMesId) || (matchSuffix ? activeMesId >= target : activeMesId === target)) {
+                stopPlayback();
+            }
+        };
+        this.registerEvent(event_types.MESSAGE_DELETED, (mesid) => {
+            stopFloorPlaybackForEvent(mesid, { matchSuffix: true });
+            if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
+        }, true, "Module Cache", true);
+        this.registerEvent(event_types.MESSAGE_SWIPED, (mesid) => {
+            stopFloorPlaybackForEvent(mesid);
+            if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true);
+        }, true, "Module Cache", true);
         this.registerEvent(event_types.MESSAGE_SWIPE_DELETED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
         this.registerEvent(event_types.MESSAGE_UPDATED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(true); }, true, "Module Cache", true);
         this.registerEvent(event_types.CHARACTER_MESSAGE_RENDERED, () => { if (configManager.isModulesEnabled()) moduleCacheManager.updateModuleCacheDebounced(false); }, true, "Module Cache", true);

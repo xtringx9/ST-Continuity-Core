@@ -5,7 +5,7 @@
 import configManager from '../../singleton/configManager.js';
 import { toFetchUrl, uploadImage, generateImageId, IMAGE_FOLDERS } from '../../shared/imageBridge.js';
 import { getCurrentChatDetails } from '../../../../../../../script.js';
-import { recordIndexedImage } from '../../singleton/imageIndexStore.js';
+import { recordIndexedImage, getIndexedImagePresetId } from '../../singleton/imageIndexStore.js';
 import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
 import { ensureUnifiedLightboxCss, downloadLightboxImageResource } from '../../shared/imageLightboxUtils.js';
 import { resolvePresetDisplayLabel } from './presetResolver.js';
@@ -219,6 +219,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         if (isReadOnly) return;
         const targetImg = images[currentIdx];
         if (!targetImg) return;
+        const resolvedPresetId = String(targetImg?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(targetImg?.path) || '').trim();
         openImageTransformDialog(doc, {
             initialMode: mode,
             theme: 'iframe',
@@ -226,7 +227,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
             source: {
                 path: targetImg.path || '',
                 label: `${ctx?.genName ? `番外 ${ctx.genName} · ` : ''}${slot?.slotId ? `槽位 ${slot.slotId}` : ''}`,
-                presetId: String(slot?.prompt?.presetId ?? '').trim(),
+                presetId: resolvedPresetId,
             },
             onSaveNew: async (payload) => {
                 const saved = await uploadImage({
@@ -242,6 +243,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                         path: saved.path,
                         seed: recordSeed,
                         createdAt: saved.createdAt || Date.now(),
+                        ...(resolvedPresetId ? { presetId: resolvedPresetId } : {}),
                     };
                     const written = appendImageToExtraSlot(
                         ctx.mesId,
@@ -268,7 +270,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
                             extraGenName: ctx.genName,
                             extraVersionId: ctx.extraVersionId,
                             promptSummary: String(ctx.slot?.prompt?.scene || ctx.slot?.prompt?.nl || ctx.slot?.slotId || '').trim(),
-                            presetId: ctx.slot?.prompt?.presetId || '',
+                            presetId: resolvedPresetId,
                             seed: recordSeed,
                             createdAt: record.createdAt,
                             isActive: true,
@@ -320,7 +322,7 @@ function openExtraLightbox(doc, slot, startImageId, ctx = null) {
         const hasValidSeed = img.seed !== null && img.seed !== undefined && Number.isFinite(Number(img.seed));
         const seedText = hasValidSeed ? `Seed: ${img.seed}` : 'Seed: 未知';
         const sizeText = String(slot?.prompt?.size || '').trim() || '未知';
-        const presetText = getExtraPresetLabel(slot?.prompt?.presetId);
+        const presetText = getExtraPresetLabel(img?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(img?.path));
         const slotText = String(slot?.slotId || '').trim();
         const genText = String(ctx?.genName || '').trim();
         const favOn = isCcoreImageFavorited(img.path);
@@ -761,6 +763,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
             const docId = f.getAttribute('data-doc-id');
             if (!docId) continue;
             const localActiveIdx = new Map();
+            const switchSeqBySlot = new Map();
             const getResolvedSlot = (slotId) => {
                 const s = bridgeSlots.find(x => x.slotId === slotId);
                 if (!s) return null;
@@ -797,6 +800,8 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                     return im?.path || '';
                 },
                 pushSwitch: async (slotId, imageId) => {
+                    const seq = (switchSeqBySlot.get(slotId) || 0) + 1;
+                    switchSeqBySlot.set(slotId, seq);
                     const s = bridgeSlots.find(x => x.slotId === slotId);
                     const imgs = Array.isArray(s?.images) ? s.images : [];
                     const idx = imgs.findIndex(im => im.imageId === imageId);
@@ -807,6 +812,7 @@ export function renderExtraInlineImagesInContainer(doc, articleEl, {
                         const dataUrl = await fetchImageAsDataUrl(im.path);
                         if (dataUrl) url = dataUrl;
                     } catch { /* 用绝对 URL 兜底 */ }
+                    if (switchSeqBySlot.get(slotId) !== seq) return;
                     try {
                         f.contentWindow?.postMessage({
                             __ccore: 'ccExtraImgSwitch',

@@ -13,7 +13,7 @@ import { getCurrentChatDetails } from '../../../../../../../script.js';
 import { resolvePresetDisplayLabel } from '../../services/image/presetResolver.js';
 import { ensureUnifiedLightboxCss, downloadLightboxImageResource } from '../../shared/imageLightboxUtils.js';
 import { openImageTransformDialog } from '../../shared/ImageTransformDialog.js';
-import { recordIndexedImage } from '../../singleton/imageIndexStore.js';
+import { recordIndexedImage, getIndexedImagePresetId } from '../../singleton/imageIndexStore.js';
 import {
     IMAGE_CARD_ATTR,
     extractDomParagraphs,
@@ -148,6 +148,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
     const openEditor = (mode) => {
         const targetImg = images[currentIdx];
         if (!targetImg) return;
+        const resolvedPresetId = String(targetImg?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(targetImg?.path) || '').trim();
         openImageTransformDialog(document, {
             initialMode: mode,
             theme: 'st',
@@ -155,7 +156,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
             source: {
                 path: targetImg.path || '',
                 label: slot?.slotId ? `槽位 ${slot.slotId}` : '',
-                presetId: String(slot?.prompt?.presetId ?? '').trim(),
+                presetId: resolvedPresetId,
             },
             onSaveNew: async (payload) => {
                 const saved = await uploadImage({
@@ -171,6 +172,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
                         path: saved.path,
                         seed: recordSeed,
                         createdAt: saved.createdAt || Date.now(),
+                        ...(resolvedPresetId ? { presetId: resolvedPresetId } : {}),
                     };
                     const written = appendImageToSlot(
                         ctx.mesId,
@@ -195,7 +197,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
                             slotIndex: slotIdx,
                             imageId: saved.imageId,
                             promptSummary: String(ctx.slot?.prompt?.scene || ctx.slot?.prompt?.nl || ctx.slot?.slotId || '').trim(),
-                            presetId: ctx.slot?.prompt?.presetId || '',
+                            presetId: resolvedPresetId,
                             seed: recordSeed,
                             createdAt: record.createdAt,
                             isActive: true,
@@ -252,7 +254,7 @@ function openImageLightbox(slot, startImageId, ctx = null) {
         const hasValidSeed = img.seed !== null && img.seed !== undefined && Number.isFinite(Number(img.seed));
         const seedText = hasValidSeed ? `Seed: ${img.seed}` : 'Seed: 未知';
         const sizeText = String(slot?.prompt?.size || '').trim() || '未知';
-        const presetText = resolvePresetDisplayLabel(slot?.prompt?.presetId);
+        const presetText = resolvePresetDisplayLabel(img?.presetId || slot?.prompt?.presetId || getIndexedImagePresetId(img?.path));
         const slotText = String(slot?.slotId || '').trim();
         const favOn = isFavState(img);
         const charPrompts = (Array.isArray(slot?.prompt?.characters) ? slot.prompt.characters : [])

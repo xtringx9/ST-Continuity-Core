@@ -22,6 +22,7 @@ import {
 } from '../services/voice/extraVoiceService.js';
 import { generateAudioId } from '../services/voice/audioPathCore.js';
 import { toAudioFetchUrl } from '../shared/audioBridge.js';
+import { stopPlayback } from '../services/voice/voicePlayer.js';
 import { ensureHostUiCss } from '../shared/hostUiStyle.js';
 import { IframeDialog, confirmWithDialog } from '../shared/IframeDialog.js';
 import { showToast } from '../shared/Toast.js';
@@ -40,7 +41,7 @@ export function ensureInlineVoiceCss(targetDoc = null) {
     link.id = INLINE_VOICE_CSS_ID;
     link.rel = 'stylesheet';
     const baseHref = typeof document !== 'undefined' ? document.baseURI : d.baseURI;
-    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=7`, baseHref).href;
+    link.href = new URL(`${extensionFolderPath}/assets/css/inline-voice-cards.css?v=8`, baseHref).href;
     d.head.appendChild(link);
 }
 
@@ -484,6 +485,18 @@ export async function openVoiceSlotEditor({ mesId, outerSwipeId, planSwipeId, sl
         updateLinkAudioBtn();
     });
     orphanSearchEl?.addEventListener('input', () => renderOrphanList());
+
+    // 弹窗内任意试听 <audio> 播放时，暂停全局播放器及弹窗内其余试听音频
+    root.addEventListener('play', (e) => {
+        const target = e.target;
+        if (!target || target.tagName !== 'AUDIO') return;
+        try { stopPlayback(); } catch { /* 忽略 */ }
+        root.querySelectorAll('audio').forEach((el) => {
+            if (el !== target && !el.paused) {
+                try { el.pause(); } catch { /* 忽略 */ }
+            }
+        });
+    }, true);
 
     linkAudioBtn?.addEventListener('click', async () => {
         const paths = [...selectedOrphanPaths];

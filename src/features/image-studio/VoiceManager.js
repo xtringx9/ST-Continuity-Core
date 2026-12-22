@@ -289,6 +289,8 @@ export function renderVoiceManager() {
             item.voiceName,
             item.textPreview,
             item.provider,
+            item.model,
+            item.referenceId,
             ...refs.map(formatRefBadge),
         ].join(' ').toLowerCase();
         return hay.includes(q);
@@ -314,12 +316,21 @@ export function renderVoiceManager() {
             ? '<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;background:rgba(245,158,11,0.18);color:#f59e0b;border:1px solid rgba(245,158,11,0.4);">未关联</span>'
             : refs.map(r => `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;background:rgba(128,128,128,0.15);border:1px solid rgba(128,128,128,0.28);">${escapeHtml(formatRefBadge(r))}</span>`).join(' ');
 
+        const refIdText = String(item.referenceId || '').trim();
+        const modelText = String(item.model || '').trim();
+        const refIdShort = refIdText.length > 10 ? `${refIdText.slice(0, 6)}…${refIdText.slice(-4)}` : refIdText;
+        const metaExtra = [
+            modelText ? `<span style="display:inline-block;padding:0 5px;border-radius:4px;font-size:10.5px;background:rgba(99,102,241,0.14);border:1px solid rgba(99,102,241,0.3);" title="模型：${escapeHtml(modelText)}">${escapeHtml(modelText)}</span>` : '',
+            refIdText ? `<span style="display:inline-block;padding:0 5px;border-radius:4px;font-size:10.5px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.3);font-family:monospace;" title="referenceId：${escapeHtml(refIdText)}">ref:${escapeHtml(refIdShort)}</span>` : '',
+        ].filter(Boolean).join(' ');
+
         return `
             <div class="vm-card" data-path="${escapeHtml(item.path)}" style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border-color, rgba(128,128,128,0.3));border-radius:8px;background:var(--bg-card, rgba(255,255,255,0.03));">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
                         <strong style="font-size:13px;">${escapeHtml(item.voiceName || '未标注角色')}</strong>
                         <span style="font-size:11px;opacity:0.75;">${escapeHtml(item.provider || 'fish')} · ${escapeHtml(item.format || 'mp3')} · ${formatDuration(item.durationMs)}</span>
+                        ${metaExtra}
                     </div>
                     <button type="button" class="btn-danger vm-delete-btn" data-path="${escapeHtml(item.path)}" data-refs="${refs.length}" style="padding:2px 8px;font-size:12px;">删除音频文件</button>
                 </div>

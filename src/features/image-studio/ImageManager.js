@@ -2681,10 +2681,13 @@ function collectMergedCcoreChatImages() {
         : [];
     const mergedMap = new Map();
     for (const a of liveList) {
+        const cleanPath = normalizeMediaPath(a.path);
+        const idxRec = idx?.items?.[cleanPath];
         const refs = getImageIndexRefs(idx, a.path);
         const distinctChats = new Set(refs.map(r => `${r.charName}\0${r.chatName}`)).size;
         const item = {
             ...a,
+            presetId: String(a.presetId || idxRec?.presetId || '').trim(),
             charName: curChar,
             chatName: curChat,
             isLive: true,

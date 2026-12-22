@@ -218,8 +218,10 @@ export async function synthesizeExtraSlotVoice(mesId, genName, outerSwipeId, ext
     }
     if (!String(slot.utterance?.text || '').trim()) {
         const msg = '该槽位台词为空，请先编辑台词';
+        extraSlotRuntimeStates.set(key, { status: 'skipped', error: msg });
+        emitExtraVoiceState({ mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, status: 'skipped', error: msg });
         showToast(msg, 'warning');
-        return { ok: false, error: msg };
+        return { ok: false, skipped: true, error: msg };
     }
 
     await Promise.all([
@@ -234,6 +236,8 @@ export async function synthesizeExtraSlotVoice(mesId, genName, outerSwipeId, ext
     if (!voiceProfile) {
         const speakerLabel = utt.speakerRef?.name || '未指定角色';
         const msg = `「${speakerLabel}」未在角色库配置 ${provider} 声线，已阻止调用 TTS`;
+        extraSlotRuntimeStates.set(key, { status: 'skipped', error: msg });
+        emitExtraVoiceState({ mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, status: 'skipped', error: msg });
         showToast(msg, 'warning');
         return { ok: false, skipped: true, error: msg };
     }
@@ -256,6 +260,9 @@ export async function synthesizeExtraSlotVoice(mesId, genName, outerSwipeId, ext
             sourceLabel: `番外配音 · ${genName} · ${utt.speakerRef?.name || slotId}`,
         });
 
+        const savedRefId = String(saved.referenceId || '').trim();
+        const savedModel = String(saved.model || '').trim();
+        const savedVoiceId = String(voiceProfile?.id || '').trim();
         const audioRecord = {
             audioId: saved.audioId,
             path: saved.path,
@@ -263,6 +270,9 @@ export async function synthesizeExtraSlotVoice(mesId, genName, outerSwipeId, ext
             durationMs: saved.durationMs || 0,
             provider: saved.provider || provider,
             createdAt: Date.now(),
+            ...(savedRefId ? { referenceId: savedRefId } : {}),
+            ...(savedModel ? { model: savedModel } : {}),
+            ...(savedVoiceId ? { voiceId: savedVoiceId } : {}),
         };
 
         appendAudioToExtraVoiceSlot(mesId, genName, outerSwipeId, extraVersionId, planSwipeId, slotId, audioRecord);
@@ -273,8 +283,11 @@ export async function synthesizeExtraSlotVoice(mesId, genName, outerSwipeId, ext
             format: audioRecord.format,
             durationMs: audioRecord.durationMs,
             provider: audioRecord.provider,
-            voiceId: voiceProfile.id || '',
+            voiceId: savedVoiceId,
             voiceName: utt.speakerRef?.name || voiceProfile.name || '',
+            charId: String(voiceProfile?.charId || '').trim(),
+            referenceId: savedRefId,
+            model: savedModel,
             textPreview: String(utt.text || '').slice(0, 120),
             createdAt: audioRecord.createdAt,
         }, {
@@ -336,7 +349,7 @@ export async function deleteExtraPlanDiskAudios(slots = [], excludeScope = {}) {
             try {
                 await deleteAudio(p);
                 deleted += 1;
-                await voiceIndexStore.removeAudioRef(p, excludeScope).catch(() => {});
+                await voiceIndexStore.deleteIndexEntry(p).catch(() => {});
             } catch (err) {
                 debugLog(LOG_TAG, `删除音频失败: ${p}`, err);
             }

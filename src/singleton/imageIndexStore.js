@@ -9,7 +9,7 @@ import {
     loadChatMessagesForChat,
     getCurrentChatInfo,
 } from '../core/foreignChatData.js';
-import { collectChatCcoreImages } from '../services/image/ccoreMediaCore.js';
+import { collectChatCcoreImages, normalizeMediaPath } from '../services/image/ccoreMediaCore.js';
 import {
     createEmptyImageIndex,
     normalizeImageIndex,
@@ -19,6 +19,7 @@ import {
     countOtherImageRefs,
     removeImageIndexRefs,
     replaceChatImagesInIndex,
+    batchSetImageIndexPreset,
     pruneMissingChatsInIndex,
     findPathByContentHash,
     setContentHashMapping,
@@ -395,8 +396,34 @@ export async function scanAllChatsToImageIndex({ onProgress } = {}) {
     });
 }
 
+/**
+ * 按路径从已加载的持久化媒体索引（items / archived）读取预设 ID（供回退补录预设使用）
+ * @param {string} rawPath
+ * @returns {string}
+ */
+export function getIndexedImagePresetId(rawPath) {
+    const clean = normalizeMediaPath(rawPath);
+    if (!clean || !_cache) return '';
+    const itemPreset = String(_cache.items?.[clean]?.presetId || '').trim();
+    if (itemPreset) return itemPreset;
+    return String(_cache.archived?.[clean]?.yushe || '').trim();
+}
+
 export function findIndexedPathByHash(hash) {
     return findPathByContentHash(_cache, hash);
+}
+
+export async function batchUpdateIndexedImagePresets(paths = [], presetId = '', { overwrite = true } = {}) {
+    await ready().catch(() => {});
+    if (_loadError) {
+        throw new Error(`媒体索引处于读取失败保护态：${_loadError}`);
+    }
+    const res = batchSetImageIndexPreset(_cache, paths, presetId, { overwrite });
+    if (res.updated > 0) {
+        await saveImageIndexNow();
+        emitUpdated({ reason: 'preset-backfill', updated: res.updated });
+    }
+    return res;
 }
 
 export function registerImageContentHash(hash, path) {
@@ -443,6 +470,7 @@ export default {
     getIndexedImageRefs,
     countOtherIndexedRefs,
     removeIndexedImageRef,
+    getIndexedImagePresetId,
     findIndexedPathByHash,
     registerImageContentHash,
     getArchivedImages,
@@ -450,6 +478,7 @@ export default {
     removeArchivedImages,
     syncChatToImageIndex,
     syncCurrentOpenChatToImageIndex,
+    batchUpdateIndexedImagePresets,
     scanChatsToImageIndex,
     scanAllChatsToImageIndex,
 };

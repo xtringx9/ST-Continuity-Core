@@ -5,6 +5,7 @@
 //   保存时支持：另存为新图（保留原图，两张图）或替换原图。
 
 import configManager from '../singleton/configManager.js';
+import { getIndexedImagePresetId } from '../singleton/imageIndexStore.js';
 import { getRequestHeaders } from '../../../../../../script.js';
 import { normalizeImageConfig } from '../config/imageConfigTemplate.js';
 import { listAvailablePresets } from '../services/image/presetResolver.js';
@@ -752,8 +753,12 @@ export function openImageTransformDialog(targetDoc, options = {}) {
 
     // 同一文档只保留一个编辑弹窗
     doc.querySelectorAll('dialog.cc-xt-dialog').forEach((old) => {
-        try { old.close(); } catch { /* 忽略 */ }
-        old.remove();
+        if (typeof old._ccXtClose === 'function') {
+            old._ccXtClose();
+        } else {
+            try { old.close(); } catch { /* 忽略 */ }
+            old.remove();
+        }
     });
 
     const dlg = doc.createElement('dialog');
@@ -916,7 +921,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
     els.emotionLevel.value = '0';
 
     // 填充画风预设下拉（默认跟随原图预设；原图无记录或预设已不可用时回退默认画风预设）
-    const imagePresetRef = String(options.source?.presetId ?? '').trim();
+    const imagePresetRef = String(options.source?.presetId || getIndexedImagePresetId(options.source?.path) || '').trim();
     let presetInitialized = false;
     const fillPresets = () => {
         if (!els.preset) return;
@@ -1568,6 +1573,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
             try { options.onClose(); } catch { /* 忽略 */ }
         }
     };
+    dlg._ccXtClose = () => closeDialog({ skipOnClose: true });
 
     // 事件绑定
     dlg.querySelectorAll('[data-mode]').forEach(btn => {
@@ -1670,6 +1676,7 @@ export function openImageTransformDialog(targetDoc, options = {}) {
     (async () => {
         try {
             sourceData = await prepareSourceImage(options.source || {});
+            if (!dlg.isConnected) return;
             if (els.loading) els.loading.style.display = 'none';
             const resizeNote = sourceData.resized
                 ? `（原图 ${sourceData.rawWidth}×${sourceData.rawHeight} 已按 64 对齐为 ${sourceData.width}×${sourceData.height}）`
@@ -1677,7 +1684,9 @@ export function openImageTransformDialog(targetDoc, options = {}) {
             if (els.srcInfo) {
                 els.srcInfo.textContent = `${sourceData.label} · ${sourceData.width}×${sourceData.height}${resizeNote}${sourceData.replaceTarget ? '' : ' · 仅支持另存为新图'}`;
             }
+            if (!dlg.isConnected) return;
             await initCanvasForSource();
+            if (!dlg.isConnected) return;
             updateModeUi();
         } catch (err) {
             errorLog('[ImageTransformDialog] 载入原图失败:', err);

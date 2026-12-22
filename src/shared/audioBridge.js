@@ -187,6 +187,13 @@ export async function listAudioFilesOnDisk({ signal } = {}) {
         throw new Error(`ST Data Maid 接口不可用（HTTP ${response.status}）`);
     }
     const data = await response.json().catch(() => ({}));
+    if (data?.token) {
+        fetch('/api/data-maid/finalize', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ token: data.token }),
+        }).catch(() => {});
+    }
     const files = Array.isArray(data?.report?.files) ? data.report.files : [];
     return files
         .map((it) => String(it?.name || '').trim())

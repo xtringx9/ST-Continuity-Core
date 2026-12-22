@@ -24,6 +24,7 @@ import { timestampToMoment } from '../../../../../../utils.js';
 import configManager from '../../singleton/configManager.js';
 import moduleCacheManager from '../../singleton/moduleCacheManager.js';
 import { parseDateToken, scanDateTokensArray, scanDateOccurrences, replaceDatesInChatArray, scanWeekdayMismatches, fixWeekdaysInChatArray } from '../year-fixer/YearFixer.js';
+import { getPlaybackState, stopPlayback } from '../../services/voice/voicePlayer.js';
 
 const LOG_TAG = '[ChatManager]';
 
@@ -243,6 +244,9 @@ function bindNav() {
  * @param {'read'|'manage'} view
  */
 function switchView(view) {
+    if (view !== 'extras' && getPlaybackState().sequence?.extraGenName) {
+        stopPlayback();
+    }
     saveLastReaderTab(view);
     navReadEl?.classList.toggle('active', view === 'read');
     navManageEl?.classList.toggle('active', view === 'manage');

@@ -131,7 +131,15 @@ const draftUploadedAvatarPathsById = new Map();
 let activeCharDetailTab = 'appearance'; // 'appearance' | 'voice'
 const voiceDraftMap = new Map();
 const voiceBaselineMap = new Map();
-let voicePreviewAudioPath = '';
+const voicePreviewAudioByChar = new Map();
+function getPreviewPath(charId) {
+    return charId ? (voicePreviewAudioByChar.get(charId) || '') : '';
+}
+function setPreviewPath(charId, path) {
+    if (!charId) return;
+    if (path) voicePreviewAudioByChar.set(charId, path);
+    else voicePreviewAudioByChar.delete(charId);
+}
 let previewDims = { view: 'front', head: 'on', upper: 'sfw', lower: 'sfw' };
 let previewOutfitOverride = ''; // '' = 跟随默认 | 'none' | outfitId
 
@@ -1705,14 +1713,18 @@ function renderCharacterDetail() {
                 showToast(doc, '请先输入试听台词', 'warning');
                 return;
             }
+            const targetCharId = String(draftChar?.id || '').trim();
             btn.disabled = true;
             if (statusEl) statusEl.textContent = '正在合成试听音频…';
             try {
-                if (voicePreviewAudioPath) {
-                    const prevPreviewPath = voicePreviewAudioPath;
-                    await deleteAudio(prevPreviewPath).catch(() => {});
-                    await voiceIndexStore.deleteIndexEntry(prevPreviewPath).catch(() => {});
-                    voicePreviewAudioPath = '';
+                const prevPreviewPath = getPreviewPath(targetCharId);
+                if (prevPreviewPath) {
+                    const otherRefs = voiceIndexStore.countOtherVoiceRefs(prevPreviewPath);
+                    if (otherRefs === 0) {
+                        await deleteAudio(prevPreviewPath).catch(() => {});
+                        await voiceIndexStore.deleteIndexEntry(prevPreviewPath).catch(() => {});
+                    }
+                    setPreviewPath(targetCharId, '');
                 }
                 const saved = await synthesizeAndSaveVoice(
                     {
@@ -1727,7 +1739,7 @@ function renderCharacterDetail() {
                         recordMeta: { sourceLabel: `角色库试听 · ${draftChar.name || '角色'}` },
                     },
                 );
-                voicePreviewAudioPath = saved.path;
+                setPreviewPath(targetCharId, saved.path);
                 await voiceIndexStore.recordOrphanVoice({
                     path: saved.path,
                     audioId: saved.audioId,
@@ -1736,6 +1748,9 @@ function renderCharacterDetail() {
                     provider: saved.provider,
                     voiceName: draftChar.name || '',
                     charId: draftChar.id || '',
+                    referenceId: String(saved.referenceId || '').trim(),
+                    model: String(saved.model || '').trim(),
+                    voiceId: String(voiceDraft?.id || '').trim(),
                     textPreview: text,
                     createdAt: saved.createdAt,
                 }).catch(() => {});
@@ -1778,11 +1793,12 @@ function renderCharacterDetail() {
             const statusEl = detailEl.querySelector('[data-voice="preview-status"]');
             const audioEl = detailEl.querySelector('[data-voice="preview-audio"]');
             const dlLink = detailEl.querySelector('[data-voice="preview-download"]');
-            if (!voicePreviewAudioPath) {
+            const targetCharId = String(draftChar?.id || '').trim();
+            const path = getPreviewPath(targetCharId);
+            if (!path) {
                 showToast(doc, '当前没有可删除的测试音频', 'info');
                 return;
             }
-            const path = voicePreviewAudioPath;
             try {
                 if (audioEl) {
                     audioEl.pause();
@@ -1790,9 +1806,22 @@ function renderCharacterDetail() {
                     audioEl.load();
                     audioEl.style.display = 'none';
                 }
+                const otherRefs = voiceIndexStore.countOtherVoiceRefs(path);
+                if (otherRefs > 0) {
+                    setPreviewPath(targetCharId, '');
+                    if (dlLink) {
+                        dlLink.removeAttribute('href');
+                        dlLink.style.display = 'none';
+                    }
+                    if (delBtn) delBtn.style.display = 'none';
+                    const msg = `该试听音频已被 ${otherRefs} 处聊天槽位引用，已保留磁盘文件`;
+                    if (statusEl) statusEl.textContent = msg;
+                    showToast(doc, msg, 'info');
+                    return;
+                }
                 await deleteAudio(path);
                 await voiceIndexStore.deleteIndexEntry(path).catch(() => {});
-                voicePreviewAudioPath = '';
+                setPreviewPath(targetCharId, '');
                 if (dlLink) {
                     dlLink.removeAttribute('href');
                     dlLink.style.display = 'none';

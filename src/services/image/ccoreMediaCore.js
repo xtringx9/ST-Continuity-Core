@@ -92,7 +92,7 @@ function pushPlanSlots(results, plan, {
                 imgIndex: imgIdx,
                 totalInSlot: imgs.length,
                 promptSummary,
-                presetId: slot.prompt?.presetId || '',
+                presetId: String(img.presetId || slot.prompt?.presetId || '').trim(),
                 characterNames: charNames,
                 speaker,
                 chatId,

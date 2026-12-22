@@ -307,7 +307,7 @@ function enterViewportWait(myToken, waitingSlotId) {
  * @param {number} [currentIndex] 当前等待的槽位下标
  * @returns {Promise<boolean>}
  */
-function waitForExtraGenChange(subscribeStateFn, myToken, probe = null, currentIndex = -1) {
+function waitForExtraGenChange(subscribeStateFn, myToken, probe = null, currentIndex = -1, baselineTop = -1) {
     return new Promise((resolve) => {
         if (myToken !== sequenceToken || typeof subscribeStateFn !== 'function') {
             resolve(false);
@@ -327,7 +327,7 @@ function waitForExtraGenChange(subscribeStateFn, myToken, probe = null, currentI
         };
         unsubscribe = subscribeStateFn(() => finish(true));
         if (probe && typeof probe.onChange === 'function') {
-            // 用户滚去别的句子：不再死等当前句合成，交给主循环重新按视口选目标
+            // 仅当滚动满足重锚条件（向下越过当前句，或相对基线向上回滚）时唤醒，避免同视口多句时 rAF 空转
             unsubViewport = probe.onChange(() => {
                 if (settled) return;
                 if (myToken !== sequenceToken) {
@@ -335,7 +335,9 @@ function waitForExtraGenChange(subscribeStateFn, myToken, probe = null, currentI
                     return;
                 }
                 const top = probe.findFirstVisibleIndex(0);
-                if (top >= 0 && top !== Number(currentIndex)) finish(true);
+                if (top >= 0 && (top > Number(currentIndex) || (baselineTop >= 0 && top < baselineTop))) {
+                    finish(true);
+                }
             });
         }
         entry.cancel = () => finish(false);
@@ -526,11 +528,13 @@ export async function playFloorSequence({
     try {
         let i = startIdx;
         let baselineTop = -1;
+        const probeWasAvailable = viewportFollow && probe.canProbe();
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
-            // 视口跟读：默认按视口决定下一句；关闭或探针不可用时连续顺序播放
-            if (viewportFollow && probe.canProbe()) {
+            // 视口跟读：探针初始可用时若中途失效（抽屉关闭/容器隐藏/切 swipe），立即停止而不是退化为后台连续播完
+            if (probeWasAvailable) {
+                if (!probe.canProbe()) return false;
                 const resolved = await resolveNextTarget(probe, slotIds, i, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
@@ -590,6 +594,11 @@ export async function playFloorSequence({
             }
 
             if (myToken !== sequenceToken) return false;
+            // 单句结束即清除播放态，避免等待滚动/合成期间上一句胶囊卡在 ⏸ 高亮
+            status = 'idle';
+            currentKey = '';
+            currentMeta = null;
+            emitPlaybackChanged();
             if (i < slots.length - 1) {
                 const okWait = await waitGap(gapMs, myToken);
                 if (!okWait) return false;
@@ -629,10 +638,11 @@ export async function playExtraVoiceSequence({
         ? paragraphs
         : splitPlainTextToParagraphs(String(sourceText || ''));
     const orderedSlots = sortVoiceSlotsByReadingOrder(allSlots, resolvedParas);
-    // 连播序列 = 已有音频的槽位 + 已配声线但尚未生成的槽位（便于边生成边连播；未配声线的槽位不在序列内）
+    // 连播序列 = 已有音频的槽位 + 已配声线且有非空台词但尚未生成的槽位（便于边生成边连播；未配声线或空台词槽位不在序列内）
     const slots = orderedSlots.filter(s => {
         if (!s) return false;
         if (Array.isArray(s.audios) && s.audios.length > 0) return true;
+        if (!String(s.utterance?.text || '').trim()) return false;
         return typeof isSlotConfiguredFn === 'function' ? Boolean(isSlotConfiguredFn(s)) : false;
     });
     if (slots.length === 0) {
@@ -681,10 +691,12 @@ export async function playExtraVoiceSequence({
     try {
         let i = startIdx;
         let baselineTop = -1;
+        const probeWasAvailable = viewportFollow && probe.canProbe();
         while (i < slots.length) {
             if (myToken !== sequenceToken) return false;
 
-            if (viewportFollow && probe.canProbe()) {
+            if (probeWasAvailable) {
+                if (!probe.canProbe()) return false;
                 const resolved = await resolveNextTarget(probe, slotIds, i, baselineTop, myToken);
                 if (resolved < 0) return false;
                 i = resolved;
@@ -699,13 +711,14 @@ export async function playExtraVoiceSequence({
             const audios = Array.isArray(slot.audios) ? slot.audios : [];
             const activeAudio = audios.find(a => a.audioId === slot.activeAudioId) || audios[audios.length - 1] || null;
             if (!activeAudio?.path) {
-                // 该句尚未生成：合成失败直接跳过；若该番外正在排队生成，则等待生成状态变化（或用户滚到其他句子）后重试；否则跳过
+                // 该句尚未生成：空台词/合成失败/已跳过直接前进；若正在排队生成，则等待生成状态变化（或用户滚到满足重锚条件的位置）后重试
+                if (!String(slot.utterance?.text || '').trim()) { i += 1; continue; }
                 const slotState = typeof getSlotStateFn === 'function' ? getSlotStateFn(slot.slotId) : null;
-                if (slotState?.status === 'error') { i += 1; continue; }
+                if (slotState?.status === 'error' || slotState?.status === 'skipped') { i += 1; continue; }
                 const batchRunning = typeof getBatchStateFn === 'function' && Boolean(getBatchStateFn()?.running);
                 if (batchRunning && typeof subscribeStateFn === 'function') {
-                    const waitProbe = (viewportFollow && probe.canProbe()) ? probe : null;
-                    await waitForExtraGenChange(subscribeStateFn, myToken, waitProbe, i);
+                    const waitProbe = probeWasAvailable ? probe : null;
+                    await waitForExtraGenChange(subscribeStateFn, myToken, waitProbe, i, baselineTop);
                     if (myToken !== sequenceToken) return false;
                     continue;
                 }
@@ -754,6 +767,11 @@ export async function playExtraVoiceSequence({
             }
 
             if (myToken !== sequenceToken) return false;
+            // 单句结束即清除播放态，避免等待滚动/合成期间上一句胶囊卡在 ⏸ 高亮
+            status = 'idle';
+            currentKey = '';
+            currentMeta = null;
+            emitPlaybackChanged();
             if (i < slots.length - 1) {
                 const okWait = await waitGap(gapMs, myToken);
                 if (!okWait) return false;

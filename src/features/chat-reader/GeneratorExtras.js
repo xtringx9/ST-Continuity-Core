@@ -907,6 +907,7 @@ function makeAvatar(avatarFile, name) {
 
 function selectCharacter(idx) {
     if (!characters[idx]) return;
+    stopExtraVoiceSequence();
     activeCharIdx = idx;
     activeChar = characters[idx];
     if (charLabelEl) charLabelEl.textContent = activeChar.name || '';
@@ -1003,6 +1004,7 @@ async function populateChatSelect() {
 async function onChatChange() {
     const value = chatSelectEl?.value || '';
     if (!value) return;
+    stopExtraVoiceSequence();
     const token = ++loadToken;
     showEmpty('加载中…');
 
@@ -1822,12 +1824,15 @@ function renderReader(entry) {
             voiceSeqBtn.textContent = '停止连播';
             voiceSeqBtn.title = '停止当前番外顺序连播';
         } else if (isCurrentChat && voiceSlots.length > 0) {
+            const canStreamPlay = voiceSynthCount === 0 && Boolean(voiceBatchState?.running);
             voiceSeqBtn.hidden = false;
-            voiceSeqBtn.disabled = voiceSynthCount === 0;
-            voiceSeqBtn.textContent = `视口连播 (${voiceSynthCount})`;
-            voiceSeqBtn.title = voiceSynthCount > 0
-                ? `按视口连播当前番外已生成的 ${voiceSynthCount} 句配音（滚动到对应段落自动继续）`
-                : '当前配音方案暂无已合成的音频，请先点击「全部排队生成」或单句播放';
+            voiceSeqBtn.disabled = voiceSynthCount === 0 && !voiceBatchState?.running;
+            voiceSeqBtn.textContent = canStreamPlay ? '视口连播 (生成中)' : `视口连播 (${voiceSynthCount})`;
+            voiceSeqBtn.title = canStreamPlay
+                ? '边生成边按视口连播当前番外配音'
+                : (voiceSynthCount > 0
+                    ? `按视口连播当前番外已生成的 ${voiceSynthCount} 句配音（滚动到对应段落自动继续）`
+                    : '当前配音方案暂无已合成的音频，请先点击「全部排队生成」或单句播放');
         } else {
             voiceSeqBtn.hidden = true;
         }
@@ -2869,6 +2874,7 @@ function stepActiveExtraVoicePlanVersion(delta) {
     if (ids.length <= 1) return;
     const curIdx = Math.max(0, ids.indexOf(active.planSwipeId));
     const nextId = ids[(curIdx + delta + ids.length) % ids.length];
+    stopExtraVoiceSequence();
     setActiveExtraVoicePlanSwipe(entry.mesId, entry.genName, entry.outer, version.id, nextId);
     rerenderActiveExtraReader();
 }

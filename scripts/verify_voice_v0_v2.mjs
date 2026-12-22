@@ -115,6 +115,7 @@ import {
     replaceChatRefsInVoiceIndex,
     countOtherVoiceRefsInIndex,
     findOrphanVoiceEntries,
+    batchUpdateVoiceIndexMetadata,
 } from '../src/services/voice/voiceIndexCore.js';
 import {
     getExtraVoicePlanIdsFromVersion,
@@ -1433,6 +1434,119 @@ test('mergeVoicePlansAppendCore preserveSourceAudios 手动合并保留源语音
     const resDrop = mergeVoicePlansAppendCore(targetPlan, sourcePlan, { defaultLang: 'zh' });
     assert.equal(resDrop.plan.slots[1].audios.length, 0);
     assert.equal(resDrop.plan.slots[1].activeAudioId, '');
+});
+
+test('音频记录与音声索引支持 referenceId / model / voiceId 持久化、防覆盖与批量手动补录', () => {
+    // 1. normalizeAudioRecord 保留非空元数据、省略空值
+    const recFull = normalizeAudioRecord({
+        audioId: 'a_meta',
+        path: 'user/files/ccore_aud_meta.mp3',
+        format: 'mp3',
+        durationMs: 1200,
+        referenceId: '  ref_abc123  ',
+        model: '  s3-pro-free  ',
+        voiceId: '  vp_01  ',
+    });
+    assert.equal(recFull.referenceId, 'ref_abc123');
+    assert.equal(recFull.model, 's3-pro-free');
+    assert.equal(recFull.voiceId, 'vp_01');
+
+    const recMin = normalizeAudioRecord({
+        audioId: 'a_min',
+        path: 'user/files/ccore_aud_min.mp3',
+        referenceId: '   ',
+        model: '',
+        voiceId: '',
+    });
+    assert.equal('referenceId' in recMin, false);
+    assert.equal('model' in recMin, false);
+    assert.equal('voiceId' in recMin, false);
+
+    // 2. collectChatCcoreVoices 提取 referenceId / model / voiceId
+    const messages = [{
+        ccore: {
+            generators: {
+                voices: {
+                    0: {
+                        swipe_id: 0,
+                        swipes: {
+                            0: {
+                                slots: [{
+                                    slotId: 'v1',
+                                    utterance: { speakerRef: { name: '角色A' }, text: '测试台词' },
+                                    audios: [{
+                                        audioId: 'a_meta',
+                                        path: 'user/files/ccore_aud_meta.mp3',
+                                        format: 'mp3',
+                                        referenceId: 'ref_from_chat',
+                                        model: 's3-pro-free',
+                                        voiceId: 'vp_01',
+                                    }],
+                                }],
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }];
+    const collected = collectChatCcoreVoices(messages, { charName: 'CardA', chatName: 'Chat1' });
+    assert.equal(collected.length, 1);
+    assert.equal(collected[0].referenceId, 'ref_from_chat');
+    assert.equal(collected[0].model, 's3-pro-free');
+    assert.equal(collected[0].voiceId, 'vp_01');
+
+    // 3. replaceChatRefsInVoiceIndex 重扫旧聊天（无 referenceId）时不抹除已手动补录值
+    const doc = createEmptyVoiceIndex();
+    upsertAudioInVoiceIndex(doc, {
+        path: 'user/files/ccore_aud_old.mp3',
+        audioId: 'a_old',
+        referenceId: 'ref_manual',
+        model: 's2-pro',
+    }, { charName: 'CardA', chatName: 'Chat1', mesId: 0, slotId: 'v1', audioId: 'a_old' });
+
+    const oldMessages = [{
+        ccore: {
+            generators: {
+                voices: {
+                    0: {
+                        swipe_id: 0,
+                        swipes: {
+                            0: {
+                                slots: [{
+                                    slotId: 'v1',
+                                    utterance: { speakerRef: { name: '角色A' }, text: '旧台词' },
+                                    audios: [{ audioId: 'a_old', path: 'user/files/ccore_aud_old.mp3', format: 'mp3' }],
+                                }],
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }];
+    replaceChatRefsInVoiceIndex(doc, { charName: 'CardA', chatName: 'Chat1' }, collectChatCcoreVoices(oldMessages, { charName: 'CardA', chatName: 'Chat1' }));
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].referenceId, 'ref_manual');
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].model, 's2-pro');
+
+    // 4. batchUpdateVoiceIndexMetadata 批量更新与 overwrite=false 保护
+    const r1 = batchUpdateVoiceIndexMetadata(
+        doc,
+        ['user/files/ccore_aud_old.mp3', 'user/files/not_exist.mp3'],
+        { referenceId: 'ref_new', model: 's3-pro-free', overwrite: false },
+    );
+    assert.deepEqual(r1, { updated: 0, matched: 1 });
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].referenceId, 'ref_manual');
+
+    const r2 = batchUpdateVoiceIndexMetadata(
+        doc,
+        ['user/files/ccore_aud_old.mp3'],
+        { referenceId: 'ref_override', model: 's3-pro-free', voiceId: 'vp_9', overwrite: true },
+    );
+    assert.deepEqual(r2, { updated: 1, matched: 1 });
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].referenceId, 'ref_override');
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].model, 's3-pro-free');
+    assert.equal(doc.items['user/files/ccore_aud_old.mp3'].voiceId, 'vp_9');
 });
 
 console.log(`\n完成：共 ${passed} 项通过，${failed} 项失败`);

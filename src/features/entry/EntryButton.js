@@ -13,6 +13,7 @@ import { eventSource, event_types } from '../../../../../../../script.js';
 import { getTheme } from '../../shared/themeScheme.js';
 import { ensureHostUiCss } from '../../shared/hostUiStyle.js';
 import { makeDraggable, applyFloatingPosition, rememberFloatingPosition, keepFloatingOnTop } from '../../shared/floatingDrag.js';
+import { getPlaybackState, stopPlayback } from '../../services/voice/voicePlayer.js';
 
 // 编辑器主题配色（与浮动 Cc 按钮的 [data-theme] 规则保持一致）
 const ENTRY_THEME_PALETTE = {
@@ -726,6 +727,9 @@ export class EntryButton {
                 this.readerModal.open(pageUrl, '图文阅读器', {
                     variant: 'drawer-left',
                     keepAlive: true,
+                    onClose: () => {
+                        if (getPlaybackState().sequence?.extraGenName) stopPlayback();
+                    },
                     onLoad: (iframe) => {
                         this.readerIframe = iframe;
                         const doc = iframe.contentDocument;

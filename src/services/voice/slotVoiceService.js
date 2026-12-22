@@ -187,6 +187,9 @@ export async function synthesizeSlotVoice(mesId, outerSwipeId, planSwipeId, slot
             },
         );
 
+        const savedRefId = String(saved.referenceId || '').trim();
+        const savedModel = String(saved.model || '').trim();
+        const savedVoiceId = String(voiceProfile?.id || '').trim();
         const audioRecord = {
             audioId: saved.audioId,
             path: saved.path,
@@ -194,6 +197,9 @@ export async function synthesizeSlotVoice(mesId, outerSwipeId, planSwipeId, slot
             durationMs: saved.durationMs || 0,
             provider: saved.provider || 'fish',
             createdAt: saved.createdAt || Date.now(),
+            ...(savedRefId ? { referenceId: savedRefId } : {}),
+            ...(savedModel ? { model: savedModel } : {}),
+            ...(savedVoiceId ? { voiceId: savedVoiceId } : {}),
         };
 
         if (getCurrentChatKey() !== originChatKey) {
@@ -214,6 +220,10 @@ export async function synthesizeSlotVoice(mesId, outerSwipeId, planSwipeId, slot
             {
                 ...audioRecord,
                 voiceName: String(utt.speakerRef?.name || '').trim(),
+                charId: String(voiceProfile?.charId || '').trim(),
+                referenceId: savedRefId,
+                model: savedModel,
+                voiceId: savedVoiceId,
                 textPreview: String(utt.text || '').replace(/\s+/g, ' ').trim().slice(0, 80),
             },
             {

@@ -429,8 +429,19 @@ export function replaceChatImagesInIndex(index, { charName = '', chatName = '', 
     for (const [path, nextChatRefs] of incomingByPath.entries()) {
         if (Object.prototype.hasOwnProperty.call(index.items, path)) {
             const prevRec = index.items[path];
-            const otherRefs = extractEntryRefs(prevRec).filter(r => !(r.charName === cName && r.chatName === sName));
-            const nextRec = buildIndexRecordFromRefs(path, [...otherRefs, ...nextChatRefs]);
+            const prevRefsAll = extractEntryRefs(prevRec);
+            const prevPresetFallback = String(prevRec.presetId || prevRefsAll.find(r => r?.presetId)?.presetId || '').trim();
+            const prevPresetByRefKey = new Map();
+            for (const r of prevRefsAll) {
+                if (r?.presetId) prevPresetByRefKey.set(buildImageRefKey(r), r.presetId);
+            }
+            const mergedIncoming = nextChatRefs.map(r => {
+                if (r.presetId) return r;
+                const inherited = prevPresetByRefKey.get(buildImageRefKey(r)) || prevPresetFallback;
+                return inherited ? { ...r, presetId: inherited } : r;
+            });
+            const otherRefs = prevRefsAll.filter(r => !(r.charName === cName && r.chatName === sName));
+            const nextRec = buildIndexRecordFromRefs(path, [...otherRefs, ...mergedIncoming]);
             if (JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
                 updated += 1;
                 index.items[path] = nextRec;
@@ -459,6 +470,58 @@ export function replaceChatImagesInIndex(index, { charName = '', chatName = '', 
         index.updatedAt = Date.now();
     }
     return { added, updated, removed };
+}
+
+/**
+ * 批量为索引内指定路径的图片补录/更新 presetId（兼容 items 引用与 archived 归档条目）
+ * @param {Object} index
+ * @param {string[]} paths
+ * @param {string} presetId
+ * @param {{ overwrite?: boolean }} [opts]
+ * @returns {{ updated: number, matched: number }}
+ */
+export function batchSetImageIndexPreset(index, paths = [], presetId = '', { overwrite = true } = {}) {
+    if (!index || typeof index !== 'object') return { updated: 0, matched: 0 };
+    const cleanPreset = String(presetId ?? '').trim();
+    const seen = new Set();
+    let matched = 0;
+    let updated = 0;
+
+    for (const rawPath of (Array.isArray(paths) ? paths : [])) {
+        const path = normalizeMediaPath(rawPath);
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+
+        if (index.items && Object.prototype.hasOwnProperty.call(index.items, path)) {
+            const prevRec = index.items[path];
+            if (!prevRec || typeof prevRec !== 'object') continue;
+            matched += 1;
+            const prevRefs = extractEntryRefs(prevRec);
+            let changed = false;
+            const nextRefs = prevRefs.map((r) => {
+                if (!r) return r;
+                if (!overwrite && String(r.presetId || '').trim()) return r;
+                if (String(r.presetId || '').trim() === cleanPreset) return r;
+                changed = true;
+                return { ...r, presetId: cleanPreset };
+            });
+            if (changed) {
+                index.items[path] = buildIndexRecordFromRefs(path, nextRefs);
+                updated += 1;
+            }
+        } else if (index.archived && Object.prototype.hasOwnProperty.call(index.archived, path)) {
+            const arch = index.archived[path];
+            if (!arch || typeof arch !== 'object') continue;
+            matched += 1;
+            if ((overwrite || !String(arch.yushe || '').trim()) && String(arch.yushe || '').trim() !== cleanPreset) {
+                arch.yushe = cleanPreset;
+                updated += 1;
+            }
+        }
+    }
+
+    if (updated > 0) index.updatedAt = Date.now();
+    return { updated, matched };
 }
 
 function normalizeChatFileKey(name) {

@@ -231,6 +231,122 @@
     flex-wrap: wrap;
 }
 
+/* 槽位编辑弹窗：音频关联区 */
+.ccore-voice-audio-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ccore-voice-audio-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+}
+
+.ccore-voice-audio-title {
+    opacity: 0.9;
+}
+
+.ccore-voice-editor input.ccore-voice-audio-search {
+    width: auto;
+    flex: 1 1 140px;
+    min-width: 100px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+.ccore-voice-audio-head button {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+.ccore-voice-audio-head button:disabled {
+    opacity: 0.5;
+}
+
+.ccore-voice-audio-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 210px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    border-radius: 6px;
+    background: var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.12));
+}
+
+.ccore-slot-popup-root.ccore-slot-iframe-mode.ccore-voice-editor .ccore-voice-audio-list {
+    border-color: var(--border-color, rgba(128, 128, 128, 0.35));
+    background: var(--bg-card, rgba(0, 0, 0, 0.12));
+}
+
+.ccore-voice-audio-empty {
+    padding: 8px 4px;
+    text-align: center;
+    font-size: 12px;
+    opacity: 0.7;
+}
+
+.ccore-voice-audio-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
+    border-radius: 6px;
+}
+
+.ccore-voice-audio-row-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+}
+
+.ccore-voice-editor input[type="checkbox"].ccore-voice-audio-check {
+    width: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.ccore-voice-audio-name {
+    font-weight: 600;
+    word-break: break-all;
+}
+
+.ccore-voice-audio-meta {
+    font-size: 11px;
+    opacity: 0.72;
+}
+
+.ccore-voice-audio-text {
+    font-size: 12px;
+    opacity: 0.86;
+    word-break: break-word;
+}
+
+.ccore-voice-audio-row audio {
+    width: 100%;
+    height: 30px;
+}
+
+.ccore-voice-audio-path {
+    font-size: 11px;
+    opacity: 0.55;
+    word-break: break-all;
+}
+
 @media (max-width: 600px) {
     .ccore-voice-editor-grid {
         grid-template-columns: 1fr;

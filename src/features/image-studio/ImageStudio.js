@@ -36,6 +36,7 @@ import { openChatu8DuplicateCleaner } from './Chatu8DuplicateCleaner.js';
 import { openChatu8RemainingArchiver } from './Chatu8RemainingArchiver.js';
 import { openChatu8PromptRemapper } from './Chatu8PromptRemapper.js';
 import { openMediaIndexRebuilder } from './MediaIndexRebuilder.js';
+import { openVoiceRefIdBackfillDialog, openImagePresetBackfillDialog } from './MediaMetadataBackfillDialogs.js';
 import { openOutfitTryOnMapper } from './OutfitTryOnMapper.js';
 import { upgradeChatImagePlansTagCore } from '../../services/image/imagePlanParser.js';
 import {
@@ -1384,6 +1385,18 @@ function bindVoiceMaintenanceTools() {
         });
     }
 
+    const backfillRefIdBtn = doc.getElementById('np-voice-backfill-refid');
+    if (backfillRefIdBtn) {
+        backfillRefIdBtn.addEventListener('click', () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            openVoiceRefIdBackfillDialog(doc, {
+                onDone: (res) => {
+                    if (resultEl) showToolsResult(resultEl, `已手动补录 ${res.updated}/${res.matched} 条音声 referenceId。`, false);
+                },
+            });
+        });
+    }
+
     const scanBtn = doc.getElementById('np-voice-scan-orphans');
     if (scanBtn) {
         let scanAbort = null;
@@ -1402,6 +1415,14 @@ function bindVoiceMaintenanceTools() {
             scanAbort = controller;
             scanBtn.textContent = '停止扫描';
             try {
+                await voiceIndexStore.ready();
+                const idxErr = voiceIndexStore.getVoiceIndexLoadError?.();
+                if (idxErr) {
+                    const msg = `音声索引读取失败，已阻止孤儿扫描以防误删：${idxErr?.message || idxErr}`;
+                    if (resultEl) showToolsResult(resultEl, msg, true);
+                    showToast(doc, msg, 'error');
+                    return;
+                }
                 if (resultEl) showToolsResult(resultEl, '正在扫描 user/files 下的音声文件（ST Data Maid 需遍历聊天，可再次点击按钮停止）…', false);
                 const diskFiles = await listAudioFilesOnDisk({ signal: controller.signal });
                 if (controller.signal.aborted) return;
@@ -1409,9 +1430,9 @@ function bindVoiceMaintenanceTools() {
                 const indexed = new Set(indexedItems.map(it => String(it?.path || '').split('/').pop()));
                 const orphans = diskFiles.filter(f => !indexed.has(String(f)));
                 if (diskFiles.length === 0) {
-                    const msg = `未从 ST Data Maid 获取到 ccore_aud_* 文件（该接口返回了空的文件列表）；音声索引现有 ${indexedItems.length} 条。`;
-                    if (resultEl) showToolsResult(resultEl, msg, true);
-                    showToast(doc, '未获取到磁盘音声列表', 'warning');
+                    const msg = `磁盘未发现 ccore_aud_* 音频文件；音声索引现有 ${indexedItems.length} 条。`;
+                    if (resultEl) showToolsResult(resultEl, msg, false);
+                    showToast(doc, '磁盘未发现音声文件', 'info');
                     return;
                 }
                 const summary = `磁盘 ccore_aud_* 共 ${diskFiles.length} 个，音声索引 ${indexedItems.length} 条`;
@@ -1421,25 +1442,33 @@ function bindVoiceMaintenanceTools() {
                     showToast(doc, '未发现未关联音声', 'info');
                     return;
                 }
+                const escHtml = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
                 const list = orphans.map(f => `user/files/${f}`).join('；');
                 if (resultEl) showToolsResult(resultEl, `${summary}，发现 ${orphans.length} 个未关联音声：${list}`, false);
                 const ok = await confirmWithDialog(doc, {
                     title: '删除未关联音声',
-                    message: `${summary}。发现 ${orphans.length} 个未关联（磁盘上有但音声索引未记录）音频，是否全部删除？`,
-                    hint: list,
+                    message: `${summary}。发现 ${orphans.length} 个未关联（磁盘上有但音声索引未记录）音频。建议先执行「全局重建索引」，避免误删未同步聊天或外部归档仍引用的音频。确定全部删除吗？`,
+                    hint: escHtml(list),
                     confirmText: '全部删除',
                 });
-                if (!ok) return;
+                if (!ok || controller.signal.aborted) return;
                 let deleted = 0;
+                let aborted = false;
                 for (const f of orphans) {
+                    if (controller.signal.aborted) {
+                        aborted = true;
+                        break;
+                    }
                     try {
                         await deleteAudio(`user/files/${f}`);
                         deleted += 1;
                     } catch { /* 忽略 */ }
                 }
-                const msg = `已删除 ${deleted}/${orphans.length} 个未关联音声。`;
-                if (resultEl) showToolsResult(resultEl, msg, deleted < orphans.length);
-                showToast(doc, msg, deleted === orphans.length ? 'success' : 'warning');
+                const msg = aborted
+                    ? `已停止删除，已删除 ${deleted}/${orphans.length} 个未关联音声。`
+                    : `已删除 ${deleted}/${orphans.length} 个未关联音声。`;
+                if (resultEl) showToolsResult(resultEl, msg, !aborted && deleted < orphans.length);
+                showToast(doc, msg, aborted ? 'info' : (deleted === orphans.length ? 'success' : 'warning'));
             } catch (err) {
                 if (err?.name === 'AbortError') {
                     // 已有新扫描在跑时忽略旧的中断回调，避免覆盖新结果
@@ -2760,6 +2789,23 @@ function bindChatu8PresetImporterButton() {
                         const active = doc.querySelector('.content-area .view-section.active');
                         if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
                         if (active?.id === 'view-read') refreshReadMode();
+                    } catch { /* 忽略 */ }
+                },
+            });
+        });
+    }
+
+    const backfillImgPresetBtn = doc.getElementById('np-image-backfill-preset');
+    if (backfillImgPresetBtn) {
+        backfillImgPresetBtn.addEventListener('click', () => {
+            const resultEl = doc.getElementById('np-tools-result');
+            openImagePresetBackfillDialog(doc, {
+                onDone: (res) => {
+                    const catLabel = res.category === 'character' ? '角色头像' : (res.category === 'outfit' ? '服装预览' : '聊天配图');
+                    if (resultEl) showToolsResult(resultEl, `已补录 ${res.updated} 张${catLabel}的预设 ID。`, false);
+                    try {
+                        const active = doc.querySelector('.content-area .view-section.active');
+                        if (active?.id === 'view-vibe') renderImageManagerOnDemand(doc);
                     } catch { /* 忽略 */ }
                 },
             });

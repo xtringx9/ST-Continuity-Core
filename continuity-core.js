@@ -169,11 +169,12 @@ jQuery(async function () {
     initMessageScrollToTop();
     initMemoPanel();
     initWorldBookBinding();
-    initPromptBinding();
+    // 暂缓启用：提示词预设条目绑定 / 预设绑定（保留 wbBindings 世界书条目绑定）
+    // initPromptBinding();
     initPromptEntryActions();
     initPromptEntrySearch();
     initPresetSaveDiff();
-    initPresetBinding();
+    // initPresetBinding();
     initChatu8Launcher();
 
     // 初始化入口按钮 (EntryButton 内部会根据配置决定显示方式)

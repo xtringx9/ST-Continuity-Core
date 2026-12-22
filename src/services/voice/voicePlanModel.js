@@ -62,8 +62,21 @@ export function normalizeAudioRecord(rawAudio) {
     const provider = String(rawAudio.provider || 'fish').trim().toLowerCase() || 'fish';
     const createdAtNum = Number(rawAudio.createdAt);
     const createdAt = Number.isFinite(createdAtNum) && createdAtNum > 0 ? createdAtNum : Date.now();
+    const referenceId = typeof rawAudio.referenceId === 'string' ? rawAudio.referenceId.trim() : '';
+    const model = typeof rawAudio.model === 'string' ? rawAudio.model.trim() : '';
+    const voiceId = typeof rawAudio.voiceId === 'string' ? rawAudio.voiceId.trim() : '';
 
-    return { audioId, path, format, durationMs, provider, createdAt };
+    return {
+        audioId,
+        path,
+        format,
+        durationMs,
+        provider,
+        createdAt,
+        ...(referenceId ? { referenceId } : {}),
+        ...(model ? { model } : {}),
+        ...(voiceId ? { voiceId } : {}),
+    };
 }
 
 /**

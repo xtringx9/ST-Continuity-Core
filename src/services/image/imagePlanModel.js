@@ -132,8 +132,15 @@ export function normalizeImageRecord(rawImg) {
     const seed = Number.isInteger(seedNum) && seedNum >= 0 ? seedNum : null;
     const createdAtNum = Number(rawImg.createdAt);
     const createdAt = Number.isFinite(createdAtNum) && createdAtNum > 0 ? createdAtNum : Date.now();
+    const presetId = typeof rawImg.presetId === 'string' ? rawImg.presetId.trim() : '';
 
-    return { imageId, path, seed, createdAt };
+    return {
+        imageId,
+        path,
+        seed,
+        createdAt,
+        ...(presetId ? { presetId } : {}),
+    };
 }
 
 /**

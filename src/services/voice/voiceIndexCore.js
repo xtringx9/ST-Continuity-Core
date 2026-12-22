@@ -84,6 +84,9 @@ function normalizeEntry(rawPath, rawEntry) {
         provider: String(rawEntry?.provider || 'fish').trim().toLowerCase() || 'fish',
         voiceName: String(rawEntry?.voiceName || '').trim(),
         charId: String(rawEntry?.charId || '').trim(),
+        referenceId: String(rawEntry?.referenceId || '').trim(),
+        model: String(rawEntry?.model || '').trim(),
+        voiceId: String(rawEntry?.voiceId || '').trim(),
         textPreview: String(rawEntry?.textPreview || '').trim().slice(0, 80),
         createdAt: Number.isFinite(createdNum) && createdNum > 0 ? createdNum : 0,
         refs,
@@ -139,6 +142,9 @@ export function collectChatCcoreVoices(messages, { charName = '', chatName = '',
                     durationMs: Number.isFinite(Number(aud.durationMs)) && Number(aud.durationMs) > 0 ? Math.round(Number(aud.durationMs)) : 0,
                     provider: String(aud.provider || 'fish').trim().toLowerCase() || 'fish',
                     voiceName,
+                    referenceId: String(aud.referenceId || '').trim(),
+                    model: String(aud.model || '').trim(),
+                    voiceId: String(aud.voiceId || '').trim(),
                     textPreview,
                     createdAt: Number(aud.createdAt) || 0,
                     ref: normalizeVoiceRef({
@@ -212,6 +218,10 @@ export function upsertAudioInVoiceIndex(doc, audioMeta, ref) {
     }
     if (audioMeta.provider) existing.provider = String(audioMeta.provider).trim().toLowerCase();
     if (audioMeta.voiceName) existing.voiceName = String(audioMeta.voiceName).trim();
+    if (audioMeta.charId) existing.charId = String(audioMeta.charId).trim();
+    if (audioMeta.referenceId) existing.referenceId = String(audioMeta.referenceId).trim();
+    if (audioMeta.model) existing.model = String(audioMeta.model).trim();
+    if (audioMeta.voiceId) existing.voiceId = String(audioMeta.voiceId).trim();
     if (audioMeta.textPreview) existing.textPreview = String(audioMeta.textPreview).trim().slice(0, 80);
     if (Number(audioMeta.createdAt) > 0 && !existing.createdAt) existing.createdAt = Number(audioMeta.createdAt);
 
@@ -242,6 +252,9 @@ export function upsertOrphanVoiceInIndex(doc, audioMeta = {}) {
     if (audioMeta.provider) existing.provider = String(audioMeta.provider).trim().toLowerCase();
     if (audioMeta.voiceName) existing.voiceName = String(audioMeta.voiceName).trim();
     if (audioMeta.charId) existing.charId = String(audioMeta.charId).trim();
+    if (audioMeta.referenceId) existing.referenceId = String(audioMeta.referenceId).trim();
+    if (audioMeta.model) existing.model = String(audioMeta.model).trim();
+    if (audioMeta.voiceId) existing.voiceId = String(audioMeta.voiceId).trim();
     if (audioMeta.textPreview) existing.textPreview = String(audioMeta.textPreview).trim().slice(0, 80);
     if (Number(audioMeta.createdAt) > 0 && !existing.createdAt) existing.createdAt = Number(audioMeta.createdAt);
     doc.items[path] = existing;
@@ -331,4 +344,58 @@ export function deleteEntryFromVoiceIndex(doc, path) {
     delete doc.items[normPath];
     doc.updatedAt = Date.now();
     return true;
+}
+
+/**
+ * 批量补录/更新索引条目的 referenceId / model / voiceId（供手动工具箱补录使用）
+ * @param {Object} doc
+ * @param {string[]} paths
+ * @param {{ referenceId?: string, model?: string, voiceId?: string, overwrite?: boolean }} [patch]
+ * @returns {{ updated: number, matched: number }}
+ */
+export function batchUpdateVoiceIndexMetadata(doc, paths = [], { referenceId, model, voiceId, overwrite = true } = {}) {
+    if (!doc || typeof doc !== 'object' || !doc.items || typeof doc.items !== 'object') {
+        return { updated: 0, matched: 0 };
+    }
+    const hasRefId = referenceId !== undefined;
+    const cleanRefId = hasRefId ? String(referenceId ?? '').trim() : '';
+    const hasModel = typeof model === 'string' && model.trim().length > 0;
+    const cleanModel = hasModel ? model.trim() : '';
+    const hasVoiceId = typeof voiceId === 'string' && voiceId.trim().length > 0;
+    const cleanVoiceId = hasVoiceId ? voiceId.trim() : '';
+
+    const seen = new Set();
+    let matched = 0;
+    let updated = 0;
+    for (const rawPath of (Array.isArray(paths) ? paths : [])) {
+        const p = normalizeAudioPath(rawPath);
+        if (!p || seen.has(p)) continue;
+        seen.add(p);
+        if (!Object.prototype.hasOwnProperty.call(doc.items, p)) continue;
+        const entry = doc.items[p];
+        if (!entry || typeof entry !== 'object') continue;
+        matched += 1;
+        let changed = false;
+        if (hasRefId && (overwrite || !String(entry.referenceId || '').trim())) {
+            if (String(entry.referenceId || '') !== cleanRefId) {
+                entry.referenceId = cleanRefId;
+                changed = true;
+            }
+        }
+        if (hasModel && (overwrite || !String(entry.model || '').trim())) {
+            if (String(entry.model || '') !== cleanModel) {
+                entry.model = cleanModel;
+                changed = true;
+            }
+        }
+        if (hasVoiceId && (overwrite || !String(entry.voiceId || '').trim())) {
+            if (String(entry.voiceId || '') !== cleanVoiceId) {
+                entry.voiceId = cleanVoiceId;
+                changed = true;
+            }
+        }
+        if (changed) updated += 1;
+    }
+    if (updated > 0) doc.updatedAt = Date.now();
+    return { updated, matched };
 }
