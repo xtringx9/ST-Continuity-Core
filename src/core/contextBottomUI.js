@@ -15,6 +15,7 @@ import { translate } from '../../../../../i18n.js';
 import { getContext } from '../../../../../extensions.js';
 import { groupProcessResultByMessageIndex } from './moduleProcessor.js';
 import configManager from '../singleton/configManager.js';
+import { getModuleDisplayOrder, findModuleConfigForName } from '../config/moduleIdentityCore.js';
 import moduleCacheManager from '../singleton/moduleCacheManager.js';
 import { clearOccurrenceCache } from './occurrenceCache.js';
 import { clearSnapshots, resetSnapshotDirty } from './snapshotStore.js';
@@ -437,18 +438,19 @@ function renderSingleMessageContextBottomUI(messages) {
         let internalString = '';
         // 模块级 externalStyles：同一模块在本层的多条条目共用一个外部容器（按模块聚合）。
         // externalSequence 保持条目在消息内的原始出现顺序；未配 externalStyles 的模块仍裸拼接。
-        const externalSequence = [];
-        const moduleNodeIndex = new Map();
+        const internalEntries = [];
+        const externalGroups = [];
+        const externalGroupIndex = new Map();
 
         if (messages.length > 0) {
-            // 提升到循环外，避免每条目都深拷贝全部模块 + 解析绑定
-            const effectiveModules = configManager.getModules() || [];
-            const moduleByName = new Map(effectiveModules.map(m => [m.name, m]));
-            messages.forEach((entry) => {
+            const effectiveModules = configManager.getRenderableModules
+                ? configManager.getRenderableModules()
+                : (configManager.getModules() || []);
+            const orderHintMap = new Map(effectiveModules.map((m, idx) => [m.name, idx]));
+            messages.forEach((entry, entryIdx) => {
 
-                const config = moduleByName.get(entry.moduleName);
+                const config = findModuleConfigForName(effectiveModules, entry.moduleName);
 
-                // let finalContainer = config && config.isExternalDisplay ? externalContainer : container;
                 let isExternal = (config && config.isExternalDisplay) ?? false;
 
                 // 检查是否有moduleData.raw内容用于匹配（无效则整条跳过，与旧行为一致）
@@ -460,31 +462,36 @@ function renderSingleMessageContextBottomUI(messages) {
                 // 检查是否有customStyles内容用于替换
                 const hasCustomStyles = entry.customStyles && typeof entry.customStyles === 'string' && entry.customStyles.trim() !== '';
                 const html = hasCustomStyles ? entry.customStyles : `<div>${entry.moduleData.raw}</div>`;
+                const displayOrder = getModuleDisplayOrder(config, orderHintMap.get(entry.moduleName) ?? (10000 + entryIdx));
 
                 if (!isExternal) {
-                    internalString += html;
+                    internalEntries.push({ displayOrder, entryIdx, html });
                     return;
                 }
 
                 // 模块级 externalStyles 为空 → 裸拼接，交给全局 externalStyles 包裹（旧行为）
                 const externalTemplate = config?.externalStyles;
                 if (!externalTemplate || typeof externalTemplate !== 'string' || externalTemplate.trim() === '') {
-                    externalSequence.push({ type: 'raw', html });
+                    externalGroups.push({ type: 'raw', displayOrder, firstIdx: entryIdx, html });
                     return;
                 }
 
                 const groupKey = entry.moduleName || '';
-                if (!moduleNodeIndex.has(groupKey)) {
-                    moduleNodeIndex.set(groupKey, externalSequence.length);
-                    externalSequence.push({ type: 'module', config, entries: [], htmls: [] });
+                if (!externalGroupIndex.has(groupKey)) {
+                    externalGroupIndex.set(groupKey, externalGroups.length);
+                    externalGroups.push({ type: 'module', displayOrder, firstIdx: entryIdx, config, entries: [], htmls: [] });
                 }
-                const node = externalSequence[moduleNodeIndex.get(groupKey)];
+                const node = externalGroups[externalGroupIndex.get(groupKey)];
                 node.entries.push(entry);
                 node.htmls.push(html);
             });
         }
 
-        for (const node of externalSequence) {
+        internalEntries.sort((a, b) => (a.displayOrder - b.displayOrder) || (a.entryIdx - b.entryIdx));
+        internalString = internalEntries.map(it => it.html).join('');
+
+        externalGroups.sort((a, b) => (a.displayOrder - b.displayOrder) || (a.firstIdx - b.firstIdx));
+        for (const node of externalGroups) {
             if (node.type === 'raw') {
                 externalString += node.html;
             } else {
@@ -671,7 +678,15 @@ export function buildModuleSummaryHtml(moduleData) {
 
 function getModulesDataAndStyles(data) {
     let resultString = '';
-    Object.keys(data.content).forEach(moduleName => {
+    const orderedKeys = Object.keys(data.content)
+        .map((moduleName, index) => ({
+            moduleName,
+            index,
+            order: getModuleDisplayOrder(data.content[moduleName]?.moduleConfig, index),
+        }))
+        .sort((a, b) => (a.order - b.order) || (a.index - b.index))
+        .map(entry => entry.moduleName);
+    orderedKeys.forEach(moduleName => {
         const html = buildModuleSummaryHtml(data.content[moduleName]);
         if (!html) {
             debugLog(`[CUSTOM STYLES] 模块 ${moduleName} 没有配置`);

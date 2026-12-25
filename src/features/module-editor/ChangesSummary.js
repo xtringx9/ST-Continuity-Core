@@ -209,32 +209,33 @@ function compareVariables(vars1, vars2) {
 }
 
 function compareModuleLists(list1, list2) {
-    const map1 = new Map((list1 || []).map(m => [m.name, m]));
-    const map2 = new Map((list2 || []).map(m => [m.name, m]));
-    const added = (list2 || []).filter(m => !map1.has(m.name));
-    const deleted = (list1 || []).filter(m => !map2.has(m.name));
+    const keyOf = (m) => (m && m.id) ? String(m.id) : String(m?.name || '');
+    const map1 = new Map((list1 || []).map(m => [keyOf(m), m]));
+    const map2 = new Map((list2 || []).map(m => [keyOf(m), m]));
+    const added = (list2 || []).filter(m => !map1.has(keyOf(m)));
+    const deleted = (list1 || []).filter(m => !map2.has(keyOf(m)));
     const modified = [];
     const reordered = [];
 
-    // 检测顺序变化：找出位置发生变化的模块
-    const names1 = (list1 || []).map(m => m.name);
-    const names2 = (list2 || []).map(m => m.name);
-    const sameSet = names1.length === names2.length && names1.every(n => names2.includes(n));
-    if (sameSet && JSON.stringify(names1) !== JSON.stringify(names2)) {
-        for (let i = 0; i < names2.length; i++) {
-            if (names1[i] !== names2[i]) {
-                const mod = (list2 || []).find(m => m.name === names2[i]);
-                const oldIndex = names1.indexOf(names2[i]);
-                reordered.push({ name: names2[i], displayName: mod?.displayName || names2[i], oldIndex: oldIndex + 1, newIndex: i + 1 });
+    // 检测顺序变化：找出位置发生变化的模块（按稳定 id 或 name 对齐）
+    const keys1 = (list1 || []).map(keyOf);
+    const keys2 = (list2 || []).map(keyOf);
+    const sameSet = keys1.length === keys2.length && keys1.every(k => keys2.includes(k));
+    if (sameSet && JSON.stringify(keys1) !== JSON.stringify(keys2)) {
+        for (let i = 0; i < keys2.length; i++) {
+            if (keys1[i] !== keys2[i]) {
+                const mod = map2.get(keys2[i]);
+                const oldIndex = keys1.indexOf(keys2[i]);
+                reordered.push({ name: mod?.name || keys2[i], displayName: mod?.displayName || mod?.name || keys2[i], oldIndex: oldIndex + 1, newIndex: i + 1 });
             }
         }
     }
 
-    for (const [name, module2] of map2) {
-        if (map1.has(name)) {
-            const module1 = map1.get(name);
+    for (const [key, module2] of map2) {
+        if (map1.has(key)) {
+            const module1 = map1.get(key);
             if (JSON.stringify(module1) !== JSON.stringify(module2)) {
-                const moduleChanges = compareObjects(module1, module2, ['variables']);
+                const moduleChanges = compareObjects(module1, module2, ['variables', 'id']);
 
                 const varChanges = compareVariables(module1.variables || [], module2.variables || []);
                 moduleChanges.push(...varChanges);
@@ -383,7 +384,16 @@ const moduleKeyToI18nKey = {
     'itemMin': 'label_item_min',
     'itemMax': 'label_item_max',
 };
+const moduleKeyLabelsZh = {
+    archived: '归档状态',
+    promptOrder: '提示词顺序',
+    displayOrder: '样式显示顺序',
+    builtinKey: '内置标识',
+};
 function getModulePropertyLabel(key) {
+    if (Object.prototype.hasOwnProperty.call(moduleKeyLabelsZh, key)) {
+        return moduleKeyLabelsZh[key];
+    }
     return translate(`ccore_${moduleKeyToI18nKey[key] || key}`);
 }
 

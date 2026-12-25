@@ -19,6 +19,13 @@ import {
     inspectBuiltinModulesStatus,
     mergeBuiltinModules,
 } from '../../builtins/modules/index.js';
+import {
+    createModuleId,
+    ensureModuleIds,
+    isModuleArchived,
+    getNextOrdersForNewModule,
+} from '../../config/moduleIdentityCore.js';
+import { openModuleOrderDialog } from './ModuleOrderDialog.js';
 import { generateChangesSummary } from './ChangesSummary.js';
 import { handleExport, handleImport } from './ImportExport.js';
 import { renderModuleDetail } from './ModuleDetailRenderer.js';
@@ -37,7 +44,8 @@ let originalModules = []; // 保存时用于比较的原始模块列表
 let currentModules = []; // 当前编辑的模块列表副本
 let originalGlobalAsyncConfig = {}; // 保存时用于比较的全局异步配置（async_config）
 let currentGlobalAsyncConfig = {}; // 当前编辑的全局异步配置
-let selectedModuleId = null; // 记录当前选中的模块 ID
+let selectedModuleId = null; // 记录当前选中的模块稳定 ID
+let archivedSectionExpanded = false; // 左栏「已归档」折叠区展开状态
 let activeDetailTab = 'module-detail-settings'; // 记录当前详情页的活动Tab
 let activeViewSectionId = 'view-modules'; // 当前主视图的活动ID
 let searchTerm = ''; // 搜索关键词
@@ -134,7 +142,8 @@ export function initModuleEditor(iframeDocument) {
     // 加载真实数据 (深拷贝以避免直接修改引用，直到保存)
     const modules = configManager.getModules(true); // true 表示获取所有模块(包括禁用的)
     currentModules = JSON.parse(JSON.stringify(modules));
-    resyncModuleOrders(); // 让 order 与数组 index 保持一致，避免宏输出顺序与编辑器显示顺序脱节
+    ensureModuleIds(currentModules);
+    resyncModuleOrders(); // 让 order 与数组 index 保持一致（不影响独立 promptOrder / displayOrder）
     originalModules = JSON.parse(JSON.stringify(currentModules));
 
     // 全局异步（顶层 async_config）加载；模块设置与任务级异步已统一迁至 GeneratorSettings
@@ -152,9 +161,9 @@ export function initModuleEditor(iframeDocument) {
 
     // 恢复上次选中的模块详情
     if (selectedModuleId) {
-        const selectedIndex = currentModules.findIndex(m => m.name === selectedModuleId);
+        const selectedIndex = currentModules.findIndex(m => m.id === selectedModuleId);
         if (selectedIndex !== -1) {
-            renderModuleDetail(currentModules[selectedIndex], selectedIndex, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (name) => { selectedModuleId = name; });
+            renderModuleDetail(currentModules[selectedIndex], selectedIndex, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (id) => { selectedModuleId = id; }, toggleArchiveModule);
         }
     }
 
@@ -539,7 +548,20 @@ function bindSidebarEvents() {
     if (!toolbar) return;
 
     const searchInput = toolbar.querySelector('input');
-    const addBtn = toolbar.querySelector('button');
+    const addBtn = doc.getElementById('btn-add-module') || toolbar.querySelector('button:not(#btn-module-sort-order)');
+    const sortOrderBtn = doc.getElementById('btn-module-sort-order');
+
+    if (sortOrderBtn) {
+        sortOrderBtn.addEventListener('click', () => {
+            openModuleOrderDialog(doc, {
+                modules: currentModules,
+                onApply: () => {
+                    checkForChanges();
+                    showToast(doc, '已更新排序（请点击右上角「保存」生效）', 'success');
+                },
+            });
+        });
+    }
 
     if (searchInput) {
         // 更新 placeholder
@@ -582,9 +604,9 @@ function applyFillDefaultModules(overwriteExisting) {
     renderModuleList();
 
     if (selectedModuleId) {
-        const idx = currentModules.findIndex(m => m.name === selectedModuleId);
+        const idx = currentModules.findIndex(m => m.id === selectedModuleId);
         if (idx !== -1) {
-            renderModuleDetail(currentModules[idx], idx, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (name) => { selectedModuleId = name; });
+            renderModuleDetail(currentModules[idx], idx, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (id) => { selectedModuleId = id; }, toggleArchiveModule);
         }
     }
 
@@ -643,6 +665,25 @@ function resyncModuleOrders() {
     });
 }
 
+function toggleArchiveModule(mod) {
+    if (!mod) return;
+    mod.archived = !isModuleArchived(mod);
+    renderModuleList();
+    const idx = currentModules.indexOf(mod);
+    if (idx !== -1) {
+        selectedModuleId = mod.id || mod.name;
+        renderModuleDetail(mod, idx, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (id) => { selectedModuleId = id; }, toggleArchiveModule);
+    }
+    checkForChanges();
+    showToast(
+        doc,
+        mod.archived
+            ? `已归档「${mod.displayName || mod.name}」（保存后生效；老聊天历史条目仍按样式渲染）`
+            : `已取消归档「${mod.displayName || mod.name}」（保存后生效）`,
+        'info',
+    );
+}
+
 /**
  * 渲染模块列表
  */
@@ -652,34 +693,36 @@ function renderModuleList() {
     const prevScroll = listContainer.scrollTop; // 重渲前记录（刷新 iframe 后此处为 0）
     listContainer.innerHTML = ''; // 清空
 
-    const renderModuleItem = (mod, index) => {
+    const renderModuleItem = (mod, index, { archived = false } = {}) => {
         const item = doc.createElement('div');
         item.className = 'module-list-item';
-        item.setAttribute('draggable', 'true'); // 启用拖拽
+        if (!archived) item.setAttribute('draggable', 'true'); // 归档区不参与拖拽
         item.dataset.index = String(index); // 存储索引（指向 currentModules 真实下标）
+        item.dataset.moduleId = mod.id || '';
         item.dataset.moduleName = mod.name; // 存储模块名，便于复制后精准定位
         item.__moduleRef = mod; // 存储模块对象引用，供改名后稳定定位列表项
-        if (!mod.enabled) item.classList.add('disabled');
-        // 如果是当前选中的模块，添加 active 类
-        if (mod.name === selectedModuleId) { // 使用 name 作为 ID
+        if (!mod.enabled || archived) item.classList.add('disabled');
+        if (archived) item.style.opacity = '0.68';
+        // 使用稳定 id 判断选中态
+        if ((mod.id && mod.id === selectedModuleId) || (!mod.id && mod.name === selectedModuleId)) {
             item.classList.add('active');
         }
 
-        // 列表项简化：只显示名字和ID
+        // 列表项简化：只显示名字、英文名与变量数
         item.innerHTML = `
             <div class="module-item-content">
                 <div class="module-item-header">
                     <span class="module-item-name">${mod.displayName || mod.name}</span>
-                    <small style="opacity: 0.5; font-size: 0.8em;">#${mod.name}${mod.variables && mod.variables.length ? ` · ${mod.variables.length}` : ''}</small>
+                    <small style="opacity: 0.5; font-size: 0.8em;">#${mod.name}${mod.variables && mod.variables.length ? ` · ${mod.variables.length}` : ''}${archived ? ' · 已归档' : ''}</small>
                 </div>
             </div>
             <div class="module-item-actions">
                 <span class="module-copy-module-btn" title="${translate('ccore_title_copy_module')}">⧈</span>
                 <span class="module-copy-format-btn" title="${translate('ccore_title_copy_format')}">⧉</span>
-                <label class="toggle-switch" title="${translate('ccore_title_toggle_enabled')}">
+                ${archived ? '' : `<label class="toggle-switch" title="${translate('ccore_title_toggle_enabled')}">
                     <input type="checkbox" class="module-enable-toggle" ${mod.enabled ? 'checked' : ''}>
                     <span class="slider round"></span>
-                </label>
+                </label>`}
             </div>
         `;
 
@@ -689,8 +732,8 @@ function renderModuleList() {
             doc.querySelectorAll('.module-list-item').forEach(i => i.classList.remove('active'));
             item.classList.add('active');
 
-            selectedModuleId = mod.name;
-            renderModuleDetail(mod, index, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (name) => { selectedModuleId = name; });
+            selectedModuleId = mod.id || mod.name;
+            renderModuleDetail(mod, index, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (id) => { selectedModuleId = id; }, toggleArchiveModule);
 
             // 移动端适配：点击后切换到详情视图
             if (window.innerWidth <= 768) {
@@ -700,13 +743,15 @@ function renderModuleList() {
 
         // 绑定启用/禁用开关事件
         const toggle = item.querySelector('.module-enable-toggle');
-        toggle.addEventListener('click', (e) => {
-            mod.enabled = e.target.checked;
-            if (!mod.enabled) item.classList.add('disabled');
-            else item.classList.remove('disabled');
+        if (toggle) {
+            toggle.addEventListener('click', (e) => {
+                mod.enabled = e.target.checked;
+                if (!mod.enabled) item.classList.add('disabled');
+                else item.classList.remove('disabled');
 
-            checkForChanges(); // 检查变更
-        });
+                checkForChanges(); // 检查变更
+            });
+        }
 
         // 绑定复制格式按钮事件
         const copyBtn = item.querySelector('.module-copy-format-btn');
@@ -738,16 +783,18 @@ function renderModuleList() {
             });
         }
 
-        // 绑定拖拽事件
-        item.addEventListener('dragstart', (e) => handleDragStart(e, item, 'module', item));
-        item.addEventListener('dragenter', handleDragEnter);
-        item.addEventListener('dragover', handleDragOver);
-        item.addEventListener('dragleave', handleDragLeave);
-        item.addEventListener('drop', (e) => handleDrop(e, item, 'module', currentModules, () => {
-            renderModuleList();
-            checkForChanges(); // 检查变更
-        }));
-        item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
+        if (!archived) {
+            // 绑定拖拽事件
+            item.addEventListener('dragstart', (e) => handleDragStart(e, item, 'module', item));
+            item.addEventListener('dragenter', handleDragEnter);
+            item.addEventListener('dragover', handleDragOver);
+            item.addEventListener('dragleave', handleDragLeave);
+            item.addEventListener('drop', (e) => handleDrop(e, item, 'module', currentModules, () => {
+                renderModuleList();
+                checkForChanges(); // 检查变更
+            }));
+            item.addEventListener('dragend', (e) => handleDragEnd(e, doc));
+        }
 
         listContainer.appendChild(item);
     };
@@ -770,8 +817,10 @@ function renderModuleList() {
         empty.textContent = currentModules.length ? '无匹配模块' : '暂无模块，可点击 + 新建或点击下方「填入默认模块」';
         listContainer.appendChild(empty);
     } else {
-        const builtinItems = visibleItems.filter(entry => isBuiltinModule(entry.mod));
-        const customItems = visibleItems.filter(entry => !isBuiltinModule(entry.mod));
+        const activeItems = visibleItems.filter(entry => !isModuleArchived(entry.mod));
+        const archivedItems = visibleItems.filter(entry => isModuleArchived(entry.mod));
+        const builtinItems = activeItems.filter(entry => isBuiltinModule(entry.mod));
+        const customItems = activeItems.filter(entry => !isBuiltinModule(entry.mod));
 
         if (builtinItems.length > 0) {
             const builtinHdr = doc.createElement('div');
@@ -794,6 +843,22 @@ function renderModuleList() {
             }
         } else {
             customItems.forEach(({ mod, index }) => renderModuleItem(mod, index));
+        }
+
+        if (archivedItems.length > 0) {
+            const isExpanded = archivedSectionExpanded || Boolean(searchTerm);
+            const archHdr = doc.createElement('div');
+            archHdr.className = 'gen-list-group-hdr';
+            archHdr.style.cssText = 'cursor:pointer;display:flex;align-items:center;justify-content:space-between;user-select:none;';
+            archHdr.innerHTML = `<span>已归档 (${archivedItems.length})</span><span style="opacity:0.7;">${isExpanded ? '▾' : '▸'}</span>`;
+            archHdr.addEventListener('click', () => {
+                archivedSectionExpanded = !archivedSectionExpanded;
+                renderModuleList();
+            });
+            listContainer.appendChild(archHdr);
+            if (isExpanded) {
+                archivedItems.forEach(({ mod, index }) => renderModuleItem(mod, index, { archived: true }));
+            }
         }
     }
 
@@ -825,9 +890,14 @@ function restoreModuleListScroll() {
 function duplicateModule(sourceMod) {
     const copy = JSON.parse(JSON.stringify(sourceMod)); // 深拷贝（含全部属性与变量）
     delete copy.builtinKey; // 复制副本视为自定义模块
+    copy.id = createModuleId();
+    copy.archived = false;
+    const { promptOrder, displayOrder } = getNextOrdersForNewModule(currentModules);
+    copy.promptOrder = promptOrder;
+    copy.displayOrder = displayOrder;
 
-    // 生成唯一模块名，避免与现有模块冲突
-    const existingNames = currentModules.map(m => m.name);
+    // 生成唯一活跃模块名，避免与现有活跃模块冲突
+    const existingNames = currentModules.filter(m => !isModuleArchived(m)).map(m => m.name);
     let newName = `${sourceMod.name}_copy`;
     let suffix = 2;
     while (existingNames.includes(newName)) {
@@ -843,8 +913,8 @@ function duplicateModule(sourceMod) {
     renderModuleList();
 
     // 自动选中并打开新模块详情，方便立即改名
-    selectedModuleId = newName;
-    const newItem = doc.querySelector(`.module-list-item[data-module-name="${CSS.escape(newName)}"]`);
+    selectedModuleId = copy.id;
+    const newItem = doc.querySelector(`.module-list-item[data-module-id="${CSS.escape(copy.id)}"]`);
     if (newItem) newItem.click();
 
     // 移动端适配：切换到详情视图
@@ -860,12 +930,17 @@ function duplicateModule(sourceMod) {
  * @param {string} name 可选的模块名称
  */
 function createNewModule(name) {
+    const { promptOrder, displayOrder } = getNextOrdersForNewModule(currentModules);
     const newModule = {
+        id: createModuleId(),
         name: name || `new_module_${Date.now()}`,
         displayName: name || translate('ccore_msg_new_module'),
         compatibleModuleNames: '',
         order: currentModules.length,
+        promptOrder,
+        displayOrder,
         enabled: true,
+        archived: false,
         prompt: '',
         timingPrompt: '',
         contentPrompt: '',
@@ -893,11 +968,11 @@ function createNewModule(name) {
     currentModules.push(newModule);
     renderModuleList();
     // 自动选中新模块
-    const lastIndex = currentModules.length - 1;
-    selectedModuleId = newModule.name;
+    selectedModuleId = newModule.id;
+    renderModuleList();
     // 触发点击以显示详情
-    const items = doc.querySelectorAll('.module-list-item');
-    if (items[lastIndex]) items[lastIndex].click();
+    const newEl = doc.querySelector(`.module-list-item[data-module-id="${CSS.escape(newModule.id)}"]`);
+    if (newEl) newEl.click();
 
     // 自动保存
     checkForChanges(); // 检查变更
@@ -925,8 +1000,8 @@ function handleSmartAdd(inputValue) {
             if (validateModuleString(match)) {
                 const parsedModule = parseModuleString(match);
                 if (parsedModule) {
-                    // 查找现有模块
-                    const existingModule = currentModules.find(m => m.name === parsedModule.name);
+                    // 查找现有活跃模块
+                    const existingModule = currentModules.find(m => !isModuleArchived(m) && m.name === parsedModule.name);
 
                     if (existingModule) {
                         // 更新现有模块：合并变量
@@ -951,12 +1026,17 @@ function handleSmartAdd(inputValue) {
                         updatedCount++;
                     } else {
                         // 创建新模块
+                        const nextOrders = getNextOrdersForNewModule(currentModules);
                         const newModule = {
+                            id: createModuleId(),
                             name: parsedModule.name,
                             displayName: parsedModule.displayName || parsedModule.name,
                             compatibleModuleNames: '',
                             order: currentModules.length,
+                            promptOrder: nextOrders.promptOrder,
+                            displayOrder: nextOrders.displayOrder,
                             enabled: true,
+                            archived: false,
                             prompt: '',
                             timingPrompt: '',
                             contentPrompt: '',
@@ -1094,10 +1174,14 @@ async function onImportClick() {
         const overrideEnabled = importData.overrideEnabled;
 
         newModules.forEach(newMod => {
-            const existingIndex = currentModules.findIndex(m => m.name === newMod.name);
+            let existingIndex = newMod.id ? currentModules.findIndex(m => m.id === newMod.id) : -1;
+            if (existingIndex === -1) {
+                existingIndex = currentModules.findIndex(m => !isModuleArchived(m) && m.name === newMod.name);
+            }
             if (existingIndex !== -1) {
-                // 存在同名模块：合并/覆盖
+                // 存在同 ID 或同名活跃模块：合并/覆盖（保留原有稳定 id）
                 const existingMod = currentModules[existingIndex];
+                newMod.id = existingMod.id || newMod.id || createModuleId();
 
                 // 如果不覆盖启用状态，则保留原状态
                 if (!overrideEnabled) {
@@ -1107,7 +1191,10 @@ async function onImportClick() {
                 // 替换模块
                 currentModules[existingIndex] = newMod;
             } else {
-                // 新模块：添加
+                // 新模块：确保有唯一 id
+                if (!newMod.id || currentModules.some(m => m.id === newMod.id)) {
+                    newMod.id = createModuleId();
+                }
                 currentModules.push(newMod);
             }
         });
@@ -1122,10 +1209,10 @@ async function onImportClick() {
 
         // 如果有模块被选中，需要重新渲染详情视图以反映导入的更改
         if (selectedModuleId) {
-            const updatedModuleIndex = currentModules.findIndex(m => m.name === selectedModuleId);
+            const updatedModuleIndex = currentModules.findIndex(m => m.id === selectedModuleId);
             if (updatedModuleIndex !== -1) {
                 // 模块仍然存在（可能已被覆盖），重新渲染其详情
-                renderModuleDetail(currentModules[updatedModuleIndex], updatedModuleIndex, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (name) => { selectedModuleId = name; });
+                renderModuleDetail(currentModules[updatedModuleIndex], updatedModuleIndex, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab, (tabId) => { activeDetailTab = tabId; }, currentModules, renderModuleList, (id) => { selectedModuleId = id; }, toggleArchiveModule);
             }
         }
 

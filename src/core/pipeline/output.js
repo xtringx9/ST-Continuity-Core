@@ -4,6 +4,7 @@ import { debugLog } from '../../utils/logger.js';
 import { IdentifierParser } from '../../utils/identifierParser.js';
 import { formatIdValue } from '../../utils/numberParser.js';
 import { normalizeModules } from './normalize.js';
+import { sortModulesByPromptOrder, findModuleConfigForName } from '../../config/moduleIdentityCore.js';
 import { createMergeStepState, mergeStep, mergeModulesToState } from './mergeStep.js';
 
 /**
@@ -232,7 +233,7 @@ export function buildModulesString(structuredModules, showModuleNames = false, s
     let result = '';
 
     const allModuleConfigs = configManager.getModules() || [];
-    const sortedModuleConfigs = [...allModuleConfigs].sort((a, b) => (a.order || 0) - (b.order || 0));
+    const sortedModuleConfigs = sortModulesByPromptOrder(allModuleConfigs);
 
     sortedModuleConfigs.forEach(moduleConfig => {
         const moduleName = moduleConfig.name;
@@ -344,7 +345,7 @@ export function processExtractModules(rawModules, selectedModuleNames, returnStr
     const modules = rawModules;
 
     // 提升到过滤回调外，避免每个模块都深拷贝全部模块 + 解析绑定
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     const filteredModules = modules.filter(module => {
         if (!selectedModuleNames || selectedModuleNames.length === 0) {
             return true;
@@ -357,7 +358,7 @@ export function processExtractModules(rawModules, selectedModuleNames, returnStr
                 return true;
             }
 
-            const moduleConfig = modulesData.find(configModule => configModule.name === selectedModuleName);
+            const moduleConfig = findModuleConfigForName(modulesData, selectedModuleName);
             if (moduleConfig && moduleConfig.compatibleModuleNames) {
                 return moduleConfig.compatibleModuleNames.includes(originalModuleName);
             }
@@ -386,13 +387,9 @@ export function processProcessedModules(rawModules, selectedModuleNames, returnS
     const displayTitle = '整理后模块结果';
 
     // 提升到 map 回调外，避免每个模块都解析绑定
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     const processedModules = filteredModules.map(module => {
-        // 使用有效模块配置（含角色/聊天绑定的变量级覆盖），
-        // 使被禁用的变量不进入最终注入提示词。
-        // 使用有效模块配置（含角色/聊天绑定的模块级/变量级覆盖），
-        // 禁用的变量/模块已在 getModules() 源头过滤。
-        const moduleConfig = modulesData.find(config => config.name === module.moduleName);
+        const moduleConfig = findModuleConfigForName(modulesData, module.moduleName);
 
         if (!moduleConfig) {
             return module.raw;
@@ -460,13 +457,13 @@ export function processIncrementalModules(modules, moduleConfig) {
     debugLog('处理增量更新模块', moduleGroupsArray);
 
     // 提升到循环外，避免每组都深拷贝全部模块 + 解析绑定
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     for (const [moduleKey, moduleList] of moduleGroupsArray) {
         const match = moduleKey.match(/^__MODULE_GROUP__(.*?)__IDENTIFIER__(.*?)__$/);
         if (!match) continue;
         const [, moduleName, identifier] = match;
 
-        const currentModuleConfig = modulesData.find(config => config.name === moduleName);
+        const currentModuleConfig = findModuleConfigForName(modulesData, moduleName);
 
         if (currentModuleConfig && currentModuleConfig.outputMode === 'incremental') {
             debugLog('处理增量更新模块', moduleName + ':' + identifier, '合并模块按顺序', moduleList);
@@ -526,9 +523,9 @@ export function processFullModules(modules, options = {}) {
     const resultItems = [];
 
     // 提升到循环外，避免每组都解析绑定
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     for (const [moduleName, allModulesOfName] of Object.entries(modulesByModuleName)) {
-        const moduleConfig = modulesData.find(config => config.name === moduleName);
+        const moduleConfig = findModuleConfigForName(modulesData, moduleName);
         if (!moduleConfig || moduleConfig.outputMode !== 'full') continue;
 
         debugLog(`处理模块：${moduleName}`);
@@ -659,11 +656,11 @@ export function processAutoModules(rawModules, selectedModuleNames, options = {}
     const structuredResult = {};
 
     // 提升到循环外，避免每组都解析绑定
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     Object.keys(moduleGroups).forEach(moduleName => {
         const moduleGroup = moduleGroups[moduleName];
 
-        const moduleConfig = modulesData.find(config => config.name === moduleName);
+        const moduleConfig = findModuleConfigForName(modulesData, moduleName);
 
         let processType = 'full';
         let resultData;

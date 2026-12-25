@@ -3,6 +3,7 @@ import { extension_settings, getContext } from "../../../../../extensions.js";
 import { saveSettings } from "../../../../../../script.js";
 import { infoLog, errorLog, debugLog } from "../utils/logger.js";
 import { normalizeConfig, DEFAULT_CONFIG_VALUES, normalizeTristatePrompt, DEFAULT_MACRO_INJECT_ENTRIES, normalizeMacroInject } from '../config/moduleConfigTemplate.js';
+import { ensureModuleIds, isModuleArchived, resolveRenderableModules } from '../config/moduleIdentityCore.js';
 import {
     normalizeAsyncConfig,
     defaultAsyncConfig,
@@ -337,6 +338,12 @@ class ConfigManager {
                     };
                     for (const key of Object.keys(tristateDefaults)) {
                         gs[key] = normalizeTristatePrompt(gs[key], tristateDefaults[key]);
+                    }
+                }
+                if (Array.isArray(this.moduleConfig?.modules)) {
+                    const idRes = ensureModuleIds(this.moduleConfig.modules);
+                    if (idRes.changed && ENABLE_DEV_SAVE_GUARD) {
+                        this.scheduleAutoSave();
                     }
                 }
                 this.isModuleConfigLoaded = true;
@@ -1418,7 +1425,7 @@ class ConfigManager {
      */
     _getDefaultEnabledModules(modules = null) {
         const source = modules || this.getModuleConfig().modules || [];
-        return source.filter(module => module.enabled !== false).map(module => {
+        return source.filter(module => !isModuleArchived(module) && module.enabled !== false).map(module => {
             if (module.variables && Array.isArray(module.variables)) {
                 return {
                     ...module,
@@ -1427,6 +1434,15 @@ class ConfigManager {
             }
             return module;
         });
+    }
+
+    /**
+     * 获取用于 UI 样式渲染的模块集合：
+     * 活跃有效模块优先；无同名活跃替代的已归档模块仍保留其历史样式（只读渲染，不进提示词）。
+     * @returns {Array}
+     */
+    getRenderableModules() {
+        return resolveRenderableModules(this.getModules(true), this.getModules());
     }
 
     /**
@@ -2652,6 +2668,8 @@ class ConfigManager {
         const mods = modules || this.getModules(true);
         const result = [];
         for (const mod of mods) {
+            // 已归档模块永远不进入活跃提示词与生成，即使旧绑定曾设过 moduleOverride: true
+            if (isModuleArchived(mod)) continue;
             const defEnabled = mod.enabled !== false;
             const charEntry = charB?.modules?.find(x => x.name === mod.name);
             const chatEntry = chatB?.modules?.find(x => x.name === mod.name);

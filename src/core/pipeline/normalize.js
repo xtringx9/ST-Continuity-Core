@@ -7,6 +7,7 @@ import { deduplicateModules } from './deduplicate.js';
 import { dedupSemantic } from './dedupSemanticStep.js';
 import { attachStructuredTimeData, completeTimeVariables } from './time.js';
 import { sortModules, completeIdVariables, processLevelVariables } from './sort.js';
+import { findModuleConfigForName } from '../../config/moduleIdentityCore.js';
 
 /**
  * 构建变量名映射表
@@ -87,7 +88,7 @@ export function parseSingleVariableInProcess(part, variablesMap, variableNameMap
  * @returns {Object} 按模块名分组的标准化模块对象
  */
 export function normalizeModules(modules, selectedModuleNames = []) {
-    const modulesData = configManager.getModules() || [];
+    const modulesData = configManager.getRenderableModules ? configManager.getRenderableModules() : (configManager.getModules() || []);
     const normalizedModules = [];
 
     // 模块名 → 配置 的解析结果只在本次调用内缓存：同一模块名在长聊天里会重复上千次，
@@ -117,14 +118,7 @@ export function normalizeModules(modules, selectedModuleNames = []) {
             const resolveKey = `${originalModuleName}\u0000${moduleName}`;
             let moduleConfig = moduleConfigResolveCache.get(resolveKey);
             if (moduleConfig === undefined) {
-                moduleConfig = modulesData.find(configModule => {
-                    if (configModule.name === moduleName) return true;
-                    if (configModule.compatibleModuleNames) {
-                        return configModule.compatibleModuleNames.includes(originalModuleName) ||
-                            configModule.compatibleModuleNames.includes(moduleName);
-                    }
-                    return false;
-                }) || null;
+                moduleConfig = findModuleConfigForName(modulesData, moduleName, originalModuleName);
                 moduleConfigResolveCache.set(resolveKey, moduleConfig);
             }
 

@@ -105,9 +105,9 @@ export function handleExport(doc) {
         search: true,
         items: currentModules.map(mod => ({
             name: mod.name,
-            displayName: mod.displayName,
-            enabled: mod.enabled !== false,
-            checked: true,
+            displayName: `${mod.displayName || mod.name}${mod.archived ? ' [已归档]' : ''}`,
+            enabled: mod.enabled !== false && !mod.archived,
+            checked: !mod.archived,
         })),
     });
 
@@ -271,8 +271,8 @@ function showImportDialog(doc, importedConfig, resolve, hasSettings) {
             search: true,
             items: modules.map(mod => ({
                 name: mod.name,
-                displayName: mod.displayName,
-                enabled: mod.enabled !== false,
+                displayName: `${mod.displayName || mod.name}${mod.archived ? ' [已归档]' : ''}`,
+                enabled: mod.enabled !== false && !mod.archived,
                 checked: true,
             })),
         });

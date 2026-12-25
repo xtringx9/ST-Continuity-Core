@@ -22,8 +22,9 @@ import { showToast } from '../../shared/Toast.js';
  * @param {Array} allModules 全部模块列表（用于变量跨模块复制），可选
  * @param {Function} refreshSidebar 重建侧边栏的回调（变量数量变化后同步侧边栏计数），可选
  */
-export function renderModuleDetail(module, index, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab = 'module-detail-settings', onTabChange = null, allModules = [], refreshSidebar = null, setSelectedId = null) {
+export function renderModuleDetail(module, index, doc, checkForChanges, deleteModule, renderModuleList, activeDetailTab = 'module-detail-settings', onTabChange = null, allModules = [], refreshSidebar = null, setSelectedId = null, toggleArchiveModule = null) {
     const container = doc.querySelector('.module-detail-panel .detail-content');
+    const isArchived = module?.archived === true;
 
     container.innerHTML = `
         <div class="settings-container module-detail-view">
@@ -32,6 +33,7 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
                 <div class="sticky-title-group">
                     <button id="btn-back-to-list" class="mobile-only btn-back-icon" title="${translate('ccore_title_back_to_list')}">❮</button>
                     <span class="sticky-module-name" title="${module.displayName || module.name}">${module.displayName || module.name}</span>
+                    <button type="button" id="btn-archive-module" class="btn-delete-small" title="${isArchived ? '取消归档（恢复到活跃模块列表）' : '归档模块（停用提示词与生成，老聊天历史条目仍按样式渲染）'}">${isArchived ? '♻️' : '📦'}</button>
                     <button id="btn-delete-module" class="btn-delete-small" title="${translate('ccore_title_delete_module')}">🗑️</button>
                 </div>
                 <div class="detail-tab-item ${activeDetailTab === 'module-detail-settings' ? 'active' : ''}" data-target="module-detail-settings" data-i18n="ccore_title_module_attributes">${translate('ccore_title_module_attributes')}</div>
@@ -40,6 +42,7 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
 
             <!-- Tab Panel: Settings -->
             <div id="module-detail-settings" class="detail-tab-panel ${activeDetailTab === 'module-detail-settings' ? 'active' : ''}">
+                ${isArchived ? '<div style="margin-bottom:10px;padding:7px 10px;border:1px solid rgba(217,119,6,0.35);background:rgba(217,119,6,0.08);border-radius:6px;font-size:12px;line-height:1.45;">已归档：不会进入提示词与新生成；老聊天中已有的该模块历史条目仍继续按样式渲染。</div>' : ''}
                 <div class="form-grid cc-form-section">
                     <!-- 基础信息 -->
                     <div class="form-section-title">${translate('ccore_title_edit_module')}</div>
@@ -360,11 +363,13 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
         if (listItem) {
             const nameEl = listItem.querySelector('.module-item-name');
             if (nameEl) nameEl.textContent = module.displayName || module.name;
+            const metaEl = listItem.querySelector('.module-item-header small');
+            if (metaEl) metaEl.textContent = `#${module.name}${module.variables && module.variables.length ? ` · ${module.variables.length}` : ''}`;
             listItem.dataset.moduleName = module.name; // 同步 data-module-name，避免后续按名定位失败
         }
-        // 模块改名时同步选中态，保证列表高亮与再次打开详情正确
-        if (typeof setSelectedId === 'function') {
-            setSelectedId(module.name);
+        // 选中态已使用稳定 module.id，改名时仅在无 id 的兜底场景同步
+        if (typeof setSelectedId === 'function' && module.id) {
+            setSelectedId(module.id);
         }
     };
 
@@ -395,6 +400,14 @@ export function renderModuleDetail(module, index, doc, checkForChanges, deleteMo
     if (backBtn) {
         backBtn.addEventListener('click', () => {
             doc.body.classList.remove('mobile-view-detail-module');
+        });
+    }
+
+    // 绑定归档/取消归档按钮
+    const archiveBtn = doc.getElementById('btn-archive-module');
+    if (archiveBtn && typeof toggleArchiveModule === 'function') {
+        archiveBtn.addEventListener('click', () => {
+            toggleArchiveModule(module);
         });
     }
 

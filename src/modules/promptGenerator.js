@@ -7,6 +7,7 @@ import { extension_settings } from "../../../../../extensions.js";
 import { replaceVariables } from "../utils/variableReplacer.js";
 import { showToast } from "../shared/Toast.js";
 import { getGenerationContextEndFloor, getGenerationContextMode, getGenerationContextModuleDataAnchor, isGenerationContextFormalPromptSuppressed, getGenerationContextModuleFilterNames } from "../core/generationContext.js";
+import { sortModulesByPromptOrder } from "../config/moduleIdentityCore.js";
 
 /**
  * 三态提示词模式：
@@ -66,12 +67,14 @@ const DEFAULT_INSERTION_SETTINGS = {
  */
 export function generateFormalPrompt(mode) { if (isGenerationContextFormalPromptSuppressed()) { debugLog('[Macro]生成期已屏蔽 CONTINUITY_PROMPT'); return ''; }
     try {
-        const modules = configManager.getModules() || [];
+        const modules = sortModulesByPromptOrder(configManager.getModules() || []);
         const effectiveMode = mode || getPromptMode();
         // 包裹标签（三态 tag 配置，空=不输出 <tag> 包裹）
         const promptTag = getTristatePromptTag('prompt', effectiveMode);
         // 按三态模式过滤模块（embedded 三态都含）
-        const enabledModules = filterModulesByMode(modules.filter(module => module.enabled !== false), effectiveMode);
+        const enabledModules = sortModulesByPromptOrder(
+            filterModulesByMode(modules.filter(module => module.enabled !== false), effectiveMode)
+        );
         debugLog('开始生成正式提示词，模块数量:', enabledModules.length, '模式:', effectiveMode);
 
         if (enabledModules.length === 0) {
@@ -287,7 +290,7 @@ export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSu
             return "";
         }
 
-        const modulesWithUsage = modulesData.filter(module => {
+        const modulesWithUsage = sortModulesByPromptOrder(modulesData.filter(module => {
             if (module.enabled === false) return false;
             if (!(module.contentPrompt?.trim() || module.variables?.some(v => v.usagePrompt?.trim()))) return false;
             // 正文内模块 + 不进汇总：数据只内联在正文里，MODULE_DATA 里没有任何条目可判，
@@ -295,7 +298,7 @@ export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSu
             const isInlinePosition = module.outputPosition === 'embedded' || BODY_POSITIONS.includes(module.outputPosition);
             if (isInlinePosition && module.includeInModuleData === false) return true;
             return structuredModules[module.name]?.moduleCount > 0;
-        });
+        }));
 
         if (modulesWithUsage.length === 0) {
             debugLog("[Macro]宏管理器: 没有「存在数据且配置使用提示词」的模块，返回空提示词");
@@ -409,7 +412,7 @@ export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSu
 
 //         // 可嵌入模块（按序号排序）
 //         if (embeddableModules.length > 0) {
-//             embeddableModules.sort((a, b) => (a.order || 0) - (b.order || 0));
+//             // 已按 promptOrder 排好序
 //             // orderPrompt += "[DURING GENERATION]\n";
 //             orderPrompt += "# 可嵌入模块，不限制位置，应积极插入正文内\n";
 //             embeddableModules.forEach(module => {
@@ -418,7 +421,7 @@ export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSu
 //             orderPrompt += "\n\n";
 //         }
 
-//         // 正文内模块（按序号排序）
+//         // 正文内模块（已随 enabledModules 按 promptOrder 排序）
 //         if (bodyModules.length > 0) {
 //             bodyModules.sort((a, b) => (a.order || 0) - (b.order || 0));
 //             // orderPrompt += "[STRUCTURED IN-TEXT]\n";
@@ -444,7 +447,7 @@ export function generateUsageGuide(mode) { if (isGenerationContextFormalPromptSu
 
 //         // 正文后模块（按序号排序）
 //         if (afterBodyModules.length > 0) {
-//             afterBodyModules.sort((a, b) => (a.order || 0) - (b.order || 0));
+//             // 已按 promptOrder 排好序
 //             // orderPrompt += "[AFTER TEXT GENERATION]\n";
 //             orderPrompt += `# 正文后的模块(位于\`</${contentTagString}>\`后，被<${moduleTag}></${moduleTag}>包裹):\n`;
 //             orderPrompt += `</${contentTagString}>\n`;
@@ -485,7 +488,7 @@ export function generateModuleOrderPrompt(mode) { if (isGenerationContextFormalP
         const effectiveMode = mode || getPromptMode();
         // 包裹标签（三态 tag 配置，空=不输出 <tag> 包裹）
         const promptTag = getTristatePromptTag('order', effectiveMode);
-        const enabledModules = filterModulesByMode(modulesData.filter(module => module.enabled !== false), effectiveMode);
+        const enabledModules = sortModulesByPromptOrder(filterModulesByMode(modulesData.filter(module => module.enabled !== false), effectiveMode));
         debugLog(`[Macro]宏管理器: ORDER 三态模式 ${effectiveMode}，启用模块 ${enabledModules.length} 个`);
 
         if (enabledModules.length === 0) {
@@ -557,9 +560,9 @@ export function generateModuleOrderPrompt(mode) { if (isGenerationContextFormalP
 
         // orderPrompt += "Format: [Module]|Trigger|Qty|Mode|Pos/Note*\n\n";
 
-        // 可嵌入模块（按序号排序）——async-body 时不单独显示（合并进正文内模块的「动态插入」提示语）
+        // 可嵌入模块（已随 enabledModules 按 promptOrder 排序）——async-body 时不单独显示（合并进正文内模块的「动态插入」提示语）
         if (embeddableModules.length > 0 && effectiveMode !== 'async-body') {
-            embeddableModules.sort((a, b) => (a.order || 0) - (b.order || 0));
+            // 已按 promptOrder 排好序
             // orderPrompt += "[DURING GENERATION]\n";
             orderPrompt += effectiveMode === 'sync'?"# 可嵌入模块，不限制位置，应积极插入正文内\n":"# 可嵌入模块\n";
             embeddableModules.forEach(module => {
@@ -569,12 +572,9 @@ export function generateModuleOrderPrompt(mode) { if (isGenerationContextFormalP
         }
 
         const contentTagPrompt = contentTagString ? `(位于<${contentTagString}></${contentTagString}>内)` : "";
-        // 正文内模块（按序号排序）
-        if (bodyModules.length > 0 || bodySurroundModules.length > 0 || specificPositionModules.length > 0 || bodyDynamicModules.length > 0) {
-            if (bodyModules.length > 0) bodyModules.sort((a, b) => (a.order || 0) - (b.order || 0));
-            if (bodySurroundModules.length > 0) bodySurroundModules.sort((a, b) => (a.order || 0) - (b.order || 0));
-            if (specificPositionModules.length > 0) specificPositionModules.sort((a, b) => (a.order || 0) - (b.order || 0));
-            if (bodyDynamicModules.length > 0) bodyDynamicModules.sort((a, b) => (a.order || 0) - (b.order || 0));
+        // 正文内模块（已随 enabledModules 按 promptOrder 排序）
+        if (bodyModules.length > 0 || bodyStartModules.length > 0 || bodyEndModules.length > 0 || bodySurroundModules.length > 0 || specificPositionModules.length > 0 || bodyDynamicModules.length > 0) {
+            // 各子分组已随 enabledModules 按 promptOrder 排好序
             orderPrompt += `# 正文内模块${contentTagPrompt}:\n`;
             if (contentTagString) { orderPrompt += `<${contentTagString}>\n`; }
             bodyStartModules.forEach(module => {
@@ -623,9 +623,9 @@ export function generateModuleOrderPrompt(mode) { if (isGenerationContextFormalP
         }
 
         const afterContentTagPrompt = contentTagString ? `位于\`</${contentTagString}>\`后，` : "";
-        // 正文后模块（按序号排序）——仅在存在正文后模块时输出 <module_update> 块（避免裸闭合 tag）
+        // 正文后模块（已随 enabledModules 按 promptOrder 排序）——仅在存在正文后模块时输出 <module_update> 块（避免裸闭合 tag）
         if (afterBodyModules.length > 0) {
-            afterBodyModules.sort((a, b) => (a.order || 0) - (b.order || 0));
+            // 已按 promptOrder 排好序
             // orderPrompt += "[AFTER TEXT GENERATION]\n";
             orderPrompt += `# 正文后的模块(${afterContentTagPrompt}被<${moduleUpdateTag}></${moduleUpdateTag}>包裹):\n`;
             // orderPrompt += `</${contentTagString}>\n`;
@@ -1356,7 +1356,7 @@ export function generatePromptWithInsertion(insertionSettings = DEFAULT_INSERTIO
  */
 export function generateStructurePreview() {
     try {
-        const modules = configManager.getModules() || [];
+        const modules = sortModulesByPromptOrder(configManager.getModules() || []);
         debugLog('生成模块结构预览，模块数量:', modules.length);
 
         // 过滤掉未启用的模块

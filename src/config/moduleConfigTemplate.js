@@ -1,5 +1,6 @@
 // 模块配置模板 - 定义标准的模块JSON配置结构
 import { normalizeModuleAsync } from './asyncConfigTemplate.js';
+import { createModuleId, getModulePromptOrder, getModuleDisplayOrder } from './moduleIdentityCore.js';
 
 // 所有保存、导入导出操作都基于此模板进行验证
 export const CONFIG_CONSTANTS = {
@@ -219,6 +220,21 @@ export const MODULE_CONFIG_TEMPLATE = {
                 type: 'boolean',
                 default: true,
                 description: '模块是否启用'
+            },
+            archived: {
+                type: 'boolean',
+                default: false,
+                description: '模块是否已归档（归档后停用提示词与生成，老聊天历史条目仍可按样式渲染）'
+            },
+            promptOrder: {
+                type: 'number',
+                default: 0,
+                description: '模块在提示词与 MODULE_DATA 中的独立排序值（缺省回退 order）'
+            },
+            displayOrder: {
+                type: 'number',
+                default: 0,
+                description: '模块在汇总看板与消息底部样式中的独立排序值（缺省回退 order）'
             },
 
             // 模块配置
@@ -504,6 +520,18 @@ export function validateConfig(config) {
                 warnings.push(`${modulePrefix}: enabled字段应为布尔值`);
             }
 
+            if (module.archived !== undefined && typeof module.archived !== 'boolean') {
+                warnings.push(`${modulePrefix}: archived字段应为布尔值`);
+            }
+
+            if (module.promptOrder !== undefined && typeof module.promptOrder !== 'number') {
+                warnings.push(`${modulePrefix}: promptOrder字段应为数字`);
+            }
+
+            if (module.displayOrder !== undefined && typeof module.displayOrder !== 'number') {
+                warnings.push(`${modulePrefix}: displayOrder字段应为数字`);
+            }
+
             if (module.retainLayers !== undefined && typeof module.retainLayers !== 'number') {
                 warnings.push(`${modulePrefix}: retainLayers字段应为数字`);
             }
@@ -652,38 +680,61 @@ export function normalizeConfig(config, extension_config = null) {
 
     // 规范化每个模块
     if (Array.isArray(config.modules)) {
-        normalized.modules = config.modules.map(module => ({
-            // id: module.id || generateId(),
-            name: module.name || '',
-            displayName: module.displayName || '',
-            ...(typeof module.builtinKey === 'string' && module.builtinKey.trim() ? { builtinKey: module.builtinKey.trim() } : {}),
-            compatibleModuleNames: module.compatibleModuleNames || '',
-            order: module.order !== undefined ? Number(module.order) : 0,
-            enabled: module.enabled !== undefined ? module.enabled : true,
-            prompt: module.prompt || '',
-            timingPrompt: module.timingPrompt || '',
-            contentPrompt: module.contentPrompt || '',
-            positionPrompt: module.positionPrompt || '',
-            outputPosition: module.outputPosition || 'after_body',
-            outputMode: module.outputMode || 'full',
-            retainLayers: module.retainLayers !== undefined ? Number(module.retainLayers) : -1,
-            retainMode: module.retainMode || 'floor', // 'floor' 按层数裁剪 | 'count' 按去重后条目数裁剪
-            retainCount: module.retainCount !== undefined ? Number(module.retainCount) : -1,
-            retainGroupBy: module.retainGroupBy || '', // 保留分组变量名（单变量），仅 retainMode=variable 时生效
-            retainLayerBasis: module.retainLayerBasis || 'chat', // 保留层数口径，仅 retainMode=floor 时生效
-            sortPriority: module.sortPriority || 'auto', // 排序优先级：auto | identifier | floor
-            rangeMode: module.rangeMode || 'specified',
-            itemMin: typeof module.itemMin === 'number' ? module.itemMin : 0,
-            itemMax: typeof module.itemMax === 'number' ? module.itemMax : 1,
-            timeReferenceStandard: module.timeReferenceStandard || false,
-            isExternalDisplay: module.isExternalDisplay || false,
-            includeInModuleData: module.includeInModuleData !== undefined ? module.includeInModuleData : true,
-            summaryMode: module.summaryMode === true, // 摘要模式：MODULE_DATA 只输出主键+完整保留变量（省 token）
-            externalStyles: module.externalStyles || '',
-            containerStyles: module.containerStyles || '',
-            customStyles: module.customStyles || '',
-            variables: []
-        }));
+        const usedIds = new Set();
+        normalized.modules = config.modules.map((module, index) => {
+            const rawId = typeof module.id === 'string' ? module.id.trim() : '';
+            const rawBuiltinKey = typeof module.builtinKey === 'string' ? module.builtinKey.trim() : '';
+            let id = rawId && !usedIds.has(rawId) ? rawId : '';
+            if (!id && rawBuiltinKey) {
+                const candidate = `mod_builtin_${rawBuiltinKey}`;
+                if (!usedIds.has(candidate)) id = candidate;
+            }
+            if (!id) {
+                id = createModuleId();
+                while (usedIds.has(id)) id = createModuleId();
+            }
+            usedIds.add(id);
+            const order = module.order !== undefined && Number.isFinite(Number(module.order))
+                ? Number(module.order)
+                : index;
+            const promptOrder = getModulePromptOrder(module, order);
+            const displayOrder = getModuleDisplayOrder(module, order);
+            return {
+                id,
+                name: module.name || '',
+                displayName: module.displayName || '',
+                ...(rawBuiltinKey ? { builtinKey: rawBuiltinKey } : {}),
+                compatibleModuleNames: module.compatibleModuleNames || '',
+                order,
+                promptOrder,
+                displayOrder,
+                enabled: module.enabled !== undefined ? module.enabled : true,
+                archived: module.archived === true,
+                prompt: module.prompt || '',
+                timingPrompt: module.timingPrompt || '',
+                contentPrompt: module.contentPrompt || '',
+                positionPrompt: module.positionPrompt || '',
+                outputPosition: module.outputPosition || 'after_body',
+                outputMode: module.outputMode || 'full',
+                retainLayers: module.retainLayers !== undefined ? Number(module.retainLayers) : -1,
+                retainMode: module.retainMode || 'floor', // 'floor' 按层数裁剪 | 'count' 按去重后条目数裁剪
+                retainCount: module.retainCount !== undefined ? Number(module.retainCount) : -1,
+                retainGroupBy: module.retainGroupBy || '', // 保留分组变量名（单变量），仅 retainMode=variable 时生效
+                retainLayerBasis: module.retainLayerBasis || 'chat', // 保留层数口径，仅 retainMode=floor 时生效
+                sortPriority: module.sortPriority || 'auto', // 排序优先级：auto | identifier | floor
+                rangeMode: module.rangeMode || 'specified',
+                itemMin: typeof module.itemMin === 'number' ? module.itemMin : 0,
+                itemMax: typeof module.itemMax === 'number' ? module.itemMax : 1,
+                timeReferenceStandard: module.timeReferenceStandard || false,
+                isExternalDisplay: module.isExternalDisplay || false,
+                includeInModuleData: module.includeInModuleData !== undefined ? module.includeInModuleData : true,
+                summaryMode: module.summaryMode === true, // 摘要模式：MODULE_DATA 只输出主键+完整保留变量（省 token）
+                externalStyles: module.externalStyles || '',
+                containerStyles: module.containerStyles || '',
+                customStyles: module.customStyles || '',
+                variables: []
+            };
+        });
 
         // 规范化每个变量
         normalized.modules.forEach((module, index) => {

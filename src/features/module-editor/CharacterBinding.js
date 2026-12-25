@@ -35,6 +35,7 @@ import { generateModuleDataPromptFromChat } from '../../modules/promptGenerator.
 import { loadChatMessagesForChat } from '../../core/foreignChatData.js';
 import * as chatFileBridge from '../../shared/chatFileBridge.js';
 import { getAvatarThumbUrl } from '../../shared/characterBridge.js';
+import { getModulePromptOrder, isModuleArchived, findModuleConfigForName } from '../../config/moduleIdentityCore.js';
 import { timestampToMoment } from '../../../../../../utils.js';
 
 // 全局文档引用（指向 iframe 的 document）
@@ -523,7 +524,7 @@ function applyActive() {
 /* ===================== 右栏编辑器 + Model A 解析 ===================== */
 
 function getModuleDef(modName) {
-    return configManager.getModules(true).find(m => m.name === modName) || null;
+    return findModuleConfigForName(configManager.getModules(true), modName);
 }
 
 function getNodeBinding() {
@@ -670,7 +671,14 @@ async function renderDetail() {
     (b?.modules || []).forEach(m => names.add(m.name));
     (charB?.modules || []).forEach(m => names.add(m.name));
     // 按模块配置里的 order 排序（而非默认添加顺序）
-    const moduleOrderMap = new Map(configManager.getModules(true).map(m => [m.name, typeof m.order === 'number' ? m.order : 0]));
+    const allMods = configManager.getModules(true);
+    const moduleOrderMap = new Map();
+    allMods.forEach((m, idx) => {
+        if (!m?.name) return;
+        if (!moduleOrderMap.has(m.name) || !isModuleArchived(m)) {
+            moduleOrderMap.set(m.name, getModulePromptOrder(m, idx));
+        }
+    });
     const modNames = [...names].sort((a, b) => (moduleOrderMap.get(a) ?? 0) - (moduleOrderMap.get(b) ?? 0));
 
     detailEl.innerHTML = `
@@ -1513,7 +1521,7 @@ function onReset() {
 function openAddModuleDialog() {
     const b = getNodeBinding();
     const existing = new Set((b.modules || []).map(m => m.name));
-    const addable = configManager.getModules(true).filter(m => !existing.has(m.name));
+    const addable = configManager.getModules(true).filter(m => !isModuleArchived(m) && !existing.has(m.name));
 
     const dialog = new IframeDialog(doc);
     const d = dialog;
